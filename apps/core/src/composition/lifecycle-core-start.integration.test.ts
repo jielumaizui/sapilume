@@ -1,0 +1,111 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
+import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { openDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { freePort } from '../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import { defaultMigrationsDir } from './paths.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { startCore, type RunningCore } from './root.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { openControlCenter } from './control-center-launcher.js';
+
+const roots: string[] = [];
+const running: RunningCore[] = [];
+afterEach(async () => {
+  while (running.length > 0) await running.pop()!.close();
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+describe('lifecycle-owned Core startup', () => {
+  it('opens only the stored data generation and exact SQLite binding under the held control lock', async () => {
+    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-core-'));
+    roots.push(installationRoot);
+    const controlRoot = join(installationRoot, 'control');
+    mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
+    const initial = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    if (initial.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
+    const originalPair = initial.launcherControl.installationState.activePair;
+    mkdirSync(join(originalPair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
+    mkdirSync(originalPair.dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(originalPair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', { mode: 0o600 });
+    const pair = {
+      ...originalPair,
+      executableRootIdentity: rootIdentityV1(originalPair.executableRoot, Error, 'darwin'),
+      dataDirIdentity: rootIdentityV1(originalPair.dataDir, Error, 'darwin'),
+    };
+    const port = await freePort();
+    const credentialAccount = installationBootstrapCredentialAccountV2(initial.launcherControl.installationId);
+    const credentialRefs = [
+      { service: CONNECTOR_BOOTSTRAP_SERVICE, account: credentialAccount },
+      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account: credentialAccount },
+    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
+    const payload = {
+      ...initial,
+      launcherControl: {
+        ...initial.launcherControl,
+        controlCenterPort: port,
+        installationState: { mode: 'ACTIVE' as const, activePair: pair, retainedDataGeneration: null },
+      },
+      coordinatorPayload: { ...initial.coordinatorPayload, credentialRefs },
+    };
+    const database = openDatabase(join(pair.dataDir, 'sapilume.db'), 5_000);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(
+      `INSERT INTO app_installations
+         (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
+       VALUES (?, ?, ?, ?, ?)`,
+      payload.launcherControl.installationId,
+      port,
+      1,
+      pair.dataGenerationId,
+      pair.activePairBindingId,
+    );
+    database.close();
+
+    const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
+    const storePath = join(controlRoot, 'installation-lifecycle.json');
+    new InstallationLifecycleStore(storePath).create(payload, baton);
+    const credentials = new InMemorySecureCredentialStore();
+    await Promise.all(credentialRefs.map(({ service, account }) =>
+      credentials.create(service, account, 'isolated-lifecycle-bootstrap-secret-0001')));
+    const platform = new FakePlatformAdapter(pair.dataDir, credentials);
+    const core = await startCore({
+      ...ISOLATED_AGENT_PROBES,
+      platform,
+      autoOpen: false,
+      lifecycle: {
+        installationRoot,
+        controlRoot,
+        storePath,
+        installationId: payload.launcherControl.installationId,
+        controlCenterPort: port,
+        pair,
+        baton,
+        activate: async () => true,
+      },
+    });
+    running.push(core);
+    expect((await fetch(new URL('/health/live', core.url))).status).toBe(200);
+    const runtimeRoot = join(controlRoot, 'runtime');
+    expect(existsSync(join(runtimeRoot, 'control-center.runtime.json'))).toBe(true);
+    expect(existsSync(join(pair.dataDir, 'control-center.runtime.json'))).toBe(false);
+    await expect(openControlCenter({ runtimeRoot }, platform)).resolves.toMatchObject({
+      canonicalUrl: core.url,
+    });
+    expect(baton.isHeld()).toBe(true);
+    const stored = new InstallationLifecycleStore(storePath).read();
+    expect(stored?.coordinatorPayload.credentialRefs).toEqual(credentialRefs);
+    await running.pop()!.close();
+    expect(baton.isHeld()).toBe(true);
+    baton.release();
+  });
+});

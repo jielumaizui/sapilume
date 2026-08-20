@@ -52,7 +52,7 @@ describe('Control Center launcher runtime identity', () => {
       const credentials = new CountingCredentialStore();
       const platform = new FakePlatformAdapter(dataDir, credentials);
 
-      await expect(openControlCenter({ dataDir }, platform)).rejects.toMatchObject({
+      await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({
         code: 'CONTROL_CENTER_RUNTIME_IDENTITY_MISMATCH',
       });
       expect(credentials.readCount).toBe(0);
@@ -104,7 +104,7 @@ describe('Control Center launcher runtime identity', () => {
         const credentials = new CountingCredentialStore();
         const platform = new FakePlatformAdapter(dataDir, credentials);
 
-        await expect(openControlCenter({ dataDir }, platform)).rejects.toMatchObject({
+        await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({
           code: 'CONTROL_CENTER_CORE_UNAVAILABLE',
         });
         expect(credentials.readCount).toBe(expectedCredentialReads);

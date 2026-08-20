@@ -20,6 +20,11 @@
 #include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/attr.h>
+#else
+#include <sys/syscall.h>
+#endif
 #else
 #include <windows.h>
 #include <aclapi.h>
@@ -314,7 +319,7 @@ napi_value append_bounded_file(napi_env env, napi_callback_info info) {
   napi_value args[4]; size_t count = 4;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content; uint32_t max_bytes = 0; uint32_t retained_bytes = 0;
-  if (count != 4 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content) ||
+  if (count != 4 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content) ||
       !uint_argument(env, args[2], &max_bytes) || !uint_argument(env, args[3], &retained_bytes) ||
       max_bytes == 0 || retained_bytes == 0 || retained_bytes > max_bytes || content.size() > UINT32_MAX - max_bytes) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "expected a bounded diagnostics append");
@@ -398,7 +403,7 @@ napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content)) return nullptr;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
   FileDescriptor parent; std::string leaf;
   if (!open_parent(env, path, &parent, &leaf)) return nullptr;
   FileDescriptor existing(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
@@ -423,7 +428,7 @@ napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content)) return nullptr;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
   FileDescriptor parent; std::string leaf;
   if (!open_parent(env, path, &parent, &leaf)) return nullptr;
   FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
@@ -535,6 +540,22 @@ bool owner_only_regular_file(napi_env env, int fd, const std::string& path, bool
   return true;
 }
 
+bool owner_only_artifact_regular_file(napi_env env, int fd, const std::string& path,
+                                      bool executable, struct stat* output) {
+  struct stat status {};
+  if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+    return false;
+  }
+  const mode_t expected_mode = executable ? 0700 : 0600;
+  if (status.st_uid != geteuid() || (status.st_mode & 07777) != expected_mode || status.st_nlink != 1) {
+    throw_error(env, "CONNECTOR_PATH_OWNER_ONLY_INVALID", "artifact file is not owner-only: " + path);
+    return false;
+  }
+  *output = status;
+  return true;
+}
+
 napi_value directory_identity_value(napi_env env, const std::string& path, const struct stat& status) {
   napi_value result; napi_create_object(env, &result);
   napi_value value;
@@ -640,6 +661,57 @@ napi_value create_owner_only_directory(napi_env env, napi_callback_info info) {
   return directory_identity_value(env, path, status);
 }
 
+napi_value publish_owner_only_directory(napi_env env, napi_callback_info info) {
+  napi_value args[6]; size_t count = 6;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string staging_path; std::string destination_path;
+  uint64_t expected_dev = 0; uint64_t expected_ino = 0; uint64_t expected_parent_dev = 0; uint64_t expected_parent_ino = 0;
+  if (count != 6 || !string_argument(env, args[0], &staging_path) || !string_argument(env, args[1], &destination_path)
+      || !bigint_argument(env, args[2], &expected_dev) || !bigint_argument(env, args[3], &expected_ino)
+      || !bigint_argument(env, args[4], &expected_parent_dev) || !bigint_argument(env, args[5], &expected_parent_ino)) return nullptr;
+  FileDescriptor staging_parent; FileDescriptor destination_parent; std::string staging_leaf; std::string destination_leaf;
+  if (!open_parent(env, staging_path, &staging_parent, &staging_leaf)
+      || !open_parent(env, destination_path, &destination_parent, &destination_leaf)) return nullptr;
+  struct stat staging_parent_status {}; struct stat destination_parent_status {};
+  if (fstat(staging_parent.get(), &staging_parent_status) != 0 || fstat(destination_parent.get(), &destination_parent_status) != 0
+      || static_cast<uint64_t>(staging_parent_status.st_dev) != expected_parent_dev
+      || static_cast<uint64_t>(staging_parent_status.st_ino) != expected_parent_ino
+      || staging_parent_status.st_dev != destination_parent_status.st_dev || staging_parent_status.st_ino != destination_parent_status.st_ino
+      || !owner_only_directory(env, staging_parent.get(), staging_path, false)) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "staging and destination do not share the expected owner-only parent");
+    return nullptr;
+  }
+  FileDescriptor staging(openat(staging_parent.get(), staging_leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  struct stat staging_status {};
+  if (staging.get() < 0 || !owner_only_directory(env, staging.get(), staging_path, false) || fstat(staging.get(), &staging_status) != 0
+      || static_cast<uint64_t>(staging_status.st_dev) != expected_dev || static_cast<uint64_t>(staging_status.st_ino) != expected_ino) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "staging directory identity changed before publication");
+    return nullptr;
+  }
+  struct stat destination_status {};
+  if (fstatat(destination_parent.get(), destination_leaf.c_str(), &destination_status, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+    throw_error(env, "CONNECTOR_PATH_DESTINATION_EXISTS", "destination directory already exists: " + destination_path);
+    return nullptr;
+  }
+#if defined(__APPLE__)
+  if (renameatx_np(staging_parent.get(), staging_leaf.c_str(), destination_parent.get(), destination_leaf.c_str(), RENAME_EXCL) != 0) {
+#else
+  if (syscall(SYS_renameat2, staging_parent.get(), staging_leaf.c_str(), destination_parent.get(), destination_leaf.c_str(), 1) != 0) {
+#endif
+    throw_errno(env, "CONNECTOR_PATH_PUBLISH_FAILED", destination_path);
+    return nullptr;
+  }
+  FileDescriptor published(openat(destination_parent.get(), destination_leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  struct stat published_status {};
+  if (published.get() < 0 || !owner_only_directory(env, published.get(), destination_path, false)
+      || fstat(published.get(), &published_status) != 0 || published_status.st_dev != staging_status.st_dev || published_status.st_ino != staging_status.st_ino
+      || fsync(destination_parent.get()) != 0) {
+    throw_error(env, "CONNECTOR_PATH_PUBLISH_FAILED", "published directory identity could not be verified: " + destination_path);
+    return nullptr;
+  }
+  return directory_identity_value(env, destination_path, published_status);
+}
+
 napi_value describe_owner_only_regular_file(napi_env env, napi_callback_info info) {
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -742,6 +814,26 @@ napi_value remove_owner_only_regular_file(napi_env env, napi_callback_info info)
   if (!owner_only_regular_file(env, file.get(), path, false, &status)
       || !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path)) return nullptr;
   if (unlinkat(parent.get(), leaf.c_str(), 0) != 0 || fsync(parent.get()) != 0) { throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path); return nullptr; }
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value remove_owner_only_artifact_regular_file(napi_env env, napi_callback_info info) {
+  napi_value args[6]; size_t count = 6;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path; bool executable = false;
+  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &executable)) return nullptr;
+  FileDescriptor parent; std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf)) return nullptr;
+  if (!publish_directory(env, parent.get(), path)) return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (file.get() < 0) { throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path); return nullptr; }
+  struct stat status {};
+  if (!owner_only_artifact_regular_file(env, file.get(), path, executable, &status)
+      || !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path)) return nullptr;
+  if (unlinkat(parent.get(), leaf.c_str(), 0) != 0 || fsync(parent.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path);
+    return nullptr;
+  }
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
@@ -1813,6 +1905,53 @@ napi_value windows_create_owner_only_directory(napi_env env, napi_callback_info 
   return windows_directory_identity_value(env, parent_path + "\\" + leaf_text, snapshot);
 }
 
+napi_value windows_publish_owner_only_directory(napi_env env, napi_callback_info info) {
+  napi_value args[6]; size_t count = 6;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string staging_path; std::string destination_path;
+  if (count != 6 || !string_argument(env, args[0], &staging_path) || !string_argument(env, args[1], &destination_path)) return nullptr;
+  WindowsHandle staging_parent; WindowsHandle destination_parent; std::wstring staging_leaf; std::wstring destination_leaf;
+  if (!open_windows_parent(env, staging_path, &staging_parent, &staging_leaf)
+      || !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf)) return nullptr;
+  WindowsFileSnapshot staging_parent_snapshot {}; WindowsFileSnapshot destination_parent_snapshot {};
+  if (!windows_expected_directory(env, staging_parent.get(), staging_path, args[4], args[5], &staging_parent_snapshot)
+      || !windows_expected_directory(env, destination_parent.get(), destination_path, args[4], args[5], &destination_parent_snapshot)
+      || staging_parent_snapshot.dev != destination_parent_snapshot.dev || staging_parent_snapshot.ino != destination_parent_snapshot.ino
+      || !verify_windows_owner_only_dacl(env, destination_parent.get(), destination_path)) return nullptr;
+  WindowsHandle staging;
+  if (!nt_open(env, nt_create_file(), staging_parent.get(), staging_leaf,
+               DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | READ_CONTROL,
+               kFileOpen, kFileDirectoryFile, staging_path, "CONNECTOR_PATH_NOT_DIRECTORY", &staging)
+      || !reparse_free(env, staging.get(), staging_path, "CONNECTOR_PATH_NOT_DIRECTORY")
+      || !verify_windows_owner_only_dacl(env, staging.get(), staging_path)) return nullptr;
+  WindowsFileSnapshot staging_snapshot {};
+  if (!windows_expected_directory(env, staging.get(), staging_path, args[2], args[3], &staging_snapshot)) return nullptr;
+  bool absent = false;
+  if (!windows_leaf_is_absent(env, destination_parent.get(), destination_leaf, destination_path, &absent)) return nullptr;
+  if (!absent) { throw_error(env, "CONNECTOR_PATH_DESTINATION_EXISTS", "destination directory already exists: " + destination_path); return nullptr; }
+  std::vector<BYTE> rename_bytes(sizeof(FILE_RENAME_INFO) + destination_leaf.size() * sizeof(wchar_t));
+  auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(rename_bytes.data());
+  rename->ReplaceIfExists = FALSE;
+  rename->RootDirectory = destination_parent.get();
+  rename->FileNameLength = static_cast<DWORD>(destination_leaf.size() * sizeof(wchar_t));
+  std::memcpy(rename->FileName, destination_leaf.data(), rename->FileNameLength);
+  if (!SetFileInformationByHandle(staging.get(), FileRenameInfo, rename, static_cast<DWORD>(rename_bytes.size()))) {
+    throw_windows_error(env, "CONNECTOR_PATH_PUBLISH_FAILED", destination_path, GetLastError());
+    return nullptr;
+  }
+  WindowsHandle published;
+  if (!nt_open(env, nt_create_file(), destination_parent.get(), destination_leaf,
+               FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | READ_CONTROL,
+               kFileOpen, kFileDirectoryFile, destination_path, "CONNECTOR_PATH_PUBLISH_FAILED", &published)
+      || !reparse_free(env, published.get(), destination_path, "CONNECTOR_PATH_PUBLISH_FAILED")
+      || !verify_windows_owner_only_dacl(env, published.get(), destination_path)) return nullptr;
+  WindowsFileSnapshot published_snapshot {};
+  if (!windows_directory_snapshot(env, published.get(), destination_path, &published_snapshot)
+      || published_snapshot.dev != staging_snapshot.dev || published_snapshot.ino != staging_snapshot.ino
+      || !flush_windows_handle(env, destination_parent.get(), destination_path, true)) return nullptr;
+  return windows_directory_identity_value(env, destination_path, published_snapshot);
+}
+
 napi_value windows_create_owner_only_scratch_directory(napi_env env, napi_callback_info info) {
   napi_value args[4]; size_t count = 4;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -1975,6 +2114,40 @@ napi_value windows_remove_owner_only_regular_file(napi_env env, napi_callback_in
     WindowsFileSnapshot snapshot {};
     if (!windows_snapshot(env, file.get(), path, &snapshot)
         || !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path)) return nullptr;
+    FILE_DISPOSITION_INFO disposition { TRUE };
+    if (!SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition, sizeof(disposition))) {
+      throw_windows_error(env, "CONNECTOR_PATH_DELETE_FAILED", path, GetLastError());
+      return nullptr;
+    }
+  }
+  if (!flush_windows_handle(env, parent.get(), path, true)) return nullptr;
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+napi_value windows_remove_owner_only_artifact_regular_file(napi_env env, napi_callback_info info) {
+  napi_value args[6]; size_t count = 6;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path; bool executable = false;
+  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &executable)) return nullptr;
+  (void)executable;
+  WindowsHandle parent; std::wstring leaf;
+  if (!open_windows_parent(env, path, &parent, &leaf)) return nullptr;
+  {
+    WindowsHandle file;
+    if (!nt_open(env, nt_create_file(), parent.get(), leaf,
+                 DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+                 kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file)
+        || !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE")
+        || !verify_windows_owner_only_dacl(env, file.get(), path)) return nullptr;
+    WindowsFileSnapshot snapshot {};
+    if (!windows_snapshot(env, file.get(), path, &snapshot)
+        || snapshot.links != 1
+        || !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path)) {
+      if (snapshot.links != 1) {
+        throw_error(env, "CONNECTOR_PATH_OWNER_ONLY_INVALID", "artifact file has an unexpected hard link: " + path);
+      }
+      return nullptr;
+    }
     FILE_DISPOSITION_INFO disposition { TRUE };
     if (!SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition, sizeof(disposition))) {
       throw_windows_error(env, "CONNECTOR_PATH_DELETE_FAILED", path, GetLastError());
@@ -2379,7 +2552,7 @@ napi_value windows_append_bounded_file(napi_env env, napi_callback_info info) {
   napi_value args[4]; size_t count = 4;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content; uint32_t max_bytes = 0; uint32_t retained_bytes = 0;
-  if (count != 4 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content) ||
+  if (count != 4 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content) ||
       !uint_argument(env, args[2], &max_bytes) || !uint_argument(env, args[3], &retained_bytes) ||
       max_bytes == 0 || retained_bytes == 0 || retained_bytes > max_bytes || content.size() > UINT32_MAX - max_bytes) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "expected a bounded diagnostics append");
@@ -2453,7 +2626,7 @@ napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_i
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content)) return nullptr;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
   WindowsHandle parent; std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf)) return nullptr;
   WindowsHandle file; ULONG_PTR creation_information = 0;
@@ -2479,7 +2652,7 @@ napi_value windows_remove_file_if_exact(napi_env env, napi_callback_info info) {
   napi_value args[2]; size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path; std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !string_argument(env, args[1], &content)) return nullptr;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content)) return nullptr;
   WindowsHandle parent; std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf)) return nullptr;
   WindowsHandle file;
@@ -3230,6 +3403,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"describePublishDirectory", nullptr, describe_publish_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ensureOwnerOnlyDirectory", nullptr, ensure_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createOwnerOnlyDirectory", nullptr, create_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"publishOwnerOnlyDirectory", nullptr, publish_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ensureOwnerOnlyScratchDirectory", nullptr, ensure_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createOwnerOnlyScratchDirectory", nullptr, create_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"describeOwnerOnlyScratchDirectory", nullptr, describe_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3239,6 +3413,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"stabilizeOwnerOnlyScratchRegularFile", nullptr, stabilize_owner_only_scratch_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"openOwnerOnlyRegularFile", nullptr, open_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"removeOwnerOnlyRegularFile", nullptr, remove_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"removeOwnerOnlyArtifactRegularFile", nullptr, remove_owner_only_artifact_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ownerOnlyLeafIsAbsent", nullptr, leaf_is_absent, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"publishOwnerOnlyRegularFile", nullptr, publish_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"availableBytes", nullptr, available_bytes, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3262,6 +3437,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"describePublishDirectory", nullptr, windows_describe_publish_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ensureOwnerOnlyDirectory", nullptr, windows_ensure_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createOwnerOnlyDirectory", nullptr, windows_create_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"publishOwnerOnlyDirectory", nullptr, windows_publish_owner_only_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ensureOwnerOnlyScratchDirectory", nullptr, windows_ensure_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"createOwnerOnlyScratchDirectory", nullptr, windows_create_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"describeOwnerOnlyScratchDirectory", nullptr, windows_describe_owner_only_scratch_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3271,6 +3447,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"stabilizeOwnerOnlyScratchRegularFile", nullptr, windows_stabilize_owner_only_scratch_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"openOwnerOnlyRegularFile", nullptr, windows_open_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"removeOwnerOnlyRegularFile", nullptr, windows_remove_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"removeOwnerOnlyArtifactRegularFile", nullptr, windows_remove_owner_only_artifact_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"ownerOnlyLeafIsAbsent", nullptr, windows_owner_only_leaf_is_absent, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"publishOwnerOnlyRegularFile", nullptr, windows_publish_owner_only_regular_file, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"availableBytes", nullptr, windows_available_bytes, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -112,6 +112,14 @@ function markCutReady(subject: SqlitePortableArchiveOperationRepository, input: 
 }
 
 describe('portable archive operation repository', () => {
+  it('blocks installation handoff while portable archive work is still live', () => {
+    const subject = repository();
+    expect(() => subject.assertInstallationLifecycleHandoffReady()).not.toThrow();
+    subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 1, expiresAtMs: 2 });
+    expect(() => subject.assertInstallationLifecycleHandoffReady())
+      .toThrow('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_BLOCKED');
+  });
+
   it('keeps the portable operation state machine and pin inventory in the DataLifecycle owner', () => {
     const subject = repository();
 

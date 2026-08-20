@@ -85,6 +85,10 @@ test('distinguishes retired Project authority from projection implementation ter
   const nativePath = fixture();
   nativePath['apps/core/src/a.ts'] += "\nimport { join } from 'node:path';\nexport const transcriptRoot = join(root, 'projects');\n";
   assert.equal(analyzeRepository(nativePath).projects.occurrenceCount, 0);
+
+  const legacyProjection = fixture();
+  legacyProjection['apps/core/src/a.ts'] += '\nexport const message = "legacy projection verified";\n';
+  assert.deepEqual(analyzeRepository(legacyProjection).liveLegacy, []);
 });
 
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {

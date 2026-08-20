@@ -105,8 +105,8 @@ export function analyzeSourceContract(files, isProductionPath) {
   ] ?? '';
   const hybridPerformance = files['apps/core/performance/p2-hybrid-retrieval.test.ts'] ?? '';
   const backupRestore = files['apps/core/src/adapters/sqlite/backup-restore-support.ts'] ?? '';
-  const uninstallCredentialCleanup = files[
-    'apps/core/src/composition/uninstall-credential-cleanup.ts'
+  const retainedUninstallRepository = files[
+    'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts'
   ] ?? '';
   const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
   const userControlRoutes = files['apps/core/src/adapters/loopback-http/user-control-routes.ts'] ?? '';
@@ -669,9 +669,9 @@ export function analyzeSourceContract(files, isProductionPath) {
           /settingsEmbeddingVectorFailure/.test(modelCard) &&
           /settingsEmbeddingDescription/.test(i18nMessages),
         terminalCredentialOwnership:
-          /FROM uc_credential_cleanup_operations/.test(uninstallCredentialCleanup) &&
-          /modelProfileCredentialService\('EMBEDDING'\)/.test(uninstallCredentialCleanup) &&
-          /scopedModelAccounts/.test(uninstallCredentialCleanup),
+          /FROM uc_credential_cleanup_operations/.test(retainedUninstallRepository) &&
+          /modelProfileCredentialService\(row\.model_role\)/.test(retainedUninstallRepository) &&
+          /owner_kind IN \('MODEL_PROFILE', 'AGENT_BINDING'\)/.test(retainedUninstallRepository),
         noFallback:
           !/Transformers\.js|transformers\.js|local model|provider fallback/i.test(
             `${embeddingAdapter}\n${vectorGeneration}\n${vectorStore}`,

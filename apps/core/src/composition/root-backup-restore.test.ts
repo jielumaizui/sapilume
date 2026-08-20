@@ -40,7 +40,7 @@ async function bootstrapBrowserSession(
   dataDir: string,
   platform: FakePlatformAdapter,
 ): Promise<BrowserSession> {
-  const opened = await openControlCenter({ dataDir }, platform);
+  const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const canonical = new URL(opened.canonicalUrl);
   const openUrl = new URL(opened.openUrl);
   const ticket = new URLSearchParams(openUrl.hash.slice(1)).get('sapilume-bootstrap');
@@ -214,7 +214,7 @@ describe('online backup/restore through the loopback API', () => {
       session.headers,
       JSON.stringify({ path: backup.path }),
     );
-    expect(restored.status).toBe(200);
+    expect(restored.status, restored.body).toBe(200);
     const restoreBody = JSON.parse(restored.body) as {
       restored: true;
       backup: { inventory: { sources: number } };
@@ -476,7 +476,7 @@ describe('online backup/restore through the loopback API', () => {
     releaseProbe.resolve();
     expect((await reprobe).status).toBe(200);
     const restored = await restore;
-    expect(restored.status).toBe(200);
+    expect(restored.status, restored.body).toBe(200);
     // The read entered after the restore request. It resumes only after
     // publication, at which point the old browser session is intentionally stale.
     expect((await queuedRead).status).toBe(401);

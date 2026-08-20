@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -76,11 +77,15 @@ describe('core instance lock', () => {
   it('reclaims a well-formed lock whose owner process is dead', () => {
     const dataDir = makeDir();
     const lockPath = join(dataDir, '.sapilume-core.lock');
-    mkdirSync(lockPath);
-    writeFileSync(
-      join(lockPath, 'owner.json'),
-      JSON.stringify({ pid: 16_777_200, token: 'dead-owner', acquiredAtMs: 1 }),
-    );
+    mkdirSync(lockPath, { mode: 0o700 });
+    const ownerPath = join(lockPath, 'owner.json');
+    writeFileSync(ownerPath, JSON.stringify({
+      pid: 16_777_200,
+      token: '00000000-0000-4000-8000-000000000001',
+      acquiredAtMs: 1,
+    }), { mode: 0o600 });
+    chmodSync(lockPath, 0o700);
+    chmodSync(ownerPath, 0o600);
 
     const lock = acquireCoreInstanceLock(dataDir);
     expect(readdirSync(dataDir).filter((name) => name.includes('.stale-'))).toEqual([]);

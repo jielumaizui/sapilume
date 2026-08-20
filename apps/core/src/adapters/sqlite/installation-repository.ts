@@ -10,6 +10,8 @@ interface InstallationRow {
   installation_id: string;
   control_center_port: number;
   created_at_ms: number;
+  data_generation_id: string | null;
+  active_pair_binding_id: string | null;
 }
 
 /** SQLite adapter for the platform/application installation record. */
@@ -18,13 +20,15 @@ export class SqliteInstallationRepository implements InstallationRepository {
 
   get(): Installation | null {
     const row = this.db.get<InstallationRow>(
-      'SELECT installation_id, control_center_port, created_at_ms FROM app_installations',
+      'SELECT installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id FROM app_installations',
     );
     return row
       ? {
           installationId: row.installation_id,
           controlCenterPort: row.control_center_port,
           createdAtMs: row.created_at_ms,
+          dataGenerationId: row.data_generation_id,
+          activePairBindingId: row.active_pair_binding_id,
         }
       : null;
   }
@@ -34,6 +38,8 @@ export class SqliteInstallationRepository implements InstallationRepository {
       installationId,
       controlCenterPort,
       createdAtMs: Date.now(),
+      dataGenerationId: null,
+      activePairBindingId: null,
     };
     this.db.run(
       'INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, ?, ?)',
@@ -44,8 +50,49 @@ export class SqliteInstallationRepository implements InstallationRepository {
     return installation;
   }
 
-  updateControlCenterPort(controlCenterPort: number): void {
+  updateDevelopmentControlCenterPort(controlCenterPort: number): void {
     this.db.run('UPDATE app_installations SET control_center_port = ?', controlCenterPort);
+  }
+
+  bindActivePair(input: {
+    installationId: string;
+    controlCenterPort: number;
+    dataGenerationId: string;
+    activePairBindingId: string;
+  }): void {
+    const result = this.db.run(
+      `UPDATE app_installations
+       SET control_center_port = ?, data_generation_id = ?, active_pair_binding_id = ?
+       WHERE installation_id = ? AND data_generation_id IS NULL AND active_pair_binding_id IS NULL`,
+      input.controlCenterPort,
+      input.dataGenerationId,
+      input.activePairBindingId,
+      input.installationId,
+    );
+    if (result.changes !== 1) {
+      const current = this.get();
+      if (current?.installationId === input.installationId
+        && current.controlCenterPort === input.controlCenterPort
+        && current.dataGenerationId === input.dataGenerationId
+        && current.activePairBindingId === input.activePairBindingId) return;
+      throw new Error('INSTALLATION_ACTIVE_PAIR_BINDING_TARGET_MISMATCH');
+    }
+  }
+
+  assertActivePairBinding(input: {
+    installationId: string;
+    controlCenterPort: number;
+    dataGenerationId: string;
+    activePairBindingId: string;
+  }): void {
+    const current = this.get();
+    if (current === null
+      || current.installationId !== input.installationId
+      || current.controlCenterPort !== input.controlCenterPort
+      || current.dataGenerationId !== input.dataGenerationId
+      || current.activePairBindingId !== input.activePairBindingId) {
+      throw new Error('INSTALLATION_ACTIVE_PAIR_BINDING_MISMATCH');
+    }
   }
 }
 

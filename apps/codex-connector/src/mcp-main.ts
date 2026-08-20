@@ -19,12 +19,13 @@ import {
   CognitionCommandKindSchema,
   refineCognitionCommandIntent,
 } from '@sapilume/contracts/cognition-command-contract';
-import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
+import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
   defaultConnectorDataDir,
   defaultCredentialReader,
+  readConnectorRuntimeDescriptor,
   type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { CodexExtensionClient } from './codex-extension-client.js';
@@ -200,7 +201,10 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
    * closed and points at repair.
    */
   const readBindingSecret = async (): Promise<string> => {
-    const account = agentBindingCredentialAccount(dataDir, 'codex');
+    const account = installationAgentBindingCredentialAccountV2(
+      readConnectorRuntimeDescriptor(dataDir).installationId,
+      'codex',
+    );
     const secret = await credentialReader(AGENT_BINDING_CREDENTIAL_SERVICE, account);
     if (secret === null) {
       throw new CoreClientError(

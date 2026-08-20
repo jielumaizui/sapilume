@@ -1,0 +1,179 @@
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import { ProcessHermesCliRunner } from '../adapters/hermes/hermes-cli.js';
+import { config } from '../config.js';
+import type { InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
+import { DevelopmentFreshInstallMaterializer } from './development-fresh-install-materializer.js';
+import type { InstallLayout } from './install-layout.js';
+import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
+import { createProductionLifecycleExternalEffects } from './production-lifecycle-external-effects.js';
+import { controlCenterCandidatePorts, selectAvailableControlCenterPort } from './control-center-port-selection.js';
+import type { LifecycleDeleteDataPlan } from './installation-lifecycle-delete-data.js';
+import { InstallationLifecycleDeleteData } from './installation-lifecycle-delete-data.js';
+import type { CoreLauncher } from '../platform/platform-adapter.js';
+
+const invalid = (detail: string): Error => new Error(`PRODUCTION_INSTALLATION_LIFECYCLE_INVALID: ${detail}`);
+
+function directDirectory(path: string): boolean {
+  try {
+    const value = lstatSync(path);
+    return value.isDirectory() && !value.isSymbolicLink();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function directFile(path: string): boolean {
+  try {
+    const value = lstatSync(path);
+    return value.isFile() && !value.isSymbolicLink();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function materializerSource(layout: InstallLayout): ConstructorParameters<typeof DevelopmentFreshInstallMaterializer>[1] {
+  const store = new InstallationLifecycleStore(layout.lifecycleStorePath).read();
+  const developmentExecutable = join(corePackageDir, 'dist', 'development-executable');
+  const developmentRuntime = join(corePackageDir, 'dist', 'stable-runtime');
+  const developmentLauncher = join(corePackageDir, 'dist', 'stable-launcher.cjs');
+  const development = directDirectory(developmentExecutable) && directDirectory(developmentRuntime)
+    && directFile(developmentLauncher) && directFile(join(repoRootDir, '.node-version'));
+  const packaged = directFile(join(corePackageDir, 'core', 'main.mjs')) && store !== null
+    && directDirectory(layout.stableRuntimeRoot) && directFile(layout.stableLauncherPath);
+  if (development === packaged) throw invalid('exactly one development or installed materializer source must exist');
+  const nodeVersion = packaged
+    ? store!.launcherControl.stableRuntime.nodeVersion
+    : readFileSync(join(repoRootDir, '.node-version'), 'utf8').trim();
+  if (!/^24\.[0-9]+\.[0-9]+$/u.test(nodeVersion)) throw invalid('materializer Node version is not exact 24.x.y');
+  return {
+    executableRoot: packaged ? corePackageDir : developmentExecutable,
+    runtimeRoot: packaged ? layout.stableRuntimeRoot : developmentRuntime,
+    stableLauncherPath: packaged ? layout.stableLauncherPath : developmentLauncher,
+    nodeVersion,
+    platform: process.platform === 'win32' ? 'win32' : 'darwin',
+    arch: process.arch === 'x64' ? 'x64' : process.arch === 'arm64' ? 'arm64' : (() => { throw invalid('host architecture is unsupported'); })(),
+    migrationsDir: defaultMigrationsDir,
+  };
+}
+
+/** The sole production command surface for E's lifecycle owner. */
+export class ProductionInstallationLifecycle {
+  private readonly store: InstallationLifecycleStore;
+  private readonly launcher: CoreLauncher;
+
+  constructor(private readonly layout: InstallLayout, platform: InstallLifecyclePlatformAdapter) {
+    this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    this.launcher = platform.createCoreLauncher(layout);
+    this.platform = platform;
+  }
+
+  private readonly platform: InstallLifecyclePlatformAdapter;
+
+  private coordinator(): InstallationLifecycleCoordinator {
+    const codexRunner = new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value);
+    const shared = {
+      layout: this.layout,
+      codexRunner,
+      hermesRunner: new ProcessHermesCliRunner(),
+      cliTimeoutMs: config.codexCliMutationTimeoutMs.value,
+    };
+    return new InstallationLifecycleCoordinator(this.layout, {
+      launcher: this.launcher,
+      credentials: this.platform.credentials,
+      materializer: new DevelopmentFreshInstallMaterializer(this.layout, materializerSource(this.layout)),
+      externalEffects: createProductionLifecycleExternalEffects(shared),
+      legacyExternalEffects: createProductionLifecycleExternalEffects({ ...shared, surface: 'legacy' }),
+      migrationsDir: defaultMigrationsDir,
+      controlCenterPort: this.store.read()?.launcherControl.controlCenterPort ?? config.controlCenterDefaultPort.value,
+      terminalTimeoutMs: config.lifecycleNativeTransitionTimeoutMs.value,
+      terminalPollIntervalMs: config.lifecyclePollIntervalMs.value,
+    });
+  }
+
+  private assertInstalled(): void {
+    const current = this.store.read();
+    if (current === null || current.coordinatorPayload.currentOperation !== null
+      || current.launcherControl.installationState.mode !== 'ACTIVE'
+      || current.launcherControl.applicationBarrier.mode !== 'OPEN'
+      || current.launcherControl.operationalHealth !== 'HEALTHY') {
+      throw invalid('install command ended without one healthy active installation');
+    }
+  }
+
+  async install(): Promise<void> {
+    const current = this.store.read();
+    const operation = current?.coordinatorPayload.currentOperation;
+    if (current === null) {
+      if (existsSync(join(this.layout.dataDir, 'installation.identity.json'))) await this.coordinator().adoptLegacy();
+      else await this.coordinator().install(await selectAvailableControlCenterPort(controlCenterCandidatePorts({
+        explicitPort: undefined,
+        existingPort: undefined,
+        defaultPort: config.controlCenterDefaultPort.value,
+        probeLimit: config.controlCenterPortProbeLimit.value,
+      })));
+      this.assertInstalled();
+      return;
+    }
+    if (operation?.kind === 'BASELINE_ADOPT') {
+      await this.coordinator().adoptLegacy();
+      this.assertInstalled();
+      return;
+    }
+    if (operation?.kind === 'INSTALL') {
+      if (current.launcherControl.operationControl?.status === 'FAILED'
+        || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
+        await this.coordinator().rollbackInterruptedInstall();
+        throw invalid('interrupted install rolled back; run install again to begin a new transaction');
+      } else {
+        await this.coordinator().resumeInterruptedInstall();
+      }
+      this.assertInstalled();
+      return;
+    }
+    if (operation !== null && operation !== undefined) throw invalid(`INSTALL cannot take over ${operation.kind}`);
+    if (current.launcherControl.installationState.mode === 'UNINSTALLED_DATA_RETAINED') {
+      await this.coordinator().reinstallRetained();
+    } else if (current.launcherControl.installationState.mode === 'UNINSTALLED_DATA_DELETED') {
+      await this.coordinator().reinstallFresh();
+    } else {
+      await this.coordinator().repair();
+    }
+    this.assertInstalled();
+  }
+
+  async repair(): Promise<void> {
+    await this.install();
+  }
+
+  async uninstall(): Promise<void> {
+    const current = this.store.read();
+    if (current === null) {
+      if (!existsSync(join(this.layout.dataDir, 'installation.identity.json'))) return;
+      await this.coordinator().adoptLegacy();
+    }
+    const adopted = this.store.read();
+    if (adopted?.coordinatorPayload.currentOperation?.kind === 'UNINSTALL'
+      && adopted.coordinatorPayload.currentOperation.phasePayload.uninstallMode === 'RETAIN_DATA') {
+      await this.coordinator().uninstallRetainingData();
+      return;
+    }
+    if (adopted?.coordinatorPayload.currentOperation !== null) throw invalid('UNINSTALL requires a stable lifecycle state');
+    if (adopted?.launcherControl.installationState.mode === 'ACTIVE') {
+      await this.coordinator().uninstallRetainingData();
+    }
+  }
+
+  planDeleteData(): LifecycleDeleteDataPlan {
+    return new InstallationLifecycleDeleteData(this.layout, this.launcher).plan();
+  }
+
+  deleteData(authorizationDigest: string): void {
+    new InstallationLifecycleDeleteData(this.layout, this.launcher).execute(authorizationDigest);
+  }
+}

@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   RUNTIME_DESCRIPTOR_FILENAME,
   RUNTIME_DESCRIPTOR_SCHEMA_VERSION,
@@ -62,8 +62,8 @@ export class ControlCenterRuntimeFiles {
   private readonly runtimeFile: string;
   private readonly installationIdentityFile: string;
 
-  constructor(private readonly dataDir: string) {
-    this.runtimeFile = join(dataDir, RUNTIME_FILE);
+  constructor(private readonly dataDir: string, runtimeRoot?: string) {
+    this.runtimeFile = join(runtimeRoot ?? dataDir, RUNTIME_FILE);
     this.installationIdentityFile = join(dataDir, INSTALLATION_IDENTITY_FILE);
   }
 
@@ -193,7 +193,7 @@ export class ControlCenterRuntimeFiles {
   publish(
     input: Omit<ControlCenterRuntimeDescriptor, 'schemaVersion'>,
   ): ControlCenterRuntimeDescriptor {
-    mkdirSync(this.dataDir, { recursive: true });
+    mkdirSync(dirname(this.runtimeFile), { recursive: true });
     const descriptor = RuntimeDescriptorSchema.parse({
       schemaVersion: RUNTIME_DESCRIPTOR_SCHEMA_VERSION,
       ...input,

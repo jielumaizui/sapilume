@@ -1,16 +1,15 @@
 import {
-  cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import type { CodexPluginStatus } from './codex-observation.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
@@ -50,6 +49,12 @@ const PLACEHOLDERS = {
 
 const RENDERING_SUFFIX = '.rendering';
 const PREVIOUS_SUFFIX = '.previous';
+const TEMPLATE_OUTPUTS = [
+  ['marketplace.json', '.agents/plugins/marketplace.json'],
+  ['plugin.json', 'plugins/sapilume/.codex-plugin/plugin.json'],
+  ['mcp.json', 'plugins/sapilume/.mcp.json'],
+  ['hooks.json', 'plugins/sapilume/hooks/hooks.json'],
+] as const;
 
 /** Exact render-owned paths of the current atomic publication protocol. */
 export function marketplaceRenderArtifactPaths(targetDir: string): string[] {
@@ -72,14 +77,33 @@ export class CodexPluginInstaller {
     this.pluginVersion = layout.pluginVersion ?? CODEX_COMPATIBILITY_POLICY.expectedPluginVersion;
   }
 
+  marketplaceDefinition(targetDir: string): Readonly<{ objectRef: string; files: readonly Readonly<{ path: string; content: string }>[] }> {
+    const files = TEMPLATE_OUTPUTS.map(([sourceRelative, outputRelative]) => {
+      let content = readFileSync(join(this.layout.templatesDir, sourceRelative), 'utf8');
+      for (const [placeholder, resolveValue] of Object.entries(PLACEHOLDERS)) {
+        content = content.replaceAll(placeholder, resolveValue(this.layout));
+      }
+      return Object.freeze({ path: join(targetDir, outputRelative), content });
+    });
+    return Object.freeze({ objectRef: targetDir, files: Object.freeze(files) });
+  }
+
+  pluginDefinition(): Readonly<{ objectRef: string; version: string }> {
+    return Object.freeze({ objectRef: CODEX_PLUGIN_ID, version: this.pluginVersion });
+  }
+
   /** Renders the marketplace template tree with absolute bridge paths. */
   renderMarketplace(targetDir: string): void {
     const stagingDir = `${targetDir}${RENDERING_SUFFIX}`;
     const previousDir = `${targetDir}${PREVIOUS_SUFFIX}`;
     this.recoverInterruptedRender(targetDir, stagingDir, previousDir);
     try {
-      cpSync(this.layout.templatesDir, stagingDir, { recursive: true });
-      this.substituteInTree(stagingDir);
+      mkdirSync(stagingDir, { recursive: false });
+      for (const definition of this.marketplaceDefinition(stagingDir).files) {
+        const output = definition.path;
+        mkdirSync(join(output, '..'), { recursive: true });
+        writeFileSync(output, definition.content, { flag: 'wx', mode: 0o600 });
+      }
     } catch (error) {
       cleanupAndRethrow(error, 'marketplace render failed and its staging tree remained', [
         () => rmSync(stagingDir, { recursive: true, force: true }),
@@ -108,6 +132,104 @@ export class CodexPluginInstaller {
     }
   }
 
+  private assertRenderedMarketplace(targetDir: string): void {
+    const expected = new Map(this.marketplaceDefinition(targetDir).files.map(({ path, content }) => [path, content]));
+    const observed: string[] = [];
+    const walk = (directory: string): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name);
+        const metadata = lstatSync(path);
+        if (metadata.isSymbolicLink()) throw new CodexPluginInstallFailed(`marketplace render contains a link: ${path}`);
+        if (metadata.isDirectory()) walk(path);
+        else if (metadata.isFile()) observed.push(path);
+        else throw new CodexPluginInstallFailed(`marketplace render contains an unsupported object: ${path}`);
+      }
+    };
+    walk(targetDir);
+    if (observed.length !== expected.size) throw new CodexPluginInstallFailed('marketplace render file denominator differs');
+    for (const path of observed) {
+      const content = expected.get(path);
+      if (content === undefined || readFileSync(path, 'utf8') !== content) {
+        throw new CodexPluginInstallFailed(`marketplace render differs: ${relative(targetDir, path).split(sep).join('/')}`);
+      }
+    }
+  }
+
+  async applyMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {
+    mkdirSync(codexHome, { recursive: true });
+    this.renderMarketplace(marketplaceDir);
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.marketplaceRegistered) {
+      await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
+    }
+    await this.runner.run(['plugin', 'marketplace', 'add', marketplaceDir], codexHome);
+  }
+
+  async applyPlugin(codexHome: string): Promise<void> {
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.pluginRegistered) await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
+    await this.runner.run(['plugin', 'add', CODEX_PLUGIN_ID], codexHome);
+  }
+
+  async queryMarketplace(codexHome: string, marketplaceDir: string): Promise<boolean> {
+    const observed = await this.probe(codexHome);
+    if (observed.error !== null) throw new CodexPluginInstallFailed(observed.error);
+    if (!existsSync(marketplaceDir)) {
+      if (observed.marketplaceRegistered) throw new CodexPluginInstallFailed('registered marketplace render is absent');
+      return false;
+    }
+    this.assertRenderedMarketplace(marketplaceDir);
+    if (!observed.marketplaceRegistered) return false;
+    if (observed.marketplaceSource === null || realpathSync(observed.marketplaceSource) !== realpathSync(marketplaceDir)) {
+      throw new CodexPluginInstallFailed('registered marketplace points to another root');
+    }
+    return true;
+  }
+
+  async queryPlugin(codexHome: string): Promise<boolean> {
+    const observed = await this.probe(codexHome);
+    if (observed.error !== null) throw new CodexPluginInstallFailed(observed.error);
+    const configured = observed.pluginRegistered && observed.pluginInstalled && observed.pluginEnabled
+      && observed.installedVersion === this.pluginVersion && observed.mcpServerConfigured
+      && observed.definitionDigest !== null;
+    if (!configured && (observed.pluginRegistered || observed.cachePresent || observed.pluginInstalled)) {
+      throw new CodexPluginInstallFailed('registered plugin differs from the expected Sapilume definition');
+    }
+    return configured;
+  }
+
+  async removePlugin(codexHome: string): Promise<void> {
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.pluginRegistered) await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
+  }
+
+  async removeMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (!existsSync(marketplaceDir)) {
+      if (before.marketplaceRegistered) throw new CodexPluginInstallFailed('registered marketplace render is absent');
+      return;
+    }
+    this.assertRenderedMarketplace(marketplaceDir);
+    if (before.marketplaceRegistered) {
+      if (before.marketplaceSource === null || realpathSync(before.marketplaceSource) !== realpathSync(marketplaceDir)) {
+        throw new CodexPluginInstallFailed('refusing to remove a marketplace registered from another root');
+      }
+      await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
+    }
+    for (const artifact of marketplaceRenderArtifactPaths(marketplaceDir)) rmSync(artifact, { recursive: true, force: true });
+  }
+
+  private probe(codexHome: string): Promise<CodexPluginStatus> {
+    return new FileCodexPluginProbe(codexHome, {
+      nodePath: this.layout.nodePath,
+      bridgeMainPath: this.layout.bridgeMainPath,
+    }).probeCodexPlugin();
+  }
+
   private recoverInterruptedRender(
     targetDir: string,
     stagingDir: string,
@@ -126,55 +248,23 @@ export class CodexPluginInstaller {
     }
   }
 
-  private substituteInTree(directory: string): void {
-    for (const entry of readdirSync(directory)) {
-      const path = join(directory, entry);
-      if (statSync(path).isDirectory()) {
-        this.substituteInTree(path);
-        continue;
-      }
-      if (!entry.endsWith('.json')) {
-        continue;
-      }
-      let content = readFileSync(path, 'utf8');
-      for (const [placeholder, resolveValue] of Object.entries(PLACEHOLDERS)) {
-        content = content.replaceAll(placeholder, resolveValue(this.layout));
-      }
-      writeFileSync(path, content);
-    }
-  }
-
   /**
    * Installs or repairs the plugin. Existing registrations are removed first
    * through the official CLI, including a same-name marketplace that points
    * somewhere else; the exact freshly rendered marketplace is then added.
    */
   async install(codexHome: string, marketplaceDir: string): Promise<CodexPluginStatus> {
-    // The Codex CLI requires CODEX_HOME to exist; installing into a fresh
-    // (e.g. isolated) home creates it first.
     mkdirSync(codexHome, { recursive: true });
     this.renderMarketplace(marketplaceDir);
-    const probe = new FileCodexPluginProbe(codexHome, {
-      nodePath: this.layout.nodePath,
-      bridgeMainPath: this.layout.bridgeMainPath,
-    });
-    const before = await probe.probeCodexPlugin();
-    if (before.error !== null) {
-      throw new CodexPluginInstallFailed(before.error);
-    }
-    if (before.pluginRegistered) {
-      // Remove first so repair always replaces the cached copy.
-      await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
-    }
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.pluginRegistered) await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
     if (before.marketplaceRegistered) {
-      await this.runner.run(
-        ['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME],
-        codexHome,
-      );
+      await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
     }
     await this.runner.run(['plugin', 'marketplace', 'add', marketplaceDir], codexHome);
     await this.runner.run(['plugin', 'add', CODEX_PLUGIN_ID], codexHome);
-    const after = await probe.probeCodexPlugin();
+    const after = await this.probe(codexHome);
     this.assertInstalled(after, marketplaceDir);
     return after;
   }

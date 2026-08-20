@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   CLAUDE_CODE_HOOK_EVENTS,
   claudeCodeExpectedHook,
+  claudeCodeHookDefinitionDigest,
   isClaudeCodeSapilumeHookEntry,
   withoutClaudeCodeSapilumeHookCommand,
   type ClaudeCodeHookExpectation,
@@ -124,20 +125,80 @@ export class ClaudeCodeHookInstaller {
     private readonly expectation: ClaudeCodeHookExpectation,
   ) {}
 
+  hookDefinition(): Readonly<{ path: string; definitionDigest: string }> {
+    return Object.freeze({
+      path: join(this.claudeDir, SETTINGS_FILENAME),
+      definitionDigest: claudeCodeHookDefinitionDigest(this.expectation),
+    });
+  }
+
+  installationIdentityDefinition(installationId: string): Readonly<{ path: string; content: string }> {
+    if (!CLAUDE_CODE_INSTALLATION_ID_PATTERN.test(installationId)) {
+      throw new ClaudeCodeHookInstallFailed('installation identity is invalid');
+    }
+    return Object.freeze({
+      path: join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME),
+      content: `${installationId}\n`,
+    });
+  }
+
+  async applyHooks(): Promise<void> {
+    ensureNonSymlinkDirectory(this.claudeDir);
+    const settingsPath = this.hookDefinition().path;
+    const next = updatedSettings(readSettings(settingsPath), this.expectation, true);
+    replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(next.settings, null, 2)}\n`);
+    const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
+    if (!observed.configured || observed.definitionDigest !== this.hookDefinition().definitionDigest || observed.error !== null) {
+      throw new ClaudeCodeHookInstallFailed(observed.error ?? 'the written Hook entries could not be verified');
+    }
+  }
+
+  applyInstallationIdentity(installationId: string): void {
+    ensureNonSymlinkDirectory(this.claudeDir);
+    const definition = this.installationIdentityDefinition(installationId);
+    const current = readOwnedInstallationId(definition.path);
+    if (current !== null && current !== installationId) {
+      throw new ClaudeCodeHookInstallFailed('installation identity belongs to another Sapilume installation');
+    }
+    replaceUtf8RegularFileNoFollow(definition.path, definition.content);
+  }
+
+  async queryHooks(): Promise<boolean> {
+    const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
+    if (observed.error !== null) throw new ClaudeCodeHookInstallFailed(observed.error);
+    return observed.configured && observed.definitionDigest === this.hookDefinition().definitionDigest;
+  }
+
+  queryInstallationIdentity(installationId: string): boolean {
+    const definition = this.installationIdentityDefinition(installationId);
+    const current = readOptionalRegularFile(definition.path, 4 * 1024);
+    if (current !== null && current !== definition.content) {
+      throw new ClaudeCodeHookInstallFailed('installation identity belongs to another Sapilume installation');
+    }
+    return current !== null;
+  }
+
+  removeHooks(): void {
+    if (!hasClaudeDirectory(this.claudeDir)) return;
+    const settingsPath = this.hookDefinition().path;
+    const content = readOptionalRegularFile(settingsPath, 4 * 1024 * 1024);
+    if (content === null) return;
+    const next = updatedSettings(parseSettings(content), this.expectation, false);
+    if (next.changed) replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(next.settings, null, 2)}\n`);
+  }
+
+  removeInstallationIdentity(installationId: string): void {
+    const definition = this.installationIdentityDefinition(installationId);
+    const content = readOptionalRegularFile(definition.path, 4 * 1024);
+    if (content !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+  }
+
   async installOrRepair(): Promise<string> {
     try {
       ensureNonSymlinkDirectory(this.claudeDir);
-      const settingsPath = join(this.claudeDir, SETTINGS_FILENAME);
-      const identityPath = join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
-      const previousSettings = readSettings(settingsPath);
-      const installationId = readOwnedInstallationId(identityPath) ?? randomUUID();
-      const nextSettings = updatedSettings(previousSettings, this.expectation, true);
-      replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(nextSettings.settings, null, 2)}\n`);
-      replaceUtf8RegularFileNoFollow(identityPath, `${installationId}\n`);
-      const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
-      if (!observed.configured || observed.definitionDigest === null || observed.error !== null) {
-        throw new ClaudeCodeHookInstallFailed(observed.error ?? 'the written Hook entries could not be verified');
-      }
+      const installationId = readOwnedInstallationId(join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME)) ?? randomUUID();
+      await this.applyHooks();
+      this.applyInstallationIdentity(installationId);
       return installationId;
     } catch (error) {
       if (error instanceof ClaudeCodeHookInstallFailed) throw error;
@@ -148,17 +209,10 @@ export class ClaudeCodeHookInstaller {
   uninstall(): void {
     try {
       if (!hasClaudeDirectory(this.claudeDir)) return;
-      const settingsPath = join(this.claudeDir, SETTINGS_FILENAME);
       const identityPath = join(this.claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
       const installationId = readOwnedInstallationId(identityPath);
-      const settings = readOptionalRegularFile(settingsPath, 4 * 1024 * 1024);
-      if (settings !== null) {
-        const nextSettings = updatedSettings(parseSettings(settings), this.expectation, false);
-        if (nextSettings.changed) {
-          replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(nextSettings.settings, null, 2)}\n`);
-        }
-      }
-      if (installationId !== null) removeUtf8RegularFileIfExact(identityPath, `${installationId}\n`);
+      this.removeHooks();
+      if (installationId !== null) this.removeInstallationIdentity(installationId);
       const residual = this.residue();
       if (residual.length > 0) {
         throw new ClaudeCodeHookInstallFailed(`uninstall left Sapilume-owned residue: ${residual.join(', ')}`);

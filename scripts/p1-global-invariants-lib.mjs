@@ -69,7 +69,6 @@ export const BASELINE_LARGE_FILE_CEILINGS = Object.freeze({
   'apps/core/src/modules/data-lifecycle/data-lifecycle.ts': 1_124,
   'apps/core/src/adapters/sqlite/backup-restore-support.ts': 1_104,
   'apps/core/src/adapters/sqlite/source-evidence-repository.ts': 1_009,
-  'apps/core/src/composition/installer.ts': 969,
   'apps/core/src/modules/cognition/cognition.ts': 957,
   'apps/core/src/composition/root.ts': 889,
   'apps/core/src/adapters/sqlite/cognition-operation-store.ts': 880,
@@ -298,7 +297,7 @@ function getWriteInventory(files, productionPaths) {
 }
 
 function liveLegacyInventory(files, productionPaths) {
-  const pattern = /LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project|Project.{0,80}legacy|legacyInstallationAccount|clearLegacyBootstrapCredential|migrateBindingCredentialOwnership|legacyMarkerId|ensureBootstrapCredential/i;
+  const pattern = /LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project(?!ion|ing|ed|able)|Project(?!ion|ing|ed|able).{0,80}legacy|legacyInstallationAccount|clearLegacyBootstrapCredential|migrateBindingCredentialOwnership|legacyMarkerId|ensureBootstrapCredential/i;
   return productionPaths.filter((path) => pattern.test(files[path])).sort();
 }
 

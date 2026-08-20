@@ -1,0 +1,231 @@
+import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import { developmentExecutableContract } from './development-executable-contract.js';
+import { stableRuntimeContract } from './stable-runtime-contract.js';
+import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+
+const roots: string[] = [];
+afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+
+describe('bundled stable launcher', () => {
+  const invalid = (detail: string): Error => new Error(detail);
+
+  function writeCoreEntry(pair: ActivePairV1, marker: string): ActivePairV1 {
+    mkdirSync(join(pair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
+    mkdirSync(join(pair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
+    mkdirSync(pair.dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(pair.executableRoot, pair.entrypointRelative), `
+      import { writeFileSync } from 'node:fs';
+      export async function startStableCore(context, baton) {
+        if (!baton.isHeld()) throw new Error('BATON_NOT_HELD');
+        writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pairId: context.pair.pairId, attempt: context.launchAttemptToken }));
+      }
+    `, { mode: 0o700 });
+    chmodSync(join(pair.executableRoot, pair.entrypointRelative), 0o700);
+    writeFileSync(join(pair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', { mode: 0o600 });
+    const files = walkArtifactFilesV1({
+      root: pair.executableRoot,
+      invalid,
+      executablePaths: new Set(['core/main.mjs']),
+    });
+    const contract = developmentExecutableContract({ platform: 'darwin', arch: 'arm64', files });
+    return {
+      ...pair,
+      executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, 'darwin'),
+      dataDirIdentity: rootIdentityV1(pair.dataDir, invalid, 'darwin'),
+      entrypointDigest: files.find(({ path }) => path === pair.entrypointRelative)!.sha256,
+      buildIdentity: contract.buildIdentity,
+      executableInventoryDigest: contract.executableInventoryDigest,
+    };
+  }
+
+  function prepareStableAssets(payload: InstallationLifecyclePayloadV1, installationRoot: string): {
+    payload: InstallationLifecyclePayloadV1;
+    launcher: string;
+    runtimeNode: string;
+  } {
+    const launcher = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
+    mkdirSync(join(installationRoot, 'control', 'launcher'), { recursive: true, mode: 0o700 });
+    copyFileSync(resolve('dist/stable-launcher.cjs'), launcher);
+    chmodSync(launcher, 0o600);
+    const runtimeRoot = join(installationRoot, 'control', 'runtime', 'node-24.19.0-darwin-arm64');
+    const runtimeNode = join(runtimeRoot, 'bin', 'node');
+    mkdirSync(join(runtimeRoot, 'bin'), { recursive: true, mode: 0o700 });
+    const lockedNode = resolve(
+      '../../.sapilume-toolchains',
+      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
+      'runtime',
+      process.platform === 'win32' ? 'node.exe' : 'bin/node',
+    );
+    copyFileSync(lockedNode, runtimeNode);
+    chmodSync(runtimeNode, 0o700);
+    writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
+    const files = walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: new Set(['bin/node']) });
+    const contract = stableRuntimeContract({ nodeVersion: '24.19.0', platform: 'darwin', arch: 'arm64', files });
+    const stableRuntime = {
+      root: runtimeRoot,
+      entrypointRelative: contract.entrypointRelative,
+      inventoryDigest: contract.inventoryDigest,
+      nodeVersion: '24.19.0',
+      platform: 'darwin',
+      arch: 'arm64',
+    } as const;
+    const stableLauncher = {
+      path: launcher,
+      digest: createHash('sha256').update(readFileSync(launcher)).digest('hex'),
+      contractVersion: 1 as const,
+    };
+    return {
+      payload: { ...payload, launcherControl: { ...payload.launcherControl, stableRuntime, stableLauncher } },
+      launcher,
+      runtimeNode,
+    };
+  }
+
+  it('dry-reads the lifecycle store from an empty cwd and module search path', () => {
+    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-')));
+    const emptyCwd = mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-cwd-'));
+    roots.push(installationRoot, emptyCwd);
+    mkdirSync(join(installationRoot, 'control'), { recursive: true });
+    writeFileSync(
+      join(installationRoot, 'control', 'installation-lifecycle.json'),
+      installationLifecycleStoreCodec.encode(lifecyclePayloadFixture(installationRoot, 'ACTIVE')),
+      { mode: 0o600 },
+    );
+    const launcher = resolve('dist/stable-launcher.cjs');
+    expect(statSync(launcher).size).toBeLessThanOrEqual(192 * 1024);
+    expect(readFileSync(launcher, 'utf8')).not.toContain('node_modules');
+
+    const result = spawnSync(process.execPath, [launcher, '--dry-read', '--installation-root', installationRoot], {
+      cwd: emptyCwd,
+      env: { PATH: '', NODE_PATH: '', HOME: emptyCwd },
+      encoding: 'utf8',
+    });
+    expect({ status: result.status, stderr: result.stderr, stdout: result.stdout }).toEqual({
+      status: 0,
+      stderr: '',
+      stdout: '{"action":"START_ACTIVE"}\n',
+    });
+  });
+
+  it('holds the lifecycle baton while importing the active Core and releases it on exit', () => {
+    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-run-')));
+    roots.push(installationRoot);
+    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
+    const marker = join(installationRoot, 'started.json');
+    const activePair = writeCoreEntry(payload.launcherControl.installationState.activePair, marker);
+    payload = {
+      ...payload,
+      launcherControl: { ...payload.launcherControl, installationState: { mode: 'ACTIVE', activePair, retainedDataGeneration: null } },
+    };
+    const stableAssets = prepareStableAssets(payload, installationRoot);
+    payload = stableAssets.payload;
+    const { launcher, runtimeNode } = stableAssets;
+    mkdirSync(join(installationRoot, 'control'), { recursive: true });
+    writeFileSync(join(installationRoot, 'control', 'installation-lifecycle.json'), installationLifecycleStoreCodec.encode(payload), { mode: 0o600 });
+
+    const result = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], {
+      cwd: installationRoot, env: { PATH: '', NODE_PATH: '', HOME: installationRoot }, encoding: 'utf8',
+    });
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ pairId: activePair.pairId, attempt: null });
+    expect(existsSync(join(installationRoot, 'control', 'installation-lifecycle.lock'))).toBe(false);
+  });
+
+  it('persists target intent once, then rolls back to the previous pair after an unacknowledged exit', () => {
+    const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-rollback-')));
+    roots.push(installationRoot);
+    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
+    let previousPair = payload.launcherControl.installationState.activePair;
+    const executableGenerationId = randomUUID();
+    const dataGenerationId = randomUUID();
+    let targetPair: ActivePairV1 = {
+      ...previousPair, pairId: randomUUID(), executableGenerationId, dataGenerationId,
+      executableRoot: join(installationRoot, 'generations', 'executable', executableGenerationId),
+      dataDir: join(installationRoot, 'generations', 'data', dataGenerationId), activePairBindingId: 'target-binding',
+    };
+    const targetMarker = join(installationRoot, 'target-started.json');
+    const previousMarker = join(installationRoot, 'previous-started.json');
+    targetPair = writeCoreEntry(targetPair, targetMarker);
+    previousPair = writeCoreEntry(previousPair, previousMarker);
+    payload = {
+      ...payload,
+      launcherControl: { ...payload.launcherControl, installationState: { mode: 'ACTIVE', activePair: previousPair, retainedDataGeneration: null } },
+    };
+    const stableAssets = prepareStableAssets(payload, installationRoot);
+    payload = stableAssets.payload;
+    const { launcher, runtimeNode } = stableAssets;
+    const operationId = randomUUID();
+    const targetPairSha256 = createHash('sha256').update(Buffer.from(canonicalJsonScj1(targetPair), 'utf8')).digest('hex');
+    const operationRoot = join(installationRoot, 'control', 'operations', operationId);
+    const rootIdentity = previousPair.executableRootIdentity;
+    const prepared = {
+      ...payload,
+      launcherControl: {
+        ...payload.launcherControl,
+        applicationBarrier: { ...payload.launcherControl.applicationBarrier, mode: 'CLOSED' as const },
+        operationControl: { operationId, kindToken: 'INSTALL', status: 'RUNNING' as const, updatedAtMs: 1 },
+        launcherView: { targetPair, previousPair, activationPhase: 'PREPARED' as const, operationId, baseActivePairRevision: 0, launchAttempt: null },
+      },
+      coordinatorPayload: {
+        ...payload.coordinatorPayload,
+        currentOperation: {
+          operationId,
+          kind: 'INSTALL' as const,
+          phasePayload: {
+            schema: 'INSTALL_PHASE_V1' as const,
+            phase: 'QUARANTINE_READY' as const,
+            installMode: 'FRESH' as const,
+            baseStoreRevision: 0,
+            operationArtifact: {
+              root: operationRoot, rootIdentity,
+              manifestPath: join(operationRoot, 'manifest.scj1'), manifestBytes: 1, manifestSha256: 'f'.repeat(64),
+            },
+            sourceStateRef: null,
+            targetPairRef: { pairId: targetPair.pairId, pairSha256: targetPairSha256 },
+            serviceDefinitionDigest: '1'.repeat(64),
+            activationReceipt: null,
+            plannedIdentities: {
+              pairId: targetPair.pairId,
+              executableGenerationId: targetPair.executableGenerationId,
+              dataGenerationId: targetPair.dataGenerationId,
+              activePairBindingId: targetPair.activePairBindingId,
+            },
+          },
+        },
+      },
+    };
+    mkdirSync(join(installationRoot, 'control'), { recursive: true });
+    const storePath = join(installationRoot, 'control', 'installation-lifecycle.json');
+    writeFileSync(storePath, installationLifecycleStoreCodec.encode(prepared), { mode: 0o600 });
+    const environment = { PATH: '', NODE_PATH: '', HOME: installationRoot };
+
+    const targetRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], { cwd: installationRoot, env: environment, encoding: 'utf8' });
+    expect({ status: targetRun.status, stderr: targetRun.stderr }).toEqual({ status: 0, stderr: '' });
+    const targetReceipt = JSON.parse(readFileSync(targetMarker, 'utf8')) as { pairId: string; attempt: string | null };
+    expect(targetReceipt).toEqual({ pairId: targetPair.pairId, attempt: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
+
+    const rollbackRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], { cwd: installationRoot, env: environment, encoding: 'utf8' });
+    expect({ status: rollbackRun.status, stderr: rollbackRun.stderr }).toEqual({ status: 0, stderr: '' });
+    const previousReceipt = JSON.parse(readFileSync(previousMarker, 'utf8')) as { pairId: string; attempt: string | null };
+    expect(previousReceipt).toEqual({ pairId: previousPair.pairId, attempt: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
+    const final = installationLifecycleStoreCodec.decode(readFileSync(storePath, 'utf8'));
+    expect(final.launcherControl).toMatchObject({
+      storeRevision: 6,
+      activePairRevision: 2,
+      installationState: { mode: 'ACTIVE', activePair: { pairId: previousPair.pairId } },
+      launcherView: { activationPhase: 'ROLLING_BACK', launchAttempt: { phase: 'ROLLBACK_PREVIOUS' } },
+    });
+  });
+});

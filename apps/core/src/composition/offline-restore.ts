@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -7,11 +6,15 @@ import {
   restorableDatabaseLogicalIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
-import type { PlatformAdapter } from '../platform/platform-adapter.js';
+import type { InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
 import { ActivityLog } from '../support/activity-log.js';
-import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import type { InstallLayout } from './install-layout.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 import { defaultMigrationsDir } from './paths.js';
 import {
   RestoreSwitchFailed,
@@ -31,17 +34,26 @@ export interface OfflineRestoreResult {
 }
 
 export async function restoreOfflineBackup(input: {
-  dataDir?: string | undefined;
+  layout: InstallLayout;
   backupPath: string;
-  platform: PlatformAdapter;
+  platform: InstallLifecyclePlatformAdapter;
   migrationsDir?: string | undefined;
 }): Promise<OfflineRestoreResult> {
-  const requestedDataDir = input.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? input.platform.defaultDataDir();
-  const lock = acquireCoreInstanceLock(requestedDataDir);
+  const lock = acquireInstallationLifecycleLock(input.layout.controlRoot, 'INSTALLER', nativeLockDurability);
   let currentDb: SqliteDatabase | null = null;
   let staged: Awaited<ReturnType<typeof stageRestoredDatabase>> | null = null;
   try {
-    const dataDir = lock.dataDir;
+    const lifecycleStore = new InstallationLifecycleStore(input.layout.lifecycleStorePath);
+    const lifecycle = lifecycleStore.read();
+    if (lifecycle === null || lifecycle.coordinatorPayload.currentOperation !== null
+      || lifecycle.launcherControl.operationControl !== null
+      || lifecycle.launcherControl.installationState.mode !== 'ACTIVE'
+      || lifecycle.launcherControl.applicationBarrier.mode !== 'OPEN'
+      || lifecycle.launcherControl.operationalHealth !== 'HEALTHY') {
+      throw new Error('OFFLINE_RESTORE_REQUIRES_ONE_STABLE_ACTIVE_LIFECYCLE');
+    }
+    const pair = lifecycle.launcherControl.installationState.activePair;
+    const dataDir = pair.dataDir;
     const dbPath = join(dataDir, 'sapilume.db');
     recoverInterruptedSwitch(dbPath);
     const migrationsDir = input.migrationsDir ?? defaultMigrationsDir;
@@ -55,9 +67,18 @@ export async function restoreOfflineBackup(input: {
     const currentInstallation = currentDb?.get<{
       installation_id: string;
       control_center_port: number;
-    }>('SELECT installation_id, control_center_port FROM app_installations');
-    const installationId = currentInstallation?.installation_id ?? randomUUID();
-    const controlCenterPort = currentInstallation?.control_center_port ?? config.controlCenterDefaultPort.value;
+      data_generation_id: string | null;
+      active_pair_binding_id: string | null;
+    }>(`SELECT installation_id, control_center_port, data_generation_id, active_pair_binding_id
+        FROM app_installations`);
+    const installationId = lifecycle.launcherControl.installationId;
+    const controlCenterPort = lifecycle.launcherControl.controlCenterPort;
+    if (currentInstallation !== undefined && (
+      currentInstallation.installation_id !== installationId
+      || currentInstallation.control_center_port !== controlCenterPort
+      || currentInstallation.data_generation_id !== pair.dataGenerationId
+      || currentInstallation.active_pair_binding_id !== pair.activePairBindingId
+    )) throw new Error('OFFLINE_RESTORE_ACTIVE_PAIR_BINDING_MISMATCH');
 
     staged = await stageRestoredDatabase(
       { dataDir, dbPath, credentials: input.platform.credentials, migrationsDir, sqliteBusyTimeoutMs: busyTimeoutMs },
@@ -68,6 +89,12 @@ export async function restoreOfflineBackup(input: {
       currentDb,
       installationId,
       controlCenterPort,
+    });
+    new SqliteInstallationRepository(staged.stagingDb).bindActivePair({
+      installationId,
+      controlCenterPort,
+      dataGenerationId: pair.dataGenerationId,
+      activePairBindingId: pair.activePairBindingId,
     });
     if (currentDb !== null && reconciliation.snapshot !== null) {
       assertCurrentRestoreFence(currentDb, reconciliation.snapshot);
@@ -86,6 +113,12 @@ export async function restoreOfflineBackup(input: {
           runMigrations(verify, migrationsDir);
           const issue = restorableDatabaseLogicalIssue(verify, installationId);
           if (issue !== null) throw new Error(`RESTORED_DATABASE_STATE_CORRUPT: ${issue}`);
+          new SqliteInstallationRepository(verify).assertActivePairBinding({
+            installationId,
+            controlCenterPort,
+            dataGenerationId: pair.dataGenerationId,
+            activePairBindingId: pair.activePairBindingId,
+          });
           new ActivityLog(verify).record(
             'BACKUP_RESTORED',
             'backup',
@@ -107,6 +140,6 @@ export async function restoreOfflineBackup(input: {
     if (currentDb?.isOpen) currentDb.close();
     if (staged?.stagingDb.isOpen) staged.stagingDb.close();
     if (staged !== null) cleanupStagedRestore(staged.stagingPath);
-    lock.release();
+    if (lock.isHeld()) lock.release();
   }
 }

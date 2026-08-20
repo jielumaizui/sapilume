@@ -10,6 +10,7 @@ import {
   createUtf8RegularFileIfMissingOrExact,
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
+  removeUtf8RegularFileIfMissingOrExact,
   replaceUtf8RegularFileNoFollow,
   assertWindowsOwnerOnlyPath,
   sealWindowsOwnerOnlyPath,
@@ -133,6 +134,30 @@ describe('connector no-follow file boundary', () => {
     expect(readFileSync(foreign, 'utf8')).toBe('user-owned\n');
 
     removeUtf8RegularFileIfExact(owned, 'owned\n');
+    expect(() => readFileSync(owned, 'utf8')).toThrow(/ENOENT/u);
+  });
+
+  it('repeats an owned deletion only when the file is absent or still exact', () => {
+    const root = directory();
+    const owned = join(root, 'owned.ts');
+    const foreign = join(root, 'foreign.ts');
+    createUtf8RegularFileIfMissingOrExact(owned, 'owned\n');
+    writeFileSync(foreign, 'foreign\n');
+
+    removeUtf8RegularFileIfMissingOrExact(owned, 'owned\n');
+    removeUtf8RegularFileIfMissingOrExact(owned, 'owned\n');
+    expect(() => removeUtf8RegularFileIfMissingOrExact(foreign, 'owned\n')).toThrow(ConnectorPathRejected);
+    expect(readFileSync(foreign, 'utf8')).toBe('foreign\n');
+  });
+
+  it('does not apply the path byte limit to owned file contents', () => {
+    const root = directory();
+    const owned = join(root, 'large-owned.txt');
+    const content = 'x'.repeat(64 * 1024);
+    expect(createUtf8RegularFileIfMissingOrExact(owned, content)).toBe(true);
+    expect(createUtf8RegularFileIfMissingOrExact(owned, content)).toBe(false);
+    expect(readFileSync(owned, 'utf8')).toBe(content);
+    removeUtf8RegularFileIfExact(owned, content);
     expect(() => readFileSync(owned, 'utf8')).toThrow(/ENOENT/u);
   });
 });

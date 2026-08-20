@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06C portable archive export 已完成本地实现与完整门禁。当前 standing：`P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0029 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows 证据仍 pending，统一留到 I，不阻塞 C—H 本地切片。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；通用 install lifecycle port 不泄漏 macOS 实现，macOS Core service 的定义、文件边界与 `launchctl` 只在一个原生 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-06E installation lifecycle owner 已完成本地实现与完整门禁。当前 standing：`P2_06E_INSTALLATION_LIFECYCLE_LOCAL_VERIFIED / P2_06D_PORTABLE_RESTORE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0030 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows证据仍 pending，统一留到 I，不阻塞 C—H 本地切片。`InstallationLifecycleStore`、stable launcher、lifecycle lock 与 `control/runtime` 已分别成为 active pair、启动、仲裁和 bridge discovery 的单一 owner；公开 CLI 不再暴露 unmanaged `serve`。当前六个公开 native adapter（Codex、Claude Code、OpenCode、Hermes、Cline、OpenClaw）继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施按固定 C → E → D → F → G → H → I 推进：当前 C 负责 portable archive export 与其 admission/cut/pin/SCJ1/toolchain 分母；普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径，P2-06A 已把 macOS Core service 与 bridge wake-up 收敛为一个原生 owner；P2-06B Windows remote CI 已写入但真实 Windows 验收仍 pending，并由 I 汇总。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施按固定 C → E → D → F → G → H → I 推进：C 与 E 已本地验证，当前 D 只消费 E 已验证的 lifecycle lock、application barrier、active-pair CAS 与 restart attestation 实现 portable restore，不自建临时 data-dir swap 或第二 installation/service owner。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径；P2-06B Windows remote CI 已写入但真实 Windows 验收仍 pending，并由 I 汇总。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
@@ -60,5 +60,6 @@
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
 - `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导、语言/地址/重启、Agents、global Sources/Workshop/Hive、文件组织/update/delete、Cognition/Context、备份、安全、a11y、layout/zoom），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
+- `pnpm test:p2-lifecycle` / `pnpm test:performance:p2-lifecycle`：只接受已发布并校验的 Node 24.19.0 / pnpm 10.30.3 工具链；分别验证 E 的完整 owner/adverse 分母与 1000 corpus 的 store CAS/stable-launch read。根 `pnpm test:performance` 必须包含 lifecycle child。
 - `pnpm test:performance:p1-global:web`：P1R-08 正式 Chromium 门；使用1000条canonical owner corpus、3次warmup和30次采样验证Sources/Workshop/Hive cold/hot、Hive pan、1000项键盘/axe、有界DOM、长任务和真实HTTP字节，不允许标题过滤或直接seed最终投影。
-- 运行：`node apps/core/dist/main.js serve [--data-dir DIR] [--port N] [--no-open]`；`... open` 重新打开稳定地址。
+- 运行：`node apps/core/dist/main.js open` 打开已安装 lifecycle 的稳定地址；仅开发环境可用 `node apps/core/dist/main.js dev serve [--data-dir DIR] [--port N] [--no-open]` 前台运行。

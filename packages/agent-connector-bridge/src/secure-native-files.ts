@@ -19,6 +19,7 @@ interface SecureNativeFiles {
   describePublishDirectory(path: string): NativeDirectoryIdentity;
   ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;
   createOwnerOnlyDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
+  publishOwnerOnlyDirectory(stagingPath: string, destinationPath: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): NativeDirectoryIdentity;
   ensureOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
   createOwnerOnlyScratchDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
   describeOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
@@ -35,6 +36,14 @@ interface SecureNativeFiles {
     requireSingleLink: boolean,
   ): number;
   removeOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint): void;
+  removeOwnerOnlyArtifactRegularFile(
+    path: string,
+    dev: bigint,
+    ino: bigint,
+    size: number,
+    mtimeNs: bigint,
+    executable: boolean,
+  ): void;
   ownerOnlyLeafIsAbsent(path: string, dev: bigint, ino: bigint): boolean;
   publishOwnerOnlyRegularFile(
     stagingPath: string,

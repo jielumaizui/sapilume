@@ -19,6 +19,64 @@ const platformSources = [
 ];
 
 describe('P2-06 platform-service ownership boundary', () => {
+  it('runs every installation lifecycle gate through the published Node toolchain owner', () => {
+    const rootPackage = JSON.parse(
+      readFileSync(join(repositoryRoot, 'package.json'), 'utf8'),
+    ) as { scripts?: Record<string, string> };
+    const gate = readFileSync(join(repositoryRoot, 'scripts/p2-lifecycle-gate.mjs'), 'utf8');
+
+    expect(rootPackage.scripts?.['test:p2-lifecycle']).toBe(
+      'node scripts/p2-lifecycle-gate.mjs test',
+    );
+    expect(rootPackage.scripts?.['test:performance:p2-lifecycle']).toBe(
+      'node scripts/p2-lifecycle-gate.mjs performance',
+    );
+    expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
+      'pnpm test:performance:p2-lifecycle',
+    );
+    expect(gate).toContain('requirePublishedNodeRuntime()');
+    expect(gate).toContain("join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')");
+    expect(gate).toContain("run(nodeExecutable, [pnpmEntrypoint, ...argumentsList])");
+  });
+
+  it('routes production startup and every bridge through the lifecycle control root', () => {
+    const main = readFileSync(join(repositoryRoot, 'apps/core/src/main.ts'), 'utf8');
+    const bridge = readFileSync(
+      join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'),
+      'utf8',
+    );
+    const credentials = readFileSync(
+      join(repositoryRoot, 'packages/contracts/src/credential-account.ts'),
+      'utf8',
+    );
+    const effects = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/production-lifecycle-external-effects.ts'),
+      'utf8',
+    );
+    const offlineRestore = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/offline-restore.ts'),
+      'utf8',
+    );
+    const codexMcp = readFileSync(
+      join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'),
+      'utf8',
+    );
+    const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
+
+    expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall']");
+    expect(main).toContain("openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }");
+    expect(bridge).toContain("'Sapilume', 'control', 'runtime'");
+    expect(bridge).toContain('readConnectorRuntimeDescriptor');
+    expect(effects).toContain("join(input.layout.controlRoot, 'runtime')");
+    expect(effects).not.toContain('context.pair.dataDir');
+    expect(credentials).not.toMatch(/export function (?:bootstrap|agentBinding)CredentialAccount/u);
+    expect(codexMcp).toContain('installationAgentBindingCredentialAccountV2');
+    expect(codexMcp).toContain('readConnectorRuntimeDescriptor(dataDir).installationId');
+    expect(offlineRestore).toContain('acquireInstallationLifecycleLock');
+    expect(offlineRestore).not.toContain('acquireCoreInstanceLock');
+    expect(root).not.toContain('updateControlCenterPort');
+  });
+
   it('keeps macOS launchctl and the default service location in one shared native owner', () => {
     const launchctlOwners = platformSources
       .filter((path) => /execFile\(\s*['"]launchctl['"]/u.test(readFileSync(path, 'utf8')))
@@ -65,8 +123,12 @@ describe('P2-06 platform-service ownership boundary', () => {
       join(repositoryRoot, 'packages/agent-connector-bridge/src/windows-core-service.ts'),
       'utf8',
     );
-    const installer = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/installer.ts'),
+    const lifecycle = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/production-installation-lifecycle.ts'),
+      'utf8',
+    );
+    const retainedUninstall = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/installation-lifecycle-retained-uninstall.ts'),
       'utf8',
     );
     const windowsNative = readFileSync(
@@ -88,7 +150,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(bridgeClient).toContain('withWindowsCoreStart');
     expect(bridgeClient).not.toMatch(/process\.platform === 'win32'\s*\?\s*operation\(\)/u);
     expect(windowsService).toContain('runtime.parentPid === taskEnginePid');
-    expect(installer).toContain('this.ports.launcher.ownsRuntime(runtime)');
+    expect(lifecycle).toContain('platform.createCoreLauncher(layout)');
+    expect(retainedUninstall).toContain('readInstalledDefinition()');
+    expect(retainedUninstall).toContain('loadedPid()');
     expect(windowsService).toContain('replaceWindowsCoreTaskIfExact');
     expect(windowsService).toContain('await this.restartTask(task)');
     expect(windowsNative).toContain('TASK_CREATE : TASK_CREATE_OR_UPDATE');

@@ -10,7 +10,8 @@ import {
 } from './control-center-runtime.js';
 
 export interface OpenControlCenterOptions {
-  dataDir?: string | undefined;
+  /** Exact directory containing the lifecycle-owned runtime descriptor. */
+  runtimeRoot: string;
 }
 
 export interface OpenedControlCenter {
@@ -261,9 +262,7 @@ export async function openControlCenter(
   options: OpenControlCenterOptions,
   platform: PlatformAdapter,
 ): Promise<OpenedControlCenter> {
-  const dataDir =
-    options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  const runtime = new ControlCenterRuntimeFiles(dataDir).read();
+  const runtime = new ControlCenterRuntimeFiles(options.runtimeRoot).read();
   if (!runtime) {
     throw new ControlCenterRuntimeMissing();
   }

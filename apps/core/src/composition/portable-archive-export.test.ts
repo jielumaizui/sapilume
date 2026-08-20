@@ -95,7 +95,7 @@ describe('portable archive export coordinator', () => {
     });
 
     expect(preview).toMatchObject({
-      userId: 'user-1', pinCount: 0, totalItems: 2, restoreEpoch: 0, databaseSchemaVersion: 29,
+      userId: 'user-1', pinCount: 0, totalItems: 2, restoreEpoch: 0, databaseSchemaVersion: 30,
     });
     expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(operationStore.find(preview.operationId)).toMatchObject({

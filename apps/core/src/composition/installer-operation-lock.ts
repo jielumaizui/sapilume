@@ -3,6 +3,7 @@ import {
   acquireProcessDirectoryLock,
   type ProcessDirectoryLock,
 } from './process-directory-lock.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 export class InstallerOperationInProgress extends Error {
   readonly code = 'INSTALLER_OPERATION_IN_PROGRESS';
@@ -44,5 +45,5 @@ export function acquireInstallerOperationLock(dataDir: string): ProcessDirectory
       new InstallerOperationInProgress(canonicalDataDir, ownerPid),
     invalid: (path, detail, cause) =>
       new InstallerOperationLockInvalid(path, detail, cause),
-  });
+  }, nativeLockDurability);
 }

@@ -73,8 +73,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.performance.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/build-stable-launcher.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.stable-launcher.json && tsc -p tsconfig.test.json && tsc -p tsconfig.performance.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
@@ -94,6 +94,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",
+    "esbuild": "0.28.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }

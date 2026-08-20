@@ -16,6 +16,7 @@ import {
 } from './hermes-plugin-definition.js';
 import { ProcessHermesCliRunner, type HermesCliRunner } from './hermes-cli.js';
 import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
+import { enabledPluginNames } from './hermes-plugin-probe.js';
 
 export class HermesPluginInstallFailed extends Error {
   readonly code = 'HERMES_PLUGIN_INSTALL_FAILED';
@@ -62,6 +63,93 @@ export class HermesPluginInstaller {
     return join(this.pluginDir(), HERMES_INSTALLATION_ID_FILENAME);
   }
 
+  pluginDefinition(): Readonly<{ objectRef: string; files: readonly Readonly<{ path: string; content: string }>[] }> {
+    return Object.freeze({
+      objectRef: this.pluginDir(),
+      files: Object.freeze([
+        Object.freeze({ path: this.manifestPath(), content: hermesPluginManifestSource() }),
+        Object.freeze({ path: this.entryPath(), content: hermesPluginEntrySource(this.expectation) }),
+      ]),
+    });
+  }
+
+  installationIdentityDefinition(): Readonly<{ path: string; content: string }> {
+    return Object.freeze({ path: this.installationIdPath(), content: `${this.expectation.installationId}\n` });
+  }
+
+  async applyPluginDefinition(): Promise<void> {
+    if (!isHermesPluginExpectationAbsolute(this.expectation)) {
+      throw new HermesPluginInstallFailed('plugin expectation requires absolute runtime paths');
+    }
+    ensureNonSymlinkDirectory(this.hermesHome);
+    ensureNonSymlinkDirectory(join(this.hermesHome, 'plugins'));
+    ensureNonSymlinkDirectory(this.pluginDir());
+    for (const { path, content } of this.pluginDefinition().files) {
+      const current = optionalRegularFile(path, 256 * 1024);
+      if (current !== null && current !== content) {
+        throw new HermesPluginInstallFailed(`refusing to overwrite non-Sapilume plugin file: ${path}`);
+      }
+      createUtf8RegularFileIfMissingOrExact(path, content);
+    }
+    const result = await this.run(['plugins', 'enable', HERMES_SAPILUME_PLUGIN_NAME, '--no-allow-tool-override']);
+    if (result.error !== null || result.output === null) {
+      throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
+    }
+  }
+
+  applyInstallationIdentity(): void {
+    ensureNonSymlinkDirectory(this.pluginDir());
+    const definition = this.installationIdentityDefinition();
+    const current = optionalRegularFile(definition.path, 4 * 1024);
+    if (current !== null && current !== definition.content) {
+      throw new HermesPluginInstallFailed(`installation identity is not owned by this installation: ${definition.path}`);
+    }
+    createUtf8RegularFileIfMissingOrExact(definition.path, definition.content);
+  }
+
+  async queryPluginDefinition(): Promise<boolean> {
+    let present = false;
+    for (const { path, content } of this.pluginDefinition().files) {
+      const current = optionalRegularFile(path, 256 * 1024);
+      if (current !== null) present = true;
+      if (current !== null && current !== content) throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${path}`);
+    }
+    if (!present) return false;
+    if (this.pluginDefinition().files.some(({ path }) => optionalRegularFile(path, 256 * 1024) === null)) throw new HermesPluginInstallFailed('plugin files are incomplete');
+    const result = await this.run(['plugins', 'list', '--enabled', '--user', '--json']);
+    if (result.error !== null) throw new HermesPluginInstallFailed(result.error);
+    return result.output !== null && enabledPluginNames(result.output).includes(HERMES_SAPILUME_PLUGIN_NAME);
+  }
+
+  queryInstallationIdentity(): boolean {
+    const definition = this.installationIdentityDefinition();
+    const current = optionalRegularFile(definition.path, 4 * 1024);
+    if (current !== null && current !== definition.content) throw new HermesPluginInstallFailed(`installation identity differs: ${definition.path}`);
+    return current !== null;
+  }
+
+  async removePluginDefinition(): Promise<void> {
+    const definition = this.pluginDefinition();
+    const present = definition.files.map(({ path }) => optionalRegularFile(path, 256 * 1024));
+    if (present.every((content) => content === null)) return;
+    for (let index = 0; index < definition.files.length; index += 1) {
+      if (present[index] !== definition.files[index]!.content) {
+        throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${definition.files[index]!.path}`);
+      }
+    }
+    const result = await this.run(['plugins', 'disable', HERMES_SAPILUME_PLUGIN_NAME]);
+    if (result.error !== null || result.output === null) {
+      throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
+    }
+    for (const { path, content } of definition.files) removeUtf8RegularFileIfExact(path, content);
+  }
+
+  removeInstallationIdentity(): void {
+    const definition = this.installationIdentityDefinition();
+    const current = optionalRegularFile(definition.path, 4 * 1024);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
+  }
+
   async installOrRepair(): Promise<string> {
     try {
       if (!isHermesPluginExpectationAbsolute(this.expectation)) {
@@ -70,23 +158,8 @@ export class HermesPluginInstaller {
       if (this.expectation.installationIdPath !== this.installationIdPath()) {
         throw new HermesPluginInstallFailed('plugin expectation must use this plugin directory identity path');
       }
-      const expected = this.expectedFiles();
-      ensureNonSymlinkDirectory(this.hermesHome);
-      ensureNonSymlinkDirectory(join(this.hermesHome, 'plugins'));
-      ensureNonSymlinkDirectory(this.pluginDir());
-      for (const [path, source] of Object.entries(expected)) {
-        const current = optionalRegularFile(path, 256 * 1024);
-        if (current !== null && current !== source) {
-          throw new HermesPluginInstallFailed(`refusing to overwrite non-Sapilume plugin file: ${path}`);
-        }
-      }
-      for (const [path, source] of Object.entries(expected)) {
-        createUtf8RegularFileIfMissingOrExact(path, source);
-      }
-      const result = await this.run(['plugins', 'enable', HERMES_SAPILUME_PLUGIN_NAME, '--no-allow-tool-override']);
-      if (result.error !== null || result.output === null) {
-        throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
-      }
+      await this.applyPluginDefinition();
+      this.applyInstallationIdentity();
       return this.expectation.installationId;
     } catch (error) {
       if (error instanceof HermesPluginInstallFailed) throw error;
@@ -96,23 +169,8 @@ export class HermesPluginInstaller {
 
   async uninstall(): Promise<void> {
     try {
-      const expected = this.expectedFiles();
-      const current = Object.fromEntries(
-        Object.keys(expected).map((path) => [path, optionalRegularFile(path, 256 * 1024)]),
-      ) as Record<string, string | null>;
-      if (Object.values(current).every((value) => value === null)) return;
-      for (const [path, source] of Object.entries(expected)) {
-        if (current[path] !== source) {
-          throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${path}`);
-        }
-      }
-      const result = await this.run(['plugins', 'disable', HERMES_SAPILUME_PLUGIN_NAME]);
-      if (result.error !== null || result.output === null) {
-        throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
-      }
-      for (const [path, source] of Object.entries(expected)) {
-        removeUtf8RegularFileIfExact(path, source);
-      }
+      this.removeInstallationIdentity();
+      await this.removePluginDefinition();
       const residue = this.residue();
       if (residue.length > 0) throw new HermesPluginInstallFailed(`uninstall left Sapilume-owned residue: ${residue.join(', ')}`);
     } catch (error) {

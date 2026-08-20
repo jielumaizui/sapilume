@@ -1,0 +1,134 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { DevelopmentFreshInstallMaterializer } from './development-fresh-install-materializer.js';
+import { resolveInstallLayout } from './install-layout.js';
+import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
+import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { corePackageDir, defaultMigrationsDir } from './paths.js';
+
+const roots: string[] = [];
+afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+
+class ArmedRepairEffectOwner extends TestLifecycleEffectOwner {
+  private failNextApply = false;
+  arm(): void { this.failNextApply = true; }
+  override apply(expected: LifecycleExternalEffect): Promise<void> {
+    if (this.failNextApply) {
+      this.failNextApply = false;
+      return Promise.reject(new Error('simulated repair effect crash'));
+    }
+    return super.apply(expected);
+  }
+}
+
+class ArmedRepairService extends CompletingLifecycleService {
+  private failNextInstall = false;
+  arm(): void { this.failNextInstall = true; }
+  override async install(descriptor: CoreServiceDescriptor): Promise<void> {
+    await super.install(descriptor);
+    if (this.failNextInstall) {
+      this.failNextInstall = false;
+      throw new Error('simulated repair service crash');
+    }
+  }
+}
+
+describe('installation lifecycle repair', () => {
+  it('freezes one repair artifact, restores missing owned effects/credentials, and preserves the exact pair', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+    const credentials = new InMemorySecureCredentialStore();
+    const effectOwner = new TestLifecycleEffectOwner();
+    const externalEffects = new LifecycleExternalEffectRegistry([effectOwner]);
+    const materializer = new DevelopmentFreshInstallMaterializer(layout, {
+      executableRoot: join(corePackageDir, 'dist', 'development-executable'),
+      runtimeRoot: join(corePackageDir, 'dist', 'stable-runtime'),
+      stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
+      nodeVersion: '24.19.0',
+      platform: 'darwin',
+      arch: process.arch === 'x64' ? 'x64' : 'arm64',
+      migrationsDir: defaultMigrationsDir,
+    });
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service,
+      credentials,
+      materializer,
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 2_000,
+      terminalPollIntervalMs: 1,
+      verifyHealthy: async () => { expect(await service.isLoaded()).toBe(true); },
+    });
+    await coordinator.install();
+    const before = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    if (before.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test install did not activate');
+    const pairId = before.launcherControl.installationState.activePair.pairId;
+    const missingCredential = before.coordinatorPayload.credentialRefs[0]!;
+    await credentials.delete(missingCredential.service, missingCredential.account);
+    effectOwner.clear();
+
+    await coordinator.repair();
+
+    const after = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(after.coordinatorPayload.currentOperation).toBeNull();
+    expect(after.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(after.coordinatorPayload.terminalReceipts.at(-1)?.kind).toBe('REPAIR');
+    expect(after.launcherControl.installationState.mode).toBe('ACTIVE');
+    if (after.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('repair changed installation mode');
+    expect(after.launcherControl.installationState.activePair.pairId).toBe(pairId);
+    expect(await credentials.read(missingCredential.service, missingCredential.account)).not.toBeNull();
+    expect(await externalEffects.query(after.coordinatorPayload.externalEffects, {
+      installationId: after.launcherControl.installationId,
+      pair: after.launcherControl.installationState.activePair,
+    })).toBe(true);
+  });
+
+  it('resumes the same repair artifact after effect and service crash boundaries', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-crash-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new ArmedRepairService(root, layout.lifecycleStorePath);
+    const credentials = new InMemorySecureCredentialStore();
+    const effectOwner = new ArmedRepairEffectOwner();
+    const materializer = new DevelopmentFreshInstallMaterializer(layout, {
+      executableRoot: join(corePackageDir, 'dist', 'development-executable'),
+      runtimeRoot: join(corePackageDir, 'dist', 'stable-runtime'),
+      stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
+      nodeVersion: '24.19.0', platform: 'darwin',
+      arch: process.arch === 'x64' ? 'x64' : 'arm64', migrationsDir: defaultMigrationsDir,
+    });
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service, credentials, materializer,
+      externalEffects: new LifecycleExternalEffectRegistry([effectOwner]),
+      controlCenterPort: 43119, terminalTimeoutMs: 2_000, terminalPollIntervalMs: 1,
+      verifyHealthy: async () => { expect(await service.isLoaded()).toBe(true); },
+    });
+    await coordinator.install();
+    effectOwner.clear();
+    effectOwner.arm();
+    await expect(coordinator.repair()).rejects.toThrow('simulated repair effect crash');
+    const effectCrash = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(effectCrash.coordinatorPayload.currentOperation?.kind).toBe('REPAIR');
+    if (effectCrash.coordinatorPayload.currentOperation?.kind !== 'REPAIR') throw new Error('test repair operation absent');
+    expect(effectCrash.coordinatorPayload.currentOperation.phasePayload.phase).toBe('APPLYING');
+    await coordinator.repair();
+
+    service.arm();
+    await expect(coordinator.repair()).rejects.toThrow('simulated repair service crash');
+    const serviceCrash = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(serviceCrash.coordinatorPayload.currentOperation?.kind).toBe('REPAIR');
+    if (serviceCrash.coordinatorPayload.currentOperation?.kind !== 'REPAIR') throw new Error('test repair operation absent');
+    expect(serviceCrash.coordinatorPayload.currentOperation.phasePayload.phase).toBe('APPLYING');
+    await coordinator.repair();
+    expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()!.coordinatorPayload.currentOperation).toBeNull();
+  });
+});

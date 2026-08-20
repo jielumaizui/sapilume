@@ -1,30 +1,33 @@
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
 
-const CREDENTIAL_ACCOUNT_VERSION = 1;
+function u32be(value: number): Buffer {
+  const bytes = Buffer.allocUnsafe(4);
+  bytes.writeUInt32BE(value);
+  return bytes;
+}
 
-function dataDirectoryDigest(dataDir: string): string {
-  if (dataDir.trim().length === 0) {
-    throw new Error('Sapilume credential account requires a non-empty data directory');
+/** Stable installation identity namespace used by every new E-era credential. */
+export function installationCredentialNamespaceV2(installationId: string): string {
+  const identity = Buffer.from(installationId, 'utf8');
+  if (identity.length < 1 || identity.length > 4096) {
+    throw new Error('Sapilume credential namespace requires a bounded installation identity');
   }
-  return createHash('sha256').update(resolve(dataDir), 'utf8').digest('hex');
+  return createHash('sha256')
+    .update(Buffer.from('sapilume-credential-account/v2\0', 'ascii'))
+    .update(u32be(identity.length))
+    .update(identity)
+    .digest('base64url');
 }
 
-/**
- * Stable, non-secret Keychain account namespace derived from the installation
- * path. Unlike installationId, it remains recoverable after the data
- * directory itself is manually removed.
- */
-export function bootstrapCredentialAccount(dataDir: string): string {
-  return `sapilume-v${CREDENTIAL_ACCOUNT_VERSION}-${dataDirectoryDigest(dataDir)}`;
+export function installationBootstrapCredentialAccountV2(installationId: string): string {
+  return `sapilume-v2-${installationCredentialNamespaceV2(installationId)}`;
 }
 
-/** One deterministic Binding account per supported Agent type and data directory. */
-export function agentBindingCredentialAccount(dataDir: string, agentType: string): string {
-  if (!/^[a-z0-9-]+$/.test(agentType)) {
+export function installationAgentBindingCredentialAccountV2(installationId: string, agentType: string): string {
+  if (!/^[a-z0-9-]+$/u.test(agentType)) {
     throw new Error('Sapilume binding credential account requires a canonical Agent type');
   }
-  return `${bootstrapCredentialAccount(dataDir)}-agent-${agentType}`;
+  return `${installationBootstrapCredentialAccountV2(installationId)}-agent-${agentType}`;
 }
 
 /**

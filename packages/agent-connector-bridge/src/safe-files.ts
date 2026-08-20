@@ -105,6 +105,16 @@ export function removeUtf8RegularFileIfExact(path: string, content: string): voi
   }
 }
 
+/** Deletes exact owned bytes and treats an already-absent file as completed. */
+export function removeUtf8RegularFileIfMissingOrExact(path: string, content: string): void {
+  try {
+    secureNativeFiles.removeFileIfExact(path, content);
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    translateNativePathError(error, path);
+  }
+}
+
 /** Applies the fixed protected DACL only after native code proves current-user ownership. */
 export function sealWindowsOwnerOnlyPath(path: string, directory: boolean): void {
   try {

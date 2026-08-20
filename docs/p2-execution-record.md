@@ -2,7 +2,42 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0029 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06E_INSTALLATION_LIFECYCLE_LOCAL_VERIFIED / P2_06D_PORTABLE_RESTORE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0030 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06E：Installation lifecycle owner
+
+standing：`LOCAL_VERIFIED`。本切片在 D/F 前建立跨平台安装生命周期唯一真值，完成 baseline adoption、fresh/retained/deleted reinstall、repair、保留数据卸载、digest-bound 删除数据和 migration `0030`。没有执行当前用户安装、修复、卸载或删除；P2-06B 的 remote/real Windows evidence 仍由 I 汇总，下一切片为 D portable restore。
+
+### 交付与 owner 收敛
+
+- `InstallationLifecycleStore` 是 installation identity、active executable/data pair、application barrier、operation 与 stable-launcher view 的唯一 durable owner；带 HMAC 的完整 payload、单调 revision 和 create/CAS 由同一 native no-follow store 实现。状态只有 transient `LIFECYCLE_PREPARING`、`ACTIVE`、`UNINSTALLED_DATA_RETAINED` 和 terminal `UNINSTALLED_DATA_DELETED`。
+- stable launcher 只读取小型 lifecycle projection，并在 Core 全生命周期持有同一 lock baton；Core 只从 `control/runtime` 发布 bridge runtime。migration `0030_installation_lifecycle_binding.sql` 将 SQLite 安装投影绑定到 lifecycle installation/data generation，启动方向始终是 store → DB，不让数据库、service 或目录成为第二 active-pair owner。
+- baseline adoption 使用九个可恢复 phase；materializer 内部 staging 不建立第二状态机。INSTALL facts 只保存发现事实，before/after source state 与 planned identities 由 durable action plan 单一持有。重装明确区分 `FRESH`、`RETAINED_REINSTALL` 与删除后的 `FRESH_REINSTALL`。
+- repair 只接受 `SERVICE`、`EXTERNAL_EFFECTS`、`CREDENTIAL_REFS` 三个真实 scope；六个 Agent adapter 的 14 类外部 effect 从各自 native owner 物化和核验。credential account V2 绑定稳定 installationId，legacy account 只由显式 adoption/census helper 读取，不存在生产自动回落。
+- 保留数据卸载先撤销 service、credential 和全部 active Agent binding/effect，再进入 retained terminal；delete-data 必须先生成精确对象、字节、hash 与 plan digest，execute 只接受同 digest。删除后重装生成全新 installation/data generation，不复活旧身份。
+- 离线 restore、backup replacement、portable operation 与 HTTP admission 都消费同一 lifecycle/application barrier。公开 CLI 不再接受裸 `serve`；前台 Core 仅保留显式 `dev serve`，普通 `open/install/repair/uninstall/restore/doctor` 走 lifecycle owner。
+
+### 完整审核、根因批修与测试诚实性
+
+审核先冻结 lifecycle store/lock、baseline/recovery、artifact、credential、service、Agent effects、uninstall/delete/reinstall、bridge/runtime、offline restore、HTTP admission、CLI、性能和门禁完整分母，再按共同根因批量收敛。最终发现并修复的跨分母根因包括：旧 installer/service/credential helper 仍各持局部 lifecycle truth；facts 与 action plan 重复持有 source state；bridge 与 restore 仍能绕过 control root；公开 `serve` 可恢复 unmanaged runtime；request admission 在响应发送前过早释放，且完整请求体后的客户端断开未取消 live remote call；formal E gate 可漂移到 PATH Node；总性能 runner 可漏掉 E。
+
+HTTP 根修落在唯一 `ApplicationAdmissionGate` transport：request `aborted` 处理未完成请求体，response `close` 处理请求体完成后的断开，正常 `onResponse/onError` 先释放 listener；同一 AbortSignal 原样贯穿全部既有 consumer。真实 socket 测试分别证明正常 non-keepalive 请求不被误取消、完成请求体后断开会终止 live Evidence Answer。曾出现的 `writableFinished` 条件分支没有可执行责任，被 mutation 证明确属死复杂度后删除，没有保留掩盖分支或假绿断言。
+
+### 同切片删除与归零
+
+- 删除旧 `installer`、Core service uninstall/supervision、per-Agent lifecycle wrapper、uninstall credential cleanup、external change inventory 及其旧测试；新 lifecycle owner 接管后不存在转发 wrapper、双读/双写或兼容状态机。
+- Codex marketplace 由旧嵌套插件副本收敛为单一生成输入；旧 production runtime/data-dir discovery、Core 旧锁 owner、公开裸 `serve`、legacy credential account 自动读取和重复 facts state 全部退出活动路径。
+- baseline/materializer/repair 的测试跟随 canonical owner；过时 wrapper 测试随旧 owner 删除。mutation 分母新增 15 项 E 反证，aggregate performance gate 直接包含 lifecycle child，不以手工旁路代替。
+
+### 最终门禁（同一工作树）
+
+- 锁定 Node `24.19.0` / pnpm `10.30.3` 的 `pnpm test:p2-lifecycle`：8 files / 35 tests，PASS；gate 从发布 receipt 取得 Node 与同一 toolchain `pnpm.cjs`，无 PATH fallback。
+- `pnpm test` 与 `pnpm typecheck`：全部 workspace build/test 与 strict 类型门 PASS；未用 focused suite 代替全量结论。
+- `pnpm check:p1-global-invariants`：静态 22/22、P2 adverse behavior 130 executable files、180/180 mutations killed；migration `0001`—`0030` 连续，`sccs=[]`、`largeFiles=[]`、`focusedRuntimeDependencies=[]`。
+- 锁定 lifecycle 性能门（1000 corpus）：store CAS p95 `1.472584 ms`、max `5.163334 ms`；stable-launch read p95 `0.153917 ms`、max `0.889417 ms`，全部低于冻结阈值。`pnpm test:performance` 的 aggregate inclusion 另有可杀 mutation。
+- `git diff --check`：PASS。双仓 standing 门在产品提交与蓝图 manifest 精确绑定后执行。
+
+所有验证只使用合成内容、隔离临时目录/credential/service fixture 和仓库内发布工具链。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未执行 actual reset、macOS-real、Windows-real、remote Windows、当前环境 cutover、release 或 push。
 
 ## P2-06C：Portable archive export
 

@@ -15,7 +15,7 @@ function optionalFile(path: string, maxBytes: number): string | null {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 
-function isExactRegistration(result: OpenClawCommandResult, root: string): boolean {
+export function isExactOpenClawRegistration(result: OpenClawCommandResult, root: string): boolean {
   if (result.exitCode !== 0) return false;
   try {
     const value: unknown = JSON.parse(result.stdout);
@@ -47,6 +47,21 @@ export class OpenClawPluginInstaller {
 
   pluginRoot(): string { return dirname(this.expectation.installationIdPath); }
 
+  pluginRootDefinition(): Readonly<{ objectRef: string; files: readonly Readonly<{ path: string; content: string }>[] }> {
+    return Object.freeze({
+      objectRef: this.pluginRoot(),
+      files: Object.freeze(this.expectedFiles().slice(0, 3).map(([path, content]) => Object.freeze({ path, content }))),
+    });
+  }
+
+  registrationDefinition(): Readonly<{ objectRef: string; root: string }> {
+    return Object.freeze({ objectRef: OPENCLAW_PLUGIN_ID, root: this.pluginRoot() });
+  }
+
+  installationIdentityDefinition(): Readonly<{ path: string; content: string }> {
+    return Object.freeze({ path: this.expectation.installationIdPath, content: `${this.expectation.installationId}\n` });
+  }
+
   private runner(): OpenClawCommandRunner { return this.options.runner ?? processOpenClawCommandRunner; }
   private environment(): NodeJS.ProcessEnv { return this.options.environment ?? process.env; }
   private async command(args: readonly string[]): Promise<OpenClawCommandResult> {
@@ -63,6 +78,84 @@ export class OpenClawPluginInstaller {
       [join(this.pluginRoot(), OPENCLAW_PLUGIN_MANIFEST_FILENAME), openClawPluginManifestSource()],
       [this.expectation.installationIdPath, `${this.expectation.installationId}\n`],
     ];
+  }
+
+  applyPluginRoot(): void {
+    if (!isOpenClawPluginExpectationAbsolute(this.expectation)) throw new OpenClawPluginInstallFailed('plugin expectation requires absolute runtime paths');
+    ensureNonSymlinkDirectory(this.pluginRoot());
+    for (const { path, content } of this.pluginRootDefinition().files) {
+      const current = optionalFile(path, 64 * 1024);
+      if (current !== null && current !== content) throw new OpenClawPluginInstallFailed(`refusing to overwrite non-Sapilume plugin file: ${path}`);
+      createUtf8RegularFileIfMissingOrExact(path, content);
+    }
+  }
+
+  async applyRegistration(): Promise<void> {
+    if (!this.queryPluginRoot()) throw new OpenClawPluginInstallFailed('exact plugin root is required before registration');
+    const before = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
+    if (before.exitCode === 0) {
+      if (!isExactOpenClawRegistration(before, this.pluginRoot())) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
+    } else {
+      if (!/Plugin not found/u.test(`${before.stdout}\n${before.stderr}`)) throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(before.stderr || before.stdout).trim()}`);
+      await this.requireSuccess(['plugins', 'install', '--link', this.pluginRoot()]);
+    }
+    await this.enableHooks();
+  }
+
+  applyInstallationIdentity(): void {
+    ensureNonSymlinkDirectory(this.pluginRoot());
+    const definition = this.installationIdentityDefinition();
+    const current = optionalFile(definition.path, 4 * 1024);
+    if (current !== null && current !== definition.content) throw new OpenClawPluginInstallFailed('installation identity belongs to another installation');
+    createUtf8RegularFileIfMissingOrExact(definition.path, definition.content);
+  }
+
+  queryPluginRoot(): boolean {
+    const definition = this.pluginRootDefinition();
+    const current = definition.files.map(({ path }) => optionalFile(path, 64 * 1024));
+    if (current.every((content) => content === null)) return false;
+    for (let index = 0; index < definition.files.length; index += 1) {
+      if (current[index] !== definition.files[index]!.content) throw new OpenClawPluginInstallFailed(`plugin root differs: ${definition.files[index]!.path}`);
+    }
+    return true;
+  }
+
+  async queryRegistration(): Promise<boolean> {
+    const result = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
+    if (result.exitCode !== 0) {
+      if (/Plugin not found/u.test(`${result.stdout}\n${result.stderr}`)) return false;
+      throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(result.stderr || result.stdout).trim()}`);
+    }
+    return isExactOpenClawRegistration(result, this.pluginRoot());
+  }
+
+  queryInstallationIdentity(): boolean {
+    const definition = this.installationIdentityDefinition();
+    const current = optionalFile(definition.path, 4 * 1024);
+    if (current !== null && current !== definition.content) throw new OpenClawPluginInstallFailed('installation identity belongs to another installation');
+    return current !== null;
+  }
+
+  removePluginRoot(): void {
+    const definition = this.pluginRootDefinition();
+    const present = definition.files.map(({ path }) => optionalFile(path, 64 * 1024));
+    if (present.every((content) => content === null)) return;
+    for (let index = 0; index < definition.files.length; index += 1) {
+      if (present[index] !== definition.files[index]!.content) throw new OpenClawPluginInstallFailed(`plugin file is not Sapilume-owned: ${definition.files[index]!.path}`);
+    }
+    for (const { path, content } of definition.files) removeUtf8RegularFileIfExact(path, content);
+  }
+
+  async removeRegistration(): Promise<void> {
+    if (!await this.queryRegistration()) return;
+    await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
+    if (await this.queryRegistration()) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration');
+  }
+
+  removeInstallationIdentity(): void {
+    const definition = this.installationIdentityDefinition();
+    const current = optionalFile(definition.path, 4 * 1024);
+    if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
   }
   private assertOwnedFiles(): void {
     if (!isOpenClawPluginExpectationAbsolute(this.expectation) || !OPENCLAW_INSTALLATION_ID_PATTERN.test(this.expectation.installationId)) {
@@ -81,33 +174,11 @@ export class OpenClawPluginInstaller {
   async installOrRepair(): Promise<string> {
     try {
       if (!isOpenClawPluginExpectationAbsolute(this.expectation)) throw new OpenClawPluginInstallFailed('plugin expectation requires absolute runtime paths');
-      const before = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
-      if (before.exitCode === 0) {
-        const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
-        if (!observed.configured || observed.definitionDigest === null || observed.error !== null) throw new OpenClawPluginInstallFailed(observed.error ?? 'an existing OpenClaw registration is not this Sapilume plugin');
-        await this.enableHooks();
-        return this.expectation.installationId;
-      }
-      if (!/Plugin not found/u.test(`${before.stdout}\n${before.stderr}`)) throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(before.stderr || before.stdout).trim()}`);
-      ensureNonSymlinkDirectory(this.pluginRoot());
-      this.assertOwnedFiles();
-      const created: [string, string][] = [];
-      try {
-        for (const [path, source] of this.expectedFiles()) if (createUtf8RegularFileIfMissingOrExact(path, source)) created.push([path, source]);
-        await this.requireSuccess(['plugins', 'install', '--link', this.pluginRoot()]);
-        await this.enableHooks();
-        const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
-        if (!observed.configured || observed.definitionDigest === null || observed.error !== null) throw new OpenClawPluginInstallFailed(observed.error ?? 'linked OpenClaw plugin could not be verified');
-      } catch (error) {
-        try {
-          const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
-          if (observed.configured) await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
-        } catch { /* Preserve a foreign or concurrently changed registration for explicit repair. */ }
-        for (const [path, source] of created.reverse()) {
-          try { removeUtf8RegularFileIfExact(path, source); } catch { /* Preserve a concurrent or tampered file. */ }
-        }
-        throw error;
-      }
+      this.applyPluginRoot();
+      await this.applyRegistration();
+      this.applyInstallationIdentity();
+      const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
+      if (!observed.configured || observed.definitionDigest === null || observed.error !== null) throw new OpenClawPluginInstallFailed(observed.error ?? 'linked OpenClaw plugin could not be verified');
       return this.expectation.installationId;
     } catch (error) {
       if (error instanceof OpenClawPluginInstallFailed) throw error;
@@ -128,18 +199,15 @@ export class OpenClawPluginInstaller {
       if (files.every(([path]) => optionalFile(path, 64 * 1024) === null)) {
         const registration = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
         if (registration.exitCode !== 0 && /Plugin not found/u.test(`${registration.stdout}\n${registration.stderr}`)) return;
-        if (!isExactRegistration(registration, this.pluginRoot())) throw new OpenClawPluginInstallFailed('refusing to remove an unverified OpenClaw registration');
+        if (!isExactOpenClawRegistration(registration, this.pluginRoot())) throw new OpenClawPluginInstallFailed('refusing to remove an unverified OpenClaw registration');
         await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
         const absent = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
         if (absent.exitCode === 0 || !/Plugin not found/u.test(`${absent.stdout}\n${absent.stderr}`)) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration');
         return;
       }
-      const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
-      if (!observed.configured || observed.error !== null) throw new OpenClawPluginInstallFailed(observed.error ?? 'refusing to remove an unverified OpenClaw registration');
-      await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
-      const absent = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
-      if (absent.exitCode === 0 || !/Plugin not found/u.test(`${absent.stdout}\n${absent.stderr}`)) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration');
-      for (const [path, source] of files) removeUtf8RegularFileIfExact(path, source);
+      this.removeInstallationIdentity();
+      await this.removeRegistration();
+      this.removePluginRoot();
       if (this.residue().length > 0) throw new OpenClawPluginInstallFailed('uninstall left Sapilume-owned residue');
     } catch (error) {
       if (error instanceof OpenClawPluginInstallFailed) throw error;

@@ -164,9 +164,9 @@ export function defaultConnectorDataDir(options: {
   const homeDir = options.homeDir ?? homedir();
   if (platform === 'win32') {
     const base = options.localAppData ?? process.env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local');
-    return win32.join(base, 'Sapilume');
+    return win32.join(base, 'Sapilume', 'control', 'runtime');
   }
-  return join(homeDir, 'Library', 'Application Support', 'Sapilume');
+  return join(homeDir, 'Library', 'Application Support', 'Sapilume', 'control', 'runtime');
 }
 
 /** Stateless vNext client shared by concrete Agent hook/process bridges. */
@@ -178,7 +178,7 @@ export class AgentConnectorCoreClient {
     credentialReader: CredentialReader;
   }): Promise<AgentConnectorCoreClient> {
     const dataDir = options.dataDir ?? defaultConnectorDataDir();
-    const descriptor = readRuntimeDescriptor(dataDir);
+    const descriptor = readConnectorRuntimeDescriptor(dataDir);
     await verifyRuntimeIdentity(descriptor);
     const credential = await options.credentialReader(
       CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
@@ -339,12 +339,13 @@ function parseResponse<T>(schema: {
   return parsed.data;
 }
 
-function readRuntimeDescriptor(dataDir: string): RuntimeDescriptor {
+/** Reads the sole E-era runtime projection from the lifecycle control root's runtime directory. */
+export function readConnectorRuntimeDescriptor(runtimeRoot: string): RuntimeDescriptor {
   let raw: string;
   try {
-    assertNonSymlinkDirectory(dataDir);
+    assertNonSymlinkDirectory(runtimeRoot);
     raw = readUtf8RegularFileNoFollow(
-      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      join(runtimeRoot, RUNTIME_DESCRIPTOR_FILENAME),
       MAX_CORE_RESPONSE_BYTES,
     ).content;
   } catch (error) {
@@ -409,7 +410,7 @@ async function withExistingCoreActivation<T>(
     ].includes(error.code)) throw error;
   }
   const previousRuntimeId = (() => {
-    try { return readRuntimeDescriptor(options.dataDir).runtimeId; }
+    try { return readConnectorRuntimeDescriptor(options.dataDir).runtimeId; }
     catch (error) {
       if (error instanceof CoreClientError && error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING') return undefined;
       throw error;
@@ -433,7 +434,7 @@ async function withExistingCoreActivation<T>(
   while (Date.now() < deadline) {
     await sleep(KICKSTART_POLL_INTERVAL_MS);
     try {
-      if (readRuntimeDescriptor(options.dataDir).runtimeId !== previousRuntimeId) return await operation();
+      if (readConnectorRuntimeDescriptor(options.dataDir).runtimeId !== previousRuntimeId) return await operation();
     } catch (error) {
       if (!(error instanceof CoreClientError)) throw error;
     }

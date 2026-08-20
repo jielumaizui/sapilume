@@ -207,32 +207,25 @@ export const config = {
     defaultSource: 'F0-10 bounded rotation for managed backups under dataDir/backups',
     adjustableBy: 'owning slice after measurement',
   }),
-  installerCoreStartTimeoutMs: entry({
-    value: 15000,
+  lifecycleNativeTransitionTimeoutMs: entry({
+    value: 30000,
     unit: 'ms',
-    owner: 'platform',
-    defaultSource: 'F0-11 bound for a launchd-started core to publish and answer health',
-    adjustableBy: 'owning slice after measurement',
-  }),
-  installerCoreStopTimeoutMs: entry({
-    value: 10000,
-    unit: 'ms',
-    owner: 'platform',
-    defaultSource: 'F0-11 bound for a booted-out core to release its runtime descriptor',
+    owner: 'installation-lifecycle',
+    defaultSource: 'P2-06E shared bound for one native service stop, switch, activation or rollback transition',
     adjustableBy: 'owning slice after measurement',
   }),
   coreHealthProbeTimeoutMs: entry({
     value: 2000,
     unit: 'ms',
     owner: 'platform',
-    defaultSource: 'F0-11 shared bound for one /health/live probe (installer + doctor)',
+    defaultSource: 'F0-11 bound for one /health/live diagnostic probe',
     adjustableBy: 'owning slice after measurement',
   }),
-  installerPollIntervalMs: entry({
-    value: 200,
+  lifecyclePollIntervalMs: entry({
+    value: 50,
     unit: 'ms',
-    owner: 'platform',
-    defaultSource: 'F0-11 poll cadence while waiting for core start/stop',
+    owner: 'installation-lifecycle',
+    defaultSource: 'P2-06E poll cadence for bounded native lifecycle observation',
     adjustableBy: 'owning slice after measurement',
   }),
   launchctlTimeoutMs: entry({

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { corePackageJsonUrl } from '../composition/paths.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
@@ -73,7 +74,7 @@ export class CoreVersionUnavailable extends Error {
 }
 
 export function readInstalledCoreVersion(
-  packageUrl: URL = new URL('../../package.json', import.meta.url),
+  packageUrl: URL = corePackageJsonUrl,
 ): string {
   try {
     const pkg = JSON.parse(readFileSync(packageUrl, 'utf8')) as { version?: unknown };

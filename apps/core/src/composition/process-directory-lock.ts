@@ -1,67 +1,97 @@
 import { randomUUID } from 'node:crypto';
 import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
+  readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
   type Stats,
 } from 'node:fs';
 import { join } from 'node:path';
-import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
-import { sameDirectory } from './fs-target-discipline.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 
 interface LockOwner {
-  pid: number;
-  token: string;
-  acquiredAtMs: number;
+  readonly pid: number;
+  readonly token: string;
+  readonly acquiredAtMs: number;
 }
 
 export interface ProcessDirectoryLock {
   readonly dataDir: string;
-  release(): void;
+  isHeld(): boolean;
+  release(relocatedParent?: string): void;
 }
 
 export interface ProcessDirectoryLockPolicy {
   readonly lockDirectoryName: string;
-  readonly publicationGraceMs: number;
+  readonly publicationGraceMs?: number;
   inProgress(dataDir: string, ownerPid: number | null): Error;
   invalid(path: string, detail: string, cause?: unknown): Error;
 }
 
-function readOwner(ownerFile: string, policy: ProcessDirectoryLockPolicy): LockOwner | null {
-  let raw: string;
-  try {
-    raw = readFileSync(ownerFile, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
-    }
-    throw policy.invalid(ownerFile, 'owner record cannot be read', error);
-  }
+export interface ProcessDirectoryLockDurability {
+  syncDirectory(path: string): void;
+  syncRegularFile(path: string): void;
+}
 
-  let value: unknown;
+function sameIdentity(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+function directoryStat(path: string, policy: ProcessDirectoryLockPolicy): Stats | null {
   try {
-    value = JSON.parse(raw);
+    const metadata = lstatSync(path);
+    if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
+      throw policy.invalid(path, 'reserved lock path must be a non-symbolic-link directory');
+    }
+    if (process.platform !== 'win32' && (metadata.mode & 0o7777) !== 0o700) {
+      throw policy.invalid(path, 'lock directory must have exact owner-only mode 0700');
+    }
+    return metadata;
   } catch (error) {
-    throw policy.invalid(ownerFile, 'owner record is not valid JSON', error);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (error instanceof Error && error.name.endsWith('Invalid')) throw error;
+    throw policy.invalid(path, 'lock path cannot be inspected', error);
   }
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !Number.isInteger((value as Partial<LockOwner>).pid) ||
-    ((value as Partial<LockOwner>).pid as number) <= 0 ||
-    typeof (value as Partial<LockOwner>).token !== 'string' ||
-    ((value as Partial<LockOwner>).token as string).length === 0 ||
-    typeof (value as Partial<LockOwner>).acquiredAtMs !== 'number' ||
-    !Number.isFinite((value as Partial<LockOwner>).acquiredAtMs)
-  ) {
-    throw policy.invalid(ownerFile, 'owner record has an invalid shape');
+}
+
+function parentDirectoryStat(path: string, policy: ProcessDirectoryLockPolicy): Stats | null {
+  try {
+    const metadata = lstatSync(path);
+    if (metadata.isSymbolicLink() || !metadata.isDirectory()) throw policy.invalid(path, 'lock parent is not a direct directory');
+    return metadata;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (error instanceof Error && error.name.endsWith('Invalid')) throw error;
+    throw policy.invalid(path, 'lock parent cannot be inspected', error);
   }
-  return value as LockOwner;
+}
+
+function parseOwner(path: string, policy: ProcessDirectoryLockPolicy): LockOwner {
+  let descriptor: number | null = null;
+  try {
+    const pathStat = lstatSync(path);
+    if (pathStat.isSymbolicLink() || !pathStat.isFile() || pathStat.size < 1 || pathStat.size > 512
+      || (process.platform !== 'win32' && (pathStat.mode & 0o7777) !== 0o600)) {
+      throw policy.invalid(path, 'owner record is not one owner-only bounded regular file');
+    }
+    descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || !sameIdentity(pathStat, opened) || opened.size !== pathStat.size) {
+      throw policy.invalid(path, 'owner record identity changed while opening');
+    }
+    const raw = readFileSync(descriptor, 'utf8');
+    const value = JSON.parse(raw) as Partial<LockOwner>;
+    if (!Number.isSafeInteger(value.pid) || value.pid! <= 0
+      || typeof value.token !== 'string' || !/^[0-9a-f-]{36}$/u.test(value.token)
+      || !Number.isSafeInteger(value.acquiredAtMs) || value.acquiredAtMs! < 0
+      || raw !== JSON.stringify({ pid: value.pid, token: value.token, acquiredAtMs: value.acquiredAtMs })) {
+      throw policy.invalid(path, 'owner record is not the exact lock-owner contract');
+    }
+    return value as LockOwner;
+  } catch (error) {
+    if (error instanceof Error && error.name.endsWith('Invalid')) throw error;
+    throw policy.invalid(path, 'owner record cannot be verified', error);
+  } finally {
+    if (descriptor !== null) closeSync(descriptor);
+  }
 }
 
 function processIsAlive(pid: number): boolean {
@@ -73,177 +103,140 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
-function lockDirectoryStat(
-  lockDir: string,
-  policy: ProcessDirectoryLockPolicy,
-): Stats | null {
-  let stat: Stats;
-  try {
-    stat = lstatSync(lockDir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
-    }
-    throw policy.invalid(lockDir, 'lock path cannot be inspected', error);
-  }
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw policy.invalid(
-      lockDir,
-      'reserved lock path must be a non-symbolic-link directory',
-    );
-  }
-  return stat;
-}
-
-/** Removes only the one owner file and then the now-empty reserved directory. */
-function removeKnownLockDirectory(lockDir: string): void {
+function removeExactLockDirectory(path: string): void {
   runAllCleanups('process lock directory could not be removed cleanly', [
-    () => rmSync(join(lockDir, 'owner.json'), { force: true }),
-    () => rmdirSync(lockDir),
+    () => unlinkSync(join(path, 'owner.json')),
+    () => rmdirSync(path),
   ]);
 }
 
-function restoreUnexpectedRenamedDirectory(
-  movedDir: string,
+function publishCandidate(
+  parent: string,
   lockDir: string,
-  detail: string,
+  token: string,
   policy: ProcessDirectoryLockPolicy,
-): never {
+  durability: ProcessDirectoryLockDurability,
+): { readonly owner: LockOwner; readonly stat: Stats } | null {
+  const candidate = `${lockDir}.claim-${token}`;
+  const owner: LockOwner = { pid: process.pid, token, acquiredAtMs: Date.now() };
+  let candidateExists = false;
   try {
-    renameSync(movedDir, lockDir);
-  } catch (error) {
-    throw policy.invalid(
-      movedDir,
-      `${detail}; the unexpectedly moved directory also could not be restored`,
-      error,
-    );
+    mkdirSync(candidate, { mode: 0o700 });
+    candidateExists = true;
+    const descriptor = openSync(join(candidate, 'owner.json'),
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      writeFileSync(descriptor, JSON.stringify(owner), 'utf8');
+    } finally {
+      closeSync(descriptor);
+    }
+    durability.syncRegularFile(join(candidate, 'owner.json'));
+    durability.syncDirectory(candidate);
+    // Node's directory rename may replace an existing empty directory on
+    // POSIX. An ownerless reserved path is corruption, never a publish target.
+    if (directoryStat(lockDir, policy) !== null) return null;
+    try {
+      renameSync(candidate, lockDir);
+    } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      return null;
+    }
+    candidateExists = false;
+    durability.syncDirectory(parent);
+    const stat = directoryStat(lockDir, policy);
+    const reopened = parseOwner(join(lockDir, 'owner.json'), policy);
+    if (stat === null || reopened.token !== token || reopened.pid !== process.pid) {
+      throw policy.invalid(lockDir, 'published lock did not reopen with the exact owner');
+    }
+    return { owner, stat };
+  } finally {
+    if (candidateExists) removeExactLockDirectory(candidate);
   }
-  throw policy.invalid(lockDir, detail);
 }
 
 function buildLease(
-  dataDir: string,
-  lockDir: string,
-  ownerFile: string,
-  token: string,
+  parent: string,
+  ownedParentStat: Stats,
+  owner: LockOwner,
   ownedStat: Stats,
   policy: ProcessDirectoryLockPolicy,
+  durability: ProcessDirectoryLockDurability,
 ): ProcessDirectoryLock {
   let released = false;
+  const stillOwnsAt = (leaseParent: string): boolean => {
+    if (released) return false;
+    const parentIdentity = parentDirectoryStat(leaseParent, policy);
+    if (parentIdentity === null || !sameIdentity(parentIdentity, ownedParentStat)) return false;
+    const currentLockDir = join(leaseParent, policy.lockDirectoryName);
+    const currentStat = directoryStat(currentLockDir, policy);
+    if (currentStat === null || !sameIdentity(currentStat, ownedStat)) return false;
+    const currentOwner = parseOwner(join(currentLockDir, 'owner.json'), policy);
+    return currentOwner.token === owner.token && currentOwner.pid === owner.pid;
+  };
+  const stillOwns = (): boolean => stillOwnsAt(parent);
   return {
-    dataDir,
-    release() {
-      if (released) {
-        return;
+    dataDir: parent,
+    isHeld: stillOwns,
+    release(relocatedParent?: string) {
+      if (released) return;
+      const releaseParent = relocatedParent === undefined ? parent : realpathSync.native(relocatedParent);
+      const currentLockDir = join(releaseParent, policy.lockDirectoryName);
+      if (!stillOwnsAt(releaseParent)) throw policy.invalid(currentLockDir, 'held lock identity or owner token changed before release');
+      const releasing = `${currentLockDir}.releasing-${owner.token}`;
+      renameSync(currentLockDir, releasing);
+      const moved = directoryStat(releasing, policy);
+      if (moved === null || !sameIdentity(moved, ownedStat)
+        || parseOwner(join(releasing, 'owner.json'), policy).token !== owner.token) {
+        throw policy.invalid(releasing, 'lock identity changed while releasing');
       }
-      const currentStat = lockDirectoryStat(lockDir, policy);
-      if (currentStat === null) {
-        released = true;
-        return;
-      }
-      const current = readOwner(ownerFile, policy);
-      if (current === null) {
-        throw policy.invalid(ownerFile, 'owner record disappeared before release');
-      }
-      if (current.token !== token || !sameDirectory(currentStat, ownedStat)) {
-        // This lease no longer owns the path. Never delete a newer owner.
-        released = true;
-        return;
-      }
-
-      const releasingDir = `${lockDir}.releasing-${token}`;
-      renameSync(lockDir, releasingDir);
-      const movedStat = lockDirectoryStat(releasingDir, policy);
-      if (movedStat === null || !sameDirectory(movedStat, ownedStat)) {
-        released = true;
-        restoreUnexpectedRenamedDirectory(
-          releasingDir,
-          lockDir,
-          'lock directory changed while it was being released',
-          policy,
-        );
-      }
-      // Renaming releases the arbitration path. Cleanup failure remains
-      // visible, while a later operation can safely acquire a new lock.
       released = true;
-      removeKnownLockDirectory(releasingDir);
+      removeExactLockDirectory(releasing);
+      durability.syncDirectory(releaseParent);
     },
   };
 }
 
-/**
- * Cross-process directory lock with stale-owner recovery and inode/token
- * guards. It never recursively deletes an unexpected object.
- */
+/** One atomic directory-publication lock owner. Directory mtime is never authority. */
 export function acquireProcessDirectoryLock(
   requestedDataDir: string,
   policy: ProcessDirectoryLockPolicy,
+  durability: ProcessDirectoryLockDurability,
 ): ProcessDirectoryLock {
-  mkdirSync(requestedDataDir, { recursive: true });
-  const dataDir = realpathSync(requestedDataDir);
-  const lockDir = join(dataDir, policy.lockDirectoryName);
-  const ownerFile = join(lockDir, 'owner.json');
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const token = randomUUID();
-    try {
-      mkdirSync(lockDir, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        throw error;
-      }
-
-      const observedStat = lockDirectoryStat(lockDir, policy);
-      if (observedStat === null) {
-        continue;
-      }
-      const owner = readOwner(ownerFile, policy);
-      if (owner !== null && processIsAlive(owner.pid)) {
-        throw policy.inProgress(dataDir, owner.pid);
-      }
-      if (owner === null && Date.now() - observedStat.mtimeMs < policy.publicationGraceMs) {
-        throw policy.inProgress(dataDir, null);
-      }
-
-      const staleDir = `${lockDir}.stale-${randomUUID()}`;
-      try {
-        renameSync(lockDir, staleDir);
-      } catch (renameError) {
-        if ((renameError as NodeJS.ErrnoException).code === 'ENOENT') {
-          continue;
-        }
-        throw renameError;
-      }
-      const movedStat = lockDirectoryStat(staleDir, policy);
-      if (movedStat === null || !sameDirectory(movedStat, observedStat)) {
-        restoreUnexpectedRenamedDirectory(
-          staleDir,
-          lockDir,
-          'stale-lock arbitration observed a different directory',
-          policy,
-        );
-      }
-      removeKnownLockDirectory(staleDir);
-      continue;
-    }
-
-    try {
-      writeFileSync(
-        ownerFile,
-        JSON.stringify({ pid: process.pid, token, acquiredAtMs: Date.now() } satisfies LockOwner),
-        { encoding: 'utf8', flag: 'wx', mode: 0o600 },
-      );
-    } catch (error) {
-      cleanupAndRethrow(error, 'process lock publication failed and its directory remained', [
-        () => removeKnownLockDirectory(lockDir),
-      ]);
-    }
-    const ownedStat = lockDirectoryStat(lockDir, policy);
-    if (ownedStat === null) {
-      throw policy.invalid(lockDir, 'lock disappeared immediately after publication');
-    }
-    return buildLease(dataDir, lockDir, ownerFile, token, ownedStat, policy);
+  let parentStat: Stats;
+  try {
+    mkdirSync(requestedDataDir, { recursive: true, mode: 0o700 });
+    parentStat = lstatSync(requestedDataDir);
+  } catch (error) {
+    throw policy.invalid(requestedDataDir, 'lock parent cannot be created or inspected', error);
   }
+  if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+    throw policy.invalid(requestedDataDir, 'lock parent must be a non-symbolic-link directory');
+  }
+  const parent = realpathSync.native(requestedDataDir);
+  const lockDir = join(parent, policy.lockDirectoryName);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const published = publishCandidate(parent, lockDir, randomUUID(), policy, durability);
+    if (published !== null) return buildLease(parent, parentStat, published.owner, published.stat, policy, durability);
 
-  throw policy.inProgress(dataDir, null);
+    const observedStat = directoryStat(lockDir, policy);
+    if (observedStat === null) continue;
+    const observedOwner = parseOwner(join(lockDir, 'owner.json'), policy);
+    if (processIsAlive(observedOwner.pid)) throw policy.inProgress(parent, observedOwner.pid);
+
+    const stale = `${lockDir}.stale-${observedOwner.token}`;
+    try {
+      renameSync(lockDir, stale);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw policy.invalid(lockDir, 'stale lock could not be isolated', error);
+    }
+    const moved = directoryStat(stale, policy);
+    const movedOwner = parseOwner(join(stale, 'owner.json'), policy);
+    if (moved === null || !sameIdentity(moved, observedStat) || movedOwner.token !== observedOwner.token) {
+      throw policy.invalid(stale, 'stale-lock arbitration moved a different owner');
+    }
+    removeExactLockDirectory(stale);
+    durability.syncDirectory(parent);
+  }
+  throw policy.inProgress(parent, null);
 }

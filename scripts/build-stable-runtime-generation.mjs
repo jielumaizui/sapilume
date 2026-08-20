@@ -1,0 +1,104 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
+import { NODE_VERSION, nodeArtifactFor } from './node-toolchain-contract.mjs';
+import {
+  approvedRegularArtifact,
+  extractNodeSelection,
+  validatedNodeArchive,
+} from './node-toolchain-archive.mjs';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const coreRoot = join(repoRoot, 'apps', 'core');
+const finalRoot = join(coreRoot, 'dist', 'stable-runtime');
+const stagingRoot = join(coreRoot, 'dist', `.stable-runtime-${randomUUID()}`);
+const previousRoot = join(coreRoot, 'dist', `.stable-runtime-previous-${randomUUID()}`);
+const extractionRoot = join(coreRoot, 'dist', `.stable-runtime-source-${randomUUID()}`);
+const archiveArgument = process.env.SAPILUME_VERIFIED_NODE_ARCHIVE;
+const platform = process.platform;
+const arch = process.arch;
+const fail = (detail) => { throw new Error(`STABLE_RUNTIME_BUILD_FAILED: ${detail}`); };
+
+if (archiveArgument === undefined) fail('SAPILUME_VERIFIED_NODE_ARCHIVE is required');
+if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
+  fail(`unsupported target ${platform}/${arch}`);
+}
+
+const artifact = nodeArtifactFor(platform, arch);
+const archive = approvedRegularArtifact(archiveArgument, artifact, fail);
+const validated = validatedNodeArchive(archive, artifact, fail);
+const relativeFiles = platform === 'win32'
+  ? ['node.exe', 'LICENSE', 'README.md']
+  : ['bin/node', 'LICENSE', 'README.md'];
+const selected = relativeFiles.map((path) => `${validated.root}/${path}`);
+
+function descriptor(path, modeClass) {
+  const bytes = readFileSync(path);
+  return {
+    bytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    modeClass,
+  };
+}
+
+try {
+  mkdirSync(extractionRoot, { recursive: false, mode: 0o700 });
+  mkdirSync(stagingRoot, { recursive: false, mode: 0o700 });
+  extractNodeSelection(archive, validated, selected, extractionRoot, fail);
+  const files = relativeFiles.map((path) => {
+    const source = join(extractionRoot, validated.root, ...path.split('/'));
+    const target = join(stagingRoot, ...path.split('/'));
+    const executable = path === (platform === 'win32' ? 'node.exe' : 'bin/node');
+    const metadata = lstatSync(source, { bigint: true });
+    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) fail(`invalid selected source ${path}`);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    copyFileSync(source, target);
+    chmodSync(target, executable ? 0o700 : 0o600);
+    return { path, ...descriptor(target, executable ? 'EXECUTABLE_0755' : 'REGULAR_0644') };
+  });
+  const unexpected = [];
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (!entry.isFile() || entry.isSymbolicLink()) unexpected.push(relative(stagingRoot, path).split(sep).join('/'));
+    }
+  };
+  walk(stagingRoot);
+  if (unexpected.length > 0) fail(`unsupported output objects: ${unexpected.join(',')}`);
+  const contractModule = await import(pathToFileURL(join(coreRoot, 'dist', 'composition', 'stable-runtime-contract.js')));
+  const inspectorModule = await import(pathToFileURL(join(coreRoot, 'dist', 'composition', 'runtime-dependency-inspector.js')));
+  const contract = contractModule.stableRuntimeContract({ nodeVersion: NODE_VERSION, platform, arch, files });
+  if (platform === 'darwin') {
+    inspectorModule.inspectMacosRuntimeDependencies({
+      runtimeRoot: stagingRoot,
+      executablePath: join(stagingRoot, 'bin', 'node'),
+      inventoryPaths: new Set(files.map(({ path }) => path.toLocaleLowerCase('en-US'))),
+    });
+  }
+  replaceGeneratedDirectory(stagingRoot, finalRoot, previousRoot);
+  process.stdout.write(`${JSON.stringify({
+    schema: 'SAPILUME_STABLE_RUNTIME_BUILD_RECEIPT_V1',
+    nodeVersion: NODE_VERSION,
+    platform,
+    arch,
+    entrypointRelative: contract.entrypointRelative,
+    inventoryDigest: contract.inventoryDigest,
+    files: files.length,
+  })}\n`);
+} finally {
+  rmSync(stagingRoot, { recursive: true, force: true });
+  rmSync(previousRoot, { recursive: true, force: true });
+  rmSync(extractionRoot, { recursive: true, force: true });
+}

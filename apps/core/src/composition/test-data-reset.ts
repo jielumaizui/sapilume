@@ -213,8 +213,7 @@ export function executeTestDataReset(input: {
     renameSync(stagingDirectory, planned.dataDir);
     freshDirectoryPublished = true;
     fsyncDirectory(dirname(planned.dataDir));
-    lock.release();
-    rmSync(join(recoveryDirectory, '.sapilume-core.lock'), { recursive: true, force: true });
+    lock.release(recoveryDirectory);
     fsyncDirectory(recoveryDirectory);
     return {
       recoveryDirectory,

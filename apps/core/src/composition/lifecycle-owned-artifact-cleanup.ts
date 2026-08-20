@@ -1,0 +1,77 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { removeUtf8RegularFileIfMissingOrExact } from '@sapilume/agent-connector-bridge/safe-files';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { removeOwnedArtifactTree } from './artifact-materializer.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { developmentExecutableContract } from './development-executable-contract.js';
+import {
+  directoryIdentity,
+  ownerOnlyDirectoryIdentity,
+  verifyRootIdentityV1,
+  type RootIdentityV1,
+} from './fs-target-discipline.js';
+import type { InstallLayout } from './install-layout.js';
+import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import { stableRuntimeContract } from './stable-runtime-contract.js';
+
+const invalid = (detail: string): Error => new Error(`LIFECYCLE_OWNED_ARTIFACT_CLEANUP_INVALID: ${detail}`);
+
+function removeRoot(path: string, parentPath: string): void {
+  if (!existsSync(path)) return;
+  removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(path, invalid), directoryIdentity(parentPath, invalid));
+}
+
+export function removeLifecycleExecutable(pair: ActivePairV1, expectedInventory: Uint8Array, layout: InstallLayout): void {
+  if (!existsSync(pair.executableRoot)) return;
+  verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid);
+  const actual = developmentExecutableContract({
+    platform: pair.platform,
+    arch: pair.arch,
+    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid }),
+  }).inventoryBytes;
+  if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('executable inventory drifted before cleanup');
+  removeRoot(pair.executableRoot, join(layout.generationsRoot, 'executable'));
+}
+
+export function removeLifecycleDataGeneration(pair: ActivePairV1, layout: InstallLayout): void {
+  if (!existsSync(pair.dataDir)) return;
+  verifyRootIdentityV1(pair.dataDir, pair.dataDirIdentity, invalid);
+  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));
+}
+
+export function removeLifecycleStableRuntime(
+  stable: InstallationLifecyclePayloadV1['launcherControl']['stableRuntime'],
+  expectedInventory: Uint8Array,
+): void {
+  if (!existsSync(stable.root)) return;
+  const actual = stableRuntimeContract({
+    nodeVersion: stable.nodeVersion,
+    platform: stable.platform,
+    arch: stable.arch,
+    files: walkArtifactFilesV1({ root: stable.root, invalid }),
+  }).inventoryBytes;
+  if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('stable runtime inventory drifted before cleanup');
+  removeRoot(stable.root, dirname(stable.root));
+}
+
+export function removeLifecycleStableLauncher(path: string, expectedBytes: Uint8Array): void {
+  removeUtf8RegularFileIfMissingOrExact(path, Buffer.from(expectedBytes).toString('utf8'));
+}
+
+export function removeLifecycleManagedOutputs(layout: InstallLayout, expectedInventory: Uint8Array): void {
+  if (!existsSync(layout.managedOutputRoot)) return;
+  const parsed = parseCanonicalJsonScj1(Buffer.from(expectedInventory).toString('utf8'), invalid);
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('managed inventory is invalid');
+  const value = parsed as Record<string, unknown>;
+  if (value['schema'] !== 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1' || !Array.isArray(value['files'])
+    || canonicalJsonScj1(walkArtifactFilesV1({ root: layout.managedOutputRoot, invalid, maximumTotalBytes: 128 * 1024 ** 3 }), invalid)
+      !== canonicalJsonScj1(value['files'], invalid)) {
+    throw invalid('managed output inventory drifted before cleanup');
+  }
+  removeRoot(layout.managedOutputRoot, layout.installationRoot);
+}
+
+export function assertRootIdentity(path: string, identity: RootIdentityV1): void {
+  verifyRootIdentityV1(path, identity, invalid);
+}

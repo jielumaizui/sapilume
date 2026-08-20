@@ -29,3 +29,22 @@ export function controlCenterCandidatePorts(input: {
   if (input.existingPort !== undefined) return [input.existingPort];
   return Array.from({ length: input.probeLimit }, (_unused, index) => input.defaultPort + index);
 }
+
+/** Probes only a fresh-install candidate set; persisted lifecycle ports never move. */
+export async function selectAvailableControlCenterPort(ports: readonly number[]): Promise<number> {
+  for (const port of ports) {
+    const available = await new Promise<boolean>((resolve, reject) => {
+      const server = createServer();
+      server.once('error', (error) => {
+        if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') resolve(false);
+        else reject(error);
+      });
+      server.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
+        server.close((error) => error === undefined ? resolve(true) : reject(error));
+      });
+    });
+    if (available) return port;
+  }
+  throw new ControlCenterPortConflict([...ports]);
+}
+import { createServer } from 'node:net';

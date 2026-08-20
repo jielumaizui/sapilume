@@ -10,13 +10,12 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { bootstrapCredentialAccount } from '@sapilume/contracts/credential-account';
+import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import {
   FakePlatformAdapter,
   InMemorySecureCredentialStore,
   type SecureCredentialStore,
 } from '../platform/platform-adapter.js';
-import { executeOpenCommand } from '../main.js';
 import { BACKUP_KEY_SERVICE } from './backup-archive.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
@@ -131,7 +130,7 @@ async function bootstrapBrowserSession(
   sessionToken: string;
   csrf: string;
 }> {
-  const opened = await openControlCenter({ dataDir }, platform);
+  const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const canonical = new URL(opened.canonicalUrl);
   const directBase = `http://127.0.0.1:${canonical.port}`;
   const openUrl = new URL(opened.openUrl);
@@ -186,7 +185,7 @@ describe('core lifecycle', () => {
   it('routes first auto-open through the same SecureCredentialStore launcher path', async () => {
     const dataDir = makeDataDir();
     const reads: Array<{ service: string; account: string }> = [];
-    const scopedAccount = bootstrapCredentialAccount(dataDir);
+    const scopedAccount = legacyBootstrapCredentialAccount(dataDir);
     const credentials: SecureCredentialStore = {
       read: (service, account) => {
         reads.push({ service, account });
@@ -652,7 +651,7 @@ describe('core lifecycle', () => {
       writeHeaders,
       JSON.stringify({ destinationPath: backupPath }),
     );
-    expect(backup.status).toBe(200);
+    expect(backup.status, backup.body).toBe(200);
 
     const pause = credentials.pauseNextBackupRead();
     const restoring = http(
@@ -779,10 +778,7 @@ describe('core lifecycle', () => {
     running.push(core);
 
     renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
-    const opened = await executeOpenCommand(
-      { dataDir, noOpen: false },
-      launcherPlatform,
-    );
+    const opened = await openControlCenter({ runtimeRoot: dataDir }, launcherPlatform);
 
     expect(opened.canonicalUrl).toBe(core.url);
     expect(launcherPlatform.openedUrls).toEqual([opened.openUrl]);
@@ -813,7 +809,7 @@ describe('core lifecycle', () => {
     const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
 
     await expect(
-      executeOpenCommand({ dataDir, noOpen: false }, launcherPlatform),
+      openControlCenter({ runtimeRoot: dataDir }, launcherPlatform),
     ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
   });
 

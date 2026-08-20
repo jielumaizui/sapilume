@@ -16,7 +16,7 @@ const eventLoopLag = monitorEventLoopDelay({ resolution: 10 });
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
 const core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });
-const opened = await openControlCenter({ dataDir }, platform);
+const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
 process.send?.({
   kind: 'ready',
   canonicalUrl: opened.canonicalUrl,

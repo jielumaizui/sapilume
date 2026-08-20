@@ -14,7 +14,7 @@ import { ProcessHermesCliRunner, type HermesCliRunner } from './hermes-cli.js';
 import { defaultHermesHome, defaultHermesPluginDir, HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 import type { HermesPluginProbe, HermesPluginStatus } from './hermes-observation.js';
 
-function enabledPluginNames(raw: string): readonly string[] {
+export function enabledPluginNames(raw: string): readonly string[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;

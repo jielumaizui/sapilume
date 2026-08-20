@@ -532,6 +532,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = buildAgentAdapterStack({
     database,
     requestedDataDir: deps.requestedDataDir,
+    installationId: deps.installationId,
     credentials: deps.credentials,
     userControl,
     sessions: agentSessions,

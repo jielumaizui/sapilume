@@ -10,11 +10,11 @@ describe('Windows Credential Manager bridge reader', () => {
     expect(defaultConnectorDataDir({
       platform: 'win32',
       localAppData: 'C:\\Users\\Ada\\AppData\\Local',
-    })).toBe('C:\\Users\\Ada\\AppData\\Local\\Sapilume');
+    })).toBe('C:\\Users\\Ada\\AppData\\Local\\Sapilume\\control\\runtime');
     expect(defaultConnectorDataDir({ platform: 'win32', homeDir: 'C:\\Users\\Ada' }))
-      .toBe('C:\\Users\\Ada\\AppData\\Local\\Sapilume');
+      .toBe('C:\\Users\\Ada\\AppData\\Local\\Sapilume\\control\\runtime');
     expect(defaultConnectorDataDir({ platform: 'darwin', homeDir: '/Users/ada' }))
-      .toBe('/Users/ada/Library/Application Support/Sapilume');
+      .toBe('/Users/ada/Library/Application Support/Sapilume/control/runtime');
   });
 
   it('uses the shared native Credential Manager owner rather than a shell reader', async () => {

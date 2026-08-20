@@ -1,0 +1,179 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import { InstallationLifecyclePayloadV1Schema, type InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { attestStableCoreActivation, finalizeInstallActivation } from './lifecycle-activation.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+
+const roots: string[] = [];
+const batons: InstallationLifecycleLockBaton[] = [];
+afterEach(() => {
+  while (batons.length > 0) batons.pop()!.release();
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+const digest = (value: string): string => createHash('sha256').update(Buffer.from(value, 'utf8')).digest('hex');
+const pairDigest = (value: unknown): string => digest(canonicalJsonScj1(value, Error));
+
+class OwnedService implements CoreServiceController {
+  readonly serviceKind = 'macos-launch-agent' as const;
+  readonly serviceId = 'com.sapilume.test';
+  readonly definitionPath: string;
+  constructor(private readonly definition: string, root: string, private readonly owned = true) {
+    this.definitionPath = join(root, 'service.plist');
+  }
+  renderDefinition(): string { return this.definition; }
+  readInstalledDefinition(): string | null { return this.definition; }
+  install(): Promise<void> { return Promise.resolve(); }
+  kickstart(): Promise<void> { return Promise.resolve(); }
+  unload(): Promise<void> { return Promise.resolve(); }
+  removeDefinition(): void {}
+  uninstall(): Promise<void> { return Promise.resolve(); }
+  isLoaded(): Promise<boolean> { return Promise.resolve(this.owned); }
+  loadedPid(): Promise<number | null> { return Promise.resolve(this.owned ? process.pid : null); }
+  ownsRuntime(): Promise<boolean> { return Promise.resolve(this.owned); }
+  uninstallRecoveryAction(): string { return 'test'; }
+}
+
+function createArtifact(controlRoot: string, operationId: string) {
+  const operationsRoot = join(controlRoot, 'operations');
+  const root = join(operationsRoot, operationId);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  chmodSync(operationsRoot, 0o700);
+  chmodSync(root, 0o700);
+  const facts = canonicalJsonScj1({ schema: 'INSTALL_FACTS_V1', target: 'test' }, Error);
+  writeFileSync(join(root, 'facts.scj1'), facts, { mode: 0o600 });
+  const manifest = canonicalJsonScj1({
+    schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1', operationId, kind: 'INSTALL',
+    entries: [{ path: 'facts.scj1', contentSchema: 'INSTALL_FACTS_V1', bytes: Buffer.byteLength(facts), sha256: digest(facts) }],
+  }, Error);
+  const manifestPath = join(root, 'manifest.scj1');
+  writeFileSync(manifestPath, manifest, { mode: 0o600 });
+  return {
+    root,
+    rootIdentity: rootIdentityV1(root, Error, 'darwin'),
+    manifestPath,
+    manifestBytes: Buffer.byteLength(manifest),
+    manifestSha256: digest(manifest),
+  };
+}
+
+function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
+  const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-activation-'));
+  roots.push(installationRoot);
+  const controlRoot = join(installationRoot, 'control');
+  mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
+  const operationId = randomUUID();
+  const attemptId = randomUUID();
+  const artifact = createArtifact(controlRoot, operationId);
+  const base = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+  if (base.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture must be active');
+  const pair = base.launcherControl.installationState.activePair;
+  const uiRoot = join(pair.executableRoot, pair.uiRootRelative);
+  mkdirSync(uiRoot, { recursive: true, mode: 0o700 });
+  const definition = 'stable-test-definition';
+  const service = new OwnedService(definition, installationRoot);
+  const serviceDefinitionDigest = digest(definition);
+  const activationReceipt = phase === 'FINALIZING' ? {
+    schema: 'LIFECYCLE_ACTIVATION_RECEIPT_V1' as const,
+    operationId,
+    pairRef: { pairId: pair.pairId, pairSha256: pairDigest(pair) },
+    activePairBindingId: pair.activePairBindingId,
+    serviceDefinitionDigest,
+    buildIdentity: pair.buildIdentity,
+    schemaFamily: pair.schemaFamily,
+    schemaVersion: pair.schemaVersion,
+    restoreEpoch: pair.restoreEpoch,
+    health: 'PASSED' as const,
+    ui: 'PASSED' as const,
+    observedAtMs: 9,
+  } : null;
+  const payload = InstallationLifecyclePayloadV1Schema.parse({
+    ...base,
+    launcherControl: {
+      ...base.launcherControl,
+      activePairRevision: 1,
+      applicationBarrier: { mode: 'CLOSED', revision: 1, reason: 'install', sinceMs: 2 },
+      launcherView: phase === 'RESTART_VERIFYING' ? {
+        targetPair: pair, previousPair: null, activationPhase: 'RESTART_VERIFYING', operationId,
+        baseActivePairRevision: 0,
+        launchAttempt: { attemptId, pairId: pair.pairId, phase: 'TARGET', state: 'INTENT', startedAtMs: 3 },
+      } : null,
+      operationControl: { operationId, kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: 3 },
+    },
+    coordinatorPayload: {
+      ...base.coordinatorPayload,
+      serviceRef: {
+        serviceKind: service.serviceKind,
+        serviceId: service.serviceId,
+        definitionPath: service.definitionPath,
+        definitionDigest: serviceDefinitionDigest,
+      },
+      currentOperation: {
+        operationId,
+        kind: 'INSTALL',
+        phasePayload: {
+          schema: 'INSTALL_PHASE_V1', phase, installMode: 'FRESH', baseStoreRevision: 0,
+          operationArtifact: artifact, sourceStateRef: null,
+          targetPairRef: { pairId: pair.pairId, pairSha256: pairDigest(pair) },
+          serviceDefinitionDigest, activationReceipt,
+          plannedIdentities: {
+            pairId: pair.pairId,
+            executableGenerationId: pair.executableGenerationId,
+            dataGenerationId: pair.dataGenerationId,
+            activePairBindingId: pair.activePairBindingId,
+          },
+        },
+      },
+    },
+  }) as InstallationLifecyclePayloadV1;
+  const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
+  batons.push(baton);
+  const storePath = join(controlRoot, 'installation-lifecycle.json');
+  new InstallationLifecycleStore(storePath).create(payload, baton);
+  const serviceDescriptor: CoreServiceDescriptor = { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' };
+  return { operationId, attemptId, artifact, baton, pair, service, serviceDescriptor, storePath, uiRoot };
+}
+
+describe('stable Core activation', () => {
+  it('attests the native service and commits only after artifact absence', async () => {
+    const value = fixture('RESTART_VERIFYING');
+    await expect(attestStableCoreActivation({
+      ...value,
+      launchAttemptToken: value.attemptId,
+      nowMs: 10,
+    })).resolves.toBe(true);
+    const stored = new InstallationLifecycleStore(value.storePath).read()!;
+    expect(stored.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(stored.coordinatorPayload.currentOperation).toBeNull();
+    expect(stored.coordinatorPayload.terminalReceipts.at(-1)?.summaryCode).toBe('INSTALL_COMPLETED');
+  });
+
+  it('leaves the exact operation untouched when native service ownership fails', async () => {
+    const value = fixture('RESTART_VERIFYING');
+    const foreign = new OwnedService('stable-test-definition', roots.at(-1)!, false);
+    await expect(attestStableCoreActivation({
+      ...value,
+      service: foreign,
+      launchAttemptToken: value.attemptId,
+      nowMs: 10,
+    })).rejects.toThrow(/SERVICE_ATTESTATION_FAILED/u);
+    expect(new InstallationLifecycleStore(value.storePath).read()?.launcherControl.storeRevision).toBe(0);
+  });
+
+  it('resumes the terminal CAS from a durable FINALIZING phase', () => {
+    const value = fixture('FINALIZING');
+    finalizeInstallActivation({ storePath: value.storePath, baton: value.baton, operationId: value.operationId, nowMs: 11 });
+    const stored = new InstallationLifecycleStore(value.storePath).read()!;
+    expect(stored.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(stored.coordinatorPayload.currentOperation).toBeNull();
+  });
+});

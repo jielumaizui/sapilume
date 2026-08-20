@@ -142,11 +142,11 @@ const inlineMutations = [
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
   },
   {
-    name: 'superseded model credential uninstall ownership',
-    target: 'apps/core/src/composition/uninstall-credential-cleanup.ts',
-    search: "WHERE owner_kind = 'MODEL_PROFILE'",
-    replacement: 'WHERE 0',
-    suite: 'src/composition/uninstall-credential-cleanup.test.ts',
+    name: 'retained uninstall model credential ownership',
+    target: 'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts',
+    search: "...models.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null).map((row) => ({",
+    replacement: '...models.filter((_row) => false).map((row) => ({',
+    suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
   },
   {
     name: 'retrieval influence eligibility',

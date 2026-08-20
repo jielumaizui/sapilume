@@ -14,6 +14,7 @@ import {
   BackupKeyInvalid,
   BackupKeyMissing,
   ensureBackupKey,
+  inspectBackupArchive,
   readBackupKey,
   restoreBackupArchiveToFile,
   writeBackupArchive,
@@ -67,6 +68,7 @@ describe('SAPBK02 chunked archive', () => {
       onProgress: (processed) => writeProgress.push(processed),
     });
     expect(written).toMatchObject({ formatVersion: BACKUP_FORMAT_VERSION, chunkCount: 2 });
+    await expect(inspectBackupArchive({ key, archivePath, maxSchemaVersion: 1 })).resolves.toEqual(written);
     const restored = await restoreBackupArchiveToFile({
       key,
       archivePath,

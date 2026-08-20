@@ -35,16 +35,18 @@ export function installApplicationAdmissionTransport(input: {
   input.app.addHook('onRequest', async (request, reply) => {
     if (input.bypass?.(request) === true) return;
     const controller = new AbortController();
-    const onDisconnected = (): void => {
-      if (!reply.raw.writableEnded) controller.abort();
-    };
+    const onAborted = (): void => controller.abort();
+    const onResponseClose = (): void => controller.abort();
     const removeListeners = (): void => {
-      request.raw.off('aborted', onDisconnected);
-      reply.raw.off('close', onDisconnected);
+      request.raw.off('aborted', onAborted);
+      reply.raw.off('close', onResponseClose);
     };
     requests.set(request.id, { controller, removeListeners });
-    request.raw.once('aborted', onDisconnected);
-    reply.raw.once('close', onDisconnected);
+    // IncomingMessage covers an incomplete request body. Once the body is
+    // complete, ServerResponse close covers a disconnect; the normal close is
+    // harmless because onResponse removes this listener first.
+    request.raw.once('aborted', onAborted);
+    reply.raw.once('close', onResponseClose);
     try {
       await input.admissionGate.enter(
         request.id,
@@ -55,10 +57,6 @@ export function installApplicationAdmissionTransport(input: {
       release(request);
       throw error;
     }
-  });
-  input.app.addHook('onSend', async (request, _reply, payload) => {
-    release(request);
-    return payload;
   });
   input.app.addHook('onResponse', async (request) => {
     release(request);
@@ -71,7 +69,7 @@ export function installApplicationAdmissionTransport(input: {
     requestSignal(request: FastifyRequest): AbortSignal {
       const tracked = requests.get(request.id);
       if (tracked === undefined) {
-        throw new ApplicationAdmissionCancelled();
+        throw new ApplicationAdmissionCancelled('signal-after-release');
       }
       return tracked.controller.signal;
     },

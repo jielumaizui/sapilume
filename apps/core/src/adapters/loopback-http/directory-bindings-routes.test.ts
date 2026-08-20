@@ -36,7 +36,7 @@ async function fixture() {
   });
   runningCores.push(core);
   const canonical = new URL(core.url);
-  const opened = await openControlCenter({ dataDir }, platform);
+  const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
   if (ticket === null) throw new Error('missing browser ticket');
   const bootstrapped = await http({

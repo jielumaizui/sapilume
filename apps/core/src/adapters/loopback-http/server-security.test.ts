@@ -55,7 +55,7 @@ async function bootstrapSession(input: {
   canonicalHost: string;
   canonicalOrigin: string;
 }): Promise<{ sessionToken: string; csrfToken: string }> {
-  const opened = await openControlCenter({ dataDir: input.dataDir }, input.platform);
+  const opened = await openControlCenter({ runtimeRoot: input.dataDir }, input.platform);
   const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
   if (ticket === null) throw new Error('missing browser ticket');
   const response = await http({

@@ -38,3 +38,18 @@ export async function ensureOwnedBootstrapCredential(input: {
   input.registry.recordCredentialAccount(input.service, input.scopedAccount);
   return { secret, created };
 }
+
+/** Activation consumes an already-materialized store ref; it never repairs or creates one. */
+export async function requireOwnedBootstrapCredential(input: {
+  credentials: SecureCredentialStore;
+  registry: CredentialOwnershipRegistry;
+  service: string;
+  scopedAccount: string;
+}): Promise<string> {
+  if (!input.registry.listCredentialAccounts().some(
+    ({ service, account }) => service === input.service && account === input.scopedAccount,
+  )) throw new Error('BOOTSTRAP_CREDENTIAL_REFERENCE_ABSENT');
+  const secret = await input.credentials.read(input.service, input.scopedAccount);
+  if (secret === null || secret.length < 32) throw new Error('BOOTSTRAP_CREDENTIAL_INVALID');
+  return secret;
+}

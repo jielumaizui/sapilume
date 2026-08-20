@@ -58,7 +58,7 @@ function seededDatabase(dataDir: string, installationId: string, grantState: 'gr
   const db = openDatabase(path, 1_000);
   openDatabases.push(db);
   runMigrations(db, defaultMigrationsDir);
-  db.run('INSERT INTO app_installations VALUES (?, 43119, 1)', installationId);
+  db.run('INSERT INTO app_installations VALUES (?, 43119, 1, NULL, NULL)', installationId);
   db.run(`INSERT INTO uc_users VALUES ('user-1','zh','done',1,1)`);
   db.run(
     `INSERT INTO se_sources VALUES ('source-1','user-1','FILE',?,NULL,NULL,NULL,1,'ACTIVE',1)`,

@@ -123,6 +123,7 @@ function main() {
         PYTHONDONTWRITEBYTECODE: '1',
         PNPM_HOME: '',
         COREPACK_HOME: '',
+        ...(nodeArchive === null ? {} : { SAPILUME_VERIFIED_NODE_ARCHIVE: resolve(nodeArchive) }),
       },
       stdio: 'inherit',
     });

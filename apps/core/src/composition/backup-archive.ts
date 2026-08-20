@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { open, stat } from 'node:fs/promises';
+import { lstat, open, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import {
   SecureCredentialAlreadyExists,
@@ -335,21 +335,20 @@ export async function writeBackupArchive(input: {
   }
 }
 
-export async function restoreBackupArchiveToFile(input: {
+async function consumeBackupArchive(input: {
   key: Buffer;
   archivePath: string;
-  databasePath: string;
   maxSchemaVersion: number;
+  onDatabaseChunk?: ((chunk: Buffer) => Promise<void>) | undefined;
   onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
 }): Promise<BackupManifest> {
   if (input.key.length !== KEY_BYTES) throw new BackupKeyInvalid();
-  const archiveStat = await stat(input.archivePath);
+  const archiveStat = await lstat(input.archivePath);
   const maxArchiveBytes = MAX_BACKUP_DATABASE_BYTES + 16 * 1024 * 1024;
-  if (!archiveStat.isFile() || archiveStat.size > maxArchiveBytes) {
+  if (!archiveStat.isFile() || archiveStat.isSymbolicLink() || archiveStat.nlink !== 1 || archiveStat.size > maxArchiveBytes) {
     throw new BackupResourceLimitExceeded(`archive exceeds ${maxArchiveBytes} bytes`);
   }
   const source = await open(input.archivePath, 'r');
-  const destination = await open(input.databasePath, 'wx', 0o600);
   const hash = createHash('sha256');
   let position = 0;
   let databaseByteLength = 0;
@@ -408,7 +407,7 @@ export async function restoreBackupArchiveToFile(input: {
           throw new BackupResourceLimitExceeded('decrypted database exceeds the product cap');
         }
         hash.update(plaintext);
-        await writeExactly(destination, plaintext);
+        await input.onDatabaseChunk?.(plaintext);
         input.onProgress?.(position, archiveStat.size);
         expectedIndex += 1;
         continue;
@@ -450,11 +449,42 @@ export async function restoreBackupArchiveToFile(input: {
       if (await readExactly(source, trailing, position, true)) {
         throw new BackupArchiveInvalid('trailing bytes after the final manifest');
       }
-      await destination.sync();
       input.onProgress?.(archiveStat.size, archiveStat.size);
       return manifest;
     }
   } finally {
-    await Promise.allSettled([source.close(), destination.close()]);
+    await source.close();
+  }
+}
+
+/** Authenticates the complete bounded SAPBK02 stream and manifest without materializing database plaintext. */
+export function inspectBackupArchive(input: {
+  readonly key: Buffer;
+  readonly archivePath: string;
+  readonly maxSchemaVersion: number;
+}): Promise<BackupManifest> {
+  return consumeBackupArchive(input);
+}
+
+export async function restoreBackupArchiveToFile(input: {
+  key: Buffer;
+  archivePath: string;
+  databasePath: string;
+  maxSchemaVersion: number;
+  onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
+}): Promise<BackupManifest> {
+  const destination = await open(input.databasePath, 'wx', 0o600);
+  try {
+    const manifest = await consumeBackupArchive({
+      key: input.key,
+      archivePath: input.archivePath,
+      maxSchemaVersion: input.maxSchemaVersion,
+      onProgress: input.onProgress,
+      onDatabaseChunk: (chunk) => writeExactly(destination, chunk),
+    });
+    await destination.sync();
+    return manifest;
+  } finally {
+    await destination.close();
   }
 }

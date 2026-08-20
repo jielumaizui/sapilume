@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   closeSync,
+  lstatSync,
+  realpathSync,
+  statSync,
   fsyncSync,
   readSync,
   writeSync,
@@ -15,19 +19,16 @@ import {
 } from '../modules/data-lifecycle/portable-archive-facts.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 
-/**
- * The one filesystem target discipline for composition-level publishers
- * (backup archives and human-readable exports): directory identity, same-
- * filesystem checks, fsync helpers, free-space preflight and the managed
- * destination rules. Each publisher maps failures to its own typed error
- * family through the injected factories; no publisher re-implements these.
- */
+/** Shared filesystem identity, publication, permission and managed-target owner. */
 export interface DirectoryIdentity {
   path: string;
   dev: number | bigint;
   ino: number | bigint;
 }
 
+export type RootIdentityV1 = Readonly<{ schema: 'ROOT_IDENTITY_V1'; platform: 'darwin' | 'win32';
+  canonicalPathSha256: string; deviceIdDecimal: string; inodeDecimal: string }>;
+export type ArtifactPathV1 = Readonly<{ path: string; pathComparisonKey: string; components: readonly string[] }>;
 export interface RegularFileIdentity {
   path: string;
   dev: number | bigint;
@@ -54,11 +55,98 @@ export interface PortableScratchLeaf {
 export const PORTABLE_SCRATCH_DIRECTORY = '.sapilume-portable-scratch';
 
 const UUID_LOWERCASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-
+const SHA256_LOWERCASE = /^[0-9a-f]{64}$/u;
+const UNSIGNED_DECIMAL = /^(?:0|[1-9][0-9]*)$/u;
+const ARTIFACT_COMPONENT = /^[A-Za-z0-9._-]{1,128}$/u;
+const WINDOWS_RESERVED_STEM = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/iu;
 export function isPortableScratchToken(value: string): boolean {
   return UUID_LOWERCASE.test(value);
 }
 
+function canonicalUnsignedDecimal(value: number | bigint, field: string, invalid: (detail: string) => Error): string {
+  if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0)) {
+    throw invalid(`${field} is not a safe unsigned integer`);
+  }
+  const decimal = BigInt(value).toString(10);
+  if (!UNSIGNED_DECIMAL.test(decimal)) throw invalid(`${field} is not canonical unsigned decimal`);
+  return decimal;
+}
+
+function lifecyclePlatform(platform: NodeJS.Platform, invalid: (detail: string) => Error): 'darwin' | 'win32' {
+  if (platform !== 'darwin' && platform !== 'win32') throw invalid('root identity platform is unsupported');
+  return platform;
+}
+
+export function rootIdentityV1(path: string, invalid: (detail: string) => Error,
+  platform: NodeJS.Platform = process.platform): RootIdentityV1 {
+  if (!isAbsolute(path)) throw invalid('root identity path must be absolute');
+  try {
+    const link = lstatSync(path, { bigint: true });
+    if (!link.isDirectory() || link.isSymbolicLink()) throw invalid('root identity path is not a direct directory');
+    const canonicalPath = realpathSync.native(path);
+    const found = statSync(canonicalPath, { bigint: true });
+    if (!found.isDirectory() || found.dev === 0n || found.ino === 0n) throw invalid('root identity is not a stable directory');
+    return Object.freeze({
+      schema: 'ROOT_IDENTITY_V1', platform: lifecyclePlatform(platform, invalid),
+      canonicalPathSha256: createHash('sha256').update(Buffer.from(canonicalPath, 'utf8')).digest('hex'),
+      deviceIdDecimal: canonicalUnsignedDecimal(found.dev, 'root device id', invalid), inodeDecimal: canonicalUnsignedDecimal(found.ino, 'root inode', invalid),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('root identity')) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw invalid(`root identity cannot be established: ${reason}`);
+  }
+}
+
+export function verifyRootIdentityV1(path: string, value: unknown, invalid: (detail: string) => Error,
+  platform: NodeJS.Platform = process.platform): RootIdentityV1 {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('root identity is not an object');
+  const object = value as Record<string, unknown>;
+  if (Object.keys(object).sort().join(',') !== 'canonicalPathSha256,deviceIdDecimal,inodeDecimal,platform,schema') {
+    throw invalid('root identity keys are not exact');
+  }
+  if (object['schema'] !== 'ROOT_IDENTITY_V1'
+    || object['platform'] !== lifecyclePlatform(platform, invalid)
+    || typeof object['canonicalPathSha256'] !== 'string' || !SHA256_LOWERCASE.test(object['canonicalPathSha256'])
+    || typeof object['deviceIdDecimal'] !== 'string' || !UNSIGNED_DECIMAL.test(object['deviceIdDecimal'])
+    || typeof object['inodeDecimal'] !== 'string' || !UNSIGNED_DECIMAL.test(object['inodeDecimal'])
+    || object['deviceIdDecimal'] === '0' || object['inodeDecimal'] === '0') {
+    throw invalid('root identity fields are invalid');
+  }
+  const expected = rootIdentityV1(path, invalid, platform);
+  if (object['canonicalPathSha256'] !== expected.canonicalPathSha256 || object['deviceIdDecimal'] !== expected.deviceIdDecimal
+    || object['inodeDecimal'] !== expected.inodeDecimal) {
+    throw invalid('root identity does not match the canonical directory');
+  }
+  return expected;
+}
+
+export function parseArtifactPathV1(value: string, invalid: (detail: string) => Error): ArtifactPathV1 {
+  if (typeof value !== 'string' || value.length < 1 || Buffer.byteLength(value, 'ascii') > 4096
+    || !/^[\x00-\x7f]+$/u.test(value) || value.startsWith('/') || value.includes('\\') || value.includes(':')) {
+    throw invalid('artifact path is not a bounded ASCII relative path');
+  }
+  const components = value.split('/');
+  for (const component of components) {
+    const stem = component.split('.')[0] ?? '';
+    if (!ARTIFACT_COMPONENT.test(component) || component.startsWith('.') || component.endsWith('.')
+      || component === '.' || component === '..' || WINDOWS_RESERVED_STEM.test(stem)) {
+      throw invalid('artifact path component is invalid');
+    }
+  }
+  return Object.freeze({ path: value, pathComparisonKey: components.map((part) => part.toLowerCase()).join('/'), components });
+}
+
+export function validateArtifactPathSetV1(paths: readonly string[], invalid: (detail: string) => Error): readonly ArtifactPathV1[] {
+  const parsed = paths.map((path) => parseArtifactPathV1(path, invalid))
+    .sort((left, right) => left.pathComparisonKey < right.pathComparisonKey ? -1 : left.pathComparisonKey > right.pathComparisonKey ? 1 : 0);
+  for (let index = 1; index < parsed.length; index += 1) {
+    const previous = parsed[index - 1]!.pathComparisonKey;
+    const current = parsed[index]!.pathComparisonKey;
+    if (current === previous || current.startsWith(`${previous}/`)) throw invalid('artifact path set collides');
+  }
+  return parsed;
+}
 /** Called only by the composition root before it can create private artifacts. */
 export function enforceOwnerOnlyUmask(): void {
   if (process.platform === 'win32') return;
@@ -561,6 +649,31 @@ export function sameDirectory(
   right: { readonly dev: number | bigint; readonly ino: number | bigint },
 ): boolean {
   return left.dev === right.dev && left.ino === right.ino;
+}
+
+/** Atomically publishes one complete owner-only directory without replacement. */
+export function publishOwnerOnlyDirectory(input: {
+  readonly staging: DirectoryIdentity;
+  readonly destinationPath: string;
+  readonly parent: DirectoryIdentity;
+  readonly invalid: (detail: string) => Error;
+}): DirectoryIdentity {
+  if (dirname(input.staging.path) !== input.parent.path || dirname(input.destinationPath) !== input.parent.path) {
+    throw input.invalid('directory publication does not share one parent');
+  }
+  const staging = ownerOnlyDirectoryIdentity(input.staging.path, input.invalid);
+  const parent = ownerOnlyDirectoryIdentity(input.parent.path, input.invalid);
+  if (!sameDirectory(staging, input.staging) || !sameDirectory(parent, input.parent)) {
+    throw input.invalid('directory publication identity changed');
+  }
+  try {
+    const published = secureNativeFiles.publishOwnerOnlyDirectory(
+      staging.path, input.destinationPath, BigInt(staging.dev), BigInt(staging.ino), BigInt(parent.dev), BigInt(parent.ino),
+    );
+    return { path: published.path, dev: published.dev, ino: published.ino };
+  } catch (error) {
+    return rejectFilesystemError(error, input.invalid, 'owner-only directory publication failed');
+  }
 }
 
 export function inside(candidate: string, parent: string): boolean {

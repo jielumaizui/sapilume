@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   openControlCenter,
@@ -11,29 +11,11 @@ import {
   restoreOfflineBackup,
   type OfflineRestoreResult,
 } from './composition/offline-restore.js';
-import { CoreAlreadyRunning } from './composition/core-instance-lock.js';
 import {
-  SapilumeInstaller,
-  RuntimeFileCoreSupervision,
-} from './composition/installer.js';
-import { type InstallLayout } from './composition/install-layout.js';
-import {
-  CodexPluginInstaller,
-} from './adapters/codex/codex-plugin-installer.js';
-import { ProcessCodexCliRunner } from './adapters/codex/codex-cli-process.js';
-import { FileCodexPluginProbe } from './adapters/codex/codex-plugin-probe.js';
-import { ClaudeCodeHookInstaller } from './adapters/claude-code/claude-code-hook-installer.js';
-import { OpenCodePluginInstaller } from './adapters/opencode/opencode-plugin-installer.js';
-import { HermesPluginInstaller } from './adapters/hermes/hermes-plugin-installer.js';
-import { hermesInstallationIdForDataDir } from './adapters/hermes/hermes-plugin-definition.js';
-import { ClinePluginInstaller } from './adapters/cline/cline-plugin-installer.js';
-import { clineInstallationIdForDataDir } from './adapters/cline/cline-plugin-definition.js';
-import { OpenClawPluginInstaller } from './adapters/openclaw/openclaw-plugin-installer.js';
-import { openClawInstallationIdForDataDir } from './adapters/openclaw/openclaw-plugin-definition.js';
-import { defaultOpenClawPluginRoot } from './adapters/openclaw/openclaw-paths.js';
-import { openCodeInstallationIdForDataDir, OPENCODE_PLUGIN_FILENAME } from './adapters/opencode/opencode-plugin-definition.js';
-import { CLAUDE_CODE_AGENT_TYPE, CLINE_AGENT_TYPE, CODEX_AGENT_TYPE, HERMES_AGENT_TYPE, OPENCODE_AGENT_TYPE, OPENCLAW_AGENT_TYPE } from './modules/user-control/agent-catalog.js';
-import { config } from './config.js';
+  InstallationLifecycleInProgress,
+  type InstallationLifecycleLockBaton,
+} from './composition/installation-lifecycle-lock.js';
+import { stableCoreServiceDescriptor, type InstallLayout } from './composition/install-layout.js';
 import {
   startCore,
   type RunningCore,
@@ -45,29 +27,100 @@ import {
   type InstallLifecyclePlatformAdapter,
   type PlatformAdapter,
 } from './platform/platform-adapter.js';
-import {
-  agentBindingCredentialAccount,
-  bootstrapCredentialAccount,
-} from '@sapilume/contracts/credential-account';
-import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
-import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
-import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
-import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
-import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
-import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
-import {
-  CODEX_MARKETPLACE_NAME,
-  CODEX_PLUGIN_ID,
-} from './adapters/codex/codex-plugin-identity.js';
-import {
-  CONNECTOR_BOOTSTRAP_SERVICE,
-  CONTROL_CENTER_BOOTSTRAP_SERVICE,
-} from './composition/control-center-credential.js';
-import { BACKUP_KEY_ACCOUNT, BACKUP_KEY_SERVICE } from './composition/backup-archive.js';
 import { executeTestDataReset, planTestDataReset } from './composition/test-data-reset.js';
 import { defaultMigrationsDir } from './composition/paths.js';
+import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './composition/installation-lifecycle-contract.js';
+import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
+import { canonicalJsonScj1 } from './support/canonical-json.js';
+import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
+import { ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
+
+export interface StableCoreLaunchInput {
+  readonly pair: ActivePairV1;
+  readonly applicationBarrier: InstallationLifecyclePayloadV1['launcherControl']['applicationBarrier'];
+  readonly operationToken: string | null;
+  readonly launchAttemptToken: string | null;
+}
+
+/** Stable-launcher-only production bootstrap. The launcher retains the baton until this promise settles. */
+export async function startStableCore(
+  input: StableCoreLaunchInput,
+  baton: InstallationLifecycleLockBaton,
+): Promise<void> {
+  if (!baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
+  const controlRoot = baton.dataDir;
+  const installationRoot = dirname(controlRoot);
+  const storePath = join(controlRoot, 'installation-lifecycle.json');
+  const payload = new InstallationLifecycleStore(storePath).read();
+  if (payload === null || payload.launcherControl.installationState.mode !== 'ACTIVE') {
+    throw new Error('INSTALLATION_LIFECYCLE_ACTIVE_PAIR_ABSENT');
+  }
+  const invalid = (detail: string): Error => new Error(detail);
+  const control = payload.launcherControl;
+  const activePair = control.installationState.activePair;
+  if (activePair === null) throw new Error('INSTALLATION_LIFECYCLE_ACTIVE_PAIR_ABSENT');
+  if (canonicalJsonScj1(activePair, invalid) !== canonicalJsonScj1(input.pair, invalid)
+    || canonicalJsonScj1(control.applicationBarrier, invalid) !== canonicalJsonScj1(input.applicationBarrier, invalid)
+    || (control.operationControl?.operationId ?? null) !== input.operationToken
+    || (control.launcherView?.launchAttempt?.attemptId ?? null) !== input.launchAttemptToken) {
+    throw new Error('STABLE_CORE_LAUNCH_CONTEXT_STALE');
+  }
+  const platform = createDefaultPlatformAdapter();
+  if (!isInstallLifecyclePlatformAdapter(platform)) throw new Error('INSTALL_LIFECYCLE_PLATFORM_UNAVAILABLE');
+  const layout = platform.resolveInstallLayout(process.env, installationRoot);
+  if (layout.installationRoot !== installationRoot || layout.controlRoot !== controlRoot
+    || layout.lifecycleStorePath !== storePath) throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
+  const service = platform.createCoreLauncher(layout);
+  const serviceDescriptor = stableCoreServiceDescriptor(layout);
+  let baselineAttested = false;
+  const core = await startCore({
+    platform,
+    lifecycle: {
+      installationRoot,
+      controlRoot,
+      storePath,
+      installationId: control.installationId,
+      controlCenterPort: control.controlCenterPort,
+      pair: activePair,
+      baton,
+      activate: async ({ uiRoot }) => {
+        const ready = await attestStableCoreActivation({
+          storePath,
+          baton,
+          pair: activePair,
+          launchAttemptToken: input.launchAttemptToken,
+          uiRoot,
+          nowMs: Date.now(),
+          service,
+          serviceDescriptor,
+        });
+        baselineAttested = !ready
+          && new InstallationLifecycleStore(storePath).read()?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
+        return ready;
+      },
+    },
+    autoOpen: false,
+  });
+  if (baselineAttested) {
+    await core.close();
+    return;
+  }
+  process.stdout.write(`Sapilume Control Center: ${core.url}\n`);
+  await new Promise<void>((resolveShutdown, rejectShutdown) => {
+    let closing = false;
+    const close = (): void => {
+      if (closing) return;
+      closing = true;
+      process.off('SIGINT', close);
+      process.off('SIGTERM', close);
+      void core.close().then(resolveShutdown, rejectShutdown);
+    };
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
+  });
+}
 
 export interface CliFlags {
   dataDir?: string | undefined;
@@ -76,6 +129,8 @@ export interface CliFlags {
   backupPath?: string | undefined;
   resetMode?: 'plan' | 'execute' | undefined;
   planDigest?: string | undefined;
+  deleteData?: true | undefined;
+  deleteMode?: 'plan' | 'execute' | undefined;
 }
 
 export interface CliInvocation {
@@ -121,16 +176,26 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
       flags.backupPath = requiredValue(args, index, '--backup');
       index += 1;
     } else if (arg === '--plan' || arg === '--execute') {
-      if (command !== 'reset-test-data' || flags.resetMode !== undefined) {
-        throw new Error(`${arg} is only valid once with dev reset-test-data`);
+      if (command === 'reset-test-data') {
+        if (flags.resetMode !== undefined) throw new Error(`${arg} is only valid once with dev reset-test-data`);
+        flags.resetMode = arg === '--plan' ? 'plan' : 'execute';
+      } else if (command === 'uninstall') {
+        if (flags.deleteMode !== undefined) throw new Error(`${arg} is only valid once with uninstall --delete-data`);
+        flags.deleteMode = arg === '--plan' ? 'plan' : 'execute';
+      } else {
+        throw new Error(`${arg} is only valid with dev reset-test-data or uninstall --delete-data`);
       }
-      flags.resetMode = arg === '--plan' ? 'plan' : 'execute';
     } else if (arg === '--plan-digest') {
-      if (command !== 'reset-test-data') {
-        throw new Error('--plan-digest is only valid with dev reset-test-data');
+      if (command !== 'reset-test-data' && command !== 'uninstall') {
+        throw new Error('--plan-digest is only valid with dev reset-test-data or uninstall --delete-data');
       }
       flags.planDigest = requiredValue(args, index, '--plan-digest');
       index += 1;
+    } else if (arg === '--delete-data') {
+      if (command !== 'uninstall' || flags.deleteData === true) {
+        throw new Error('--delete-data is only valid once with uninstall');
+      }
+      flags.deleteData = true;
     } else {
       throw new Error(`unknown argument: ${arg ?? ''}`);
     }
@@ -149,19 +214,36 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
       throw new Error('--plan-digest is not valid with --plan');
     }
   }
+  if (command === 'uninstall') {
+    if (flags.deleteData === true && flags.deleteMode === undefined) {
+      throw new Error('uninstall --delete-data requires exactly one of --plan/--execute');
+    }
+    if (flags.deleteData !== true && (flags.deleteMode !== undefined || flags.planDigest !== undefined)) {
+      throw new Error('--plan, --execute and --plan-digest require uninstall --delete-data');
+    }
+    if (flags.deleteMode === 'execute' && flags.planDigest === undefined) {
+      throw new Error('uninstall --delete-data --execute requires --plan-digest');
+    }
+    if (flags.deleteMode === 'plan' && flags.planDigest !== undefined) {
+      throw new Error('--plan-digest is not valid with uninstall --delete-data --plan');
+    }
+  }
   return flags;
 }
 
 export function parseCliArguments(args: string[]): CliInvocation {
   const first = args[0];
-  const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;
+  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;
   let command: CliInvocation['command'];
   let flagArgs: string[];
   if (first === 'dev' && args[1] === 'reset-test-data') {
     command = 'reset-test-data';
     flagArgs = args.slice(2);
-  } else if (first === undefined || first.startsWith('-')) {
+  } else if (first === 'dev' && args[1] === 'serve') {
     command = 'serve';
+    flagArgs = args.slice(2);
+  } else if (first === undefined || first.startsWith('-')) {
+    command = 'open';
     flagArgs = args;
   } else if ((commands as readonly string[]).includes(first)) {
     command = first as CliInvocation['command'];
@@ -189,13 +271,15 @@ export function toStartCoreOptions(flags: CliFlags): StartCoreOptions {
 function usage(): string {
   return [
     'Usage:',
-    '  sapilume serve  [--data-dir DIR] [--port N] [--no-open]',
+    '  sapilume dev serve [--data-dir DIR] [--port N] [--no-open]',
     '  sapilume open   [--data-dir DIR]',
     '  sapilume doctor [--data-dir DIR]',
     '  sapilume restore --backup FILE [--data-dir DIR]',
     '  sapilume install [--data-dir DIR]    (supported host platform)',
     '  sapilume repair [--data-dir DIR]     (supported host platform)',
     '  sapilume uninstall [--data-dir DIR]  (supported host platform)',
+    '  sapilume uninstall --delete-data --plan [--data-dir DIR]',
+    '  sapilume uninstall --delete-data --execute --plan-digest SHA256 [--data-dir DIR]',
     '  sapilume dev reset-test-data --data-dir DIR --plan',
     '  sapilume dev reset-test-data --data-dir DIR --execute --plan-digest SHA256',
   ].join('\n');
@@ -252,7 +336,9 @@ export function executeOpenCommand(
   flags: CliFlags,
   platform: PlatformAdapter,
 ): Promise<OpenedControlCenter> {
-  return openControlCenter(flags, platform);
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  const layout = lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir);
+  return openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }, platform);
 }
 
 async function commandOpen(flags: CliFlags): Promise<void> {
@@ -287,15 +373,16 @@ export function executeRestoreCommand(
   if (flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   return restoreOfflineBackup({
-    dataDir: flags.dataDir,
+    layout: lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir),
     backupPath: flags.backupPath,
-    platform,
+    platform: lifecyclePlatform,
   });
 }
 
 /**
- * Reject before resolving any layout or constructing an installer so an
+ * Reject before resolving any layout or constructing the lifecycle owner so an
  * unsupported host cannot mutate an Agent configuration and then fail in a
  * platform-specific startup command.
  */
@@ -310,105 +397,12 @@ export function requireInstallLifecyclePlatform(
   return platform;
 }
 
-/** Builds the production installer for the resolved layout. */
-function buildInstaller(
+/** Builds the production installation lifecycle owner for the resolved layout. */
+function buildInstallationLifecycle(
   layout: InstallLayout,
   platform: InstallLifecyclePlatformAdapter,
-): SapilumeInstaller {
-  const claudeCodeHooks = new ClaudeCodeHookInstaller(layout.claudeCodeHome, {
-    nodePath: layout.nodePath,
-    bridgeMainPath: layout.claudeCodeBridgeMainPath,
-  });
-  const openCodePlugin = new OpenCodePluginInstaller(layout.openCodeConfigDir, {
-    bridgePluginPath: layout.openCodeBridgePluginPath,
-    installationIdPath: join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
-    installationId: openCodeInstallationIdForDataDir(layout.dataDir),
-  });
-  const hermesPlugin = new HermesPluginInstaller(layout.hermesHome, {
-    nodePath: layout.nodePath,
-    bridgeMainPath: layout.hermesBridgeMainPath,
-    dataDir: layout.dataDir,
-    installationIdPath: join(layout.hermesHome, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
-    installationId: hermesInstallationIdForDataDir(layout.dataDir),
-  });
-  const clinePlugin = new ClinePluginInstaller(join(layout.clineHome, 'plugins'), {
-    bridgePluginPath: layout.clineBridgePluginPath,
-    dataDir: layout.dataDir,
-    installationIdPath: join(layout.clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME),
-    installationId: clineInstallationIdForDataDir(layout.dataDir),
-  });
-  const openClawPluginRoot = defaultOpenClawPluginRoot(layout.dataDir);
-  const openClawPlugin = new OpenClawPluginInstaller({
-    bridgePluginPath: layout.openClawBridgePluginPath,
-    dataDir: layout.dataDir,
-    installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME),
-    installationId: openClawInstallationIdForDataDir(layout.dataDir),
-  }, {
-    environment: { ...process.env, OPENCLAW_STATE_DIR: layout.openClawStateDir, OPENCLAW_CONFIG_PATH: layout.openClawConfigPath },
-    timeoutMs: config.codexCliMutationTimeoutMs.value,
-  });
-  return new SapilumeInstaller(layout, {
-    launcher: platform.createCoreLauncher(layout),
-    claudeCodeHooks: {
-      agentType: CLAUDE_CODE_AGENT_TYPE,
-      claudeDir: layout.claudeCodeHome,
-      bridgeMainPath: layout.claudeCodeBridgeMainPath,
-      installOrRepair: () => claudeCodeHooks.installOrRepair(),
-      uninstall: () => claudeCodeHooks.uninstall(),
-      residue: () => claudeCodeHooks.residue(),
-    },
-    openCodePlugin: {
-      agentType: OPENCODE_AGENT_TYPE,
-      pluginDir: openCodePlugin.pluginDir(),
-      bridgePluginPath: layout.openCodeBridgePluginPath,
-      installOrRepair: () => openCodePlugin.installOrRepair(),
-      uninstall: () => openCodePlugin.uninstall(),
-      residue: () => openCodePlugin.residue(),
-    },
-    hermesPlugin: {
-      agentType: HERMES_AGENT_TYPE,
-      pluginDir: hermesPlugin.pluginDir(),
-      entryPath: hermesPlugin.entryPath(),
-      bridgeMainPath: layout.hermesBridgeMainPath,
-      installOrRepair: () => hermesPlugin.installOrRepair(),
-      uninstall: () => hermesPlugin.uninstall(),
-      residue: () => hermesPlugin.residue(),
-    },
-    clinePlugin: {
-      agentType: CLINE_AGENT_TYPE,
-      pluginDir: join(layout.clineHome, 'plugins'),
-      pluginPath: clinePlugin.pluginPath(),
-      sessionShutdownHookPath: clinePlugin.sessionShutdownHookPath(),
-      bridgePluginPath: layout.clineBridgePluginPath,
-      installOrRepair: () => clinePlugin.installOrRepair(),
-      uninstall: () => clinePlugin.uninstall(),
-      residue: () => clinePlugin.residue(),
-    },
-    openClawPlugin: {
-      agentType: OPENCLAW_AGENT_TYPE,
-      pluginRoot: openClawPlugin.pluginRoot(),
-      bridgePluginPath: layout.openClawBridgePluginPath,
-      installOrRepair: () => openClawPlugin.installOrRepair(),
-      uninstall: () => openClawPlugin.uninstall(),
-      residue: () => openClawPlugin.residue(),
-    },
-    pluginInstaller: new CodexPluginInstaller(
-      {
-        templatesDir: layout.templatesDir,
-        nodePath: layout.nodePath,
-        bridgeMainPath: layout.bridgeMainPath,
-      },
-      new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value),
-    ),
-    supervision: new RuntimeFileCoreSupervision(layout.dataDir),
-    probePlugin: () =>
-      new FileCodexPluginProbe(layout.codexHome, {
-        nodePath: layout.nodePath,
-        bridgeMainPath: layout.bridgeMainPath,
-      }).probeCodexPlugin(),
-    credentials: platform.credentials,
-    credentialStoreLabel: platform.credentialStoreLabel,
-  });
+): ProductionInstallationLifecycle {
+  return new ProductionInstallationLifecycle(layout, platform);
 }
 
 export function executeInstallCommand(
@@ -416,12 +410,12 @@ export function executeInstallCommand(
   platform: PlatformAdapter,
 ): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).install();
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).install();
 }
 
 export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).repair();
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).repair();
 }
 
 export function executeUninstallCommand(
@@ -429,7 +423,22 @@ export function executeUninstallCommand(
   platform: PlatformAdapter,
 ): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return buildInstaller(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).uninstall();
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).uninstall();
+}
+
+export function planDeleteDataCommand(flags: CliFlags, platform: PlatformAdapter) {
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  return buildInstallationLifecycle(
+    lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform,
+  ).planDeleteData();
+}
+
+export function executeDeleteDataCommand(flags: CliFlags, platform: PlatformAdapter): void {
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  if (flags.planDigest === undefined) throw new Error('delete-data authorization digest is absent');
+  buildInstallationLifecycle(
+    lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform,
+  ).deleteData(flags.planDigest);
 }
 
 async function commandRestore(flags: CliFlags): Promise<void> {
@@ -446,7 +455,7 @@ async function commandRestore(flags: CliFlags): Promise<void> {
       );
     }
   } catch (error) {
-    if (error instanceof CoreAlreadyRunning) {
+    if (error instanceof InstallationLifecycleInProgress) {
       console.error(
         'Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.',
       );
@@ -504,21 +513,30 @@ async function commandInstallLifecycle(
 ): Promise<void> {
   const platform = requireInstallLifecyclePlatform(createDefaultPlatformAdapter());
   const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
+  if (command === 'uninstall' && flags.deleteData === true && flags.deleteMode === 'plan') {
+    console.log(JSON.stringify(planDeleteDataCommand(flags, platform), null, 2));
+    return;
+  }
   console.log(formatInstallLifecycleTargets(command, layout, platform));
   if (command === 'install') {
     await executeInstallCommand(flags, platform);
     console.log(
-      'Sapilume installed: Codex plugin, Claude Code Hooks, and OpenCode plugin are configured; the native Core service is loaded. ' +
+      'Sapilume installation lifecycle completed: six native Agent adapters are configured and the stable Core service is loaded. ' +
         'The Control Center opens once automatically on the first core start; binding trust completes in each Agent itself.',
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log('Sapilume repair complete: Codex plugin, Claude Code Hooks, OpenCode plugin, and the native Core service verified or restored.');
+    console.log('Sapilume lifecycle repair complete: the active pair, six Agent effects, credentials, assets, and native Core service were verified or restored.');
   } else {
-    await executeUninstallCommand(flags, platform);
-    console.log(
-      'Sapilume uninstalled: native Core service, Codex plugin, Sapilume-owned Claude Code Hooks, and Sapilume-owned OpenCode plugin removed. Your data directory was kept.',
-    );
+    if (flags.deleteData === true) {
+      executeDeleteDataCommand(flags, platform);
+      console.log('Sapilume retained data was deleted under the exact authorized plan; lifecycle control remains for a fresh reinstall.');
+    } else {
+      await executeUninstallCommand(flags, platform);
+      console.log(
+        'Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and six Agent effects were removed.',
+      );
+    }
   }
 }
 
@@ -528,40 +546,24 @@ export function formatInstallLifecycleTargets(
   layout: InstallLayout,
   platform: InstallLifecyclePlatformAdapter,
 ): string {
-  const bootstrapAccount = bootstrapCredentialAccount(layout.dataDir);
-  const bindingAccount = agentBindingCredentialAccount(layout.dataDir, CODEX_AGENT_TYPE);
-  const claudeBindingAccount = agentBindingCredentialAccount(layout.dataDir, CLAUDE_CODE_AGENT_TYPE);
-  const openCodeBindingAccount = agentBindingCredentialAccount(layout.dataDir, OPENCODE_AGENT_TYPE);
-  const bootstrapAction = command === 'uninstall' ? 'delete' : 'core start creates or verifies';
-  const bindingAction =
-    command === 'uninstall' ? 'delete' : 'created only when the corresponding Agent binding succeeds';
   const coreDiagnostics = platform.kind === 'windows'
     ? `- Task Scheduler diagnostics: ${layout.coreServiceDefinitionPath} (Last Run Result and History; P2-06B does not redirect stdout/stderr to files)`
-    : `- Core service logs: ${join(layout.dataDir, 'logs', 'core.stdout.log')} · ${join(layout.dataDir, 'logs', 'core.stderr.log')}`;
+    : `- Core service logs: ${layout.stdoutPath} · ${layout.stderrPath}`;
   return [
     `Planned ${command} targets (reported before mutation):`,
-    `- Sapilume data directory: ${layout.dataDir} (preserved by uninstall)`,
-    `- SQLite user data: ${join(layout.dataDir, 'sapilume.db')} (preserved by uninstall)`,
-    `- Sapilume control files: ${join(layout.dataDir, 'installation.identity.json')} · ${join(layout.dataDir, 'external-change-inventory.json')} · ${join(layout.dataDir, 'control-center.runtime.json')}`,
-    `- Temporary uninstall owner marker: ${join(layout.dataDir, 'uninstall.in-progress')}`,
+    `- Installation root: ${layout.installationRoot}`,
+    `- Lifecycle control: ${layout.lifecycleStorePath} · ${layout.controlRoot}`,
+    `- Executable/data generations: ${layout.generationsRoot}`,
+    `- Managed backups/exports: ${layout.managedOutputRoot} (retained uninstall keeps the active data generation)`,
     coreDiagnostics,
     `- Codex profile: ${layout.codexHome}`,
-    `- Codex marketplace: ${CODEX_MARKETPLACE_NAME} -> ${join(layout.dataDir, 'codex-marketplace')}`,
-    `- Codex plugin: ${CODEX_PLUGIN_ID}`,
     `- Claude Code profile: ${layout.claudeCodeHome}`,
-    `- Claude Code Hook entries: ${join(layout.claudeCodeHome, 'settings.json')} (SessionStart · UserPromptSubmit · SessionEnd only)`,
-    `- Claude Code installation identity: ${join(layout.claudeCodeHome, CLAUDE_CODE_INSTALLATION_ID_FILENAME)}`,
     `- OpenCode profile: ${layout.openCodeConfigDir}`,
-    `- OpenCode global plugin entry: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_PLUGIN_FILENAME)}`,
-    `- OpenCode installation identity: ${join(layout.openCodeConfigDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME)}`,
+    `- Hermes profile: ${layout.hermesHome}`,
+    `- Cline profile: ${layout.clineHome}`,
+    `- OpenClaw state/config: ${layout.openClawStateDir} · ${layout.openClawConfigPath}`,
     `- Native Core service: ${layout.coreServiceId} -> ${layout.coreServiceDefinitionPath}`,
-    `- ${platform.credentialStoreLabel} ${bootstrapAction}: ${CONTROL_CENTER_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
-    `- ${platform.credentialStoreLabel} ${bootstrapAction}: ${CONNECTOR_BOOTSTRAP_SERVICE} / ${bootstrapAccount}`,
-    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${bindingAccount}`,
-    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${claudeBindingAccount}`,
-    `- ${platform.credentialStoreLabel} ${bindingAction}: ${AGENT_BINDING_CREDENTIAL_SERVICE} / ${openCodeBindingAccount}`,
-    `- ${platform.credentialStoreLabel} preserved: ${BACKUP_KEY_SERVICE} / ${BACKUP_KEY_ACCOUNT} (keeps existing backups restorable)`,
-    `- Runtime references (read-only): node ${layout.nodePath} · core ${layout.coreMainPath} · Codex bridge ${layout.bridgeMainPath} · Claude bridge ${layout.claudeCodeBridgeMainPath} · OpenCode plugin ${layout.openCodeBridgePluginPath} · templates ${layout.templatesDir}`,
+    `- ${platform.credentialStoreLabel}: exactly the lifecycle store credentialRefs; uninstall deletes them before retaining data`,
   ].join('\n');
 }
 

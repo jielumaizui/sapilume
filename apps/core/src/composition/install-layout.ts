@@ -16,9 +16,26 @@ import {
   defaultOpenCodeBridgePluginPath,
   defaultOpenClawBridgePluginPath,
 } from './paths.js';
+import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 
 export interface InstallLayout {
   readonly homeDir: string;
+  readonly installationRoot: string;
+  readonly controlRoot: string;
+  readonly generationsRoot: string;
+  readonly managedOutputRoot: string;
+  readonly lifecycleStorePath: string;
+  readonly lifecycleLockPath: string;
+  readonly stableRuntimeRoot: string;
+  readonly stableRuntimeEntrypointPath: string;
+  readonly stableLauncherPath: string;
+  readonly externalAssetsRoot: string;
+  readonly externalAssetsInventoryPath: string;
+  readonly runtimeDescriptorPath: string;
+  readonly stdoutPath: string;
+  readonly stderrPath: string;
+  readonly managedBackupRoot: string;
+  readonly managedExportRoot: string;
   readonly dataDir: string;
   readonly codexHome: string;
   readonly claudeCodeHome: string;
@@ -40,6 +57,26 @@ export interface InstallLayout {
   readonly coreServiceDefinitionPath: string;
 }
 
+export interface ActiveInstallLayout extends InstallLayout {
+  readonly activeExecutableRoot: string;
+  readonly activeDataDir: string;
+}
+
+/** Native service bytes are stable across every executable/data pair change. */
+export function stableCoreServiceDescriptor(layout: InstallLayout): CoreServiceDescriptor {
+  return {
+    programArguments: [
+      layout.stableRuntimeEntrypointPath,
+      layout.stableLauncherPath,
+      '--installation-root',
+      layout.installationRoot,
+    ],
+    environment: {},
+    stdoutPath: layout.stdoutPath,
+    stderrPath: layout.stderrPath,
+  };
+}
+
 export class InstallLayoutInvalid extends Error {
   readonly code = 'INSTALL_LAYOUT_INVALID';
 
@@ -59,6 +96,60 @@ function absoluteWindowsLayoutPath(value: string, field: string): string {
     throw new InstallLayoutInvalid(field);
   }
   return win32.normalize(value);
+}
+
+function lifecycleTopology(
+  installationRoot: string,
+  platform: 'darwin' | 'win32',
+  arch: NodeJS.Architecture,
+): Pick<InstallLayout,
+  | 'installationRoot' | 'controlRoot' | 'generationsRoot' | 'managedOutputRoot'
+  | 'lifecycleStorePath' | 'lifecycleLockPath' | 'stableRuntimeRoot'
+  | 'stableRuntimeEntrypointPath' | 'stableLauncherPath' | 'runtimeDescriptorPath'
+  | 'externalAssetsRoot' | 'externalAssetsInventoryPath'
+  | 'stdoutPath' | 'stderrPath' | 'managedBackupRoot' | 'managedExportRoot'> {
+  if (arch !== 'x64' && arch !== 'arm64') throw new InstallLayoutInvalid('supported architecture');
+  const pathJoin = platform === 'win32' ? win32.join : join;
+  const controlRoot = pathJoin(installationRoot, 'control');
+  const generationsRoot = pathJoin(installationRoot, 'generations');
+  const managedOutputRoot = pathJoin(installationRoot, 'managed');
+  const stableRuntimeRoot = pathJoin(controlRoot, 'runtime', `node-24.19.0-${platform}-${arch}`);
+  return {
+    installationRoot,
+    controlRoot,
+    generationsRoot,
+    managedOutputRoot,
+    lifecycleStorePath: pathJoin(controlRoot, 'installation-lifecycle.json'),
+    lifecycleLockPath: pathJoin(controlRoot, 'installation-lifecycle.lock'),
+    stableRuntimeRoot,
+    stableRuntimeEntrypointPath: platform === 'win32'
+      ? pathJoin(stableRuntimeRoot, 'node.exe')
+      : pathJoin(stableRuntimeRoot, 'bin', 'node'),
+    stableLauncherPath: pathJoin(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs'),
+    externalAssetsRoot: pathJoin(controlRoot, 'agent-assets'),
+    externalAssetsInventoryPath: pathJoin(controlRoot, 'external-assets-inventory.scj1'),
+    runtimeDescriptorPath: pathJoin(controlRoot, 'runtime', 'control-center.runtime.json'),
+    stdoutPath: pathJoin(controlRoot, 'logs', 'core.stdout.log'),
+    stderrPath: pathJoin(controlRoot, 'logs', 'core.stderr.log'),
+    managedBackupRoot: pathJoin(managedOutputRoot, 'backups'),
+    managedExportRoot: pathJoin(managedOutputRoot, 'exports'),
+  };
+}
+
+export function resolveActiveInstallLayout(
+  layout: InstallLayout,
+  executableGenerationId: string,
+  dataGenerationId: string,
+  platform: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin',
+): ActiveInstallLayout {
+  const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  if (!identifier.test(executableGenerationId) || !identifier.test(dataGenerationId)) throw new InstallLayoutInvalid('generation identity');
+  const pathJoin = platform === 'win32' ? win32.join : join;
+  return {
+    ...layout,
+    activeExecutableRoot: pathJoin(layout.generationsRoot, 'executable', executableGenerationId),
+    activeDataDir: pathJoin(layout.generationsRoot, 'data', dataGenerationId),
+  };
 }
 
 /** Resolves the reference macOS install layout; env overrides keep tests isolated. */
@@ -87,6 +178,7 @@ export function resolveInstallLayout(
   const openClawConfigPath = absoluteLayoutPath(defaultOpenClawConfigPath(env), 'OPENCLAW_CONFIG_PATH');
   const coreService = defaultMacosCoreServiceLocation(homeDir);
   return {
+    ...lifecycleTopology(dataDir, 'darwin', process.arch),
     homeDir,
     dataDir,
     codexHome,
@@ -137,6 +229,7 @@ export function resolveWindowsInstallLayout(
   const openClawConfigPath = absoluteWindowsLayoutPath(defaultOpenClawConfigPath(windowsEnv), 'OPENCLAW_CONFIG_PATH');
   const coreService = defaultWindowsCoreServiceLocation();
   return {
+    ...lifecycleTopology(dataDir, 'win32', process.arch),
     homeDir,
     dataDir,
     codexHome,

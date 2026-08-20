@@ -1,4 +1,4 @@
-import { agentBindingCredentialAccount } from '@sapilume/contracts/credential-account';
+import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
@@ -15,13 +15,11 @@ import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters
 import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
 import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
 import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js';
-import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
 import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
 import { HermesInstallationProbe as NativeHermesInstallationProbe } from '../adapters/hermes/platform/hermes-probe.js';
 import { defaultHermesPluginDir } from '../adapters/hermes/hermes-paths.js';
-import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
@@ -29,13 +27,11 @@ import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline
 import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
 import { ClineInstallationProbe as NativeClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
 import { defaultClinePluginDir } from '../adapters/cline/cline-paths.js';
-import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
 import { FileOpenClawPluginProbe } from '../adapters/openclaw/openclaw-plugin-probe.js';
 import { OpenClawInstallationProbe as NativeOpenClawInstallationProbe } from '../adapters/openclaw/platform/openclaw-probe.js';
 import { defaultOpenClawPluginRoot } from '../adapters/openclaw/openclaw-paths.js';
-import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
 import { config } from '../config.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
@@ -51,6 +47,7 @@ import type { ConversationHistoryStack } from './source-conversation-history-sta
 export interface AgentAdapterStackDeps {
   readonly database: SqliteDatabase;
   readonly requestedDataDir: string;
+  readonly installationId: string;
   readonly credentials: SecureCredentialStore;
   readonly userControl: UserControl;
   readonly sessions: InMemoryAgentSessionStore;
@@ -103,7 +100,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     sessions: deps.sessions,
     credentials: deps.credentials,
     bindingCredentialAccount: () =>
-      agentBindingCredentialAccount(deps.requestedDataDir, CODEX_AGENT_TYPE),
+      installationAgentBindingCredentialAccountV2(deps.installationId, CODEX_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.codex.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,
@@ -125,7 +122,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     sessions: deps.sessions,
     credentials: deps.credentials,
     bindingCredentialAccount: () =>
-      agentBindingCredentialAccount(deps.requestedDataDir, CLAUDE_CODE_AGENT_TYPE),
+      installationAgentBindingCredentialAccountV2(deps.installationId, CLAUDE_CODE_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.claudeCode.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,
@@ -139,14 +136,14 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
       plugin: deps.openCodePluginProbe ?? new FileOpenCodePluginProbe(undefined, {
         bridgePluginPath: defaultOpenCodeBridgePluginPath,
         installationIdPath: join(defaultOpenCodePluginDir(), '.sapilume-installation-id'),
-        installationId: openCodeInstallationIdForDataDir(deps.requestedDataDir),
+        installationId: deps.installationId,
       }),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,
     bindingCredentialAccount: () =>
-      agentBindingCredentialAccount(deps.requestedDataDir, OPENCODE_AGENT_TYPE),
+      installationAgentBindingCredentialAccountV2(deps.installationId, OPENCODE_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.openCode.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,
@@ -163,14 +160,14 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
         bridgeMainPath: defaultHermesBridgeMainPath,
         dataDir: deps.requestedDataDir,
         installationIdPath: join(hermesPluginDir, HERMES_INSTALLATION_ID_FILENAME),
-        installationId: hermesInstallationIdForDataDir(deps.requestedDataDir),
+        installationId: deps.installationId,
       }),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,
     bindingCredentialAccount: () =>
-      agentBindingCredentialAccount(deps.requestedDataDir, HERMES_AGENT_TYPE),
+      installationAgentBindingCredentialAccountV2(deps.installationId, HERMES_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.hermes.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,
@@ -186,13 +183,13 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
         bridgePluginPath: defaultClineBridgePluginPath,
         dataDir: deps.requestedDataDir,
         installationIdPath: join(clinePluginDir, CLINE_INSTALLATION_ID_FILENAME),
-        installationId: clineInstallationIdForDataDir(deps.requestedDataDir),
+        installationId: deps.installationId,
       }),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,
-    bindingCredentialAccount: () => agentBindingCredentialAccount(deps.requestedDataDir, CLINE_AGENT_TYPE),
+    bindingCredentialAccount: () => installationAgentBindingCredentialAccountV2(deps.installationId, CLINE_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.cline.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,
@@ -211,12 +208,12 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
         : new NativeOpenClawInstallationProbe(config.codexProbeTimeoutMs.value, { dataDir: deps.requestedDataDir, pluginRoot: openClawPluginRoot })),
       plugin: deps.openClawPluginProbe ?? (isolatedTestProbe
         ? { probeOpenClawPlugin: async () => ({ configured: false, definitionDigest: null, error: null }) }
-        : new FileOpenClawPluginProbe({ bridgePluginPath: defaultOpenClawBridgePluginPath, dataDir: deps.requestedDataDir, installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME), installationId: openClawInstallationIdForDataDir(deps.requestedDataDir) })),
+        : new FileOpenClawPluginProbe({ bridgePluginPath: defaultOpenClawBridgePluginPath, dataDir: deps.requestedDataDir, installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME), installationId: deps.installationId })),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,
-    bindingCredentialAccount: () => agentBindingCredentialAccount(deps.requestedDataDir, OPENCLAW_AGENT_TYPE),
+    bindingCredentialAccount: () => installationAgentBindingCredentialAccountV2(deps.installationId, OPENCLAW_AGENT_TYPE),
     observeHistorySession: (observation) => deps.history.openClaw.observeSession(observation),
     sourceEvidence: deps.sourceEvidence,
     agentRuntime: deps.agentRuntime,

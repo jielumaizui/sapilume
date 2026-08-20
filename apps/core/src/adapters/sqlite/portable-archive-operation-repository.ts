@@ -363,6 +363,15 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
     ).map(toView);
   }
 
+  /** Proves that installation lifecycle can move this database without carrying live archive work. */
+  assertInstallationLifecycleHandoffReady(): void {
+    if (this.listDatabaseReplacementCandidates({ limit: 1 }).length !== 0) {
+      throw new Error('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_BLOCKED');
+    }
+    const pins = this.db.get<{ count: number }>('SELECT count(*) AS count FROM dl_portable_content_pins')?.count;
+    if (pins !== 0) throw new Error('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_PINS_REMAIN');
+  }
+
   beginPreparingCut(operationId: string, scratchLeafToken: string, nowMs: number): boolean {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(scratchLeafToken) || !validNonnegative(nowMs)) invalidState();
     return this.transition(operationId, 'REQUESTED', 'PREPARING_CUT', nowMs,

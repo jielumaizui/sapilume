@@ -20,11 +20,11 @@ import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/p
 
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
-    expect(() => parseCliArguments(['serve', '--data-dir'])).toThrow(/--data-dir requires/);
-    expect(() => parseCliArguments(['serve', '--data-dir', '--no-open'])).toThrow(
+    expect(() => parseCliArguments(['dev', 'serve', '--data-dir'])).toThrow(/--data-dir requires/);
+    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '--no-open'])).toThrow(
       /--data-dir requires/,
     );
-    expect(() => parseCliArguments(['serve', '--data-dir', '-x'])).toThrow(
+    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '-x'])).toThrow(
       /--data-dir requires/,
     );
   });
@@ -39,17 +39,23 @@ describe('cli arguments', () => {
 
   it('rejects unknown commands, flags and command-specific flags', () => {
     expect(() => parseCliArguments(['unknown'])).toThrow(/unknown command/);
-    expect(() => parseCliArguments(['serve', '--unknown'])).toThrow(/unknown argument/);
+    expect(() => parseCliArguments(['serve'])).toThrow(/unknown command/);
+    expect(() => parseCliArguments(['dev', 'serve', '--unknown'])).toThrow(/unknown argument/);
     expect(() => parseCliArguments(['open', '--port', '23117'])).toThrow(
       /only valid with serve/,
     );
   });
 
+  it('opens the installed lifecycle by default and keeps foreground serve explicitly development-only', () => {
+    expect(parseCliArguments([]).command).toBe('open');
+    expect(parseCliArguments(['dev', 'serve']).command).toBe('serve');
+  });
+
   it('leaves auto-open unspecified unless --no-open is explicit', () => {
-    const defaults = toStartCoreOptions(parseCliArguments(['serve']).flags);
+    const defaults = toStartCoreOptions(parseCliArguments(['dev', 'serve']).flags);
     expect(defaults).not.toHaveProperty('autoOpen');
 
-    const disabled = toStartCoreOptions(parseCliArguments(['serve', '--no-open']).flags);
+    const disabled = toStartCoreOptions(parseCliArguments(['dev', 'serve', '--no-open']).flags);
     expect(disabled.autoOpen).toBe(false);
   });
 
@@ -62,7 +68,7 @@ describe('cli arguments', () => {
     expect(() =>
       parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--confirm-reintroduce-old-data']),
     ).toThrow(/unknown argument/);
-    expect(() => parseCliArguments(['serve', '--backup', '/tmp/a.sapbk'])).toThrow(
+    expect(() => parseCliArguments(['dev', 'serve', '--backup', '/tmp/a.sapbk'])).toThrow(
       /only valid with restore/,
     );
     expect(() =>
@@ -95,6 +101,17 @@ describe('cli arguments', () => {
     expect(() => parseCliArguments(['uninstall', '--backup', '/tmp/a.sapbk'])).toThrow(
       /only valid with restore/,
     );
+    expect(parseCliArguments([
+      'uninstall', '--delete-data', '--plan', '--data-dir', '/tmp/sapilume-test',
+    ]).flags).toMatchObject({ deleteData: true, deleteMode: 'plan' });
+    expect(parseCliArguments([
+      'uninstall', '--delete-data', '--execute', '--plan-digest', 'a'.repeat(64),
+    ]).flags).toMatchObject({ deleteData: true, deleteMode: 'execute', planDigest: 'a'.repeat(64) });
+    expect(() => parseCliArguments(['uninstall', '--delete-data'])).toThrow(/requires exactly one/);
+    expect(() => parseCliArguments(['uninstall', '--execute', '--plan-digest', 'a'.repeat(64)]))
+      .toThrow(/require uninstall --delete-data/);
+    expect(() => parseCliArguments(['uninstall', '--delete-data', '--execute']))
+      .toThrow(/requires --plan-digest/);
   });
 });
 
@@ -123,7 +140,7 @@ describe('install lifecycle target report', () => {
     )).toThrow('SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM');
   });
 
-  it('names every external mutation and preservation boundary before F0-12 actions', () => {
+  it('names every lifecycle root and six-Agent profile boundary before mutation', () => {
     const layout = resolveInstallLayout(
       { HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' },
       '/tmp/sapilume-report-data',
@@ -131,15 +148,18 @@ describe('install lifecycle target report', () => {
     const report = formatInstallLifecycleTargets('uninstall', layout, new MacosPlatformAdapter());
 
     expect(report).toContain('reported before mutation');
-    expect(report).toContain('/tmp/sapilume-report-data (preserved by uninstall)');
+    expect(report).toContain('Installation root: /tmp/sapilume-report-data');
+    expect(report).toContain('/tmp/sapilume-report-data/control/installation-lifecycle.json');
+    expect(report).toContain('/tmp/sapilume-report-data/generations');
+    expect(report).toContain('/tmp/sapilume-report-data/managed');
     expect(report).toContain('/tmp/sapilume-report-codex');
-    expect(report).toContain('sapilume-local -> /tmp/sapilume-report-data/codex-marketplace');
-    expect(report).toContain('sapilume@sapilume-local');
+    expect(report).toContain('/tmp/sapilume-report-home/.claude');
+    expect(report).toContain('/tmp/sapilume-report-home/.config/opencode');
+    expect(report).toContain('/tmp/sapilume-report-home/.hermes');
+    expect(report).toContain('/tmp/sapilume-report-home/.cline');
+    expect(report).toContain('/tmp/sapilume-report-home/.openclaw');
     expect(report).toContain('com.sapilume.core ->');
-    expect(report).toContain('Keychain delete: com.sapilume.control-center.bootstrap');
-    expect(report).toContain('Keychain delete: com.sapilume.connector.bootstrap');
-    expect(report).toContain('Keychain delete: com.sapilume.agent-binding');
-    expect(report).toContain('Keychain preserved: com.sapilume.backup / local-backup-key');
+    expect(report).toContain('Keychain: exactly the lifecycle store credentialRefs');
   });
 
   it('reports Windows Task Scheduler and Credential Manager before lifecycle mutation', () => {
@@ -154,7 +174,7 @@ describe('install lifecycle target report', () => {
     expect(report).toContain('Task Scheduler diagnostics: \\Sapilume.Core');
     expect(report).toContain('does not redirect stdout/stderr to files');
     expect(report).not.toContain('Core service logs:');
-    expect(report).toContain('Credential Manager core start creates or verifies');
+    expect(report).toContain('Credential Manager: exactly the lifecycle store credentialRefs');
     expect(report).not.toContain('Keychain');
   });
 });

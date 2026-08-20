@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   createManagedDestination,
   cleanupPortableScratchLeaf,
@@ -13,6 +14,11 @@ import {
   listPortableScratchLeafNames,
   portableTargetBinding,
   publishRegularFileNoFollow,
+  parseArtifactPathV1,
+  rootIdentityV1,
+  validateArtifactPathSetV1,
+  verifyRootIdentityV1,
+  publishOwnerOnlyDirectory,
   readOwnerOnlyRegularFileChunks,
   reopenPortableTarget,
   unlinkRegularFileNoFollow,
@@ -34,6 +40,67 @@ afterEach(() => {
 });
 
 describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
+  it('persists and reopens one canonical ROOT_IDENTITY_V1 without storing its path', () => {
+    const path = root();
+    const identity = rootIdentityV1(path, invalid, 'darwin');
+
+    expect(identity).toEqual({
+      schema: 'ROOT_IDENTITY_V1',
+      platform: 'darwin',
+      canonicalPathSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      deviceIdDecimal: expect.stringMatching(/^[1-9][0-9]*$/u),
+      inodeDecimal: expect.stringMatching(/^[1-9][0-9]*$/u),
+    });
+    expect(JSON.stringify(identity)).not.toContain(path);
+    expect(verifyRootIdentityV1(path, identity, invalid, 'darwin')).toEqual(identity);
+    expect(() => verifyRootIdentityV1(path, { ...identity, inodeDecimal: `0${identity.inodeDecimal}` }, invalid, 'darwin')).toThrow('fields are invalid');
+    expect(() => verifyRootIdentityV1(path, { ...identity, extra: true }, invalid, 'darwin')).toThrow('keys are not exact');
+  });
+
+  it('owns the cross-platform SAPILUME_ARTIFACT_PATH_V1 grammar and collision key', () => {
+    expect(parseArtifactPathV1('core/main.mjs', invalid)).toEqual({
+      path: 'core/main.mjs',
+      pathComparisonKey: 'core/main.mjs',
+      components: ['core', 'main.mjs'],
+    });
+    for (const path of ['/absolute', 'C:/drive', 'a\\b', 'a//b', '../escape', '.hidden', 'dir/NUL.txt', 'space here']) {
+      expect(() => parseArtifactPathV1(path, invalid), path).toThrow('invalid:');
+    }
+    expect(() => validateArtifactPathSetV1(['Core/main.mjs', 'core/MAIN.mjs'], invalid)).toThrow('collides');
+    expect(() => validateArtifactPathSetV1(['core', 'core/main.mjs'], invalid)).toThrow('collides');
+  });
+
+  it('walks an exhaustive owner-only artifact inventory without following links', () => {
+    const artifactRoot = root();
+    mkdirSync(join(artifactRoot, 'core'), { mode: 0o700 });
+    writeFileSync(join(artifactRoot, 'core', 'main.mjs'), 'main', { mode: 0o600 });
+    writeFileSync(join(artifactRoot, 'node'), 'node', { mode: 0o700 });
+
+    expect(walkArtifactFilesV1({ root: artifactRoot, invalid })).toEqual([
+      { path: 'core/main.mjs', bytes: 4, sha256: '0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605', modeClass: 'REGULAR_0644' },
+      { path: 'node', bytes: 4, sha256: '545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446', modeClass: 'EXECUTABLE_0755' },
+    ]);
+    symlinkSync(join(artifactRoot, 'node'), join(artifactRoot, 'linked-node'));
+    expect(() => walkArtifactFilesV1({ root: artifactRoot, invalid })).toThrow('link or reparse');
+  });
+
+  it('publishes an owner-only directory atomically and never replaces a collision', () => {
+    const parent = root();
+    const parentIdentity = directoryIdentity(parent, invalid);
+    const stagingPath = join(parent, 'generation.staging');
+    mkdirSync(stagingPath, { mode: 0o700 });
+    const staging = directoryIdentity(stagingPath, invalid);
+    const destinationPath = join(parent, 'generation');
+
+    expect(publishOwnerOnlyDirectory({ staging, destinationPath, parent: parentIdentity, invalid }).path).toBe(destinationPath);
+    const secondStagingPath = join(parent, 'second.staging');
+    mkdirSync(secondStagingPath, { mode: 0o700 });
+    expect(() => publishOwnerOnlyDirectory({
+      staging: directoryIdentity(secondStagingPath, invalid), destinationPath, parent: parentIdentity, invalid,
+    })).toThrow('invalid:');
+    expect(existsSync(secondStagingPath)).toBe(true);
+  });
+
   it('converges the process umask to 077 before any portable operation can create plaintext', () => {
     const previousUmask = process.umask(0o022);
     try {
