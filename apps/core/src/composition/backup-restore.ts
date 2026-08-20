@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
 import {
@@ -43,6 +44,7 @@ import {
   BackupArchiveInvalid,
   BackupResourceLimitExceeded,
   ensureBackupKey,
+  inspectBackupArchive,
   readBackupKey,
   restoreBackupArchiveToFile,
   writeBackupArchive,
@@ -66,6 +68,10 @@ export interface BackupCreateResult {
   path: string;
   createdAtMs: number;
   sizeBytes: number;
+}
+
+export interface AuthenticatedRollbackBackup {
+  readonly manifest: BackupManifest;
 }
 
 export interface BackupIoProgress {
@@ -214,6 +220,69 @@ export function sweepBackupScratchFiles(dataDir: string): void {
     if (/^\.sapilume-(?:snapshot|restore)-[a-f0-9-]+(?:\.db)?$/.test(name)) {
       removeDatabaseFileSet(join(dataDir, name));
     }
+  }
+}
+
+/**
+ * Shared SAPBK02 creation owner for lifecycle consumers. It snapshots the live
+ * SQLite connection first, derives the manifest from that immutable snapshot,
+ * then independently authenticates the archive before returning it.
+ */
+export async function createAuthenticatedRollbackBackup(input: {
+  readonly liveDatabase: SqliteDatabase;
+  readonly scratchRoot: string;
+  readonly snapshotLeaf: string;
+  readonly archivePath: string;
+  readonly key: Buffer;
+  readonly installationId: string;
+  readonly createdAtMs: number;
+}): Promise<AuthenticatedRollbackBackup> {
+  if (!/^\.sapilume-package-snapshot-[0-9a-f-]{36}\.db$/u.test(input.snapshotLeaf)) {
+    throw new BackupArchiveInvalid('rollback snapshot leaf is invalid');
+  }
+  const snapshotPath = join(input.scratchRoot, input.snapshotLeaf);
+  try {
+    await input.liveDatabase.backup(snapshotPath);
+    if (!await databaseFileIntegrityOk(snapshotPath)) {
+      throw new BackupArchiveInvalid('rollback snapshot failed integrity validation');
+    }
+    const snapshot = openDatabase(snapshotPath, 5_000);
+    let manifestInput: {
+      readonly createdAtMs: number;
+      readonly installationId: string;
+      readonly schemaVersion: number;
+      readonly inventory: BackupInventory;
+    };
+    try {
+      const issue = restorableDatabaseStateIssue(snapshot, input.installationId);
+      if (issue !== null) throw new BackupArchiveInvalid(issue);
+      manifestInput = {
+        createdAtMs: input.createdAtMs,
+        installationId: input.installationId,
+        schemaVersion: maxAppliedMigrationVersion(snapshot),
+        inventory: readBackupInventory(snapshot),
+      };
+      snapshot.disableWriteAheadLog();
+    } finally {
+      snapshot.close();
+    }
+    const manifest = await writeBackupArchive({
+      key: input.key,
+      databasePath: snapshotPath,
+      archivePath: input.archivePath,
+      manifest: manifestInput,
+    });
+    const authenticated = await inspectBackupArchive({
+      key: input.key,
+      archivePath: input.archivePath,
+      maxSchemaVersion: manifest.schemaVersion,
+    });
+    if (canonicalJsonScj1(authenticated) !== canonicalJsonScj1(manifest)) {
+      throw new BackupArchiveInvalid('rollback archive changed during authentication');
+    }
+    return Object.freeze({ manifest });
+  } finally {
+    removeDatabaseFileSet(snapshotPath);
   }
 }
 

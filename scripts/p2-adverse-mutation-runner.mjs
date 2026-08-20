@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -39,6 +40,7 @@ function materialize(destination) {
     copyFileSync(source, target);
   }
   for (const relative of [
+    '.sapilume-toolchains',
     'node_modules',
     'packages/contracts/node_modules',
     'packages/agent-connector-bridge/node_modules',
@@ -100,6 +102,11 @@ export function runP2AdverseMutationGate(mutations) {
     materialize(scratch);
     buildPackage(scratch, '@sapilume/agent-connector-bridge');
     buildPackage(scratch, '@sapilume/core');
+    cpSync(
+      resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'),
+      resolve(scratch, 'apps/core/dist/development-executable'),
+      { recursive: true },
+    );
 
     for (const mutation of mutations) {
       const baseline = runSuite(scratch, mutation);

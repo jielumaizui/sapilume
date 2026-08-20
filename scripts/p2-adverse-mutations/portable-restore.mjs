@@ -79,8 +79,8 @@ export const mutations = [
   {
     name: 'portable restore performance gate cannot disappear from the aggregate denominator',
     target: 'package.json',
-    search: ' && pnpm test:performance:p2-restore",',
-    replacement: '",',
+    search: ' && pnpm test:performance:p2-restore && pnpm test:performance:p2-package",',
+    replacement: ' && pnpm test:performance:p2-package",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
 ];

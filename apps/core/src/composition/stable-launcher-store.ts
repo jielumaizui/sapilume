@@ -87,7 +87,7 @@ function activePair(value: unknown, name: string): ActivePair {
   text(pair['uiRootRelative'], `${name}.uiRootRelative`);
   digest(pair['executableInventoryDigest'], `${name}.executableInventoryDigest`);
   text(pair['buildIdentity'], `${name}.buildIdentity`);
-  literal(pair['provenance'], ['DEVELOPMENT_LOCAL'], `${name}.provenance`);
+  literal(pair['provenance'], ['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED'], `${name}.provenance`);
   literal(pair['platform'], ['darwin', 'win32'], `${name}.platform`);
   literal(pair['arch'], ['x64', 'arm64'], `${name}.arch`);
   text(pair['schemaFamily'], `${name}.schemaFamily`);
@@ -322,10 +322,10 @@ export function decideStableLaunch(control: LauncherControl): StableLaunchDecisi
   if (state.mode === 'UNINSTALLED_DATA_DELETED') return { action: 'NOT_INSTALLED_DATA_DELETED' };
   const view = control.launcherView;
   if (view === null) {
-    const resumableRestoreFinalization = control.applicationBarrier.mode === 'CLOSED'
-      && control.operationControl?.kindToken === 'PORTABLE_RESTORE_ACTIVATION'
+    const resumableCoordinatorFinalization = control.applicationBarrier.mode === 'CLOSED'
+      && control.operationControl !== null
       && ['RUNNING', 'ROLLED_BACK'].includes(control.operationControl.status);
-    return control.applicationBarrier.mode === 'OPEN' || resumableRestoreFinalization
+    return control.applicationBarrier.mode === 'OPEN' || resumableCoordinatorFinalization
       ? { action: 'START_ACTIVE', pair: state.activePair }
       : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };
   }

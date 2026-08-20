@@ -118,7 +118,6 @@ export function attestStableLaunchArtifacts(input: {
   const executableFiles = walkArtifactFilesV1({
     root: input.pair.executableRoot,
     invalid,
-    executablePaths: new Set([entrypoint.pathComparisonKey]),
   });
   const executableContract = developmentExecutableContract({
     platform: input.pair.platform,

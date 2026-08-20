@@ -12,10 +12,17 @@ import {
 
 function futureStore(root: string): string {
   const current = lifecyclePayloadFixture(root, 'ACTIVE');
+  if (current.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
   const payload = {
     schema: 'INSTALLATION_LIFECYCLE_STORE',
     storeVersion: 3,
-    launcherControl: current.launcherControl,
+    launcherControl: {
+      ...current.launcherControl,
+      installationState: {
+        ...current.launcherControl.installationState,
+        activePair: { ...current.launcherControl.installationState.activePair, provenance: 'TEST_SIGNED_ISOLATED' },
+      },
+    },
     coordinatorPayload: {
       schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
       activePackageIdentity: { future: 'opaque' },

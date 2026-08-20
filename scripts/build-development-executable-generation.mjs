@@ -23,6 +23,7 @@ const previousRoot = join(coreRoot, 'dist', `.development-executable-previous-${
 const requireFromCore = createRequire(join(coreRoot, 'package.json'));
 const { build } = requireFromCore('esbuild');
 const contractModule = await import(pathToFileURL(join(coreRoot, 'dist', 'composition', 'development-executable-contract.js')));
+const canonicalModule = await import(pathToFileURL(join(coreRoot, 'dist', 'support', 'canonical-json.js')));
 
 const platform = process.platform;
 const arch = process.arch;
@@ -203,6 +204,35 @@ function fileDescriptors(root) {
 
 try {
   mkdirSync(stagingRoot, { recursive: false, mode: 0o700 });
+  await bundle(
+    join(coreRoot, 'src', 'candidate-attestation-main.ts'),
+    join(stagingRoot, 'candidate', 'main.mjs'),
+    '../native',
+    [],
+    true,
+  );
+  const migrationIds = readdirSync(join(repoRoot, 'db', 'global-migrations'))
+    .map((name) => /^(\d{4})_[A-Za-z0-9_-]+\.sql$/u.exec(name)?.[1])
+    .filter((id) => id !== undefined)
+    .map(Number)
+    .sort((left, right) => left - right);
+  if (migrationIds.length === 0 || migrationIds.some((id, index) => id !== index + 1)) {
+    throw new Error('DEVELOPMENT_EXECUTABLE_MIGRATION_SEQUENCE_INVALID');
+  }
+  const currentSchemaVersion = migrationIds.at(-1);
+  const candidateMigrationPlan = {
+    schema: 'SAPKG_MIGRATION_PLAN_V1',
+    family: 'sapilume-global-v1',
+    inputMin: currentSchemaVersion,
+    inputMax: currentSchemaVersion,
+    output: currentSchemaVersion,
+    steps: [],
+  };
+  writeFileSync(
+    join(stagingRoot, 'candidate', 'migration-plan.scj1'),
+    canonicalModule.canonicalJsonScj1(candidateMigrationPlan),
+    { mode: 0o600, flag: 'wx' },
+  );
   await bundle(join(coreRoot, 'src', 'main.ts'), join(stagingRoot, 'core', 'main.mjs'), '../native', [generationPathsPlugin], true);
   await bundle(
     join(coreRoot, 'src', 'modules', 'context', 'worker', 'context-worker-entry.ts'),

@@ -1,0 +1,440 @@
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { developmentExecutableContract } from './development-executable-contract.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import {
+  InstallationLifecyclePayloadV3Schema,
+  PackageUpgradeFactsV3Schema,
+  ActivationReceiptSchema,
+  type ActivePair,
+  type ActivationReceipt,
+  type InstallationLifecyclePayloadV3,
+} from './installation-lifecycle-contract.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import {
+  discoverLifecycleOperationArtifact,
+  lifecycleOperationArtifactState,
+  readLifecycleOperationEntry,
+  readLifecycleOperationFacts,
+  removeLifecycleOperationArtifact,
+} from './lifecycle-operation-artifact.js';
+import {
+  removeLifecycleDataGeneration,
+  removeLifecycleExecutable,
+} from './lifecycle-owned-artifact-cleanup.js';
+import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
+import { directoryIdentity, ownerOnlyDirectoryIdentity } from './fs-target-discipline.js';
+import { removeOwnedArtifactTree } from './artifact-materializer.js';
+import { packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
+
+const invalid = (detail: string): Error => new Error(`PACKAGE_UPGRADE_ACTIVATION_INVALID: ${detail}`);
+const digest = (value: unknown): string => createHash('sha256')
+  .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8')).digest('hex');
+
+type PackageOperation = Extract<
+  NonNullable<InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']>,
+  { kind: 'PACKAGE_UPGRADE' }
+>;
+
+function operation(current: InstallationLifecyclePayloadV3, operationId: string): PackageOperation {
+  const value = current.coordinatorPayload.currentOperation;
+  if (value?.kind !== 'PACKAGE_UPGRADE' || value.operationId !== operationId) throw invalid('operation is absent or foreign');
+  return value;
+}
+
+function facts(current: InstallationLifecyclePayloadV3, value: PackageOperation) {
+  if (value.phasePayload.operationArtifact === null) throw invalid('operation artifact is absent');
+  const parsed = PackageUpgradeFactsV3Schema.parse(readLifecycleOperationFacts({
+    descriptor: value.phasePayload.operationArtifact,
+    operationId: value.operationId,
+    kind: value.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  }));
+  if (digest(parsed.previousPair) !== value.phasePayload.previousPairRef.pairSha256
+    || digest(parsed.targetPair) !== value.phasePayload.targetPairRef?.pairSha256
+    || digest(parsed.packageIdentity) !== digest(value.phasePayload.packageIdentity)
+    || digest(parsed.trustIdentity) !== digest(value.phasePayload.trustIdentity)) {
+    throw invalid('artifact facts do not match the lifecycle operation');
+  }
+  return parsed;
+}
+
+function packageHighwaters(current: InstallationLifecyclePayloadV3, value: PackageOperation) {
+  const identity = value.phasePayload.packageIdentity;
+  const next = {
+    channel: identity.channel,
+    packageId: identity.packageId,
+    packageDigest: identity.packageDigest,
+    buildIdentity: identity.buildIdentity,
+    buildSequence: identity.buildSequence,
+    platform: identity.platform,
+    arch: identity.arch,
+  };
+  return [...current.coordinatorPayload.packageHighwaters.filter(({ channel }) => channel !== next.channel), next]
+    .sort((left, right) => Buffer.compare(Buffer.from(left.channel, 'utf8'), Buffer.from(right.channel, 'utf8')));
+}
+
+async function removeRollbackBackup(
+  backupRoot: string,
+  receipt: NonNullable<PackageOperation['phasePayload']['backupReceipt']>,
+): Promise<void> {
+  if (!/^[A-Za-z0-9._-]{1,255}$/u.test(receipt.backupRelative)) throw invalid('backup path is not one managed leaf');
+  const path = join(backupRoot, receipt.backupRelative);
+  if (!existsSync(path)) return;
+  const inspected = await inspectPortableArchiveFile({
+    requestedPath: path,
+    consume: async (chunks) => { for await (const _chunk of chunks) { /* hash complete bytes */ } },
+  });
+  if (Number(inspected.identity.sizeBytesDecimal) !== receipt.backupBytes
+    || inspected.identity.archiveSha256 !== receipt.backupSha256) throw invalid('rollback backup changed before cleanup');
+  const metadata = lstatSync(path, { bigint: true });
+  secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs);
+}
+
+function removeUncommittedRollbackBackup(backupRoot: string, operationId: string): void {
+  for (const leaf of [
+    `package-upgrade-${operationId}.sapbk`,
+    `.sapilume-package-snapshot-${operationId}.db`,
+    `.sapilume-package-snapshot-${operationId}.db-wal`,
+    `.sapilume-package-snapshot-${operationId}.db-shm`,
+  ]) {
+    const path = join(backupRoot, leaf);
+    if (!existsSync(path)) continue;
+    const metadata = lstatSync(path, { bigint: true });
+    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
+      throw invalid('uncommitted rollback artifact is not one direct regular file');
+    }
+    secureNativeFiles.removeOwnerOnlyRegularFile(
+      path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs,
+    );
+  }
+}
+
+function currentExecutableInventory(pair: ActivePair): Buffer {
+  const inventory = developmentExecutableContract({
+    platform: pair.platform,
+    arch: pair.arch,
+    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid }),
+  }).inventoryBytes;
+  if (createHash('sha256').update(inventory).digest('hex') !== pair.executableInventoryDigest) {
+    throw invalid('executable inventory does not match its pair');
+  }
+  return inventory;
+}
+
+function assertActivationReceipt(
+  receiptInput: ActivationReceipt,
+  current: InstallationLifecyclePayloadV3,
+  value: PackageOperation,
+  active: ActivePair,
+): ActivationReceipt {
+  const receipt = ActivationReceiptSchema.parse(receiptInput);
+  const service = current.coordinatorPayload.serviceRef;
+  if (service === null || receipt.operationId !== value.operationId
+    || receipt.pairRef.pairId !== active.pairId || receipt.pairRef.pairSha256 !== digest(active)
+    || receipt.activePairBindingId !== active.activePairBindingId
+    || receipt.serviceDefinitionDigest !== service.definitionDigest
+    || receipt.buildIdentity !== active.buildIdentity || receipt.schemaFamily !== active.schemaFamily
+    || receipt.schemaVersion !== active.schemaVersion || receipt.restoreEpoch !== active.restoreEpoch) {
+    throw invalid('target activation receipt is invalid');
+  }
+  return receipt;
+}
+
+function assertAbsent(path: string): void {
+  if (existsSync(path)) throw invalid('operation artifact remains present');
+}
+
+function removeExactOwnedTree(parentRoot: string, leaf: string): void {
+  const path = join(parentRoot, leaf);
+  if (!existsSync(path)) return;
+  removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(path, invalid), directoryIdentity(parentRoot, invalid));
+}
+
+/** Exact pre-activation abort owner. Every possible candidate path is derived from the durable operation id. */
+export async function abortPackageUpgradeBeforeActivation(input: {
+  readonly storePath: string;
+  readonly generationsRoot: string;
+  readonly backupRoot: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly nowMs: number;
+  readonly summaryCode?: string | undefined;
+}): Promise<boolean> {
+  if (!input.baton.isHeld()) throw invalid('lifecycle baton is not held');
+  const store = new InstallationLifecycleStore(input.storePath);
+  const current = store.readV3();
+  const value = current?.coordinatorPayload.currentOperation;
+  if (current === null || value?.kind !== 'PACKAGE_UPGRADE') return false;
+  if (current.launcherControl.installationState.mode !== 'ACTIVE'
+    || digest(current.launcherControl.installationState.activePair) !== value.phasePayload.previousPairRef.pairSha256
+    || current.launcherControl.launcherView !== null
+    || ['ACTIVATING', 'RESTART_VERIFYING', 'FINALIZING'].includes(value.phasePayload.phase)) {
+    throw invalid('package operation has crossed the pre-activation abort boundary');
+  }
+  const executableLeaf = packageUpgradeDerivedUuid(value.operationId, 'executable');
+  const dataLeaf = packageUpgradeDerivedUuid(value.operationId, 'data');
+  removeExactOwnedTree(join(input.generationsRoot, 'executable'), `staging-${executableLeaf}`);
+  removeExactOwnedTree(join(input.generationsRoot, 'executable'), executableLeaf);
+  removeExactOwnedTree(join(input.generationsRoot, 'data'), dataLeaf);
+  if (value.phasePayload.backupReceipt !== null) {
+    await removeRollbackBackup(input.backupRoot, value.phasePayload.backupReceipt);
+  } else {
+    removeUncommittedRollbackBackup(input.backupRoot, value.operationId);
+  }
+  let descriptor = value.phasePayload.operationArtifact;
+  if (descriptor === null) {
+    try {
+      descriptor = discoverLifecycleOperationArtifact({
+        operationId: value.operationId, kind: value.kind,
+        operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+        platform: current.launcherControl.installationState.activePair.platform,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      descriptor = null;
+    }
+  }
+  if (descriptor !== null) {
+    removeLifecycleOperationArtifact({
+      descriptor, operationId: value.operationId, kind: value.kind,
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+    });
+  } else {
+    removeExactOwnedTree(current.coordinatorPayload.roots.operationsRoot, value.operationId);
+  }
+  store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+    const liveOperation = operation(live, value.operationId);
+    if (live.launcherControl.installationState.mode !== 'ACTIVE'
+      || digest(live.launcherControl.installationState.activePair) !== liveOperation.phasePayload.previousPairRef.pairSha256
+      || live.launcherControl.launcherView !== null) throw invalid('pre-activation abort context changed');
+    const finalStoreRevision = live.launcherControl.storeRevision + 1;
+    return InstallationLifecyclePayloadV3Schema.parse({
+      ...live,
+      launcherControl: {
+        ...live.launcherControl, storeRevision: finalStoreRevision, operationalHealth: 'HEALTHY',
+        applicationBarrier: { mode: 'OPEN', revision: live.launcherControl.applicationBarrier.revision + 1, reason: 'PACKAGE_UPGRADE_ABORTED', sinceMs: input.nowMs },
+        operationControl: null,
+      },
+      coordinatorPayload: {
+        ...live.coordinatorPayload, currentOperation: null,
+        terminalReceipts: appendLifecycleTerminalReceipt(live.coordinatorPayload.terminalReceipts, {
+          schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1', operationId: liveOperation.operationId, kind: 'PACKAGE_UPGRADE',
+          outcome: 'FAILED', completedAtMs: input.nowMs, finalStoreRevision,
+          summaryCode: input.summaryCode ?? 'PACKAGE_UPGRADE_PRE_ACTIVATION_FAILED',
+        }),
+      },
+    });
+  });
+  return true;
+}
+
+/** Fail-closed owner for a candidate PID whose forceful termination could not be confirmed. */
+export function markPackageUpgradeRepairRequired(input: {
+  readonly storePath: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly nowMs: number;
+}): void {
+  const store = new InstallationLifecycleStore(input.storePath);
+  const current = store.readV3();
+  const value = current?.coordinatorPayload.currentOperation;
+  if (current === null || value?.kind !== 'PACKAGE_UPGRADE'
+    || current.launcherControl.applicationBarrier.mode !== 'CLOSED'
+    || !['CANDIDATE_MIGRATING', 'CANDIDATE_ATTESTING'].includes(value.phasePayload.phase)
+    || current.launcherControl.operationControl?.status !== 'RUNNING') {
+    throw invalid('unconfirmed candidate termination has no closed package operation');
+  }
+  store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => ({
+    ...live,
+    launcherControl: {
+      ...live.launcherControl,
+      storeRevision: live.launcherControl.storeRevision + 1,
+      operationalHealth: 'REPAIR_REQUIRED',
+      operationControl: { operationId: value.operationId, kindToken: value.kind, status: 'FAILED', updatedAtMs: input.nowMs },
+    },
+  }));
+}
+
+/** Commits target attestation before manifest-last cleanup and the terminal package activation CAS. */
+export async function finalizePackageUpgradeActivation(input: {
+  readonly storePath: string;
+  readonly generationsRoot: string;
+  readonly backupRoot: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly operationId: string;
+  readonly activationReceipt?: ActivationReceipt | undefined;
+  readonly launchAttemptToken?: string | undefined;
+  readonly nowMs: number;
+}): Promise<void> {
+  if (!input.baton.isHeld()) throw invalid('lifecycle baton is not held');
+  const store = new InstallationLifecycleStore(input.storePath);
+  let current = store.readV3();
+  if (current === null) throw invalid('v3 lifecycle store is absent');
+  let value = operation(current, input.operationId);
+  const active = current.launcherControl.installationState.mode === 'ACTIVE'
+    ? current.launcherControl.installationState.activePair : null;
+  if (active === null || digest(active) !== value.phasePayload.targetPairRef?.pairSha256
+    || current.launcherControl.applicationBarrier.mode !== 'CLOSED'
+    || current.launcherControl.operationControl?.status !== 'RUNNING') throw invalid('target activation context is invalid');
+
+  if (value.phasePayload.phase === 'RESTART_VERIFYING') {
+    if (input.activationReceipt === undefined || input.launchAttemptToken === undefined
+      || current.launcherControl.launcherView?.launchAttempt?.attemptId !== input.launchAttemptToken
+      || current.launcherControl.launcherView.launchAttempt.phase !== 'TARGET') {
+      throw invalid('target launch attempt is invalid');
+    }
+    const activationReceipt = assertActivationReceipt(input.activationReceipt, current, value, active);
+    facts(current, value);
+    current = store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+      const liveOperation = operation(live, input.operationId);
+      if (liveOperation.phasePayload.phase !== 'RESTART_VERIFYING'
+        || live.launcherControl.launcherView?.activationPhase !== 'RESTART_VERIFYING'
+        || live.launcherControl.launcherView.launchAttempt?.attemptId === undefined) {
+        throw invalid('target activation context changed');
+      }
+      return InstallationLifecyclePayloadV3Schema.parse({
+        ...live,
+        launcherControl: { ...live.launcherControl, storeRevision: live.launcherControl.storeRevision + 1, launcherView: null },
+        coordinatorPayload: {
+          ...live.coordinatorPayload,
+          activePackageIdentity: liveOperation.phasePayload.packageIdentity,
+          packageHighwaters: packageHighwaters(live, liveOperation),
+          trustHighwater: liveOperation.phasePayload.trustIdentity,
+          currentOperation: {
+            ...liveOperation,
+            phasePayload: { ...liveOperation.phasePayload, phase: 'FINALIZING', activationReceipt },
+          },
+        },
+      });
+    });
+    value = operation(current, input.operationId);
+  }
+  if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt === null
+    || current.launcherControl.launcherView !== null) throw invalid('target finalization context is invalid');
+  const descriptor = value.phasePayload.operationArtifact!;
+  const artifactState = lifecycleOperationArtifactState({
+    descriptor, operationId: value.operationId, kind: value.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  if (artifactState === 'INTACT') {
+    const exactFacts = facts(current, value);
+    const previousInventory = readLifecycleOperationEntry({
+      descriptor, operationId: value.operationId, kind: value.kind,
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+      entryRef: exactFacts.previousExecutableInventoryRef,
+      contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+    });
+    removeLifecycleDataGeneration(exactFacts.previousPair, { generationsRoot: input.generationsRoot });
+    removeLifecycleExecutable(exactFacts.previousPair, previousInventory, { generationsRoot: input.generationsRoot });
+    await removeRollbackBackup(input.backupRoot, value.phasePayload.backupReceipt!);
+  }
+  removeLifecycleOperationArtifact({
+    descriptor, operationId: value.operationId, kind: value.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  assertAbsent(descriptor.root);
+  store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+    const liveOperation = operation(live, input.operationId);
+    if (liveOperation.phasePayload.phase !== 'FINALIZING' || liveOperation.phasePayload.activationReceipt === null
+      || live.launcherControl.launcherView !== null || live.launcherControl.operationControl?.status !== 'RUNNING') {
+      throw invalid('terminal activation context changed');
+    }
+    const finalStoreRevision = live.launcherControl.storeRevision + 1;
+    return InstallationLifecyclePayloadV3Schema.parse({
+      ...live,
+      launcherControl: {
+        ...live.launcherControl, storeRevision: finalStoreRevision, operationalHealth: 'HEALTHY',
+        applicationBarrier: { mode: 'OPEN', revision: live.launcherControl.applicationBarrier.revision + 1, reason: 'PACKAGE_ACTIVE', sinceMs: input.nowMs },
+        operationControl: null,
+      },
+      coordinatorPayload: {
+        ...live.coordinatorPayload,
+        currentOperation: null,
+        terminalReceipts: appendLifecycleTerminalReceipt(live.coordinatorPayload.terminalReceipts, {
+          schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1', operationId: liveOperation.operationId, kind: 'PACKAGE_UPGRADE',
+          outcome: 'COMPLETED', completedAtMs: input.nowMs, finalStoreRevision, summaryCode: 'PACKAGE_ACTIVE',
+        }),
+      },
+    });
+  });
+}
+
+/** Cleans the rejected target after the generic launcher has attested and restored the previous pair. */
+export async function finalizePackageUpgradeRollback(input: {
+  readonly storePath: string;
+  readonly generationsRoot: string;
+  readonly backupRoot: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly operationId: string;
+  readonly nowMs: number;
+}): Promise<void> {
+  if (!input.baton.isHeld()) throw invalid('lifecycle baton is not held');
+  const store = new InstallationLifecycleStore(input.storePath);
+  let current = store.readV3();
+  if (current === null) throw invalid('v3 lifecycle store is absent');
+  let value = operation(current, input.operationId);
+  const active = current.launcherControl.installationState.mode === 'ACTIVE'
+    ? current.launcherControl.installationState.activePair : null;
+  if (active === null || digest(active) !== value.phasePayload.previousPairRef.pairSha256
+    || current.launcherControl.launcherView !== null
+    || current.launcherControl.operationControl?.status !== 'ROLLED_BACK'
+    || current.launcherControl.applicationBarrier.mode !== 'CLOSED') throw invalid('rollback context is invalid');
+  if (value.phasePayload.phase === 'ACTIVATING' || value.phasePayload.phase === 'RESTART_VERIFYING') {
+    current = store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+      const liveOperation = operation(live, input.operationId);
+      return InstallationLifecyclePayloadV3Schema.parse({
+        ...live,
+        launcherControl: { ...live.launcherControl, storeRevision: live.launcherControl.storeRevision + 1 },
+        coordinatorPayload: { ...live.coordinatorPayload, currentOperation: {
+          ...liveOperation, phasePayload: { ...liveOperation.phasePayload, phase: 'FINALIZING' },
+        } },
+      });
+    });
+    value = operation(current, input.operationId);
+  }
+  if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt !== null) {
+    throw invalid('rollback finalization phase is invalid');
+  }
+  const descriptor = value.phasePayload.operationArtifact!;
+  const artifactState = lifecycleOperationArtifactState({
+    descriptor, operationId: value.operationId, kind: value.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  if (artifactState === 'INTACT') {
+    const exactFacts = facts(current, value);
+    removeLifecycleDataGeneration(exactFacts.targetPair, { generationsRoot: input.generationsRoot });
+    removeLifecycleExecutable(exactFacts.targetPair, currentExecutableInventory(exactFacts.targetPair), { generationsRoot: input.generationsRoot });
+    await removeRollbackBackup(input.backupRoot, value.phasePayload.backupReceipt!);
+  }
+  removeLifecycleOperationArtifact({
+    descriptor, operationId: value.operationId, kind: value.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  assertAbsent(descriptor.root);
+  store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+    const liveOperation = operation(live, input.operationId);
+    if (liveOperation.phasePayload.phase !== 'FINALIZING' || live.launcherControl.operationControl?.status !== 'ROLLED_BACK') {
+      throw invalid('terminal rollback context changed');
+    }
+    const finalStoreRevision = live.launcherControl.storeRevision + 1;
+    return InstallationLifecyclePayloadV3Schema.parse({
+      ...live,
+      launcherControl: {
+        ...live.launcherControl, storeRevision: finalStoreRevision, operationalHealth: 'HEALTHY',
+        applicationBarrier: { mode: 'OPEN', revision: live.launcherControl.applicationBarrier.revision + 1, reason: 'PACKAGE_UPGRADE_ROLLED_BACK', sinceMs: input.nowMs },
+        operationControl: null,
+      },
+      coordinatorPayload: {
+        ...live.coordinatorPayload, currentOperation: null,
+        terminalReceipts: appendLifecycleTerminalReceipt(live.coordinatorPayload.terminalReceipts, {
+          schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1', operationId: liveOperation.operationId, kind: 'PACKAGE_UPGRADE',
+          outcome: 'ROLLED_BACK', completedAtMs: input.nowMs, finalStoreRevision, summaryCode: 'PACKAGE_UPGRADE_TARGET_CRASH_ROLLBACK',
+        }),
+      },
+    });
+  });
+}

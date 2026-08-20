@@ -17,10 +17,15 @@ import {
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import {
   PortableRestoreFactsV2Schema,
+  PackageUpgradeFactsV3Schema,
   type InstallationLifecyclePayload,
+  type InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
 
-type Operation = NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>;
+type Operation = NonNullable<
+  InstallationLifecyclePayload['coordinatorPayload']['currentOperation']
+  | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
+>;
 type Artifact = NonNullable<Operation['phasePayload']['operationArtifact']>;
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -46,6 +51,7 @@ const ALLOWED_SCHEMAS = Object.freeze({
     'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
   ]),
   PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
+  PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
 });
 
 export class LifecycleOperationArtifactInvalid extends Error {
@@ -88,10 +94,16 @@ const FACT_KEYS = Object.freeze({
     'schema', 'operationId', 'archiveFileIdentity', 'emptyTargetDigest', 'handoffDigest',
     'previousPair', 'targetPair', 'stagingValidationReceipt',
   ],
+  PACKAGE_UPGRADE: [
+    'schema', 'operationId', 'packageIdentity', 'trustIdentity', 'previousPair', 'targetPair',
+    'previousExecutableInventoryRef', 'migrationPlanDigest',
+  ],
 } satisfies Record<Operation['kind'], readonly string[]>);
 
 function factsSchema(kind: Operation['kind']): string {
-  return kind === 'PORTABLE_RESTORE_ACTIVATION' ? 'PORTABLE_RESTORE_FACTS_V2' : `${kind}_FACTS_V1`;
+  if (kind === 'PORTABLE_RESTORE_ACTIVATION') return 'PORTABLE_RESTORE_FACTS_V2';
+  if (kind === 'PACKAGE_UPGRADE') return 'PACKAGE_UPGRADE_FACTS_V3';
+  return `${kind}_FACTS_V1`;
 }
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
@@ -165,6 +177,17 @@ function validateFactsContent(
     if (entries.length !== 1) throw invalid('portable restore artifact must contain only facts.scj1');
     return Object.freeze(facts.data);
   }
+  if (kind === 'PACKAGE_UPGRADE') {
+    const facts = PackageUpgradeFactsV3Schema.safeParse(value);
+    if (!facts.success) throw invalid(`package upgrade facts are invalid: ${facts.error.issues[0]?.message ?? 'unknown issue'}`);
+    if (entries.length > 2 || entries.some(({ path, contentSchema }) => path !== 'facts.scj1'
+      && (path !== 'executable-inventory.scj1' || contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'))) {
+      throw invalid('package upgrade artifact contains an unrelated entry');
+    }
+    validateEntryRef(facts.data.previousExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
+    if (entries.length !== 2) throw invalid('package upgrade artifact must contain facts and the previous executable inventory');
+    return Object.freeze(facts.data);
+  }
   if (kind === 'INSTALL' && !['FRESH', 'RETAINED_REINSTALL', 'FRESH_REINSTALL'].includes(String(value['installMode']))) {
     throw invalid('install facts mode is invalid');
   }
@@ -178,7 +201,7 @@ function validateFactsContent(
     validateEntryRef(value['deletionPlanRef'], entries, 'LIFECYCLE_ACTION_PLAN_V1');
   } else if (kind === 'REPAIR') {
     validateEntryRef(value['actionPlanRef'], entries, 'LIFECYCLE_ACTION_PLAN_V1');
-  } else {
+  } else if (kind === 'BASELINE_ADOPT') {
     validateEntryRef(value['legacyInstallationIdentityRef'], entries, 'LIFECYCLE_ACTION_STATE_BYTES_V1');
     validateEntryRef(value['oldServiceDefinitionRef'], entries, 'LIFECYCLE_ACTION_STATE_BYTES_V1');
     validateEntryRef(value['managedInventoryRef'], entries, 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1');
@@ -518,6 +541,22 @@ export function readLifecycleOperationFacts(input: {
 }): Readonly<Record<string, unknown>> {
   const entries = attestLifecycleOperationArtifact(input);
   return parseFacts(input.descriptor.root, entries, input.operationId, input.kind);
+}
+
+/** Resolves one facts-bound immutable entry after attesting the complete artifact. */
+export function readLifecycleOperationEntry(input: {
+  readonly descriptor: Artifact;
+  readonly operationId: string;
+  readonly kind: Operation['kind'];
+  readonly operationsRoot: string;
+  readonly entryRef: unknown;
+  readonly contentSchema: string;
+}): Uint8Array {
+  const entries = attestLifecycleOperationArtifact(input);
+  validateEntryRef(input.entryRef, entries, input.contentSchema);
+  const ref = input.entryRef as { path: string; bytes: number; sha256: string };
+  const entry = entries.find(({ path }) => path === ref.path)!;
+  return readEntryBytes(join(input.descriptor.root, ref.path), entry);
 }
 
 /** Distinguishes a fully readable artifact from the two manifest-last cleanup states. */

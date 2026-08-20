@@ -129,6 +129,75 @@ describe('InstallationLifecycleStore', () => {
     baton.release();
   });
 
+  it('migrates only an idle v2 store to v3 and initializes package trust state exactly once', () => {
+    const root = temporaryRoot();
+    const path = join(root, 'installation-lifecycle.json');
+    const store = new InstallationLifecycleStore(path);
+    const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    const initial = payload(root, 'ACTIVE');
+    store.create(initial, baton);
+
+    const migrated = store.migrateV2ToV3(0, baton);
+
+    expect(migrated).toMatchObject({
+      storeVersion: 3,
+      launcherControl: { storeRevision: 1 },
+      coordinatorPayload: {
+        schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
+        activePackageIdentity: null,
+        packageHighwaters: [],
+        trustHighwater: null,
+      },
+    });
+    expect(store.readV3()).toEqual(migrated);
+    expect(() => store.read()).toThrow('v2 file contract failed');
+    expect(() => store.migrateV2ToV3(1, baton)).toThrow('v2 file contract failed');
+    const changed = store.compareAndSwapV3(1, baton, (current) => ({
+      ...current,
+      launcherControl: { ...current.launcherControl, storeRevision: 2, operationalHealth: 'REPAIR_REQUIRED' },
+    }));
+    expect(changed.launcherControl).toMatchObject({ storeRevision: 2, operationalHealth: 'REPAIR_REQUIRED' });
+    baton.release();
+  });
+
+  it('leaves an active v2 operation byte-for-byte unchanged at the v3 migration boundary', () => {
+    const root = temporaryRoot();
+    const path = join(root, 'installation-lifecycle.json');
+    const store = new InstallationLifecycleStore(path);
+    const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    const initial = payload(root, 'ACTIVE');
+    const operationId = randomUUID();
+    const activeV2: InstallationLifecyclePayload = {
+      ...initial,
+      launcherControl: {
+        ...initial.launcherControl,
+        operationControl: { operationId, kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: 1 },
+      },
+      coordinatorPayload: {
+        ...initial.coordinatorPayload,
+        currentOperation: {
+          operationId,
+          kind: 'INSTALL',
+          phasePayload: {
+            schema: 'INSTALL_PHASE_V1', phase: 'PREPARING', installMode: 'FRESH', baseStoreRevision: 0,
+            operationArtifact: null, sourceStateRef: null, targetPairRef: null,
+            serviceDefinitionDigest: null, activationReceipt: null,
+            plannedIdentities: {
+              pairId: randomUUID(), executableGenerationId: randomUUID(), dataGenerationId: randomUUID(),
+              activePairBindingId: 'binding',
+            },
+          },
+        },
+      },
+    };
+    const exact = installationLifecycleStoreCodec.encode(activeV2);
+    writeFileSync(path, exact, { mode: 0o600 });
+
+    expect(() => store.migrateV2ToV3(0, baton)).toThrow('requires no current lifecycle operation');
+    expect(readFileSync(path, 'utf8')).toBe(exact);
+    baton.release();
+  });
+
   it('leaves v1 bytes exact when migration sees a revision conflict, current operation or malformed contract', () => {
     const root = temporaryRoot();
     const path = join(root, 'installation-lifecycle.json');

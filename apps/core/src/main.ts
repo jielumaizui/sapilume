@@ -34,6 +34,8 @@ import { InstallationLifecycleStore } from './composition/installation-lifecycle
 import { canonicalJsonScj1 } from './support/canonical-json.js';
 import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
 import { ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
+import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
+import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -53,12 +55,12 @@ export async function startStableCore(
   const controlRoot = baton.dataDir;
   const installationRoot = dirname(controlRoot);
   const storePath = join(controlRoot, 'installation-lifecycle.json');
-  const payload = new InstallationLifecycleStore(storePath).read();
-  if (payload === null || payload.launcherControl.installationState.mode !== 'ACTIVE') {
+  const stableStore = readStableLauncherStoreFile(storePath);
+  if (stableStore.launcherControl.installationState.mode !== 'ACTIVE') {
     throw new Error('INSTALLATION_LIFECYCLE_ACTIVE_PAIR_ABSENT');
   }
   const invalid = (detail: string): Error => new Error(detail);
-  const control = payload.launcherControl;
+  const control = stableStore.launcherControl;
   const activePair = control.installationState.activePair;
   if (activePair === null) throw new Error('INSTALLATION_LIFECYCLE_ACTIVE_PAIR_ABSENT');
   if (canonicalJsonScj1(activePair, invalid) !== canonicalJsonScj1(input.pair, invalid)
@@ -74,6 +76,7 @@ export async function startStableCore(
     || layout.lifecycleStorePath !== storePath) throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
   const service = platform.createCoreLauncher(layout);
   const serviceDescriptor = stableCoreServiceDescriptor(layout);
+  const rollbackAttempt = control.launcherView?.launchAttempt?.phase === 'ROLLBACK_PREVIOUS';
   let baselineAttested = false;
   const core = await startCore({
     platform,
@@ -86,9 +89,24 @@ export async function startStableCore(
       pair: activePair,
       baton,
       activate: async ({ uiRoot }) => {
+        if (rollbackAttempt) {
+          if (input.launchAttemptToken === null) throw new Error('STABLE_CORE_ROLLBACK_ATTEMPT_TOKEN_ABSENT');
+          await acknowledgeStableRollbackBootstrap({
+            storePath,
+            baton,
+            pair: activePair,
+            launchAttemptToken: input.launchAttemptToken,
+            uiRoot,
+            nowMs: Date.now(),
+            service,
+            serviceDescriptor,
+          });
+          return true;
+        }
         const ready = await attestStableCoreActivation({
           storePath,
           generationsRoot: layout.generationsRoot,
+          backupRoot: layout.managedBackupRoot,
           baton,
           pair: activePair,
           launchAttemptToken: input.launchAttemptToken,
@@ -98,7 +116,8 @@ export async function startStableCore(
           serviceDescriptor,
         });
         baselineAttested = !ready
-          && new InstallationLifecycleStore(storePath).read()?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
+          && new InstallationLifecycleStore(storePath).readBeforePackageUpgrade()
+            ?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
         return ready;
       },
     },

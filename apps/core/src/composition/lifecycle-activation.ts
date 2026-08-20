@@ -22,6 +22,12 @@ import {
   appendLifecycleTerminalReceipt,
   type LifecycleTerminalReceipt,
 } from './lifecycle-terminal-receipts.js';
+import {
+  finalizePackageUpgradeActivation,
+  finalizePackageUpgradeRollback,
+} from './package-upgrade-activation.js';
+import { readStableLauncherStoreFile } from './stable-launcher-files.js';
+import { attestStableCoreService } from './stable-core-bootstrap.js';
 
 function sha256Scj1(value: unknown): string {
   const invalid = (detail: string): Error => new Error(detail);
@@ -388,6 +394,7 @@ export function finalizeInstallActivation(input: {
 export async function attestStableCoreActivation(input: {
   readonly storePath: string;
   readonly generationsRoot: string;
+  readonly backupRoot?: string | undefined;
   readonly baton: InstallationLifecycleLockBaton;
   readonly pair: ActivePair;
   readonly launchAttemptToken: string | null;
@@ -399,13 +406,35 @@ export async function attestStableCoreActivation(input: {
   if (!input.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
   assertDirectDirectory(input.uiRoot, 'STABLE_CORE_UI_ATTESTATION_FAILED');
   const store = new InstallationLifecycleStore(input.storePath);
-  const current = store.readBeforePortableRestore();
-  if (current === null || current.launcherControl.installationState.mode !== 'ACTIVE'
-    || sha256Scj1(current.launcherControl.installationState.activePair) !== sha256Scj1(input.pair)) {
+  const stable = readStableLauncherStoreFile(input.storePath);
+  if (stable.launcherControl.installationState.mode !== 'ACTIVE'
+    || sha256Scj1(stable.launcherControl.installationState.activePair) !== sha256Scj1(input.pair)) {
     throw new Error('STABLE_CORE_PAIR_ATTESTATION_FAILED');
   }
+  if (input.launchAttemptToken === null && stable.launcherControl.launcherView === null
+    && stable.launcherControl.applicationBarrier.mode === 'OPEN'
+    && stable.launcherControl.operationalHealth === 'HEALTHY') return true;
+  let current = stable.storeVersion === 3 ? store.readV3() : store.readBeforePortableRestore();
+  if (current === null) throw new Error('STABLE_CORE_LIFECYCLE_STORE_ABSENT');
   if (input.launchAttemptToken === null) {
     const operation = current.coordinatorPayload.currentOperation;
+    if (current.storeVersion === 3 && operation?.kind === 'PACKAGE_UPGRADE'
+      && operation.phasePayload.phase === 'FINALIZING'
+      && current.launcherControl.launcherView === null) {
+      if (input.backupRoot === undefined) throw new Error('PACKAGE_UPGRADE_BACKUP_ROOT_REQUIRED');
+      if (current.launcherControl.operationControl?.status === 'ROLLED_BACK') {
+        await finalizePackageUpgradeRollback({
+          storePath: input.storePath, generationsRoot: input.generationsRoot, backupRoot: input.backupRoot,
+          baton: input.baton, operationId: operation.operationId, nowMs: input.nowMs,
+        });
+      } else {
+        await finalizePackageUpgradeActivation({
+          storePath: input.storePath, generationsRoot: input.generationsRoot, backupRoot: input.backupRoot,
+          baton: input.baton, operationId: operation.operationId, nowMs: input.nowMs,
+        });
+      }
+      return true;
+    }
     if (operation?.kind === 'PORTABLE_RESTORE_ACTIVATION'
       && current.launcherControl.launcherView === null
       && ['RESTART_VERIFYING', 'FINALIZING'].includes(operation.phasePayload.phase)) {
@@ -434,11 +463,8 @@ export async function attestStableCoreActivation(input: {
   const view = current.launcherControl.launcherView;
   const operation = current.coordinatorPayload.currentOperation;
   const serviceRef = current.coordinatorPayload.serviceRef;
-  const expectedDefinition = input.service.renderDefinition(input.serviceDescriptor);
-  const installedDefinition = input.service.readInstalledDefinition();
-  const definitionDigest = createHash('sha256').update(Buffer.from(expectedDefinition, 'utf8')).digest('hex');
-  const serviceOwned = await input.service.ownsRuntime({ pid: process.pid, parentPid: process.ppid });
-  if (serviceRef === null || installedDefinition !== expectedDefinition || !serviceOwned
+  const { definitionDigest } = await attestStableCoreService(input.service, input.serviceDescriptor);
+  if (serviceRef === null
     || serviceRef.serviceKind !== input.service.serviceKind || serviceRef.serviceId !== input.service.serviceId
     || serviceRef.definitionPath !== input.service.definitionPath || serviceRef.definitionDigest !== definitionDigest) {
     throw new Error('STABLE_CORE_SERVICE_ATTESTATION_FAILED');
@@ -467,6 +493,65 @@ export async function attestStableCoreActivation(input: {
     ui: 'PASSED' as const,
     observedAtMs: input.nowMs,
   };
+
+  if (current.storeVersion === 3 && operation.kind === 'PACKAGE_UPGRADE') {
+    if (input.backupRoot === undefined) throw new Error('PACKAGE_UPGRADE_BACKUP_ROOT_REQUIRED');
+    if (rollbackAttempt) {
+      current = store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+        const liveOperation = live.coordinatorPayload.currentOperation;
+        const liveState = live.launcherControl.installationState;
+        if (liveOperation?.kind !== 'PACKAGE_UPGRADE' || liveOperation.operationId !== operation.operationId
+          || !['ACTIVATING', 'RESTART_VERIFYING'].includes(liveOperation.phasePayload.phase)
+          || live.launcherControl.launcherView?.activationPhase !== 'ROLLING_BACK'
+          || live.launcherControl.launcherView.launchAttempt?.attemptId !== input.launchAttemptToken
+          || liveState.mode !== 'ACTIVE' || liveState.activePair.pairId !== input.pair.pairId) {
+          throw new Error('PACKAGE_UPGRADE_ROLLBACK_CONTEXT_CHANGED');
+        }
+        return {
+          ...live,
+          launcherControl: {
+            ...live.launcherControl,
+            storeRevision: live.launcherControl.storeRevision + 1,
+            launcherView: null,
+            operationControl: {
+              operationId: liveOperation.operationId,
+              kindToken: liveOperation.kind,
+              status: 'ROLLED_BACK',
+              updatedAtMs: input.nowMs,
+            },
+          },
+        };
+      });
+      await finalizePackageUpgradeRollback({
+        storePath: input.storePath, generationsRoot: input.generationsRoot, backupRoot: input.backupRoot,
+        baton: input.baton, operationId: operation.operationId, nowMs: input.nowMs,
+      });
+      return true;
+    }
+    if (!targetAttempt || !['ACTIVATING', 'RESTART_VERIFYING'].includes(operation.phasePayload.phase)) {
+      throw new Error('PACKAGE_UPGRADE_TARGET_CONTEXT_INVALID');
+    }
+    if (operation.phasePayload.phase === 'ACTIVATING') {
+      current = store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, (live) => {
+        const liveOperation = live.coordinatorPayload.currentOperation;
+        if (liveOperation?.kind !== 'PACKAGE_UPGRADE' || liveOperation.operationId !== operation.operationId
+          || liveOperation.phasePayload.phase !== 'ACTIVATING') throw new Error('PACKAGE_UPGRADE_PHASE_CHANGED');
+        return {
+          ...live,
+          launcherControl: { ...live.launcherControl, storeRevision: live.launcherControl.storeRevision + 1 },
+          coordinatorPayload: { ...live.coordinatorPayload, currentOperation: {
+            ...liveOperation, phasePayload: { ...liveOperation.phasePayload, phase: 'RESTART_VERIFYING' },
+          } },
+        };
+      });
+    }
+    await finalizePackageUpgradeActivation({
+      storePath: input.storePath, generationsRoot: input.generationsRoot, backupRoot: input.backupRoot,
+      baton: input.baton, operationId: operation.operationId, activationReceipt: receipt,
+      launchAttemptToken: input.launchAttemptToken, nowMs: input.nowMs,
+    });
+    return true;
+  }
 
   if (operation.kind === 'BASELINE_ADOPT') {
     if (!targetAttempt) throw new Error('BASELINE_ACTIVATION_CONTEXT_INVALID');

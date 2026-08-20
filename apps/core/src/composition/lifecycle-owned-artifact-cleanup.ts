@@ -23,7 +23,11 @@ function removeRoot(path: string, parentPath: string): void {
   removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(path, invalid), directoryIdentity(parentPath, invalid));
 }
 
-export function removeLifecycleExecutable(pair: ActivePair, expectedInventory: Uint8Array, layout: InstallLayout): void {
+export function removeLifecycleExecutable(
+  pair: ActivePair,
+  expectedInventory: Uint8Array,
+  layout: Pick<InstallLayout, 'generationsRoot'>,
+): void {
   if (!existsSync(pair.executableRoot)) return;
   verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid);
   const actual = developmentExecutableContract({

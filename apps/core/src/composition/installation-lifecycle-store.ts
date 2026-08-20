@@ -13,17 +13,23 @@ import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lo
 import type {
   InstallationLifecyclePayload,
   InstallationLifecyclePayloadV1,
+  InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
 import {
   InstallationLifecycleFileV1Schema,
   InstallationLifecycleFileV2Schema,
+  InstallationLifecycleFileV3Schema,
   InstallationLifecyclePayloadSchema,
+  InstallationLifecyclePayloadV3Schema,
 } from './installation-lifecycle-contract.js';
 import {
   INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES,
   INSTALLATION_LIFECYCLE_MAX_FILE_BYTES,
   INSTALLATION_LIFECYCLE_MAX_LAUNCHER_BYTES,
   INSTALLATION_LIFECYCLE_MAX_OPERATION_BYTES,
+  PACKAGE_UPGRADE_MAX_BACKUP_RECEIPT_BYTES,
+  PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPT_BYTES,
+  PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPTS_BYTES,
 } from './installation-lifecycle-limits.js';
 
 export class InstallationLifecycleStoreInvalid extends Error {
@@ -51,7 +57,7 @@ function sha256(bytes: string): string {
 }
 
 function assertBudgets(
-  payload: InstallationLifecyclePayload | InstallationLifecyclePayloadV1,
+  payload: InstallationLifecyclePayload | InstallationLifecyclePayloadV1 | InstallationLifecyclePayloadV3,
   fileBytes: string,
 ): void {
   const launcherBytes = canonicalJsonScj1(payload.launcherControl, invalid);
@@ -66,10 +72,115 @@ function assertBudgets(
     && Buffer.byteLength(canonicalJsonScj1(currentOperation, invalid), 'utf8') > INSTALLATION_LIFECYCLE_MAX_OPERATION_BYTES) {
     throw invalid('current operation exceeds 128 KiB');
   }
+  if (currentOperation?.kind === 'PACKAGE_UPGRADE') {
+    const backupReceipt = currentOperation.phasePayload.backupReceipt;
+    const candidateReceipts = Object.values(currentOperation.phasePayload.candidateReceipts).filter(
+      (receipt): receipt is NonNullable<typeof receipt> => receipt !== null,
+    );
+    if (backupReceipt !== null
+      && Buffer.byteLength(canonicalJsonScj1(backupReceipt, invalid), 'utf8') > PACKAGE_UPGRADE_MAX_BACKUP_RECEIPT_BYTES) {
+      throw invalid('package rollback receipt exceeds 16 KiB');
+    }
+    const candidateReceiptBytes = candidateReceipts.map(
+      (receipt) => Buffer.byteLength(canonicalJsonScj1(receipt, invalid), 'utf8'),
+    );
+    if (candidateReceiptBytes.some((bytes) => bytes > PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPT_BYTES)
+      || candidateReceiptBytes.reduce((sum, bytes) => sum + bytes, 0) > PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPTS_BYTES) {
+      throw invalid('package candidate receipts exceed their 24/48 KiB budget');
+    }
+  }
   if (receiptBytes.some((bytes) => bytes > 8 * 1024) || receiptBytes.reduce((sum, bytes) => sum + bytes, 0) > 128 * 1024) {
     throw invalid('terminal receipts exceed their per-entry or cumulative budget');
   }
   if (Buffer.byteLength(fileBytes, 'utf8') > INSTALLATION_LIFECYCLE_MAX_FILE_BYTES) throw invalid('outer file exceeds 1 MiB');
+}
+
+const PACKAGE_PHASES = Object.freeze([
+  'PREFLIGHT', 'PACKAGE_VERIFYING', 'BARRIER_DRAINING', 'BACKUP_VERIFYING', 'CANDIDATE_MATERIALIZING',
+  'CANDIDATE_MIGRATING', 'CANDIDATE_ATTESTING', 'QUARANTINE_READY', 'ACTIVATING', 'RESTART_VERIFYING', 'FINALIZING',
+] as const);
+
+function sameExact(left: unknown, right: unknown): boolean {
+  return canonicalJsonScj1(left, invalid) === canonicalJsonScj1(right, invalid);
+}
+
+function assertPackageUpgradeTransition(
+  current: InstallationLifecyclePayloadV3,
+  next: InstallationLifecyclePayloadV3,
+): void {
+  const before = current.coordinatorPayload.currentOperation;
+  const after = next.coordinatorPayload.currentOperation;
+  const beforePackageState = {
+    activePackageIdentity: current.coordinatorPayload.activePackageIdentity,
+    packageHighwaters: current.coordinatorPayload.packageHighwaters,
+    trustHighwater: current.coordinatorPayload.trustHighwater,
+  };
+  const afterPackageState = {
+    activePackageIdentity: next.coordinatorPayload.activePackageIdentity,
+    packageHighwaters: next.coordinatorPayload.packageHighwaters,
+    trustHighwater: next.coordinatorPayload.trustHighwater,
+  };
+
+  if (before?.kind !== 'PACKAGE_UPGRADE') {
+    if (after?.kind === 'PACKAGE_UPGRADE' && after.phasePayload.phase !== 'PREFLIGHT') {
+      throw invalid('package operation must start at PREFLIGHT');
+    }
+    if (!sameExact(beforePackageState, afterPackageState)) {
+      throw invalid('package state changed outside its lifecycle operation');
+    }
+    return;
+  }
+
+  if (after === null) {
+    const terminal = next.coordinatorPayload.terminalReceipts.filter(
+      ({ operationId, kind }) => operationId === before.operationId && kind === 'PACKAGE_UPGRADE',
+    );
+    if (terminal.length !== 1 || !sameExact(beforePackageState, afterPackageState)) {
+      throw invalid('package operation terminal transition is incomplete or changed package state');
+    }
+    return;
+  }
+  if (after.kind !== 'PACKAGE_UPGRADE' || after.operationId !== before.operationId) {
+    throw invalid('package operation identity changed before terminal receipt');
+  }
+
+  const beforePhase = before.phasePayload;
+  const afterPhase = after.phasePayload;
+  for (const field of ['baseStoreRevision', 'previousPairRef', 'packageIdentity', 'trustIdentity'] as const) {
+    if (!sameExact(beforePhase[field], afterPhase[field])) throw invalid(`package operation ${field} changed`);
+  }
+  for (const field of ['targetPairRef', 'backupReceipt', 'operationArtifact', 'activationReceipt'] as const) {
+    if (beforePhase[field] !== null && !sameExact(beforePhase[field], afterPhase[field])) {
+      throw invalid(`package operation ${field} changed after publication`);
+    }
+  }
+  for (const field of ['migrate', 'attest'] as const) {
+    if (beforePhase.candidateReceipts[field] !== null
+      && !sameExact(beforePhase.candidateReceipts[field], afterPhase.candidateReceipts[field])) {
+      throw invalid(`package operation ${field} receipt changed after publication`);
+    }
+  }
+
+  const beforeIndex = PACKAGE_PHASES.indexOf(beforePhase.phase);
+  const afterIndex = PACKAGE_PHASES.indexOf(afterPhase.phase);
+  const rollbackFinalization = afterPhase.phase === 'FINALIZING'
+    && next.launcherControl.operationControl?.status === 'ROLLED_BACK'
+    && (beforePhase.phase === 'ACTIVATING' || beforePhase.phase === 'RESTART_VERIFYING');
+  if (afterIndex < beforeIndex || (afterIndex > beforeIndex + 1 && !rollbackFinalization)) {
+    throw invalid('package operation phase regressed or skipped');
+  }
+
+  const activatesPackage = beforePhase.phase === 'RESTART_VERIFYING'
+    && afterPhase.phase === 'FINALIZING'
+    && afterPhase.activationReceipt !== null
+    && next.launcherControl.operationControl?.status === 'RUNNING';
+  if (!activatesPackage && !sameExact(beforePackageState, afterPackageState)) {
+    throw invalid('package state changed outside target FINALIZING CAS');
+  }
+  if (activatesPackage && (!sameExact(afterPackageState.activePackageIdentity, afterPhase.packageIdentity)
+    || !sameExact(afterPackageState.trustHighwater, afterPhase.trustIdentity))) {
+    throw invalid('target FINALIZING CAS did not bind package state to the operation');
+  }
 }
 
 function encode(payloadInput: InstallationLifecyclePayload): string {
@@ -90,11 +201,33 @@ function encode(payloadInput: InstallationLifecyclePayload): string {
 function decode(content: string): InstallationLifecyclePayload {
   const parsedScj1 = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
   const parsed = InstallationLifecycleFileV2Schema.safeParse(parsedScj1);
-  if (!parsed.success) throw invalid(`file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
+  if (!parsed.success) throw invalid(`v2 file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
   const payloadBytes = canonicalJsonScj1(parsed.data.payload, invalid);
   if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');
   // Re-encoding is the one combined nested-budget and exact-envelope proof.
   if (encode(parsed.data.payload) !== content) throw invalid('file bytes are not the exact lifecycle encoding');
+  return parsed.data.payload;
+}
+
+function encodeV3(payloadInput: InstallationLifecyclePayloadV3): string {
+  const parsed = InstallationLifecyclePayloadV3Schema.safeParse(payloadInput);
+  if (!parsed.success) throw invalid(`v3 payload contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
+  const payload = parsed.data;
+  const payloadBytes = canonicalJsonScj1(payload, invalid);
+  const fileBytes = canonicalJsonScj1({
+    schema: 'INSTALLATION_LIFECYCLE_FILE_V1', schemaVersion: 1, payload, payloadSha256: sha256(payloadBytes),
+  }, invalid);
+  assertBudgets(payload, fileBytes);
+  return fileBytes;
+}
+
+function decodeV3(content: string): InstallationLifecyclePayloadV3 {
+  const parsedScj1 = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
+  const parsed = InstallationLifecycleFileV3Schema.safeParse(parsedScj1);
+  if (!parsed.success) throw invalid(`v3 file contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
+  const payloadBytes = canonicalJsonScj1(parsed.data.payload, invalid);
+  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('v3 payload digest does not match exact SCJ1 bytes');
+  if (encodeV3(parsed.data.payload) !== content) throw invalid('file bytes are not the exact v3 lifecycle encoding');
   return parsed.data.payload;
 }
 
@@ -130,6 +263,30 @@ export class InstallationLifecycleStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       if (error instanceof InstallationLifecycleStoreInvalid) throw error;
       throw invalid(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  readV3(): InstallationLifecyclePayloadV3 | null {
+    try {
+      return decodeV3(readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (error instanceof InstallationLifecycleStoreInvalid) throw error;
+      throw invalid(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Exact v2/v3 read used only at F's one-time migration boundary. */
+  readBeforePackageUpgrade(): InstallationLifecyclePayload | InstallationLifecyclePayloadV3 | null {
+    let content: string;
+    try { content = readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+    try { return decodeV3(content); }
+    catch (currentError) {
+      try { return decode(content); } catch { throw currentError; }
     }
   }
 
@@ -190,6 +347,28 @@ export class InstallationLifecycleStore {
     return reopened;
   }
 
+  compareAndSwapV3(
+    expectedRevision: number,
+    baton: InstallationLifecycleLockBaton,
+    update: (current: InstallationLifecyclePayloadV3) => InstallationLifecyclePayloadV3,
+  ): InstallationLifecyclePayloadV3 {
+    this.requireBaton(baton);
+    const current = this.readV3();
+    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {
+      throw new InstallationLifecycleStoreConflict(expectedRevision, current?.launcherControl.storeRevision ?? null);
+    }
+    const next = update(current);
+    if (next.launcherControl.storeRevision !== expectedRevision + 1) throw invalid('v3 CAS must advance store revision exactly once');
+    assertPackageUpgradeTransition(current, next);
+    replaceUtf8RegularFileNoFollow(this.path, encodeV3(next));
+    fsyncDirectory(dirname(this.path));
+    const reopened = this.readV3();
+    if (reopened === null || reopened.launcherControl.storeRevision !== expectedRevision + 1) {
+      throw invalid('v3 CAS publication did not reopen at the next revision');
+    }
+    return reopened;
+  }
+
   /** Strict one-time v1 → v2 CAS; v1 bytes remain untouched on every rejection. */
   migrateV1ToV2(expectedRevision: number, baton: InstallationLifecycleLockBaton): InstallationLifecyclePayload {
     this.requireBaton(baton);
@@ -222,6 +401,38 @@ export class InstallationLifecycleStore {
     return reopened;
   }
 
+  /** Strict one-time idle v2 → v3 CAS; no package operation has a second state owner. */
+  migrateV2ToV3(expectedRevision: number, baton: InstallationLifecycleLockBaton): InstallationLifecyclePayloadV3 {
+    this.requireBaton(baton);
+    const content = readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content;
+    const legacy = decode(content);
+    if (legacy.coordinatorPayload.currentOperation !== null || legacy.launcherControl.operationControl !== null) {
+      throw invalid('v2 migration requires no current lifecycle operation');
+    }
+    if (legacy.launcherControl.storeRevision !== expectedRevision) {
+      throw new InstallationLifecycleStoreConflict(expectedRevision, legacy.launcherControl.storeRevision);
+    }
+    const migrated = InstallationLifecyclePayloadV3Schema.parse({
+      ...legacy,
+      storeVersion: 3,
+      launcherControl: { ...legacy.launcherControl, storeRevision: expectedRevision + 1 },
+      coordinatorPayload: {
+        ...legacy.coordinatorPayload,
+        schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
+        activePackageIdentity: null,
+        packageHighwaters: [],
+        trustHighwater: null,
+      },
+    });
+    replaceUtf8RegularFileNoFollow(this.path, encodeV3(migrated));
+    fsyncDirectory(dirname(this.path));
+    const reopened = this.readV3();
+    if (reopened === null || reopened.launcherControl.storeRevision !== expectedRevision + 1) {
+      throw invalid('v2 migration did not reopen at the next revision');
+    }
+    return reopened;
+  }
+
   /** Removes only the exact revision owned by a held lifecycle transaction. */
   removeExact(expectedRevision: number, baton: InstallationLifecycleLockBaton): void {
     this.requireBaton(baton);
@@ -237,3 +448,4 @@ export class InstallationLifecycleStore {
 
 export const installationLifecycleStoreCodec = Object.freeze({ encode, decode });
 export const installationLifecycleStoreV1Codec = Object.freeze({ decode: decodeV1 });
+export const installationLifecycleStoreV3Codec = Object.freeze({ encode: encodeV3, decode: decodeV3 });

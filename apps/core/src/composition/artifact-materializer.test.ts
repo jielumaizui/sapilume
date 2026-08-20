@@ -56,6 +56,26 @@ describe('artifact root materializer', () => {
     expect(readdirSync(parentRoot)).toEqual([]);
   });
 
+  it('copies an authenticated byte range without treating its package container as the file', () => {
+    const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
+    const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));
+    roots.push(source, installation);
+    const sourcePath = join(source, 'candidate.sapkg');
+    writeFileSync(sourcePath, 'prefix-entry-suffix', { mode: 0o600 });
+
+    const materialized = materializeArtifactRoot({
+      parentRoot: join(installation, 'generations'), destinationLeaf: 'generation',
+      files: [{
+        sourcePath, sourceOffset: 7, sourceContainerBytes: 19,
+        path: 'main.mjs', bytes: 5, sha256: digest('entry'), modeClass: 'EXECUTABLE_0755',
+      }],
+      inventorySchema: 'SAPILUME_EXECUTABLE_GENERATION_V1', inventoryFields: {}, platform: 'darwin',
+    });
+
+    expect(readFileSync(join(materialized.root, 'main.mjs'), 'utf8')).toBe('entry');
+    expect(materialized.files).toEqual([{ path: 'main.mjs', bytes: 5, sha256: digest('entry'), modeClass: 'EXECUTABLE_0755' }]);
+  });
+
   it('cleans staging when pre-publication attestation fails', () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-artifact-source-'));
     const installation = mkdtempSync(join(tmpdir(), 'sapilume-artifact-installation-'));

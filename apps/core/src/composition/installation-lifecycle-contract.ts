@@ -1,9 +1,15 @@
 import { isAbsolute, win32 } from 'node:path';
 import { z } from 'zod';
 import {
+  ActivePackageIdentityV1Schema,
+  PackageHighwaterV1Schema,
+  TrustHighwaterV1Schema,
+} from './package-trust-policy.js';
+import {
   parsePortableArchiveFileIdentity,
   type PortableArchiveFileIdentityV1,
 } from './portable-archive-file-identity.js';
+import { parseArtifactPathV1 } from './artifact-path-v1.js';
 export {
   INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES,
   INSTALLATION_LIFECYCLE_MAX_FILE_BYTES,
@@ -70,7 +76,7 @@ export const ActivePairSchema = z.object({
   uiRootRelative: boundedString,
   executableInventoryDigest: sha256,
   buildIdentity: boundedString,
-  provenance: z.literal('DEVELOPMENT_LOCAL'),
+  provenance: z.enum(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED']),
   platform: z.enum(['darwin', 'win32']),
   arch: z.enum(['x64', 'arm64']),
   schemaFamily: boundedString,
@@ -84,7 +90,7 @@ const RetainedDataGenerationSchema = z.object({
   dataDir: canonicalAbsolutePath,
   dataDirIdentity: RootIdentityV1Schema,
   lastBuildIdentity: boundedString,
-  provenance: z.literal('DEVELOPMENT_LOCAL'),
+  provenance: z.enum(['DEVELOPMENT_LOCAL', 'TEST_SIGNED_ISOLATED']),
   platform: z.enum(['darwin', 'win32']),
   arch: z.enum(['x64', 'arm64']),
   schemaFamily: boundedString,
@@ -186,6 +192,13 @@ export const OperationArtifactSchema = z.object({
   manifestSha256: sha256,
 }).strict().readonly();
 
+export const LifecycleArtifactEntryRefV1Schema = z.object({
+  path: boundedString,
+  contentSchema: boundedString,
+  bytes: nonnegativeInteger.max(512 * 1024 ** 2),
+  sha256,
+}).strict().readonly();
+
 export const ActivationReceiptSchema = z.object({
   schema: z.literal('LIFECYCLE_ACTIVATION_RECEIPT_V1'),
   operationId: uuid,
@@ -200,6 +213,7 @@ export const ActivationReceiptSchema = z.object({
   ui: z.literal('PASSED'),
   observedAtMs: nonnegativeInteger,
 }).strict().readonly();
+export type ActivationReceipt = z.infer<typeof ActivationReceiptSchema>;
 
 const BaselinePhaseSchema = z.object({
   schema: z.literal('BASELINE_ADOPT_PHASE_V1'),
@@ -317,6 +331,132 @@ export const CurrentOperationV2Schema = z.discriminatedUnion('kind', [
   }).strict(),
 ]).readonly();
 
+export const Sapbk02RollbackReceiptV1Schema = z.object({
+  schema: z.literal('SAPBK02_ROLLBACK_RECEIPT_V1'),
+  backupRelative: boundedString,
+  backupBytes: nonnegativeInteger,
+  backupSha256: sha256,
+  manifestSha256: sha256,
+  sourcePairRef: PairRefSchema,
+  schemaFamily: boundedString,
+  schemaVersion: nonnegativeInteger,
+  createdAtMs: nonnegativeInteger,
+  verifiedAtMs: nonnegativeInteger,
+}).strict().readonly().superRefine((receipt, context) => {
+  if (receipt.verifiedAtMs < receipt.createdAtMs) context.addIssue({ code: 'custom', message: 'rollback receipt predates backup' });
+  try {
+    if (parseArtifactPathV1(receipt.backupRelative, (detail) => new Error(detail)).components.length !== 1) {
+      context.addIssue({ code: 'custom', message: 'rollback backup path is not one managed leaf' });
+    }
+  } catch {
+    context.addIssue({ code: 'custom', message: 'rollback backup path is invalid' });
+  }
+});
+
+const CandidateMigrationReceiptV1Schema = z.object({
+  fromSchema: nonnegativeInteger,
+  toSchema: nonnegativeInteger,
+  appliedMigrationDigest: sha256,
+}).strict().readonly();
+
+const CandidateUiSmokeV1Schema = z.object({
+  indexSha256: sha256,
+  health: z.literal('PASSED'),
+  ui: z.literal('PASSED'),
+}).strict().readonly();
+
+export const CandidateAttestationV1Schema = z.object({
+  schema: z.literal('CANDIDATE_ATTESTATION_V1'),
+  challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  phase: z.enum(['MIGRATE', 'ATTEST']),
+  operationId: uuid,
+  pairId: uuid,
+  executableGenerationId: uuid,
+  dataGenerationId: uuid,
+  activePairBindingId: boundedString,
+  executableRootIdentity: RootIdentityV1Schema,
+  dataDirIdentity: RootIdentityV1Schema,
+  packageDigest: sha256,
+  buildIdentity: boundedString,
+  migrationPlanDigest: sha256,
+  platform: z.enum(['darwin', 'win32']),
+  arch: z.enum(['x64', 'arm64']),
+  entrypointRelative: boundedString,
+  entrypointDigest: sha256,
+  candidateAttestationEntrypointRelative: boundedString,
+  candidateAttestationEntrypointDigest: sha256,
+  uiRootRelative: boundedString,
+  executableInventoryDigest: sha256,
+  stableLauncherContractVersion: z.literal(1),
+  schemaFamily: boundedString,
+  schemaVersion: nonnegativeInteger,
+  restoreEpoch: nonnegativeInteger,
+  migration: CandidateMigrationReceiptV1Schema.nullable(),
+  uiSmoke: CandidateUiSmokeV1Schema.nullable(),
+}).strict().readonly().superRefine((receipt, context) => {
+  if ((receipt.phase === 'MIGRATE') !== (receipt.migration !== null)
+    || (receipt.phase === 'ATTEST') !== (receipt.uiSmoke !== null)) {
+    context.addIssue({ code: 'custom', message: 'candidate receipt phase payload is inconsistent' });
+  }
+});
+
+export const PackageUpgradeFactsV3Schema = z.object({
+  schema: z.literal('PACKAGE_UPGRADE_FACTS_V3'),
+  operationId: uuid,
+  packageIdentity: ActivePackageIdentityV1Schema,
+  trustIdentity: TrustHighwaterV1Schema,
+  previousPair: ActivePairSchema,
+  targetPair: ActivePairSchema,
+  previousExecutableInventoryRef: LifecycleArtifactEntryRefV1Schema,
+  migrationPlanDigest: sha256,
+}).strict().readonly().superRefine((facts, context) => {
+  if (facts.previousPair.pairId === facts.targetPair.pairId
+    || facts.packageIdentity.buildIdentity !== facts.targetPair.buildIdentity
+    || facts.packageIdentity.platform !== facts.targetPair.platform
+    || facts.packageIdentity.arch !== facts.targetPair.arch
+    || facts.trustIdentity.policyId !== facts.packageIdentity.policyId
+    || facts.trustIdentity.policyEpoch !== facts.packageIdentity.policyEpoch
+    || facts.trustIdentity.policyFingerprint !== facts.packageIdentity.policyFingerprint
+    || facts.previousExecutableInventoryRef.path !== 'executable-inventory.scj1'
+    || facts.previousExecutableInventoryRef.contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1') {
+    context.addIssue({ code: 'custom', message: 'package upgrade facts identities disagree' });
+  }
+});
+
+const PackageUpgradePhaseV3Schema = z.object({
+  schema: z.literal('PACKAGE_UPGRADE_PHASE_V3'),
+  phase: z.enum([
+    'PREFLIGHT', 'PACKAGE_VERIFYING', 'BARRIER_DRAINING', 'BACKUP_VERIFYING', 'CANDIDATE_MATERIALIZING',
+    'CANDIDATE_MIGRATING', 'CANDIDATE_ATTESTING', 'QUARANTINE_READY', 'ACTIVATING', 'RESTART_VERIFYING', 'FINALIZING',
+  ]),
+  baseStoreRevision: nonnegativeInteger,
+  operationArtifact: OperationArtifactSchema.nullable(),
+  previousPairRef: PairRefSchema,
+  targetPairRef: PairRefSchema.nullable(),
+  packageIdentity: ActivePackageIdentityV1Schema,
+  trustIdentity: TrustHighwaterV1Schema,
+  backupReceipt: Sapbk02RollbackReceiptV1Schema.nullable(),
+  candidateReceipts: z.object({
+    migrate: CandidateAttestationV1Schema.nullable(),
+    attest: CandidateAttestationV1Schema.nullable(),
+  }).strict().readonly(),
+  activationReceipt: ActivationReceiptSchema.nullable(),
+}).strict().readonly();
+
+export const CurrentOperationV3Schema = z.discriminatedUnion('kind', [
+  ...CurrentOperationV1Options,
+  z.object({
+    operationId: uuid,
+    kind: z.literal('PORTABLE_RESTORE_ACTIVATION'),
+    phasePayload: PortableRestorePhaseV2Schema,
+  }).strict(),
+  z.object({
+    operationId: uuid,
+    kind: z.literal('PACKAGE_UPGRADE'),
+    phasePayload: PackageUpgradePhaseV3Schema,
+  }).strict(),
+]).readonly();
+
 const TerminalReceiptBaseSchema = z.object({
   schema: z.literal('LIFECYCLE_TERMINAL_RECEIPT_V1'),
   operationId: uuid,
@@ -330,6 +470,10 @@ const TerminalReceiptSchema = TerminalReceiptBaseSchema.readonly();
 
 const TerminalReceiptV2Schema = TerminalReceiptBaseSchema.extend({
   kind: z.enum(['BASELINE_ADOPT', 'INSTALL', 'REPAIR', 'UNINSTALL', 'PORTABLE_RESTORE_ACTIVATION']),
+}).strict().readonly();
+
+const TerminalReceiptV3Schema = TerminalReceiptBaseSchema.extend({
+  kind: z.enum(['BASELINE_ADOPT', 'INSTALL', 'REPAIR', 'UNINSTALL', 'PORTABLE_RESTORE_ACTIVATION', 'PACKAGE_UPGRADE']),
 }).strict().readonly();
 
 function compareUtf8(left: string, right: string): number {
@@ -371,6 +515,21 @@ export const InstallationLifecycleCoordinatorV2Schema = InstallationLifecycleCoo
   ),
 }).strict().readonly();
 
+export const InstallationLifecycleCoordinatorV3Schema = InstallationLifecycleCoordinatorV1BaseSchema.extend({
+  schema: z.literal('INSTALLATION_LIFECYCLE_COORDINATOR_V3'),
+  activePackageIdentity: ActivePackageIdentityV1Schema.nullable(),
+  packageHighwaters: z.array(PackageHighwaterV1Schema).max(16).refine(
+    (items) => strictAscending(items, (left, right) => compareUtf8(left.channel, right.channel)),
+    'package highwaters are not strictly sorted and unique',
+  ),
+  trustHighwater: TrustHighwaterV1Schema.nullable(),
+  currentOperation: CurrentOperationV3Schema.nullable(),
+  terminalReceipts: z.array(TerminalReceiptV3Schema).max(32).refine(
+    (items) => strictAscending(items, (left, right) => left.completedAtMs - right.completedAtMs || compareUtf8(left.operationId, right.operationId)),
+    'terminal receipts are not strictly sorted and unique',
+  ),
+}).strict().readonly();
+
 const InstallationLifecyclePayloadV1BaseSchema = z.object({
   schema: z.literal('INSTALLATION_LIFECYCLE_STORE'),
   storeVersion: z.literal(1),
@@ -385,8 +544,17 @@ const InstallationLifecyclePayloadV2BaseSchema = z.object({
   coordinatorPayload: InstallationLifecycleCoordinatorV2Schema,
 }).strict().readonly();
 
+const InstallationLifecyclePayloadV3BaseSchema = z.object({
+  schema: z.literal('INSTALLATION_LIFECYCLE_STORE'),
+  storeVersion: z.literal(3),
+  launcherControl: StableLauncherControlV1Schema,
+  coordinatorPayload: InstallationLifecycleCoordinatorV3Schema,
+}).strict().readonly();
+
 function validateLifecyclePayload(
-  payload: z.infer<typeof InstallationLifecyclePayloadV1BaseSchema> | z.infer<typeof InstallationLifecyclePayloadV2BaseSchema>,
+  payload: z.infer<typeof InstallationLifecyclePayloadV1BaseSchema>
+    | z.infer<typeof InstallationLifecyclePayloadV2BaseSchema>
+    | z.infer<typeof InstallationLifecyclePayloadV3BaseSchema>,
   context: z.RefinementCtx,
 ): void {
   const issue = (message: string): void => context.addIssue({ code: 'custom', message });
@@ -504,13 +672,80 @@ function validateLifecyclePayload(
       issue('portable restore activation phase payload is inconsistent');
     }
   }
+  if (operation?.kind === 'PACKAGE_UPGRADE') {
+    const phase = operation.phasePayload;
+    const phases = [
+      'PREFLIGHT', 'PACKAGE_VERIFYING', 'BARRIER_DRAINING', 'BACKUP_VERIFYING', 'CANDIDATE_MATERIALIZING',
+      'CANDIDATE_MIGRATING', 'CANDIDATE_ATTESTING', 'QUARANTINE_READY', 'ACTIVATING', 'RESTART_VERIFYING', 'FINALIZING',
+    ];
+    const index = phases.indexOf(phase.phase);
+    const rolledBack = control?.status === 'ROLLED_BACK';
+    const activePair = state.mode === 'ACTIVE' ? state.activePair : null;
+    const finalizingTarget = phase.phase === 'FINALIZING' && !rolledBack && phase.activationReceipt !== null
+      && activePair?.pairId === phase.targetPairRef?.pairId;
+    const finalizingRollback = phase.phase === 'FINALIZING' && rolledBack && phase.activationReceipt === null
+      && activePair?.pairId === phase.previousPairRef.pairId;
+    if ((index < 4 && phase.targetPairRef !== null) || (index > 4 && phase.targetPairRef === null)
+      || (index < 3 && phase.backupReceipt !== null) || (index > 3 && phase.backupReceipt === null)
+      || (index < 5) !== (phase.operationArtifact === null)
+      || (index < 5 && phase.candidateReceipts.migrate !== null) || (index > 5 && phase.candidateReceipts.migrate === null)
+      || (index < 6 && phase.candidateReceipts.attest !== null) || (index > 6 && phase.candidateReceipts.attest === null)
+      || (phase.phase !== 'FINALIZING' && phase.activationReceipt !== null)
+      || (phase.phase === 'FINALIZING' && !finalizingTarget && !finalizingRollback)
+      || (phase.phase === 'FINALIZING' && view !== null)) issue('package upgrade phase payload is inconsistent');
+    if (phase.targetPairRef?.pairId === phase.previousPairRef.pairId
+      || phase.trustIdentity.policyId !== phase.packageIdentity.policyId
+      || phase.trustIdentity.policyEpoch !== phase.packageIdentity.policyEpoch
+      || phase.trustIdentity.policyFingerprint !== phase.packageIdentity.policyFingerprint
+      || (phase.backupReceipt !== null && (phase.backupReceipt.sourcePairRef.pairId !== phase.previousPairRef.pairId
+        || phase.backupReceipt.sourcePairRef.pairSha256 !== phase.previousPairRef.pairSha256))) {
+      issue('package upgrade identities disagree');
+    }
+    for (const [expectedPhase, receipt] of [
+      ['MIGRATE', phase.candidateReceipts.migrate],
+      ['ATTEST', phase.candidateReceipts.attest],
+    ] as const) {
+      if (receipt !== null && (receipt.operationId !== operation.operationId
+        || receipt.phase !== expectedPhase
+        || receipt.packageDigest !== phase.packageIdentity.packageDigest
+        || receipt.buildIdentity !== phase.packageIdentity.buildIdentity
+        || (phase.targetPairRef !== null && receipt.pairId !== phase.targetPairRef.pairId))) {
+        issue('candidate receipt is not bound to the package upgrade');
+      }
+    }
+    if (phase.activationReceipt !== null && (phase.activationReceipt.operationId !== operation.operationId
+      || phase.activationReceipt.pairRef.pairId !== phase.targetPairRef?.pairId
+      || phase.activationReceipt.pairRef.pairSha256 !== phase.targetPairRef?.pairSha256
+      || phase.activationReceipt.buildIdentity !== phase.packageIdentity.buildIdentity)) {
+      issue('activation receipt is not bound to the package upgrade');
+    }
+  }
+  if (payload.storeVersion === 3) {
+    const coordinator = payload.coordinatorPayload;
+    const active = coordinator.activePackageIdentity;
+    const packageHighwater = active === null ? undefined : coordinator.packageHighwaters.find(({ channel }) => channel === active.channel);
+    if ((active === null) !== (coordinator.trustHighwater === null)
+      || (active === null) !== (coordinator.packageHighwaters.length === 0)) issue('active package and highwaters are not initialized together');
+    if (active !== null && (packageHighwater === undefined
+      || packageHighwater.packageId !== active.packageId
+      || packageHighwater.packageDigest !== active.packageDigest
+      || packageHighwater.buildIdentity !== active.buildIdentity
+      || packageHighwater.buildSequence !== active.buildSequence
+      || packageHighwater.platform !== active.platform
+      || packageHighwater.arch !== active.arch
+      || coordinator.trustHighwater?.policyId !== active.policyId
+      || coordinator.trustHighwater.policyEpoch !== active.policyEpoch
+      || coordinator.trustHighwater.policyFingerprint !== active.policyFingerprint)) issue('active package does not match package and trust highwaters');
+  }
 }
 
 export const InstallationLifecyclePayloadV1Schema = InstallationLifecyclePayloadV1BaseSchema.superRefine(validateLifecyclePayload);
 export const InstallationLifecyclePayloadSchema = InstallationLifecyclePayloadV2BaseSchema.superRefine(validateLifecyclePayload);
+export const InstallationLifecyclePayloadV3Schema = InstallationLifecyclePayloadV3BaseSchema.superRefine(validateLifecyclePayload);
 
 export type InstallationLifecyclePayloadV1 = z.infer<typeof InstallationLifecyclePayloadV1Schema>;
 export type InstallationLifecyclePayload = z.infer<typeof InstallationLifecyclePayloadSchema>;
+export type InstallationLifecyclePayloadV3 = z.infer<typeof InstallationLifecyclePayloadV3Schema>;
 export type ActivePair = Extract<
   InstallationLifecyclePayload['launcherControl']['installationState'],
   { mode: 'ACTIVE' }
@@ -527,5 +762,12 @@ export const InstallationLifecycleFileV2Schema = z.object({
   schema: z.literal('INSTALLATION_LIFECYCLE_FILE_V1'),
   schemaVersion: z.literal(1),
   payload: InstallationLifecyclePayloadSchema,
+  payloadSha256: sha256,
+}).strict().readonly();
+
+export const InstallationLifecycleFileV3Schema = z.object({
+  schema: z.literal('INSTALLATION_LIFECYCLE_FILE_V1'),
+  schemaVersion: z.literal(1),
+  payload: InstallationLifecyclePayloadV3Schema,
   payloadSha256: sha256,
 }).strict().readonly();

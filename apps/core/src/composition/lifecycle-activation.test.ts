@@ -214,7 +214,7 @@ describe('stable Core activation', () => {
       service: foreign,
       launchAttemptToken: value.attemptId,
       nowMs: 10,
-    })).rejects.toThrow(/SERVICE_ATTESTATION_FAILED/u);
+    })).rejects.toThrow('STABLE_CORE_BOOTSTRAP_INVALID: native service binding is not exact');
     expect(new InstallationLifecycleStore(value.storePath).read()?.launcherControl.storeRevision).toBe(0);
   });
 

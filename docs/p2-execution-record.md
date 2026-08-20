@@ -2,7 +2,41 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06D_PORTABLE_RESTORE_LOCAL_VERIFIED / P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06F_TRUSTED_PACKAGE_UPGRADE_LOCAL_VERIFIED / P2_06G_DIAGNOSTICS_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06F：Trusted package upgrade and rollback
+
+standing：`LOCAL_VERIFIED`。本切片完成 SAPKG01 test-signed package 的外部 trust policy 验证、候选 generation materialize、独立迁移与只读 attestation、stable launcher 激活、故障回滚和 anti-downgrade。F 只消费 E lifecycle owner、D/C 已验证的 active data 与共享 SAPBK02，不建立下载器、更新调度器、第二 package operation owner 或 per-build service definition；下一切片为 G diagnostics and redacted support bundle。
+
+### 冻结分母与唯一 owner
+
+- SAPKG01 reader 在执行任何 package byte 前完成 canonical manifest、ordered inventory、platform/arch、签名、policy epoch、build sequence 和 package digest 验证；package 内不携带 trust key。测试 trust key 只存在于 test support，production executable inventory 与 import boundary 会拒绝其泄漏。
+- `InstallationLifecycleStore` v3 是 upgrade phase、package identity、policy/build highwater、候选 receipts、active pair 和 terminal result 的唯一 durable owner。store 的 full CAS 拒绝 identity/receipt 改写、phase 跳跃/回退、premature active package 与无 matching receipt 的 terminal removal；v2 operation 会 byte-for-byte 阻断 v3 migration。
+- coordinator 只通过共享 `createAuthenticatedRollbackBackup` 生成 SAPBK02，operation-derived proposed pair/generation identity 只由 lifecycle operation 持有。candidate migration 的结果不确定时删除该候选并从已验证 backup 重建，绝不通过读 schema 猜完成或重跑非幂等 migration。
+- F 新增唯一 `BoundedChildProcessSupervisor`，统一拥有 deadline、stdout/stderr cap、一次 forceful termination、matching PID exit/close confirmation 与 typed termination result；G 必须复用该 owner。候选进程使用锁定 Node 24.19.0、空白 allowlist env、exact stdio、受限文件系统/child/worker/addon/WASI capability，不继承 secret/profile/service/credential surface。
+- candidate `MIGRATE` 后先持久化 exact receipt 再推进 phase；`ATTEST` 使用 `file:` SQLite URL 的 `immutable=1`、`readOnly:true` 与 `query_only` 重开候选 DB，重新验证 root identity、完整 executable inventory、migration plan、Core/attestation entrypoint 和已签名真实 UI bootstrap bytes。
+- 激活严格走 stable launcher `PREPARED → ACTIVATING → RESTART_VERIFYING`，new coordinator 在 `FINALIZING` 写 exact activation receipt 与 highwater，删除 operation artifact 并证明 absent 后才 terminal CAS/open barrier。错误 previous pair、伪造 service definition receipt 或旧 binary 打开新 DB 均 fail closed；真实 E build 可从 v3 store 回滚启动且保持未知 coordinator bytes 不变。
+
+### 完整审核、共同根因与测试修正
+
+先冻结 package format/trust、store v2→v3、materialize、candidate process、permission/env/FD、migration crash windows、attestation、stable activation/rollback、anti-downgrade、resource budgets、性能和 mutation 全分母，再按共同根因批量修复。主要根因包括：artifact path grammar 分散、backup writer 重复、phase receipt 与 phase advance 缺少 store 级顺序约束、MIGRATE 不确定结果可能被重跑、target/rollback finalization 缺少 manifest-last cleanup、旧 E build 无法识别 v3 rollback、候选 SQLite 只声明 read-only 未使用 immutable URI、UI smoke 只核 inventory、测试 setup 复制以及 package length 转为 JavaScript number 前缺少 u64 上界。
+
+根修均落在 canonical owner：artifact path 收敛为单一语法；SAPBK02 复用共享 writer；lifecycle store 新增 immutable fields、合法 transition 与 nested byte budgets；recovery 只消费 durable receipts；stable bootstrap 在完整 v3 parse 前识别 rollback；candidate 真实 reopen signed UI bytes；u64、1 MiB manifest、4 GiB sparse package 在 allocation/materialize 前拒绝。测试 fixture 统一为一个 scenario owner，没有 retry、skip、阈值放宽或弱断言。
+
+### 同切片删除与归零
+
+- package self-trust、production private/test key、自动 network/download/update scheduler、direct backup writer、第二 package state、per-build service definition、ACTIVE 后直接 downgrade、F/G duplicate timeout/kill/stream owner：生产 source/import/inventory 与 mutation gate 归零。
+- 旧 artifact grammar re-export 为同一实现，不存在双实现；被候选 bootstrap 和 store transition owner 取代的局部判断、重复 setup 与失效测试随同删除，没有兼容分支、临时 wrapper、废弃注释或 orphan test-support 进入 development executable。
+- Node 24.19.0 不提供 network/FFI permission scope；因此没有把不存在的 deny 写成假安全证明。network/listener/remote-model/FFI/signal 由 trusted-publisher source/import boundary、空 secret/proxy env 与运行 sentinel 约束；恶意 signer/key compromise 仍属 production trust/release 边界。
+
+### 最终门禁（同一工作树）
+
+- 锁定 Node `24.19.0` / pnpm `10.30.3` 的 `pnpm test:p2-package`：Core 18 files / 68 tests，package mutations 19/19 killed，全部 PASS；官方 Node archive SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94` 与仓库 toolchain contract 精确一致。
+- resource/adverse 分母覆盖 malformed/order/duplicate/path escape、wrong key/epoch/build downgrade、package identity/receipt rewrite、phase regression、child hang/output/termination、default profile/secret env/root escape/spawn/worker/addon、sparse >4 GiB、manifest >1 MiB、u64 > `Number.MAX_SAFE_INTEGER`、伪造 activation、错误 rollback pair、旧 artifact 与 real E-build rollback。
+- 1000-entry / `15,902,369` byte package 性能门：verify `33.838 ms`、materialize `5667.849 ms`、candidate migration `195.823 ms`、immutable attestation `178.584 ms`、candidate preparation `6042.256 ms`、RSS delta `90,554,368` bytes；完整 CLOSED-barrier 至 terminal OPEN `6046.434 ms`。全部低于冻结的 1/8/5/5/10/15 秒与 256 MiB 阈值。
+- `pnpm test` 全量回归：Core 241 files / 1236 passed（9 个显式 real/Windows skips），Control Center 39 files / 162 passed；六个 connector、bridge、development executable relocation 与完整 build 全绿。`pnpm check:p1-global-invariants`：静态 23/23、adverse behavior 130 executable files、212/212 mutations killed；migration `0001`—`0031` 连续，595 files / 2670 edges / 271 workspace edges，`sccs=[]`、`largeFiles=[]`、`focusedRuntimeDependencies=[]`。锁定 stable runtime build 与 executable inventory boundary PASS；development executable inventory 为 103 files，未包含 test seed、harness 或 test-support。`git diff --check` PASS；双仓 standing 在本切片提交/manifest 绑定后执行。
+
+全部验证只使用 test-signed 合成 package、隔离临时 installation/data/profile/service/credential roots 和仓库内发布工具链。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未执行 production signing/trust、download、actual reset、macOS-real、Windows-real、remote Windows、当前环境 upgrade/cutover、release 或 push。
 
 ## P2-06D：Empty-install portable restore
 

@@ -23,6 +23,8 @@ import {
 
 export interface ArtifactMaterializerFile extends ArtifactFileV1 {
   readonly sourcePath: string;
+  readonly sourceOffset?: number | undefined;
+  readonly sourceContainerBytes?: number | undefined;
 }
 
 export interface MaterializedArtifactRoot {
@@ -56,14 +58,21 @@ function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: Directo
   try {
     const sourceBefore = lstatSync(source.sourcePath, { bigint: true });
     const sourceOpened = fstatSync(sourceFd, { bigint: true });
+    const ranged = source.sourceOffset !== undefined || source.sourceContainerBytes !== undefined;
+    if (ranged && (source.sourceOffset === undefined || source.sourceContainerBytes === undefined
+      || !Number.isSafeInteger(source.sourceOffset) || source.sourceOffset < 0
+      || !Number.isSafeInteger(source.sourceContainerBytes) || source.sourceContainerBytes < 0
+      || source.sourceOffset + source.bytes > source.sourceContainerBytes)) throw invalid(`source range is invalid for ${source.path}`);
+    const expectedSourceBytes = source.sourceContainerBytes ?? source.bytes;
+    const sourceOffset = source.sourceOffset ?? 0;
     if (!sourceBefore.isFile() || sourceBefore.isSymbolicLink() || sourceBefore.nlink !== 1n
-      || sourceBefore.dev !== sourceOpened.dev || sourceBefore.ino !== sourceOpened.ino || sourceBefore.size !== BigInt(source.bytes)) {
+      || sourceBefore.dev !== sourceOpened.dev || sourceBefore.ino !== sourceOpened.ino || sourceBefore.size !== BigInt(expectedSourceBytes)) {
       throw invalid(`source identity is invalid for ${source.path}`);
     }
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(1024 * 1024);
     for (let position = 0; position < source.bytes;) {
-      const read = readSync(sourceFd, chunk, 0, Math.min(chunk.length, source.bytes - position), position);
+      const read = readSync(sourceFd, chunk, 0, Math.min(chunk.length, source.bytes - position), sourceOffset + position);
       if (read <= 0) throw invalid(`source read stalled for ${source.path}`);
       hash.update(chunk.subarray(0, read));
       for (let offset = 0; offset < read;) {
@@ -148,6 +157,7 @@ export function materializeArtifactRoot(input: {
   readonly prepareStaging?: ((root: string) => void) | undefined;
   readonly allowEmpty?: boolean | undefined;
   readonly acceptExisting?: boolean | undefined;
+  readonly stagingLeaf?: string | undefined;
   readonly validateStaging?: ((root: string, files: readonly ArtifactFileV1[]) => void) | undefined;
 }): MaterializedArtifactRoot {
   if ((input.files.length < 1 && input.allowEmpty !== true) || input.files.length > 100_000) throw invalid('artifact file denominator is empty or oversized');
@@ -158,7 +168,7 @@ export function materializeArtifactRoot(input: {
     const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
     const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-  }).map(({ sourcePath: _sourcePath, ...file }) => file);
+  }).map(({ sourcePath: _sourcePath, sourceOffset: _sourceOffset, sourceContainerBytes: _sourceContainerBytes, ...file }) => file);
   if (paths.length !== expected.length) throw invalid('artifact path denominator changed');
   const totalBytes = expected.reduce((sum, file) => {
     const next = sum + file.bytes;
@@ -189,7 +199,11 @@ export function materializeArtifactRoot(input: {
       inventoryDigest: createHash('sha256').update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8')).digest('hex'),
     };
   }
-  const stagingLeaf = `staging-${randomUUID()}`;
+  const stagingLeaf = input.stagingLeaf ?? `staging-${randomUUID()}`;
+  const parsedStaging = parseArtifactPathV1(stagingLeaf, invalid);
+  if (parsedStaging.components.length !== 1 || stagingLeaf === destination.path) {
+    throw invalid('artifact staging identity is not one disjoint leaf');
+  }
   const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), stagingLeaf);
   const staging: DirectoryIdentity = { path: created.path, dev: created.dev, ino: created.ino };
   let published = false;

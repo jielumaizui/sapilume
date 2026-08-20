@@ -51,12 +51,11 @@ export function attestInstalledArtifacts(
   }
   verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid, pair.platform);
   verifyRootIdentityV1(pair.dataDir, pair.dataDirIdentity, invalid, pair.platform);
-  const entrypoint = parseArtifactPathV1(pair.entrypointRelative, invalid);
+  parseArtifactPathV1(pair.entrypointRelative, invalid);
   parseArtifactPathV1(pair.uiRootRelative, invalid);
   const executableFiles = walkArtifactFilesV1({
     root: pair.executableRoot,
     invalid,
-    executablePaths: new Set([entrypoint.pathComparisonKey]),
   });
   const executable = developmentExecutableContract({
     platform: pair.platform,
