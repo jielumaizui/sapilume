@@ -128,7 +128,7 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
       const definitionDigest = createHash('sha256')
         .update(Buffer.from(service.renderDefinition(descriptor), 'utf8'))
         .digest('hex');
-      payload = store.create({
+      store.create({
         schema: 'INSTALLATION_LIFECYCLE_STORE',
         storeVersion: 2,
         launcherControl: {
@@ -168,6 +168,7 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
           terminalReceipts: [],
         },
       }, baton);
+      payload = store.migrateV2ToV3(0, baton);
     }
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') {
       throw new Error('E2E_INSTALL_ACTIVE_PAIR_ABSENT');
@@ -192,7 +193,7 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
         pair,
         baton,
         activate: ({ uiRoot }) => {
-          const current = store.readBeforePortableRestore();
+          const current = store.read();
           const launchAttemptToken = current?.launcherControl.launcherView?.launchAttempt?.attemptId ?? null;
           const activePair = current?.launcherControl.installationState.mode === 'ACTIVE'
             ? current.launcherControl.installationState.activePair

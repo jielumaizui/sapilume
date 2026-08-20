@@ -8,13 +8,10 @@ import {
   BackupRestoreResponseSchema,
   ControlCenterOpenTicketResponseSchema,
   ControlCenterSessionBootstrapSchema,
-  DiagnosticsRecheckResponseSchema,
-  F1DiagnosticsResponseSchema,
   NeedsAttentionPageSchema,
 } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
 import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
-import { DiagnosticsCheckFailed } from '../../support/diagnostics-read-model.js';
 import {
   BackupArchiveIncompatible,
   BackupArchiveInvalid,
@@ -54,7 +51,6 @@ function backupErrorResponse(
 type SystemRouteContext = VerticalRouteContext<
   | 'activityLog'
   | 'backupRestore'
-  | 'diagnosticsReadModel'
   | 'needsAttention'
   | 'sessionBootstrap'
   | 'sessions'
@@ -77,15 +73,6 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     runRestoreExclusive,
     sendError,
   } = context;
-
-  app.post('/api/v1/diagnostics/recheck', async (_request, reply) => {
-    try {
-      return DiagnosticsRecheckResponseSchema.parse(options.diagnosticsReadModel.recheck());
-    } catch (error) {
-      if (error instanceof DiagnosticsCheckFailed) return sendError(reply, 500, error.code);
-      throw error;
-    }
-  });
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
     const header = request.headers['x-sapilume-bootstrap'];
@@ -202,8 +189,4 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     }
   });
 
-  app.get('/api/v1/diagnostics/f1', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    return F1DiagnosticsResponseSchema.parse(options.diagnosticsReadModel.f1Summary());
-  });
 }

@@ -21,6 +21,7 @@ import { registerExportRoutes } from './export-routes.js';
 import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
 import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
+import { registerDiagnosticsRoutes } from './diagnostics-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
 import { installApplicationAdmissionTransport } from './application-admission.js';
@@ -270,6 +271,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   };
 
   registerSystemRoutes(controlCenterRoutes);
+  registerDiagnosticsRoutes(controlCenterRoutes);
   registerUserControlRoutes(controlCenterRoutes);
   registerDataLifecycleRoutes(controlCenterRoutes);
   registerDiscoveryRoutes(controlCenterRoutes);

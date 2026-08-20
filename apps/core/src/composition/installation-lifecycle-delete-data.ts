@@ -6,7 +6,7 @@ import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-
 import { walkArtifactFilesV1, type ArtifactFileV1 } from './artifact-tree.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
-import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { buildLifecycleActionPlan, lifecycleStateBytes } from './lifecycle-action-plan.js';
@@ -23,7 +23,7 @@ import { nativeLockDurability } from './native-lock-durability.js';
 
 const invalid = (detail: string): Error => new Error(`INSTALLATION_LIFECYCLE_DELETE_DATA_INVALID: ${detail}`);
 const scj1 = (value: unknown): Buffer => scj1Bytes(value, invalid);
-type Payload = InstallationLifecyclePayload;
+type Payload = CurrentInstallationLifecyclePayload;
 type DeleteOperation = Extract<NonNullable<Payload['coordinatorPayload']['currentOperation']>, { kind: 'UNINSTALL' }>;
 type RetainedState = Extract<Payload['launcherControl']['installationState'], { mode: 'UNINSTALLED_DATA_RETAINED' }>;
 

@@ -15,6 +15,7 @@ import type { ModelTransport } from '../adapters/cognition-model/openai-compatib
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import type { OnlineDiagnosticLifecycle } from '../support/diagnostics-read-model.js';
 
 /** Explicit construction inputs for the one rebuildable database-bound stack. */
 export interface CoreStackDeps {
@@ -23,6 +24,7 @@ export interface CoreStackDeps {
   readonly installationId: string;
   readonly requestedDataDir: string;
   readonly databasePath: string;
+  readonly diagnosticsLifecycle?: OnlineDiagnosticLifecycle | undefined;
   readonly credentials: SecureCredentialStore;
   readonly codexProbe?: CodexInstallationProbe | undefined;
   readonly codexPluginProbe?: CodexPluginProbe | undefined;

@@ -10,7 +10,7 @@ import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from '.
 import { attestExternalAssets } from './external-asset-inventory.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
-import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -26,7 +26,7 @@ import {
 import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import { appendLifecycleTerminalReceipt, type LifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
 
-type RepairOperation = Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'REPAIR' }>;
+type RepairOperation = Extract<NonNullable<CurrentInstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'REPAIR' }>;
 type RepairScope = RepairOperation['phasePayload']['repairScope'][number];
 
 const invalid = (detail: string): Error => new Error(`INSTALLATION_LIFECYCLE_REPAIR_INVALID: ${detail}`);
@@ -108,7 +108,7 @@ export class InstallationLifecycleRepairEngine {
     await this.dependencies.verifyHealthy();
   }
 
-  private beginRepair(current: InstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): InstallationLifecyclePayload {
+  private beginRepair(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): CurrentInstallationLifecyclePayload {
     if (current.launcherControl.installationState.mode !== 'ACTIVE' || current.launcherControl.launcherView !== null
       || current.launcherControl.operationControl !== null || current.launcherControl.applicationBarrier.mode !== 'OPEN') {
       throw invalid('repair requires one normal active installation');
@@ -156,11 +156,11 @@ export class InstallationLifecycleRepairEngine {
   }
 
   private async prepareApplying(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     expectedDefinition: string,
     serviceWasPresent: boolean,
-  ): Promise<InstallationLifecyclePayload> {
+  ): Promise<CurrentInstallationLifecyclePayload> {
     let operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR') throw invalid('repair operation is absent');
     if (operation.phasePayload.phase === 'FINALIZING' || operation.phasePayload.phase === 'VERIFYING' || operation.phasePayload.phase === 'APPLYING') return current;
@@ -194,7 +194,7 @@ export class InstallationLifecycleRepairEngine {
     });
   }
 
-  private async diagnose(current: InstallationLifecyclePayload, expectedDefinition: string, serviceWasPresent: boolean): Promise<RepairArtifactPlan> {
+  private async diagnose(current: CurrentInstallationLifecyclePayload, expectedDefinition: string, serviceWasPresent: boolean): Promise<RepairArtifactPlan> {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR' || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('repair diagnosis context is invalid');
     const pair = current.launcherControl.installationState.activePair;
@@ -233,7 +233,7 @@ export class InstallationLifecycleRepairEngine {
     };
   }
 
-  private readPlan(current: InstallationLifecyclePayload, expectedDefinition: string): RepairArtifactPlan {
+  private readPlan(current: CurrentInstallationLifecyclePayload, expectedDefinition: string): RepairArtifactPlan {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR' || operation.phasePayload.operationArtifact === null
       || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('repair artifact is unavailable');
@@ -272,7 +272,7 @@ export class InstallationLifecycleRepairEngine {
     return plan;
   }
 
-  private async applyPlan(current: InstallationLifecyclePayload, plan: RepairArtifactPlan): Promise<void> {
+  private async applyPlan(current: CurrentInstallationLifecyclePayload, plan: RepairArtifactPlan): Promise<void> {
     const context = { installationId: current.launcherControl.installationId, pair: plan.expectedPair };
     if (plan.externalEffects.length > 0) await this.dependencies.externalEffects.apply(plan.externalEffects, context);
     for (const ref of plan.credentialRefsToCreate) {
@@ -282,7 +282,7 @@ export class InstallationLifecycleRepairEngine {
     }
   }
 
-  private async verifyPlan(current: InstallationLifecyclePayload, plan: RepairArtifactPlan, expectedDefinition: string): Promise<void> {
+  private async verifyPlan(current: CurrentInstallationLifecyclePayload, plan: RepairArtifactPlan, expectedDefinition: string): Promise<void> {
     if (this.dependencies.launcher.readInstalledDefinition() !== expectedDefinition) throw invalid('Core service definition did not repair exactly');
     attestInstalledArtifacts(this.layout, current);
     if (current.coordinatorPayload.externalAssets === null) throw invalid('external assets disappeared during repair');
@@ -294,7 +294,7 @@ export class InstallationLifecycleRepairEngine {
     }
   }
 
-  private advance(current: InstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, phase: 'VERIFYING' | 'FINALIZING'): InstallationLifecyclePayload {
+  private advance(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, phase: 'VERIFYING' | 'FINALIZING'): CurrentInstallationLifecyclePayload {
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const operation = value.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'REPAIR') throw invalid('repair operation disappeared');
@@ -306,7 +306,7 @@ export class InstallationLifecycleRepairEngine {
     });
   }
 
-  private finalize(current: InstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {
+  private finalize(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR' || operation.phasePayload.phase !== 'FINALIZING' || operation.phasePayload.operationArtifact === null) throw invalid('repair is not finalizing');
     removeLifecycleOperationArtifact({ descriptor: operation.phasePayload.operationArtifact, operationId: operation.operationId, kind: 'REPAIR', operationsRoot: current.coordinatorPayload.roots.operationsRoot });

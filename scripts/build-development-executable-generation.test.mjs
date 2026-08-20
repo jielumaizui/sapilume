@@ -59,6 +59,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     assert.equal(Number(lstatSync(join(sourceRoot, 'core', 'main.mjs'), { bigint: true }).mode & 0o777n), 0o700);
     for (const relativePath of [
       'core/database-integrity-entry.js',
+      'core/diagnostic-sqlite-child.mjs',
       'core/worker/context-worker-entry.js',
       'core/worker/office-worker-entry.js',
       'agent-assets/codex-connector/main.js',

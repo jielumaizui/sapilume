@@ -116,7 +116,7 @@ export async function startStableCore(
           serviceDescriptor,
         });
         baselineAttested = !ready
-          && new InstallationLifecycleStore(storePath).readBeforePackageUpgrade()
+          && new InstallationLifecycleStore(storePath).read()
             ?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
         return ready;
       },
@@ -151,6 +151,8 @@ export interface CliFlags {
   planDigest?: string | undefined;
   deleteData?: true | undefined;
   deleteMode?: 'plan' | 'execute' | undefined;
+  diagnosticsJson?: true | undefined;
+  diagnosticsDeep?: true | undefined;
 }
 
 export interface CliInvocation {
@@ -216,6 +218,15 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
         throw new Error('--delete-data is only valid once with uninstall');
       }
       flags.deleteData = true;
+    } else if (arg === '--json' || arg === '--deep') {
+      if (command !== 'doctor') throw new Error(`${arg} is only valid with doctor`);
+      if (arg === '--json') {
+        if (flags.diagnosticsJson === true) throw new Error('--json is only valid once with doctor');
+        flags.diagnosticsJson = true;
+      } else {
+        if (flags.diagnosticsDeep === true) throw new Error('--deep is only valid once with doctor');
+        flags.diagnosticsDeep = true;
+      }
     } else {
       throw new Error(`unknown argument: ${arg ?? ''}`);
     }
@@ -293,7 +304,7 @@ function usage(): string {
     'Usage:',
     '  sapilume dev serve [--data-dir DIR] [--port N] [--no-open]',
     '  sapilume open   [--data-dir DIR]',
-    '  sapilume doctor [--data-dir DIR]',
+    '  sapilume doctor [--data-dir DIR] [--json] [--deep]',
     '  sapilume restore --backup FILE [--data-dir DIR]',
     '  sapilume install [--data-dir DIR]    (supported host platform)',
     '  sapilume repair [--data-dir DIR]     (supported host platform)',
@@ -379,7 +390,24 @@ export async function executeDoctorCommand(
   platform: PlatformAdapter,
 ): Promise<string> {
   const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  return formatDoctorReport(await runDoctor(dataDir));
+  const lifecycle = isInstallLifecyclePlatformAdapter(platform) ? (() => {
+    const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
+    const launcher = platform.createCoreLauncher(layout);
+    return {
+      storePath: layout.lifecycleStorePath,
+      runtimeDescriptorPath: layout.runtimeDescriptorPath,
+      service: {
+        expectedDefinition: launcher.renderDefinition(stableCoreServiceDescriptor(layout)),
+        readInstalledDefinition: () => launcher.readInstalledDefinition(),
+        isLoaded: () => launcher.isLoaded(),
+        loadedPid: () => launcher.loadedPid(),
+      },
+    };
+  })() : undefined;
+  const report = await runDoctor(dataDir, { deep: flags.diagnosticsDeep, lifecycle });
+  return flags.diagnosticsJson === true
+    ? canonicalJsonScj1(report, (detail) => new Error(`OFFLINE_DIAGNOSTIC_REPORT_INVALID: ${detail}`))
+    : formatDoctorReport(report);
 }
 
 async function commandDoctor(flags: CliFlags): Promise<void> {

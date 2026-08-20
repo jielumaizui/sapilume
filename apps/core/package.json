@@ -63,6 +63,10 @@
       "types": "./src/adapters/loopback-http/contracts/system.ts",
       "import": "./dist/adapters/loopback-http/contracts/system.js"
     },
+    "./control-center/diagnostics-contract": {
+      "types": "./src/adapters/loopback-http/contracts/diagnostics.ts",
+      "import": "./dist/adapters/loopback-http/contracts/diagnostics.js"
+    },
     "./control-center/exports-contract": {
       "types": "./src/adapters/loopback-http/contracts/exports.ts",
       "import": "./dist/adapters/loopback-http/contracts/exports.js"

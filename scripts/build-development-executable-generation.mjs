@@ -245,6 +245,11 @@ try {
     '../native',
   );
   await bundle(
+    join(coreRoot, 'src', 'support', 'diagnostic-sqlite-child.ts'),
+    join(stagingRoot, 'core', 'diagnostic-sqlite-child.mjs'),
+    '../native',
+  );
+  await bundle(
     join(coreRoot, 'src', 'modules', 'source-evidence', 'worker', 'office-worker-entry.ts'),
     join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
     '../../native',

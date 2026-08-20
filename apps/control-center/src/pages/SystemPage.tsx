@@ -4,16 +4,18 @@ import linkStyles from '../components/link-button.module.css';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { DiagnosticsSummary, RecentActivityPanel } from '../features/diagnostics/DiagnosticsPanels';
+import { SupportBundlePanel } from '../features/diagnostics/SupportBundlePanel';
 import { NeedsAttentionPanel } from '../features/needs-attention/NeedsAttentionPanel';
 import { translate as t } from '../i18n';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
 import styles from './system-page.module.css';
+import { diagnosticsClient } from '../api/diagnostics-client';
+import type { DiagnosticsFullResponse } from '@sapilume/core/control-center/diagnostics-contract';
 
 export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: PageEntryProps) {
   const {
     session,
-    runDiagnosticsChecks,
     loadMoreNeedsAttention,
     refreshFailed,
     cacheMaintenanceFailed,
@@ -22,17 +24,19 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
   const [checking, setChecking] = useState(false);
   const [loadingAttention, setLoadingAttention] = useState(false);
   const [attentionLoadFailed, setAttentionLoadFailed] = useState(false);
-  const [checkOutcome, setCheckOutcome] = useState<'idle' | 'complete' | 'failed'>('idle');
+  const [checkReceipt, setCheckReceipt] = useState<DiagnosticsFullResponse | null>(null);
+  const [checkRequestFailed, setCheckRequestFailed] = useState(false);
   if (session === null) return null;
   const locale = session.userControl.locale ?? 'en';
   const runChecks = async () => {
     setChecking(true);
-    setCheckOutcome('idle');
+    setCheckReceipt(null);
+    setCheckRequestFailed(false);
     try {
-      await runDiagnosticsChecks();
-      setCheckOutcome('complete');
+      const receipt = await diagnosticsClient.recheck();
+      setCheckReceipt(receipt);
     } catch {
-      setCheckOutcome('failed');
+      setCheckRequestFailed(true);
     } finally {
       setChecking(false);
     }
@@ -66,10 +70,24 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
           </div>
         }
       />
-      {checkOutcome === 'idle' ? null : (
+      {checkReceipt === null && !checkRequestFailed ? null : (
         <p aria-live="polite" className={primitives.hint}>
-          {t(checkOutcome === 'complete' ? 'diagnosticsChecksComplete' : 'diagnosticsChecksFailed', locale)}
+          {t(checkRequestFailed || checkReceipt?.status === 'FAIL'
+            ? 'diagnosticsChecksFailed' : 'diagnosticsChecksComplete', locale)}
         </p>
+      )}
+      {checkReceipt === null ? null : (
+        <section className={styles.checkResults} aria-labelledby="diagnostic-check-results-heading">
+          <h2 id="diagnostic-check-results-heading">{locale === 'zh' ? '检查结果' : 'Check results'}</h2>
+          <ul>
+            {checkReceipt.checks.map((check) => (
+              <li key={check.checkId} data-diagnostic-status={check.status}>
+                <strong>{check.checkId}</strong>
+                <span>{check.status} · {check.reasonCode} · {check.recoveryAction}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {refreshFailed ? <p role="alert">{t('refreshFailed', locale)}</p> : null}
       {cacheMaintenanceFailed
@@ -86,6 +104,7 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
       />
       {attentionLoadFailed ? <p role="alert">{t('needsAttentionLoadFailed', locale)}</p> : null}
       <RecentActivityPanel activity={session.diagnostics.recentActivity} locale={locale} />
+      <SupportBundlePanel locale={locale} />
     </div>
   );
 }

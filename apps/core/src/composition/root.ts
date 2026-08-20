@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   installationBootstrapCredentialAccountV2,
@@ -150,7 +151,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const lifecycle = options.lifecycle;
   if (lifecycle !== undefined && !lifecycle.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
   if (lifecycle !== undefined) {
-    const stored = new InstallationLifecycleStore(lifecycle.storePath).readBeforePortableRestore();
+    const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
     const invalid = (detail: string): Error => new Error(detail);
     if (stored === null || stored.launcherControl.installationId !== lifecycle.installationId
       || stored.launcherControl.controlCenterPort !== lifecycle.controlCenterPort
@@ -244,6 +245,42 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         databasePath: dbPath,
         installationId,
         requestedDataDir,
+        diagnosticsLifecycle: lifecycle === undefined ? undefined : {
+          nodePath: process.execPath,
+          childEntrypoint: realpathSync.native(join(lifecycle.pair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs')),
+          executableRoot: realpathSync.native(lifecycle.pair.executableRoot),
+          temporaryRoot: join(lifecycle.controlRoot, 'diagnostics'),
+          readCut: () => {
+            const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
+            if (stored === null || stored.launcherControl.installationState.mode !== 'ACTIVE') {
+              throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
+            }
+            const active = stored.launcherControl.installationState.activePair;
+            if (active === null
+              || active.pairId !== lifecycle.pair.pairId
+              || active.executableGenerationId !== lifecycle.pair.executableGenerationId
+              || active.dataGenerationId !== lifecycle.pair.dataGenerationId) {
+              throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
+            }
+            return {
+              storeRevision: stored.launcherControl.storeRevision,
+              activePairRevision: stored.launcherControl.activePairRevision,
+              activePairBindingId: active.activePairBindingId,
+              dataRoot: realpathSync.native(active.dataDir),
+              dataRootIdentity: active.dataDirIdentity,
+              lifecycle: {
+                storeVersion: stored.storeVersion,
+                operationalHealth: stored.launcherControl.operationalHealth,
+                applicationBarrierClosed: stored.launcherControl.applicationBarrier.mode === 'CLOSED',
+                currentOperationKind: stored.coordinatorPayload.currentOperation?.kind ?? null,
+                activePackageIdentityPresent: stored.storeVersion === 3
+                  && stored.coordinatorPayload.activePackageIdentity !== null,
+                trustHighwaterPresent: stored.storeVersion === 3
+                  && stored.coordinatorPayload.trustHighwater !== null,
+              },
+            };
+          },
+        },
         credentials: registeredCredentials,
         codexProbe: options.codexProbe,
         codexPluginProbe: options.codexPluginProbe,

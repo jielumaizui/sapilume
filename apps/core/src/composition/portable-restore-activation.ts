@@ -9,7 +9,7 @@ import {
   InstallationLifecyclePayloadSchema,
   PortableStagingValidationReceiptSchema,
   type ActivePair,
-  type InstallationLifecyclePayload,
+  type CurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import {
@@ -60,7 +60,7 @@ export function portableRestoreHandoffDigest(input: {
 }
 
 export interface PortableRestoreActivationReceipt {
-  readonly store: InstallationLifecyclePayload;
+  readonly store: CurrentInstallationLifecyclePayload;
   readonly oldDatabaseMarkedHandedOff: boolean;
 }
 
@@ -265,7 +265,7 @@ export class PortableRestoreActivationCoordinator {
   private readOrMigrate(
     operation: PortableRestoreOperationView,
     baton: InstallationLifecycleLockBaton,
-  ): InstallationLifecyclePayload {
+  ): CurrentInstallationLifecyclePayload {
     try {
       const current = this.store.read();
       if (current === null) throw invalid('lifecycle store is absent');
@@ -277,7 +277,7 @@ export class PortableRestoreActivationCoordinator {
   }
 
   private async closeBarrier(
-    initial: InstallationLifecyclePayload,
+    initial: CurrentInstallationLifecyclePayload,
     operation: PortableRestoreOperationView,
     input: {
       readonly baton: InstallationLifecycleLockBaton;
@@ -285,7 +285,7 @@ export class PortableRestoreActivationCoordinator {
       readonly drainMutations: () => Promise<void>;
       readonly recheckEmptyTargetDigest: () => string;
     },
-  ): Promise<InstallationLifecyclePayload> {
+  ): Promise<CurrentInstallationLifecyclePayload> {
     let current = initial;
     const reason = this.barrierReason(operation.operationId);
     if (current.launcherControl.applicationBarrier.mode === 'OPEN') {
@@ -339,7 +339,7 @@ export class PortableRestoreActivationCoordinator {
 
   private assertHandoff(
     operation: PortableRestoreOperationView,
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     previousPair: ActivePair,
     targetPair: ActivePair,
     receipt: StagingReceipt,

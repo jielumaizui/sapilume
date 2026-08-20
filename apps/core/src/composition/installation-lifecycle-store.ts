@@ -11,6 +11,7 @@ import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-
 import { fsyncDirectory } from './fs-target-discipline.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import type {
+  CurrentInstallationLifecyclePayload,
   InstallationLifecyclePayload,
   InstallationLifecyclePayloadV1,
   InstallationLifecyclePayloadV3,
@@ -21,6 +22,7 @@ import {
   InstallationLifecycleFileV3Schema,
   InstallationLifecyclePayloadSchema,
   InstallationLifecyclePayloadV3Schema,
+  parseCurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import {
   INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES,
@@ -248,6 +250,17 @@ function decodeV1(content: string): InstallationLifecyclePayloadV1 {
   return parsed.data.payload;
 }
 
+function decodeCurrent(content: string): InstallationLifecyclePayload | InstallationLifecyclePayloadV3 {
+  const envelope = parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES });
+  if (typeof envelope !== 'object' || envelope === null || !('payload' in envelope)
+    || typeof envelope.payload !== 'object' || envelope.payload === null || !('storeVersion' in envelope.payload)) {
+    throw invalid('current lifecycle envelope has no store version');
+  }
+  if (envelope.payload.storeVersion === 3) return decodeV3(content);
+  if (envelope.payload.storeVersion === 2) return decode(content);
+  throw invalid('current lifecycle store version is unsupported');
+}
+
 /**
  * The sole SQLite-external installation lifecycle file owner. Callers must
  * hold the shared installation lifecycle lock for create/CAS; the store owns
@@ -256,14 +269,16 @@ function decodeV1(content: string): InstallationLifecyclePayloadV1 {
 export class InstallationLifecycleStore {
   constructor(readonly path: string) {}
 
-  read(): InstallationLifecyclePayload | null {
+  /** Reads the current durable lifecycle generation. v1 is migration-only. */
+  read(): CurrentInstallationLifecyclePayload | null {
+    let content: string;
     try {
-      return decode(readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content);
+      content = readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      if (error instanceof InstallationLifecycleStoreInvalid) throw error;
       throw invalid(error instanceof Error ? error.message : String(error));
     }
+    return decodeCurrent(content);
   }
 
   readV3(): InstallationLifecyclePayloadV3 | null {
@@ -273,20 +288,6 @@ export class InstallationLifecycleStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       if (error instanceof InstallationLifecycleStoreInvalid) throw error;
       throw invalid(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  /** Exact v2/v3 read used only at F's one-time migration boundary. */
-  readBeforePackageUpgrade(): InstallationLifecyclePayload | InstallationLifecyclePayloadV3 | null {
-    let content: string;
-    try { content = readUtf8RegularFileNoFollow(this.path, INSTALLATION_LIFECYCLE_MAX_FILE_BYTES).content; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
-    try { return decodeV3(content); }
-    catch (currentError) {
-      try { return decode(content); } catch { throw currentError; }
     }
   }
 
@@ -319,23 +320,31 @@ export class InstallationLifecycleStore {
     if (!createUtf8RegularFileIfMissingOrExact(this.path, bytes)) throw new InstallationLifecycleStoreConflict(0, this.read()?.launcherControl.storeRevision ?? null);
     fsyncDirectory(dirname(this.path));
     const reopened = this.read();
-    if (reopened === null) throw invalid('created store is absent after publication');
+    if (reopened === null || reopened.storeVersion !== 2) throw invalid('created v2 store did not reopen exactly');
     return reopened;
   }
 
   compareAndSwap(
     expectedRevision: number,
     baton: InstallationLifecycleLockBaton,
-    update: (current: InstallationLifecyclePayload) => InstallationLifecyclePayload,
-  ): InstallationLifecyclePayload {
+    update: (
+      current: CurrentInstallationLifecyclePayload,
+    ) => unknown,
+  ): CurrentInstallationLifecyclePayload {
     this.requireBaton(baton);
     const current = this.read();
     if (current === null || current.launcherControl.storeRevision !== expectedRevision) {
       throw new InstallationLifecycleStoreConflict(expectedRevision, current?.launcherControl.storeRevision ?? null);
     }
-    const next = update(current);
+    const proposed = update(current);
+    const next = parseCurrentInstallationLifecyclePayload(proposed);
     if (next.launcherControl.storeRevision !== expectedRevision + 1) throw invalid('CAS must advance store revision exactly once');
-    const bytes = encode(next);
+    if (next.storeVersion !== current.storeVersion) throw invalid('CAS cannot change lifecycle store version');
+    if (current.storeVersion === 3) {
+      if (next.storeVersion !== 3) throw invalid('CAS cannot downgrade lifecycle store version');
+      assertPackageUpgradeTransition(current, next);
+    }
+    const bytes = next.storeVersion === 3 ? encodeV3(next) : encode(next);
     // The shared lifecycle lock makes the checked revision and native durable
     // replace one serialization point; independent reopen detects corruption.
     replaceUtf8RegularFileNoFollow(this.path, bytes);
@@ -395,7 +404,8 @@ export class InstallationLifecycleStore {
     replaceUtf8RegularFileNoFollow(this.path, encode(migrated));
     fsyncDirectory(dirname(this.path));
     const reopened = this.read();
-    if (reopened === null || reopened.launcherControl.storeRevision !== legacy.launcherControl.storeRevision + 1) {
+    if (reopened === null || reopened.storeVersion !== 2
+      || reopened.launcherControl.storeRevision !== legacy.launcherControl.storeRevision + 1) {
       throw invalid('v1 migration did not reopen at the next revision');
     }
     return reopened;
@@ -440,7 +450,10 @@ export class InstallationLifecycleStore {
     if (current === null || current.launcherControl.storeRevision !== expectedRevision) {
       throw new InstallationLifecycleStoreConflict(expectedRevision, current?.launcherControl.storeRevision ?? null);
     }
-    removeUtf8RegularFileIfExact(this.path, encode(current));
+    removeUtf8RegularFileIfExact(
+      this.path,
+      current.storeVersion === 3 ? encodeV3(current) : encode(current),
+    );
     fsyncDirectory(dirname(this.path));
     if (this.read() !== null) throw invalid('removed store remained present');
   }

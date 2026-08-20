@@ -12,6 +12,7 @@ type StackBoundServerOptions = Pick<ControlCenterServerOptions,
   | 'needsAttention'
   | 'activityLog'
   | 'diagnosticsReadModel'
+  | 'supportBundle'
   | 'sourceIngestion'
   | 'sourceDeletionCommands'
   | 'sourceDirectorySync'
@@ -49,6 +50,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     needsAttention: stack.needsAttention,
     activityLog: stack.activityLog,
     diagnosticsReadModel: stack.diagnosticsReadModel,
+    supportBundle: stack.supportBundle,
     sourceIngestion: stack.sourceIngestion,
     sourceDeletionCommands: stack.sourceDeletionCommands,
     sourceDirectorySync: stack.sourceDirectorySync,

@@ -8,7 +8,7 @@ import type {
 import {
   PortableRestoreFactsV2Schema,
   type ActivePair,
-  type InstallationLifecyclePayload,
+  type CurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -67,9 +67,9 @@ function restoreFacts(current: NonNullable<ReturnType<InstallationLifecycleStore
 
 function advancePortableRestoreToRestartVerifying(
   store: InstallationLifecycleStore,
-  initial: InstallationLifecyclePayload,
+  initial: CurrentInstallationLifecyclePayload,
   baton: InstallationLifecycleLockBaton,
-): InstallationLifecyclePayload {
+): CurrentInstallationLifecyclePayload {
   const phases = ['PREPARED', 'ACTIVATING', 'RESTART_VERIFYING'] as const;
   let current = initial;
   for (;;) {

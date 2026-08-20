@@ -35,6 +35,9 @@ describe('cli arguments', () => {
       flags: { noOpen: false },
     });
     expect(parseCliArguments(['doctor', '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
+    expect(parseCliArguments(['doctor', '--json', '--deep']).flags).toMatchObject({
+      diagnosticsJson: true, diagnosticsDeep: true,
+    });
   });
 
   it('rejects unknown commands, flags and command-specific flags', () => {

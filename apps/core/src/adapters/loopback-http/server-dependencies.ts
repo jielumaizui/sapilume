@@ -4,6 +4,7 @@ import type { WebSessionBootstrap } from '../../composition/web-session-bootstra
 import type { WebSessions } from '../../composition/web-sessions.js';
 import type { ActivityLog } from '../../support/activity-log.js';
 import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
+import type { SupportBundleService } from '../../composition/support-bundle.js';
 import type { NeedsAttention } from '../../support/needs-attention.js';
 import type { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
 import type { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
@@ -80,6 +81,7 @@ export interface ControlCenterServerOptions {
   needsAttention: NeedsAttention;
   activityLog: ActivityLog;
   diagnosticsReadModel: DiagnosticsReadModel;
+  supportBundle: SupportBundleService;
   backupRestore: BackupRestoreRoutes;
   sourceIngestion: SourceIngestion;
   sourceDeletionCommands: SourceDeletionCommandCoordinator;

@@ -2,7 +2,35 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06F_TRUSTED_PACKAGE_UPGRADE_LOCAL_VERIFIED / P2_06G_DIAGNOSTICS_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06G_DIAGNOSTICS_LOCAL_VERIFIED / P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06G：Diagnostics and redacted support bundle
+
+standing：`LOCAL_VERIFIED`。本切片把 offline doctor、online summary/full recheck 与用户显式 redacted support JSON 收敛到单一 build-time `DiagnosticCheck` registry；全部路径只读、无自动修复和上传，下一切片为 H local full audit and closure。
+
+### 唯一 owner、隐私与进程隔离
+
+- offline doctor 只读取 lifecycle store、active pair、runtime/service 与 content-free gap/build facts；默认不打开 SQLite、不读取任何 Agent profile、不启动 Agent CLI、不调用模型、不 mutation。`doctor --deep` 仍只读。
+- online full run 冻结 lifecycle store revision、active-pair revision/binding 和 DB watermark。SQLite quick/FK/owner checks 只走 fixed enum 的只读 SCJ1 child；child 不接受 SQL text、任意 path/table/root，pre/post cut 漂移返回稳定 stale finding。
+- G 直接消费 F 的唯一 `BoundedChildProcessSupervisor`，没有复制 deadline、kill、stream cap、PID reaper 或 IPC owner。真实 native SQLite hang 在三个固定窗口均取得同 PID termination confirmation，Core timer 与后续 checks 继续运行。
+- support preview 只组装一次 full-run snapshot；create 必须消费同一 previewId 与 exact bytes，使用 nofollow/atomic publish、独立 reopen、4 MiB redaction scan。输出只有 allowlisted typed facts、path category token 与 per-bundle random aliases；没有正文、文件名、URL query、环境变量、credential、stable ID/hash、数据库或日志，用户自行选择绝对目标路径且产品不上传。
+- System & Diagnostics 页面显示每项 status/reason/recovery，并显式执行 full recheck、preview 和 create。session bootstrap 只消费廉价持久 summary；旧 system diagnostics schemas/routes/imports 已删除，没有转发 route 或第二 contract owner。
+
+### 审核根因与同切片删除
+
+- G 的 installed lifecycle E2E 暴露 F 后 `InstallationLifecycleStore.read()` 仍停留在 v2，而当前 active store 已是 v3。修复落在 store canonical owner：current read/CAS 统一严格解析 v2/v3并保持版本及 v3 package transition；一次性 F reader 被删除，v1/v2 迁移 reader只保留 D 的真实历史边界。Core start、doctor、repair/uninstall/restore/upgrade 与 credential CAS 统一消费 current owner，不设 fallback。
+- 部署 child 首次真实运行暴露 macOS `/var` 与 `/private/var` 的 canonical permission root差异。修复落在 lifecycle composition root：active executable、data root与固定 child entry在 capability冻结前统一 realpath，read model对每次 temp root同样 canonicalize；没有放宽 permission或追加旁路 child。
+- `.js` child 在 Node 26 exploration 下会把 typeless-module warning写入严格 stderr。发布 inventory改为明确 `.mjs` entry，保持“stderr非空即失败”；临时 debug seam随根因确认删除。
+- doctor默认 Codex probe、system route/schema双定义、full session隐式触发、任意 SQL/path、auto-fix/upload、derived user-content fingerprint、第二 standing/verifier、production test hang/debug seam和过时 lifecycle reader均由 source/import/route/mutation tests证明归零。
+
+### 最终门禁（同一工作树）
+
+- 官方 `node-v24.19.0-darwin-arm64.tar.xz`：`27,162,556` bytes，SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；正式 receipt为 Node `24.19.0` / pnpm `10.30.3`。锁定环境 `pnpm test:p2-diagnostics`：Core 9 files / 30 tests、Control Center 2 files / 5 tests、28/28 diagnostics mutations killed，PASS。
+- 锁定环境 `pnpm test:performance:p2-diagnostics`：1000 corpus，summary p95 `0.432458 ms`、real full `195.8915 ms`、bundle `2,390` bytes、RSS delta `3,784,704` bytes，全部低于冻结阈值。
+- 锁定环境根 `pnpm test`：development executable 1/1；Core 248 files / 1256 passed（9 个明确 real/Windows skips）；Control Center 40 files / 162 passed；六个 connector与bridge全绿。production bundle entry raw `459,019` bytes、gzip `142,709` bytes，低于既有 ratchet；development executable inventory 104 files。
+- Chromium `tests/e2e/p2-diagnostics.spec.ts`：1/1 PASS，真实 installed lifecycle 下五项 full checks、preview/create与独立 reopen/redaction均通过。`git diff --check` PASS。
+
+全部验证只使用合成内容、隔离临时 installation/data/profile/service/credential roots、test trust policy和临时 support目标。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未执行 actual reset、macOS-real、Windows-real/remote、production trust/signing、当前环境 cutover、release 或 push。
 
 ## P2-06F：Trusted package upgrade and rollback
 

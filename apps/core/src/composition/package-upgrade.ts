@@ -100,7 +100,7 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   readonly isolatedTempRoot: string;
   readonly nowMs?: number | undefined;
 }): Promise<PreparedPackageUpgrade> {
-  let currentBoundary = input.store.readBeforePackageUpgrade();
+  let currentBoundary = input.store.read();
   if (currentBoundary === null) throw invalid('lifecycle store is absent');
   if (currentBoundary.storeVersion === 2) {
     currentBoundary = input.store.migrateV2ToV3(currentBoundary.launcherControl.storeRevision, input.baton);
@@ -431,7 +431,7 @@ async function resumePackageCandidateAfterMigrate(
 export async function prepareTrustedPackageUpgrade(
   input: UpgradeInput,
 ): Promise<PreparedPackageUpgrade> {
-  const boundary = input.store.readBeforePackageUpgrade();
+  const boundary = input.store.read();
   if (boundary?.storeVersion === 3 && boundary.coordinatorPayload.currentOperation?.kind === 'PACKAGE_UPGRADE') {
     const existing = boundary.coordinatorPayload.currentOperation;
     if (existing.phasePayload.phase === 'ACTIVATING'

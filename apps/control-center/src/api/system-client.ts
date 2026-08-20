@@ -2,11 +2,8 @@ import {
   BackupCreateResponseSchema,
   BackupOperationProgressSchema,
   BackupRestoreResponseSchema,
-  DiagnosticsRecheckResponseSchema,
-  F1DiagnosticsResponseSchema,
   NeedsAttentionPageSchema,
   type ControlCenterSession,
-  type DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center/system-contract';
 import { BrowserSessionTransport, browserSessionTransport } from './transport';
 
@@ -31,14 +28,6 @@ export class SystemClient {
       () => this.clearSessionLoad(inFlight),
     );
     return request;
-  }
-
-  recheckDiagnostics(): Promise<DiagnosticsRecheckResponse> {
-    return this.transport.enqueueCommand('diagnostics', async () =>
-      DiagnosticsRecheckResponseSchema.parse(
-        await this.transport.command('/api/v1/diagnostics/recheck'),
-      ),
-    );
   }
 
   createBackup(destinationPath?: string) {
@@ -75,10 +64,6 @@ export class SystemClient {
 
   consumeRestoreCompleted(): 'none' | 'verified' {
     return this.transport.consumeRestoreCompleted() ? 'verified' : 'none';
-  }
-
-  f1Diagnostics(signal?: AbortSignal) {
-    return this.transport.read(F1DiagnosticsResponseSchema, '/api/v1/diagnostics/f1', undefined, signal);
   }
 
   needsAttention(cursor?: string, signal?: AbortSignal) {

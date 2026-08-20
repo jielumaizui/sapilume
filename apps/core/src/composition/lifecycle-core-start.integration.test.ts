@@ -35,8 +35,10 @@ describe('lifecycle-owned Core startup', () => {
     if (initial.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     const originalPair = initial.launcherControl.installationState.activePair;
     mkdirSync(join(originalPair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
+    mkdirSync(join(originalPair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(originalPair.dataDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(originalPair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', { mode: 0o600 });
+    writeFileSync(join(originalPair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs'), 'export {};\n', { mode: 0o600 });
     const pair = {
       ...originalPair,
       executableRootIdentity: rootIdentityV1(originalPair.executableRoot, Error, 'darwin'),
@@ -73,7 +75,9 @@ describe('lifecycle-owned Core startup', () => {
 
     const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
     const storePath = join(controlRoot, 'installation-lifecycle.json');
-    new InstallationLifecycleStore(storePath).create(payload, baton);
+    const lifecycleStore = new InstallationLifecycleStore(storePath);
+    lifecycleStore.create(payload, baton);
+    lifecycleStore.migrateV2ToV3(0, baton);
     const credentials = new InMemorySecureCredentialStore();
     await Promise.all(credentialRefs.map(({ service, account }) =>
       credentials.create(service, account, 'isolated-lifecycle-bootstrap-secret-0001')));
@@ -103,6 +107,7 @@ describe('lifecycle-owned Core startup', () => {
     });
     expect(baton.isHeld()).toBe(true);
     const stored = new InstallationLifecycleStore(storePath).read();
+    expect(stored?.storeVersion).toBe(3);
     expect(stored?.coordinatorPayload.credentialRefs).toEqual(credentialRefs);
     await running.pop()!.close();
     expect(baton.isHeld()).toBe(true);

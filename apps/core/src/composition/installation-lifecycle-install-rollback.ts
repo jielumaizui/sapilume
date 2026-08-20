@@ -8,6 +8,7 @@ import {
   ActivePairSchema,
   InstallationStateSchema,
   type InstallationLifecyclePayload,
+  type CurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -210,7 +211,7 @@ export class InstallationLifecycleInstallRollback {
   }
 
   private finalizeReinstall(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
   ): void {
     const operation = current.coordinatorPayload.currentOperation;

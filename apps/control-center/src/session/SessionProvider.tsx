@@ -11,7 +11,6 @@ import {
 import type {
   AgentsCommandResponse,
   ControlCenterSession,
-  DiagnosticsRecheckResponse,
 } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { UserControlState } from '@sapilume/core/user-control-contract';
@@ -40,7 +39,6 @@ interface SessionContextValue {
   /** Browser receipt time for the latest Core-confirmed snapshot. */
   refreshedAtMs: number | null;
   refresh(): Promise<void>;
-  runDiagnosticsChecks(): Promise<DiagnosticsRecheckResponse>;
   loadMoreNeedsAttention(): Promise<boolean>;
   replaceUserControl(next: UserControlState): void;
   replaceAgents(result: AgentsCommandResponse): void;
@@ -140,17 +138,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionEpoch.current += 1;
     setSession((current) => (current === null ? current : withDataUses(current, next)));
   }, []);
-  const runDiagnosticsChecks = useCallback(async () => {
-    const epoch = ++sessionEpoch.current;
-    const receipt = await systemClient.recheckDiagnostics();
-    if (sessionEpoch.current !== epoch) return receipt;
-    setSession((current) => current === null
-      ? current
-      : { ...current, diagnostics: receipt.diagnostics });
-    setRefreshFailed(false);
-    setRefreshedAtMs(receipt.checkedAtMs);
-    return receipt;
-  }, []);
   const loadMoreNeedsAttention = useCallback(async () => {
     const cursor = session?.needsAttention.nextCursor;
     if (cursor === null || cursor === undefined) return false;
@@ -197,7 +184,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refreshFailed,
       cacheMaintenanceFailed,
       refresh,
-      runDiagnosticsChecks,
       loadMoreNeedsAttention,
       replaceUserControl,
       replaceAgents,
@@ -208,7 +194,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loadState,
       loadFailure,
       refresh,
-      runDiagnosticsChecks,
       loadMoreNeedsAttention,
       refreshFailed,
       cacheMaintenanceFailed,

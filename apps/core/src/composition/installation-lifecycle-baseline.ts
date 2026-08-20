@@ -16,6 +16,8 @@ import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import {
   InstallationLifecyclePayloadSchema,
+  parseCurrentInstallationLifecyclePayload,
+  type CurrentInstallationLifecyclePayload,
   ActivePairSchema,
   type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
@@ -419,7 +421,7 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private async resumeRetirement(
-    initial: InstallationLifecyclePayload,
+    initial: CurrentInstallationLifecyclePayload,
     descriptor: CoreServiceDescriptor,
     expectedDefinition: string,
   ): Promise<void> {
@@ -595,7 +597,7 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private finalizeSuccess(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     controlLock: ReturnType<typeof acquireInstallationLifecycleLock>,
   ): void {
     const operation = current.coordinatorPayload.currentOperation;
@@ -626,21 +628,21 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private advance(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     operationId: string,
     phase: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>['phasePayload']['phase'],
-    patch?: ((value: InstallationLifecyclePayload, operation: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>) => InstallationLifecyclePayload) | undefined,
-  ): InstallationLifecyclePayload {
+    patch?: ((value: CurrentInstallationLifecyclePayload, operation: Extract<NonNullable<CurrentInstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>) => unknown) | undefined,
+  ): CurrentInstallationLifecyclePayload {
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const operation = value.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'BASELINE_ADOPT' || operation.operationId !== operationId) throw invalid('baseline operation changed');
-      const base = patch?.(value, operation) ?? {
+      const base = parseCurrentInstallationLifecyclePayload(patch?.(value, operation) ?? {
         ...value,
         coordinatorPayload: { ...value.coordinatorPayload, currentOperation: {
           ...operation, phasePayload: { ...operation.phasePayload, phase },
         } },
-      };
+      });
       return {
         ...base,
         launcherControl: {

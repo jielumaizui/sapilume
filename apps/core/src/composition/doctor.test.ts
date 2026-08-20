@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { executeDoctorCommand } from '../main.js';
 import { runDoctor } from './doctor.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 
 describe('sapilume doctor', () => {
   let dir: string;
@@ -46,7 +50,7 @@ describe('sapilume doctor', () => {
 
     const report = await runDoctor(dir);
     expect(report.gapMarkerCount).toBe(0);
-    expect(report.gapMarkerError).toContain('gap file unreadable');
+    expect(report.gapMarkerError).toBe('GAP_MARKER_UNREADABLE');
   });
 
   it('does not disguise a damaged runtime descriptor as a normally stopped core', async () => {
@@ -54,10 +58,10 @@ describe('sapilume doctor', () => {
 
     const report = await runDoctor(dir);
     expect(report.coreRunning).toBe(false);
-    expect(report.coreError).toContain('runtime descriptor is unreadable or invalid');
+    expect(report.coreError).toBe('RUNTIME_DESCRIPTOR_INVALID');
   });
 
-  it('reports the concrete plugin probe error instead of only saying unknown', async () => {
+  it('never reads the default Agent profile, even when it contains an invalid surface', async () => {
     const codexHome = join(dir, 'codex-home');
     mkdirSync(codexHome);
     mkdirSync(join(codexHome, 'config.toml'));
@@ -65,9 +69,10 @@ describe('sapilume doctor', () => {
     process.env['CODEX_HOME'] = codexHome;
     try {
       const report = await runDoctor(dir);
-      expect(report.pluginInstalled).toBeNull();
-      expect(report.pluginError).toEqual(expect.any(String));
-      expect(report.pluginError).not.toBe('probe unavailable');
+      expect(report).not.toHaveProperty('pluginInstalled');
+      expect(report).not.toHaveProperty('pluginVersion');
+      expect(report).not.toHaveProperty('mcpConfigured');
+      expect(report).not.toHaveProperty('pluginError');
     } finally {
       if (previous === undefined) {
         delete process.env['CODEX_HOME'];
@@ -75,6 +80,31 @@ describe('sapilume doctor', () => {
         process.env['CODEX_HOME'] = previous;
       }
     }
+  });
+
+  it('reads only lifecycle, active-pair and native-service facts from the offline installation owner', async () => {
+    const controlRoot = join(dir, 'control');
+    const payload = lifecyclePayloadFixture(dir, 'ACTIVE');
+    if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
+    const activePair = payload.launcherControl.installationState.activePair;
+    mkdirSync(controlRoot, { recursive: true });
+    mkdirSync(activePair.executableRoot, { recursive: true });
+    mkdirSync(activePair.dataDir, { recursive: true });
+    const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
+    try {
+      new InstallationLifecycleStore(join(controlRoot, 'installation-lifecycle.json')).create(payload, baton);
+    } finally { baton.release(); }
+    const report = await runDoctor(dir, { lifecycle: {
+      storePath: join(controlRoot, 'installation-lifecycle.json'),
+      runtimeDescriptorPath: join(controlRoot, 'runtime', 'control-center.runtime.json'),
+      service: { expectedDefinition: 'expected', readInstalledDefinition: () => 'expected',
+        isLoaded: () => Promise.resolve(true), loadedPid: () => Promise.resolve(43123) },
+    } });
+    expect(report.installation).toMatchObject({ storeStatus: 'VALID', storeVersion: 2,
+      installationState: 'ACTIVE', activeExecutable: 'ACTIVE_EXECUTABLE', activeData: 'ACTIVE_DATA',
+      identityStatus: 'INVALID', errorCode: 'ACTIVE_PAIR_IDENTITY_INVALID' });
+    expect(report.service).toEqual({ definition: 'MATCH', loaded: true, pid: 43123, errorCode: null });
+    expect(JSON.stringify(report)).not.toContain(activePair.dataDir);
   });
 
   it('survives a core restart: markers persist across core processes', async () => {
@@ -97,9 +127,17 @@ describe('sapilume doctor', () => {
       new FakePlatformAdapter(dir),
     );
     expect(output).toContain('core: not running');
-    expect(output).toContain('connector plugin:');
     expect(output).toContain('connector gaps: 1 recorded');
     expect(output).toContain('USER_PROMPT_SUBMITTED');
     expect(output).toContain('CORE_UNREACHABLE');
+  });
+
+  it('emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite', async () => {
+    const output = await executeDoctorCommand(
+      { dataDir: dir, noOpen: true, diagnosticsJson: true, diagnosticsDeep: true },
+      new FakePlatformAdapter(dir),
+    );
+    const report = JSON.parse(output) as { schema: string; mode: string; cost: string };
+    expect(report).toMatchObject({ schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1', mode: 'OFFLINE', cost: 'FULL' });
   });
 });

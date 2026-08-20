@@ -746,6 +746,13 @@ export const InstallationLifecyclePayloadV3Schema = InstallationLifecyclePayload
 export type InstallationLifecyclePayloadV1 = z.infer<typeof InstallationLifecyclePayloadV1Schema>;
 export type InstallationLifecyclePayload = z.infer<typeof InstallationLifecyclePayloadSchema>;
 export type InstallationLifecyclePayloadV3 = z.infer<typeof InstallationLifecyclePayloadV3Schema>;
+export type CurrentInstallationLifecyclePayload = InstallationLifecyclePayload | InstallationLifecyclePayloadV3;
+
+export function parseCurrentInstallationLifecyclePayload(input: unknown): CurrentInstallationLifecyclePayload {
+  return typeof input === 'object' && input !== null && 'storeVersion' in input && input.storeVersion === 3
+    ? InstallationLifecyclePayloadV3Schema.parse(input)
+    : InstallationLifecyclePayloadSchema.parse(input);
+}
 export type ActivePair = Extract<
   InstallationLifecyclePayload['launcherControl']['installationState'],
   { mode: 'ACTIVE' }

@@ -288,7 +288,7 @@ export class PortableArchiveRestoreCoordinator {
   private discardExistingOperation(userId: string, nowMs: number): void {
     let operation = this.dependencies.operations.findForUser(userId);
     if (operation === null) return;
-    const lifecycle = this.dependencies.lifecycleStore.readBeforePortableRestore();
+    const lifecycle = this.dependencies.lifecycleStore.read();
     const accepted = lifecycle?.coordinatorPayload.currentOperation;
     if (accepted?.operationId === operation.operationId) {
       throw invalid('existing restore operation is owned by the installation lifecycle');
@@ -333,7 +333,7 @@ export class PortableArchiveRestoreCoordinator {
   }
 
   private requirePreviewLifecycle() {
-    const current = this.dependencies.lifecycleStore.readBeforePortableRestore();
+    const current = this.dependencies.lifecycleStore.read();
     if (current === null || current.launcherControl.installationState.mode !== 'ACTIVE'
       || current.launcherControl.applicationBarrier.mode !== 'OPEN'
       || current.launcherControl.operationControl !== null || current.coordinatorPayload.currentOperation !== null

@@ -91,6 +91,7 @@ import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCoreStackLifecycle, type CoreStackLifecycle } from './core-stack-lifecycle.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
 import { createPortableArchive } from './portable-archive-stack.js';
+import { SupportBundleService } from './support-bundle.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack extends CoreStackLifecycle {
@@ -139,6 +140,7 @@ export interface CoreStack extends CoreStackLifecycle {
   activityLog: ActivityLog;
   needsAttention: NeedsAttention;
   diagnosticsReadModel: DiagnosticsReadModel;
+  supportBundle: SupportBundleService;
   /** Rebuilds Needs Attention from authoritative owner failures at boot/rebind. */
   synchronizeFailureProjection(): void;
 }
@@ -699,7 +701,16 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     database, dataLifecycle, admissionGate: deps.admissionGate, durableWorkRunner,
     dataDir: deps.requestedDataDir, sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
   });
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status);
+  const diagnosticsReadModel = new DiagnosticsReadModel(
+    database,
+    activityLog,
+    readModels.status,
+    deps.diagnosticsLifecycle,
+  );
+  const supportBundle = new SupportBundleService(
+    diagnosticsReadModel,
+    deps.requestedDataDir,
+  );
   const lifecycle = createCoreStackLifecycle({ durableWorkRunner, portableArchive, context, officeParsePool });
   const stack: CoreStack = {
     db: database,
@@ -746,6 +757,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     activityLog,
     needsAttention,
     diagnosticsReadModel,
+    supportBundle,
     synchronizeFailureProjection: failureProjection.synchronize,
     ...lifecycle,
   };

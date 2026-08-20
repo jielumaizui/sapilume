@@ -26,7 +26,6 @@ function Probe() {
     loadMoreNeedsAttention,
     refresh,
     replaceUserControl,
-    runDiagnosticsChecks,
   } = useSession();
   return <>
     <output data-count={session?.needsAttention.issues.length ?? -1}
@@ -41,7 +40,6 @@ function Probe() {
     <button type="button" onClick={() => {
       if (session !== null) replaceUserControl({ ...session.userControl, locale: 'zh' });
     }}>replace locale</button>
-    <button type="button" onClick={() => void runDiagnosticsChecks()}>diagnostics</button>
   </>;
 }
 
@@ -129,44 +127,6 @@ describe('SessionProvider attention and revalidation owner', () => {
       await stale.promise;
     });
     expect(container.querySelector('output')?.getAttribute('data-locale')).toBe('zh');
-  });
-
-  it('does not let a refresh started before diagnostics overwrite its receipt', async () => {
-    const initial = sessionFixture();
-    const stale = deferred<Awaited<ReturnType<typeof systemClient.loadSession>>>();
-    vi.spyOn(systemClient, 'loadSession')
-      .mockResolvedValueOnce(initial)
-      .mockReturnValueOnce(stale.promise);
-    vi.spyOn(systemClient, 'recheckDiagnostics').mockResolvedValue({
-      checkedAtMs: 12,
-      database: { quickCheck: 'OK', foreignKeyViolations: 0 },
-      diagnostics: {
-        ...initial.diagnostics,
-        recentActivity: [{
-          entryId: 'activity-1',
-          kind: 'DIAGNOSTICS_RECHECKED',
-          summary: 'checked',
-          createdAtMs: 12,
-        }],
-      },
-    });
-    await act(async () => {
-      root.render(<SessionProvider><Probe /></SessionProvider>);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    await act(async () => {
-      (container.querySelectorAll('button')[1] as HTMLButtonElement).click();
-      await Promise.resolve();
-      (container.querySelectorAll('button')[3] as HTMLButtonElement).click();
-      await Promise.resolve();
-    });
-    expect(container.querySelector('output')?.getAttribute('data-activity')).toBe('1');
-
-    await act(async () => {
-      stale.resolve(initial);
-      await stale.promise;
-    });
-    expect(container.querySelector('output')?.getAttribute('data-activity')).toBe('1');
   });
 
   it('revalidates one central session cut on the bounded visible timer', async () => {

@@ -1,0 +1,46 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { openDiagnosticReadonlyDatabase } from '../../dist/adapters/sqlite/diagnostic-readonly-database.js';
+import { verifyRootIdentityV1 } from '../../dist/composition/root-identity-v1.js';
+import { parseCanonicalJsonScj1 } from '../../dist/support/canonical-json.js';
+import { DiagnosticSqliteCheckRequestSchema } from '../../dist/support/diagnostic-sqlite-child.js';
+
+const MAX_REQUEST_BYTES = 64 * 1024;
+const HangPointSchema = z.enum(['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT']);
+
+async function readRequest() {
+  const chunks = [];
+  let bytes = 0;
+  for await (const value of process.stdin) {
+    const chunk = Buffer.from(value);
+    bytes += chunk.length;
+    if (bytes > MAX_REQUEST_BYTES) throw new Error('TEST_REQUEST_OVERSIZE');
+    chunks.push(chunk);
+  }
+  const value = parseCanonicalJsonScj1(Buffer.concat(chunks), Error, { maximumBytes: MAX_REQUEST_BYTES });
+  if (value === null || typeof value !== 'object' || value.checkId !== 'TEST_NATIVE_HANG') {
+    throw new Error('TEST_REQUEST_INVALID');
+  }
+  return DiagnosticSqliteCheckRequestSchema.parse({ ...value, checkId: 'QUICK_CHECK' });
+}
+
+const request = await readRequest();
+const point = HangPointSchema.parse(process.env['SAPILUME_DIAGNOSTIC_TEST_HANG_POINT']);
+verifyRootIdentityV1(request.dataRoot, request.dataRootIdentity, Error);
+const dataRoot = realpathSync.native(request.dataRoot);
+if (dataRoot !== request.dataRoot) throw new Error('TEST_DATA_ROOT_INVALID');
+const databasePath = join(dataRoot, request.databaseRelative);
+const file = lstatSync(databasePath);
+if (!file.isFile() || file.isSymbolicLink() || realpathSync.native(databasePath) !== databasePath) {
+  throw new Error('TEST_DATABASE_INVALID');
+}
+if (point === 'NATIVE_CALL') {
+  const db = openDiagnosticReadonlyDatabase(databasePath, 5_000);
+  db.get(`WITH RECURSIVE endless(value) AS (
+    VALUES(1) UNION ALL SELECT value + 1 FROM endless
+  ) SELECT sum(value) FROM endless`);
+  db.close();
+}
+if (point === 'AFTER_OUTPUT') process.stdout.write('{}');
+await new Promise(() => { setInterval(() => undefined, 1_000); });

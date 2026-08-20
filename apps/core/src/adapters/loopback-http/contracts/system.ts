@@ -3,6 +3,7 @@ import { AgentListEntrySchema } from '../../../gateway/local-agent-gateway/agent
 import { UserControlStateSchema } from '../../../modules/user-control/user-control-contract.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
+import { DiagnosticsSummaryFactsSchema as DiagnosticsSummarySchema } from '../../../support/diagnostics-summary-facts.js';
 import {
   COGNITION_QUALITY_FINDING_KINDS,
   COGNITION_QUALITY_OBJECT_KINDS,
@@ -38,69 +39,6 @@ export const NeedsAttentionPageSchema = z
   })
   .strict();
 export type NeedsAttentionPage = z.infer<typeof NeedsAttentionPageSchema>;
-
-export const DiagnosticsSummarySchema = z
-  .object({
-    coreVersion: z.string().min(1),
-    pendingJobs: z.number().int().nonnegative(),
-    failedJobs: z.number().int().nonnegative(),
-    /** F1-06 cognition/coverage facts; plain counts here, internals in technical. */
-    cognition: z
-      .object({
-        pendingOperations: z.number().int().nonnegative(),
-        processingOperations: z.number().int().nonnegative(),
-        failedOperations: z.number().int().nonnegative(),
-        openTails: z.number().int().nonnegative(),
-        conflictOperations: z.number().int().nonnegative(),
-        technical: z
-          .object({
-            processorVersion: z.string().min(1),
-            coveredSegments: z.number().int().nonnegative(),
-            holeSegments: z.number().int().nonnegative(),
-            lexicalPendingReceipts: z.number().int().nonnegative(),
-            lexicalFailedReceipts: z.number().int().nonnegative(),
-            lexicalWatermarkSeq: z.number().int().nonnegative(),
-            semanticRelations: z.number().int().nonnegative(),
-          })
-          .strict(),
-      })
-      .strict(),
-    recentActivity: z.array(
-      z
-        .object({
-          entryId: z.string().min(1),
-          kind: z.string().min(1),
-          summary: z.string(),
-          createdAtMs: z.number().int().nonnegative(),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
-export type DiagnosticsSummary = z.infer<typeof DiagnosticsSummarySchema>;
-
-export const DiagnosticsRecheckResponseSchema = z.object({
-  checkedAtMs: z.number().int().nonnegative(),
-  database: z.object({ quickCheck: z.literal('OK'), foreignKeyViolations: z.literal(0) }).strict(),
-  diagnostics: DiagnosticsSummarySchema,
-}).strict();
-export type DiagnosticsRecheckResponse = z.infer<typeof DiagnosticsRecheckResponseSchema>;
-
-/** F1-09's page-scoped Diagnostics response; bootstrap stays a tiny summary. */
-// Do not use `.extend()` here: this repository's Zod build shares the shape
-// object for an extension, which would accidentally enlarge session bootstrap.
-export const F1DiagnosticsResponseSchema = z.object({
-  ...DiagnosticsSummarySchema.shape,
-  readModels: z
-    .object({
-      sources: ReadModelMetaSchema,
-      workshop: ReadModelMetaSchema,
-      hive: ReadModelMetaSchema,
-      garden: ReadModelMetaSchema,
-    })
-    .strict(),
-}).strict();
-export type F1DiagnosticsResponse = z.infer<typeof F1DiagnosticsResponseSchema>;
 
 export const ReadModelDescriptorsSchema = z.object({
   sources: ReadModelMetaSchema,

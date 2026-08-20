@@ -150,13 +150,17 @@ describe('InstallationLifecycleStore', () => {
       },
     });
     expect(store.readV3()).toEqual(migrated);
-    expect(() => store.read()).toThrow('v2 file contract failed');
+    expect(store.read()).toEqual(migrated);
     expect(() => store.migrateV2ToV3(1, baton)).toThrow('v2 file contract failed');
-    const changed = store.compareAndSwapV3(1, baton, (current) => ({
+    const changed = store.compareAndSwap(1, baton, (current) => ({
       ...current,
       launcherControl: { ...current.launcherControl, storeRevision: 2, operationalHealth: 'REPAIR_REQUIRED' },
     }));
-    expect(changed.launcherControl).toMatchObject({ storeRevision: 2, operationalHealth: 'REPAIR_REQUIRED' });
+    expect(changed).toMatchObject({
+      storeVersion: 3,
+      launcherControl: { storeRevision: 2, operationalHealth: 'REPAIR_REQUIRED' },
+      coordinatorPayload: { schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3' },
+    });
     baton.release();
   });
 

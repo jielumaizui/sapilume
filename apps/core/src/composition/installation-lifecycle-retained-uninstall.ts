@@ -16,6 +16,8 @@ import {
   ExternalEffectSchema,
   InstallationStateSchema,
   type InstallationLifecyclePayload,
+  type CurrentInstallationLifecyclePayload,
+  parseCurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -189,10 +191,10 @@ export class InstallationLifecycleRetainedUninstall {
   }
 
   private begin(
-    initial: InstallationLifecyclePayload,
+    initial: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     expectedDefinition: string,
-  ): InstallationLifecyclePayload {
+  ): CurrentInstallationLifecyclePayload {
     if (initial.launcherControl.installationState.mode !== 'ACTIVE' || initial.launcherControl.launcherView !== null
       || initial.launcherControl.operationControl !== null || initial.launcherControl.applicationBarrier.mode !== 'OPEN') {
       throw invalid('retained uninstall requires one normal active installation');
@@ -243,10 +245,10 @@ export class InstallationLifecycleRetainedUninstall {
   }
 
   private bindArtifact(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     expectedDefinition: string,
-  ): InstallationLifecyclePayload {
+  ): CurrentInstallationLifecyclePayload {
     const operation = this.operation(current);
     if (operation.phasePayload.phase !== 'PREPARING' || operation.phasePayload.operationArtifact !== null
       || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('artifact publication context is invalid');
@@ -292,7 +294,7 @@ export class InstallationLifecycleRetainedUninstall {
     }));
   }
 
-  private readFrozenSource(current: InstallationLifecyclePayload, operation: UninstallOperation): FrozenSource {
+  private readFrozenSource(current: CurrentInstallationLifecyclePayload, operation: UninstallOperation): FrozenSource {
     if (operation.phasePayload.operationArtifact === null) throw invalid('uninstall artifact is absent');
     const facts = readLifecycleOperationFacts({
       descriptor: operation.phasePayload.operationArtifact, operationId: operation.operationId,
@@ -339,7 +341,7 @@ export class InstallationLifecycleRetainedUninstall {
     return { installationState: state, credentialRefs, externalAssets, externalEffects };
   }
 
-  private operation(current: InstallationLifecyclePayload): UninstallOperation {
+  private operation(current: CurrentInstallationLifecyclePayload): UninstallOperation {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'UNINSTALL' || operation.phasePayload.uninstallMode !== 'RETAIN_DATA'
       || current.launcherControl.operationControl?.operationId !== operation.operationId) {
@@ -349,14 +351,14 @@ export class InstallationLifecycleRetainedUninstall {
   }
 
   private advance(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     phase: 'DB_REVOKED' | 'EFFECTS_CLEANED' | 'SERVICE_REMOVED' | 'DATA_RETAINED' | 'FINALIZING',
-    patch?: (value: InstallationLifecyclePayload) => InstallationLifecyclePayload,
-  ): InstallationLifecyclePayload {
+    patch?: (value: CurrentInstallationLifecyclePayload) => unknown,
+  ): CurrentInstallationLifecyclePayload {
     const operation = this.operation(current);
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
-      const base = patch?.(value) ?? value;
+      const base = parseCurrentInstallationLifecyclePayload(patch?.(value) ?? value);
       return {
         ...base,
         launcherControl: {
@@ -372,7 +374,7 @@ export class InstallationLifecycleRetainedUninstall {
   }
 
   private finalize(
-    current: InstallationLifecyclePayload,
+    current: CurrentInstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     operation: UninstallOperation,
   ): void {

@@ -5,6 +5,28 @@
   gap: 8px;
 }
 
+.checkResults ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkResults li {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.5fr) minmax(0, 1fr);
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.checkResults span { color: var(--muted); overflow-wrap: anywhere; }
+
+@media (max-width: 700px) {
+  .checkResults li { grid-template-columns: 1fr; }
+}
+
 .actions button {
   margin-top: 0;
 }

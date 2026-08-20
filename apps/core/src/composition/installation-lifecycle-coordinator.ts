@@ -10,7 +10,7 @@ import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninsta
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
-import { ActivePairSchema, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { ActivePairSchema, type CurrentInstallationLifecyclePayload, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -102,7 +102,7 @@ export class InstallationLifecycleCoordinator {
     }).execute();
   }
 
-  private effectContext(payload: InstallationLifecyclePayload): LifecycleExternalEffectContext {
+  private effectContext(payload: CurrentInstallationLifecyclePayload): LifecycleExternalEffectContext {
     const operation = payload.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'INSTALL') throw invalid('external effect mutation requires an INSTALL operation');
     const pair = payload.launcherControl.installationState.activePair;
