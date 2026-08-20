@@ -9,6 +9,7 @@ export const corePackageDir = resolve(here, '..', '..');
 export const corePackageJsonUrl = new URL('../../package.json', import.meta.url);
 export const repoRootDir = resolve(corePackageDir, '..', '..');
 export const defaultMigrationsDir = join(repoRootDir, 'db', 'global-migrations');
+export const defaultRestoreSchemaClassificationPath = join(repoRootDir, 'scripts', 'p2-restore-schema-classification.v1.json');
 export const defaultControlCenterUiDir = join(repoRootDir, 'apps', 'control-center', 'dist');
 export const databaseIntegrityEntrypoint = join(corePackageDir, 'dist', 'adapters', 'sqlite', 'database-integrity-entry.js');
 export const codexPluginTemplatesDir = join(repoRootDir, 'integrations', 'codex-marketplace');

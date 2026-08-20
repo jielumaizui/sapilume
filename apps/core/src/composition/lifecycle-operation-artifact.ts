@@ -15,9 +15,12 @@ import {
   type DirectoryIdentity,
 } from './fs-target-discipline.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import {
+  PortableRestoreFactsV2Schema,
+  type InstallationLifecyclePayload,
+} from './installation-lifecycle-contract.js';
 
-type Operation = NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['currentOperation']>;
+type Operation = NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>;
 type Artifact = NonNullable<Operation['phasePayload']['operationArtifact']>;
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -42,6 +45,7 @@ const ALLOWED_SCHEMAS = Object.freeze({
     'UNINSTALL_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1',
     'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
   ]),
+  PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
 });
 
 export class LifecycleOperationArtifactInvalid extends Error {
@@ -80,7 +84,15 @@ const FACT_KEYS = Object.freeze({
     'schema', 'operationId', 'uninstallMode',
     'deletionPlanRef', 'deletionAuthorizationDigest',
   ],
+  PORTABLE_RESTORE_ACTIVATION: [
+    'schema', 'operationId', 'archiveFileIdentity', 'emptyTargetDigest', 'handoffDigest',
+    'previousPair', 'targetPair', 'stagingValidationReceipt',
+  ],
 } satisfies Record<Operation['kind'], readonly string[]>);
+
+function factsSchema(kind: Operation['kind']): string {
+  return kind === 'PORTABLE_RESTORE_ACTIVATION' ? 'PORTABLE_RESTORE_FACTS_V2' : `${kind}_FACTS_V1`;
+}
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
@@ -115,9 +127,43 @@ function validateFactsContent(
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('facts body is not an object');
   const value = parsed as Record<string, unknown>;
-  if (!exactKeys(value, FACT_KEYS[kind]) || value['schema'] !== `${kind}_FACTS_V1`
+  if (!exactKeys(value, FACT_KEYS[kind]) || value['schema'] !== factsSchema(kind)
     || value['operationId'] !== operationId) {
     throw invalid('facts body is not the exact operation contract');
+  }
+  if (kind === 'PORTABLE_RESTORE_ACTIVATION') {
+    const facts = PortableRestoreFactsV2Schema.safeParse(value);
+    if (!facts.success) throw invalid(`portable restore facts are invalid: ${facts.error.issues[0]?.message ?? 'unknown issue'}`);
+    const { previousPair, targetPair, stagingValidationReceipt } = facts.data;
+    const executableProjection = (pair: typeof previousPair): unknown => ({
+      executableGenerationId: pair.executableGenerationId,
+      executableRoot: pair.executableRoot,
+      executableRootIdentity: pair.executableRootIdentity,
+      entrypointRelative: pair.entrypointRelative,
+      entrypointDigest: pair.entrypointDigest,
+      uiRootRelative: pair.uiRootRelative,
+      executableInventoryDigest: pair.executableInventoryDigest,
+      buildIdentity: pair.buildIdentity,
+      provenance: pair.provenance,
+      platform: pair.platform,
+      arch: pair.arch,
+    });
+    if (Buffer.byteLength(canonicalJsonScj1(stagingValidationReceipt, invalid), 'utf8') > 16 * 1024
+      || previousPair.pairId === targetPair.pairId
+      || previousPair.dataGenerationId === targetPair.dataGenerationId
+      || previousPair.executableGenerationId !== targetPair.executableGenerationId
+      || canonicalJsonScj1(executableProjection(previousPair), invalid)
+        !== canonicalJsonScj1(executableProjection(targetPair), invalid)
+      || stagingValidationReceipt.dataGenerationId !== targetPair.dataGenerationId
+      || canonicalJsonScj1(stagingValidationReceipt.dataRootIdentity, invalid) !== canonicalJsonScj1(targetPair.dataDirIdentity, invalid)
+      || stagingValidationReceipt.activePairBindingId !== targetPair.activePairBindingId
+      || stagingValidationReceipt.schemaFamily !== targetPair.schemaFamily
+      || stagingValidationReceipt.schemaVersion !== targetPair.schemaVersion
+      || stagingValidationReceipt.restoreEpoch !== targetPair.restoreEpoch) {
+      throw invalid('portable restore facts do not bind the previous and target pair exactly');
+    }
+    if (entries.length !== 1) throw invalid('portable restore artifact must contain only facts.scj1');
+    return Object.freeze(facts.data);
   }
   if (kind === 'INSTALL' && !['FRESH', 'RETAINED_REINSTALL', 'FRESH_REINSTALL'].includes(String(value['installMode']))) {
     throw invalid('install facts mode is invalid');
@@ -293,8 +339,8 @@ export function publishLifecycleOperationArtifact(input: {
       sha256: createHash('sha256').update(entry.content).digest('hex'),
     };
   });
-  const factsSchema = `${input.kind}_FACTS_V1`;
-  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === factsSchema).length !== 1) {
+  const expectedFactsSchema = factsSchema(input.kind);
+  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === expectedFactsSchema).length !== 1) {
     throw invalid('entries do not contain the one canonical facts entry');
   }
   const factsInput = byPath.get(parseArtifactPathV1('facts.scj1', invalid).pathComparisonKey)!;
@@ -396,7 +442,7 @@ function parseManifest(content: string, operationId: string, kind: Operation['ki
   });
   const ordered = validateArtifactPathSetV1(entries.map(({ path }) => path), invalid);
   if (ordered.some((item, index) => item.path !== entries[index]?.path)) throw invalid('manifest entries are not canonically sorted');
-  const expectedFacts = `${kind}_FACTS_V1`;
+  const expectedFacts = factsSchema(kind);
   if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === expectedFacts).length !== 1) {
     throw invalid('manifest does not contain its one canonical facts entry');
   }
@@ -472,6 +518,43 @@ export function readLifecycleOperationFacts(input: {
 }): Readonly<Record<string, unknown>> {
   const entries = attestLifecycleOperationArtifact(input);
   return parseFacts(input.descriptor.root, entries, input.operationId, input.kind);
+}
+
+/** Distinguishes a fully readable artifact from the two manifest-last cleanup states. */
+export function lifecycleOperationArtifactState(input: {
+  readonly descriptor: Artifact;
+  readonly operationId: string;
+  readonly kind: Operation['kind'];
+  readonly operationsRoot: string;
+}): 'INTACT' | 'CLEANING' | 'CLEANED' {
+  try {
+    lstatSync(input.descriptor.root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'CLEANED';
+    throw error;
+  }
+  try {
+    attestLifecycleOperationArtifact(input);
+    return 'INTACT';
+  } catch (error) {
+    if (!(error instanceof LifecycleOperationArtifactInvalid)) throw error;
+    try {
+      lstatSync(input.descriptor.manifestPath);
+      const factsPath = join(input.descriptor.root, 'facts.scj1');
+      try {
+        lstatSync(factsPath);
+      } catch (factsError) {
+        if ((factsError as NodeJS.ErrnoException).code === 'ENOENT') return 'CLEANING';
+        throw factsError;
+      }
+      throw error;
+    } catch (manifestError) {
+      if ((manifestError as NodeJS.ErrnoException).code !== 'ENOENT') throw manifestError;
+      const root = ownerOnlyDirectoryIdentity(input.descriptor.root, invalid);
+      if (secureNativeFiles.ownerOnlyDirectoryEntries(root.path, 1).length === 0) return 'CLEANING';
+      throw error;
+    }
+  }
 }
 
 export interface ReadLifecycleAction {

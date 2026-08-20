@@ -17,12 +17,12 @@ import {
 /**
  * P2-01E E2E: the human-readable export preview → confirm → publish flow,
  * the cancel path and the no-overwrite collision error, all through the
- * production browser surface against a temporary data dir. Export
- * destinations live outside the data dir; file existence is asserted from
- * the harness side.
+ * production browser surface against an isolated lifecycle installation.
+ * Export destinations live outside the active data generation; file existence
+ * is asserted from the harness side.
  */
 
-let dataDir: string;
+let installationRoot: string;
 let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
@@ -40,20 +40,20 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
     [
       commandWorkerScript,
       'core',
-      dataDir,
+      installationRoot,
       credentialSocketPath,
       ...(explicitPort === undefined ? [] : [String(explicitPort)]),
     ],
     {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1', SAPILUME_E2E_NO_CODEX_PROBE: '1' },
+      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     },
   );
-  coreProcess = child;
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined) {
-    throw new Error('Core command process did not return the canonical URL');
+  if (result.canonicalUrl === undefined || result.dataDir === undefined) {
+    throw new Error('Core command process did not return its canonical URL and active data directory');
   }
+  coreProcess = child;
   canonicalUrl = result.canonicalUrl;
 }
 
@@ -83,7 +83,7 @@ async function seedExport(input: {
 async function openControlCenter(page: Page): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'open', dataDir, credentialSocketPath],
+    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -163,8 +163,8 @@ async function navigateTo(page: Page, path: string) {
 
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
-  dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f201e-e2e-'));
-  credentialSocketPath = join(dataDir, 'credential.sock');
+  installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201e-e2e-'));
+  credentialSocketPath = join(installationRoot, 'credential.sock');
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
@@ -179,7 +179,7 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
-    () => rmSync(dataDir, { recursive: true, force: true }),
+    () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
 

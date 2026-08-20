@@ -73,12 +73,14 @@ import {
   controlCenterCandidatePorts,
 } from './control-center-port-selection.js';
 import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
-import type { ActivePairV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { LifecycleCredentialRegistry } from './lifecycle-credential-registry.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { SqlitePortableRestoreOperationRepository } from '../adapters/sqlite/portable-restore-operation-repository.js';
+import { PortableArchiveRestoreCoordinator } from './portable-archive-restore.js';
 
 const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
@@ -118,7 +120,7 @@ export interface StartCoreOptions {
     readonly storePath: string;
     readonly installationId: string;
     readonly controlCenterPort: number;
-    readonly pair: ActivePairV1;
+    readonly pair: ActivePair;
     readonly baton: InstallationLifecycleLockBaton;
     readonly activate: (facts: {
       readonly url: string;
@@ -148,7 +150,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const lifecycle = options.lifecycle;
   if (lifecycle !== undefined && !lifecycle.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
   if (lifecycle !== undefined) {
-    const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
+    const stored = new InstallationLifecycleStore(lifecycle.storePath).readBeforePortableRestore();
     const invalid = (detail: string): Error => new Error(detail);
     if (stored === null || stored.launcherControl.installationId !== lifecycle.installationId
       || stored.launcherControl.controlCenterPort !== lifecycle.controlCenterPort
@@ -267,6 +269,20 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
     builtStack = live.stack;
+    const synchronizeAgentCatalog = async (): Promise<void> => {
+      const initialCatalogSync = live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
+      await live.stack.agentGateway.syncCatalog({
+        initialDeploymentSync: initialCatalogSync,
+        onCommit: (agentTypes) => {
+          for (const agentType of agentTypes) {
+            live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+          }
+        },
+      });
+      if (initialCatalogSync) {
+        live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
+      }
+    };
     const startCanonicalOwners = async (): Promise<void> => {
     await live.stack.portableArchive.recover(Date.now());
     // beginCoreEpoch closes every open AgentSession generation left by a
@@ -294,20 +310,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       live.stack.needsAttention,
       live.stack.activityLog,
     );
-    // The initial-sync marker distinguishes the first deployment (detected +
-    // compatible => default enabled) from every later sync (never auto-enable).
-    const initialCatalogSync = live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
-    await live.stack.agentGateway.syncCatalog({
-      initialDeploymentSync: initialCatalogSync,
-      // A successful boot sync also retires any stale post-restore reprobe issue.
-      onCommit: (agentTypes) => {
-        for (const agentType of agentTypes) {
-          live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
-        }
-      },
-    });
-    if (initialCatalogSync) {
-      live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
+    // A lifecycle fresh install must remain an exact empty restore target.
+    // Its first catalog observation starts only after onboarding chooses the
+    // normal-install path. A rerun of onboarding already has registrations and
+    // must refresh their process-local observations before serving a session.
+    if (lifecycle === undefined
+      || live.stack.userControl.getState().onboardingStep === 'done'
+      || live.stack.agentGateway.hasPersistedRegistration()) {
+      await synchronizeAgentCatalog();
     }
     };
     const ensuredCredential = lifecycle === undefined ? await ensureOwnedBootstrapCredential({
@@ -378,9 +388,33 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // Handlers read module instances through this object per request, so a
     // restore rebinds it to the post-switch stack in place.
     const liveServerOptions: { current: ControlCenterServerOptions | null } = { current: null };
+    let currentGracefulExit: (() => void) | null = null;
+    const portableRestoreFor = (stack: CoreStack): PortableArchiveRestoreCoordinator | null => lifecycle === undefined ? null
+      : new PortableArchiveRestoreCoordinator({
+        database: stack.db,
+        operations: new SqlitePortableRestoreOperationRepository(stack.db),
+        lifecycleStore: new InstallationLifecycleStore(lifecycle.storePath),
+        lifecycleBaton: lifecycle.baton,
+        lifecyclePair: lifecycle.pair,
+        layout: { generationsRoot: join(lifecycle.installationRoot, 'generations') },
+        migrationsDir,
+        installationId,
+        controlCenterPort: lifecycle.controlCenterPort,
+        dataDir,
+        sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
+        sessions: stack.sessions,
+        sessionBootstrap,
+        admissionGate,
+        drainOwnerWrites: () => stack.stopBackgroundWork(),
+        resumeOwnerWrites: () => stack.startBackgroundWork(config.durableWorkPollIntervalMs.value),
+        scheduleGracefulExit: () => currentGracefulExit?.(),
+      });
     const rewireServerStack = (stack: CoreStack): void => {
       const target = liveServerOptions.current;
-      if (target !== null) bindCoreStackToServerOptions(target, stack);
+      if (target !== null) {
+        bindCoreStackToServerOptions(target, stack);
+        target.portableRestore = portableRestoreFor(stack);
+      }
     };
 
     const backupRestore = createOnlineBackupRestore({
@@ -405,6 +439,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         installationId,
         canonicalHostname,
         ...coreStackServerOptions(live.stack),
+        synchronizeAgentCatalog,
+        portableRestore: portableRestoreFor(live.stack),
         connectorBootstrapCredential: ensuredConnectorCredential.secret,
         uiDir: options.uiDir ?? (lifecycle === undefined
           ? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir
@@ -579,6 +615,20 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             );
           }
         };
+        const close = (): Promise<void> => {
+          if (fullyClosed) return Promise.resolve();
+          if (closePromise !== null) return closePromise;
+          closePromise = closeResources().then(
+            () => { fullyClosed = true; },
+            (error: unknown) => { closePromise = null; throw error; },
+          );
+          return closePromise;
+        };
+        currentGracefulExit = () => {
+          setImmediate(() => { void close().catch((error) => {
+            process.stderr.write(`[sapilume] portable restore graceful exit failed (${supportErrorCode(error)})\n`);
+          }); });
+        };
         return {
           url,
           port,
@@ -590,25 +640,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           get stack() {
             return live.stack;
           },
-          close: () => {
-            if (fullyClosed) {
-              return Promise.resolve();
-            }
-            if (closePromise !== null) {
-              return closePromise;
-            }
-            closePromise = closeResources().then(
-              () => {
-                fullyClosed = true;
-              },
-              (error: unknown) => {
-                // Retry only failed resource steps; successful cleanup remains committed.
-                closePromise = null;
-                throw error;
-              },
-            );
-            return closePromise;
-          },
+          close,
         };
       } catch (error) {
         const cleanupErrors: unknown[] = [];

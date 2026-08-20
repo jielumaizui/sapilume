@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPortableScratchLeaf } from './fs-target-discipline.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
+import { createPortableScratchLeaf } from './portable-scratch-discipline.js';
 
 const roots: string[] = [];
 const invalid = (detail: string): Error => new Error(`invalid: ${detail}`);

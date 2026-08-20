@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,7 @@ const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT
   : resolve(repoRoot, '../Desktop/sapilume系统蓝图');
 const readProduct = (path) => readFileSync(resolve(repoRoot, path), 'utf8');
 const readBlueprint = (path) => readFileSync(resolve(blueprintRoot, path), 'utf8');
+const restoreSchemaClassificationBytes = readProduct('scripts/p2-restore-schema-classification.v1.json');
 
 const connectorSource = readProduct('packages/contracts/src/agent-connector-contract.ts');
 const connectorMatch = connectorSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
@@ -25,6 +27,11 @@ const snapshot = {
     .map(Number)
     .sort((left, right) => left - right),
   connectorVersion: Number(connectorMatch[1]),
+  restoreSchemaClassification: {
+    sha256: createHash('sha256').update(restoreSchemaClassificationBytes, 'utf8').digest('hex'),
+    registry: JSON.parse(restoreSchemaClassificationBytes),
+    design: readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md'),
+  },
   connectorRuntime: {
     sharedContract: connectorSource,
     genericRoutes: readProduct('apps/core/src/adapters/loopback-http/agent-connector-routes.ts'),

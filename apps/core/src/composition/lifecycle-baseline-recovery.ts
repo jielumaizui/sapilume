@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { ActivePairSchema, type InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import { ActivePairSchema, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import type { InstallLayout } from './install-layout.js';
 import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
@@ -20,7 +20,7 @@ export interface BaselineRetirementFacts {
 /** Reads only immutable facts needed to finish an already-attested retirement. */
 export function readBaselineRetirementFacts(
   layout: InstallLayout,
-  payload: InstallationLifecyclePayloadV1,
+  payload: InstallationLifecyclePayload,
 ): BaselineRetirementFacts {
   const operation = payload.coordinatorPayload.currentOperation;
   if (operation?.kind !== 'BASELINE_ADOPT' || operation.phasePayload.operationArtifact === null

@@ -17,9 +17,9 @@ import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
-  ensurePortableScratchRoot,
   portableTargetBinding,
 } from './fs-target-discipline.js';
+import { ensurePortableScratchRoot } from './portable-scratch-discipline.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -95,7 +95,7 @@ describe('portable archive export coordinator', () => {
     });
 
     expect(preview).toMatchObject({
-      userId: 'user-1', pinCount: 0, totalItems: 2, restoreEpoch: 0, databaseSchemaVersion: 30,
+      userId: 'user-1', pinCount: 0, totalItems: 2, restoreEpoch: 0, databaseSchemaVersion: 31,
     });
     expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(operationStore.find(preview.operationId)).toMatchObject({
@@ -606,6 +606,58 @@ describe('portable archive export coordinator', () => {
     } finally {
       process.umask(previousUmask);
     }
+  });
+
+  it('settles its own admission cancellation while stopping maintenance behind a closed gate', async () => {
+    const dataDir = temporaryDirectory();
+    const database = databaseAt(join(dataDir, 'sapilume.db'));
+    runMigrations(database, defaultMigrationsDir);
+    const admissionGate = new ApplicationAdmissionGate();
+    admissionGate.close();
+    const subject = new PortableArchiveExportCoordinator({
+      liveDatabase: database,
+      operationStore: new SqlitePortableArchiveOperationRepository(database),
+      admissionGate,
+      durableWorkRunner: runner(admissionGate),
+      dataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: Date.now,
+    });
+
+    subject.startMaintenance(1_000);
+
+    await expect(subject.stopMaintenance()).resolves.toBeUndefined();
+  });
+
+  it('does not disguise a structural maintenance failure as normal shutdown', async () => {
+    class FailingAdmissionGate extends ApplicationAdmissionGate {
+      override async enter(
+        _leaseId: string,
+        _admission: 'READ' | 'MUTATION',
+        signal?: AbortSignal,
+      ): Promise<void> {
+        await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
+        throw new Error('STRUCTURAL_MAINTENANCE_FAILURE');
+      }
+    }
+
+    const dataDir = temporaryDirectory();
+    const database = databaseAt(join(dataDir, 'sapilume.db'));
+    runMigrations(database, defaultMigrationsDir);
+    const admissionGate = new FailingAdmissionGate();
+    const subject = new PortableArchiveExportCoordinator({
+      liveDatabase: database,
+      operationStore: new SqlitePortableArchiveOperationRepository(database),
+      admissionGate,
+      durableWorkRunner: runner(admissionGate),
+      dataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: Date.now,
+    });
+
+    subject.startMaintenance(1_000);
+
+    await expect(subject.stopMaintenance()).rejects.toThrow('STRUCTURAL_MAINTENANCE_FAILURE');
   });
 
   it('recovers every operation from one bounded startup window without retrying a stuck row in-process', async () => {

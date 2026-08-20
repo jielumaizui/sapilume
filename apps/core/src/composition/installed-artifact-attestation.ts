@@ -7,7 +7,7 @@ import {
 import { parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import type { InstallLayout } from './install-layout.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 
 const invalid = (detail: string): Error => new Error(`INSTALLED_ARTIFACT_ATTESTATION_INVALID: ${detail}`);
@@ -15,7 +15,7 @@ const invalid = (detail: string): Error => new Error(`INSTALLED_ARTIFACT_ATTESTA
 /** Reconstructs every immutable runtime/executable fact without starting either binary. */
 export function attestInstalledArtifacts(
   layout: InstallLayout,
-  payload: InstallationLifecyclePayloadV1,
+  payload: InstallationLifecyclePayload,
 ): void {
   if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('active installation is required');
   const pair = payload.launcherControl.installationState.activePair;

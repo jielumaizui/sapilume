@@ -16,4 +16,5 @@ export interface WebSessions {
   issue(): IssuedWebSession;
   verify(sessionToken: string | undefined): VerifiedWebSession | null;
   verifyCsrfToken(session: VerifiedWebSession, csrfToken: unknown): boolean;
+  revokeAll(): number;
 }

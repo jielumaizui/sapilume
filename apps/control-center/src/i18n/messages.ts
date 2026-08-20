@@ -80,6 +80,7 @@ export const STRINGS = {
   workshopOpenEvidenceSpan: { zh: '打开来源片段 {index}', en: 'Open source span {index}' },
   cognitionProvenance: { zh: '认知来路', en: 'Cognition provenance' },
   cognitionProvenanceSummary: { zh: '由 1 次认知操作根据 {count} 个精确来源片段生成。', en: 'Created by one cognition operation from {count} exact source spans.' },
+  cognitionPortableProvenanceSummary: { zh: '从可携归档恢复，保留了 {count} 个精确来源片段；原安装中的生成操作不属于此安装。', en: 'Restored from a portable archive with {count} exact source spans; its creation operation belongs to the previous installation.' },
   cognitionOpenWorkshopOperation: { zh: '在认知工坊查看生成过程', en: 'View its creation in Workshop' },
   sourceFocusedEvidence: { zh: '当前认知所引用的来源片段', en: 'Source span referenced by the current cognition' },
   workshopSelected: { zh: '当前操作', en: 'Current operation' },

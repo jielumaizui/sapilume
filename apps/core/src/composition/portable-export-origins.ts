@@ -31,6 +31,7 @@ export interface PortableOriginDescriptor {
 
 /** Raw provenance can cross Module boundaries only in this bounded coordinator input. */
 export type PortableExportOriginFact =
+  | { readonly ownerId: 'user-control'; readonly key: string; readonly kind: 'USER'; readonly userId: string }
   | { readonly ownerId: 'user-control'; readonly key: string; readonly kind: 'AGENT_REGISTRATION'; readonly agentRegistrationId: string; readonly agentType: string }
   | { readonly ownerId: 'data-lifecycle'; readonly key: string; readonly kind: 'DELETION_GENERATION'; readonly generation: PortableDeletionGeneration }
   | { readonly ownerId: 'data-lifecycle'; readonly key: string; readonly kind: 'DELETION_TOMBSTONE'; readonly tombstone: PortableDeletionTombstone }
@@ -116,6 +117,7 @@ function measuredScj1(value: unknown): number {
 
 function factForMeasurement(fact: PortableExportOriginFact): Record<string, unknown> {
   switch (fact.kind) {
+    case 'USER': return { userId: fact.userId };
     case 'AGENT_REGISTRATION': return { agentRegistrationId: fact.agentRegistrationId, agentType: fact.agentType };
     case 'DELETION_GENERATION': return { ...fact.generation };
     case 'DELETION_TOMBSTONE': return { ...fact.tombstone };
@@ -155,6 +157,7 @@ export function freezePortableExportOrigins(input: {
   };
 
   const agentTypes = new Map<string, string>();
+  let userId: string | null = null;
   const dataGenerations: PortableDeletionGeneration[] = [];
   const dataTombstones: PortableDeletionTombstone[] = [];
   const sourceFacts: PortableSourceOriginFact[] = [];
@@ -164,6 +167,10 @@ export function freezePortableExportOrigins(input: {
     accountFact(fact);
     previous = fact;
     switch (fact.kind) {
+      case 'USER':
+        if (fact.ownerId !== 'user-control' || !validText(fact.userId) || userId !== null) fail('ORIGIN_INPUT_MISMATCH');
+        userId = fact.userId;
+        break;
       case 'AGENT_REGISTRATION':
         if (fact.ownerId !== 'user-control' || !validText(fact.agentRegistrationId) || !validText(fact.agentType, 128)
           || agentTypes.has(fact.agentRegistrationId)) fail('ORIGIN_INPUT_MISMATCH');
@@ -222,6 +229,46 @@ export function freezePortableExportOrigins(input: {
       || sourceGenerations.has(fact.sourceId)
     ) fail('ORIGIN_INPUT_MISMATCH');
     sourceGenerations.set(fact.sourceId, fact.sourceGeneration);
+    const portable = fact.portableOrigin ?? null;
+    if (portable !== null) {
+      const descriptor: Omit<PortableOriginDescriptor, 'originAlias'> = {
+        originClass: portable.originClass,
+        sourceKind: portable.sourceKind,
+        agentType: portable.agentType,
+        surface: portable.surface,
+        readerVersion: portable.readerVersion,
+        captureOrigin: portable.captureOrigin,
+        fidelity: portable.fidelity,
+      };
+      if (!/^[A-Za-z0-9_-]{43}$/u.test(portable.previousOriginAlias)
+        || portable.sourceKind !== fact.sourceKind
+        || fact.originAgentRegistrationId !== null || fact.connectorInstallationId !== null
+        || fact.nativeSessionId !== null || fact.liveRevisionCount !== 0
+        || fact.historyBackfillRevisionCount !== 0 || fact.nonNullEvidenceAgentCount !== 0
+        || fact.matchingOriginAgentEvidenceCount !== 0 || fact.matchingHistoryStreamCount !== 0
+        || fact.matchingHistorySurface !== null || fact.matchingHistoryReaderVersion !== null) {
+        fail('ORIGIN_INPUT_MISMATCH');
+      }
+      if (portable.originClass === 'AGENT') {
+        if (portable.sourceKind !== 'AGENT_CONVERSATION' || !validText(portable.agentType ?? '', 128)
+          || portable.captureOrigin === null
+          || (portable.captureOrigin === 'LIVE'
+            ? portable.surface !== null || portable.readerVersion !== null || portable.fidelity !== 'LIVE_CAPTURE'
+            : !validText(portable.surface ?? '', 200) || !validNonnegative(portable.readerVersion ?? -1)
+              || portable.readerVersion! < 1 || portable.fidelity !== 'UNMAPPED_CURRENT_SCHEMA')) {
+          fail('ORIGIN_INPUT_MISMATCH');
+        }
+      } else if (portable.originClass !== portable.sourceKind || portable.agentType !== null
+        || portable.surface !== null || portable.readerVersion !== null || portable.captureOrigin !== null
+        || portable.fidelity !== 'CANONICAL') {
+        fail('ORIGIN_INPUT_MISMATCH');
+      }
+      const previous = { originAlias: portable.previousOriginAlias, ...descriptor };
+      addAlias(sourceAliases, fact.sourceId, descriptor, lengthPrefixed([
+        Buffer.from('PORTABLE_REEXPORT', 'ascii'), scj1(previous),
+      ]));
+      continue;
+    }
     if (fact.sourceKind === 'AGENT_CONVERSATION') {
       if (
         fact.originAgentRegistrationId === null || fact.connectorInstallationId === null || fact.nativeSessionId === null
@@ -269,18 +316,29 @@ export function freezePortableExportOrigins(input: {
 
   const cognitionAliases = new Map<string, string>();
   for (const fact of cognitionFacts) {
-    if (!validText(fact.primaryId) || !validText(fact.operationId)
-      || (fact.admissionDecisionId !== null && !validText(fact.admissionDecisionId))
-      || ((fact.originKind === 'REVISION' || fact.originKind === 'TOPIC') !== (fact.admissionDecisionId === null))) fail('ORIGIN_INPUT_MISMATCH');
+    if (!validText(fact.primaryId)) fail('ORIGIN_INPUT_MISMATCH');
     const key = `${fact.originKind}\0${fact.primaryId}`;
     const descriptor = {
       originClass: 'COGNITION_DERIVATION' as const, sourceKind: null, agentType: null, surface: null,
       readerVersion: null, captureOrigin: null, fidelity: 'CANONICAL' as const,
     };
-    addAlias(cognitionAliases, key, descriptor, lengthPrefixed([
-      Buffer.from('COGNITION_DERIVATION', 'ascii'), Buffer.from(fact.originKind, 'ascii'),
-      Buffer.from(fact.primaryId, 'utf8'), scj1({ admissionDecisionId: fact.admissionDecisionId, operationId: fact.operationId }),
-    ]));
+    if (fact.provenance === 'NATIVE') {
+      if (!validText(fact.operationId)
+        || (fact.admissionDecisionId !== null && !validText(fact.admissionDecisionId))
+        || ((fact.originKind === 'REVISION' || fact.originKind === 'TOPIC') !== (fact.admissionDecisionId === null))) {
+        fail('ORIGIN_INPUT_MISMATCH');
+      }
+      addAlias(cognitionAliases, key, descriptor, lengthPrefixed([
+        Buffer.from('COGNITION_DERIVATION', 'ascii'), Buffer.from(fact.originKind, 'ascii'),
+        Buffer.from(fact.primaryId, 'utf8'), scj1({ admissionDecisionId: fact.admissionDecisionId, operationId: fact.operationId }),
+      ]));
+    } else {
+      if (!/^[A-Za-z0-9_-]{43}$/u.test(fact.previousOriginAlias)) fail('ORIGIN_INPUT_MISMATCH');
+      addAlias(cognitionAliases, key, descriptor, lengthPrefixed([
+        Buffer.from('PORTABLE_REEXPORT', 'ascii'),
+        scj1({ originAlias: fact.previousOriginAlias, ...descriptor }),
+      ]));
+    }
   }
 
   for (const generation of dataGenerations) {
@@ -289,7 +347,7 @@ export function freezePortableExportOrigins(input: {
     }
     if (generation.targetType === 'source') {
       if (!sourceAliases.has(generation.targetKey)) fail('NONPORTABLE_DELETION_TARGET');
-    } else if (generation.targetType !== 'USER') {
+    } else if (generation.targetType !== 'USER' || userId === null || generation.targetKey !== userId) {
       fail('NONPORTABLE_DELETION_TARGET');
     }
   }

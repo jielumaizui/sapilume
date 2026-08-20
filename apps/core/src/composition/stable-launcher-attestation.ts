@@ -7,9 +7,9 @@ import {
 import { parseArtifactPathV1, rootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-type LauncherControl = InstallationLifecyclePayloadV1['launcherControl'];
+type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
 
 export class StableLauncherArtifactInvalid extends Error {

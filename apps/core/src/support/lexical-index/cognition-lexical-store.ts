@@ -302,7 +302,14 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   }
 
   rebuild(
-    revisions: readonly { readonly revisionId: string; readonly cognitionId: string }[],
+    revisions: Iterable<{ readonly revisionId: string; readonly cognitionId: string }>,
+    startedAtMs: number,
+  ): number {
+    return this.rebuildPages(() => [revisions], startedAtMs);
+  }
+
+  rebuildPages(
+    pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>,
     startedAtMs: number,
   ): number {
     return this.db.transaction(() => {
@@ -316,15 +323,19 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
          WHERE metadata_id = 1`,
         startedAtMs,
       );
-      for (const revision of revisions) {
-        this.recordProjectionWork({
-          revisionId: revision.revisionId,
-          cognitionId: revision.cognitionId,
-          supersedesRevisionId: null,
-          createdAtMs: startedAtMs,
-        });
+      let count = 0;
+      for (const page of pages()) {
+        for (const revision of page) {
+          this.recordProjectionWork({
+            revisionId: revision.revisionId,
+            cognitionId: revision.cognitionId,
+            supersedesRevisionId: null,
+            createdAtMs: startedAtMs,
+          });
+          count += 1;
+        }
       }
-      return revisions.length;
+      return count;
     });
   }
 

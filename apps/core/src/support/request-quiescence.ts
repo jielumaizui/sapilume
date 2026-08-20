@@ -42,6 +42,10 @@ export class ApplicationAdmissionGate {
     waiters.forEach((resolve) => resolve());
   }
 
+  close(): void {
+    this.admissionOpen = false;
+  }
+
   async enter(
     leaseId: string,
     admission: ApplicationAdmission,

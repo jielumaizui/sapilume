@@ -20,20 +20,15 @@ import {
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import {
-  cleanupPortableScratchLeaf,
   createManagedDestination,
-  createPortableScratchLeaf,
   createOwnerOnlyRegularFileWriter,
   ensureFreeSpace,
-  openPortableScratchLeaf,
   portableTargetBinding,
   publishRegularFileNoFollow,
   readOwnerOnlyRegularFileChunks,
   reserveOwnerOnlyRegularFile,
   sameDirectory,
   unlinkRegularFileNoFollow,
-  verifyPortableScratchFiles,
-  type PortableScratchLeaf,
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
@@ -43,11 +38,18 @@ import { readPortableArchive } from './portable-archive-reader.js';
 import { isPortableArchivePassphrase } from './portable-archive-format.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
 import {
-  createPortableExportCodecs,
+  createPortableOwnerCodecs,
   type PortableOwnerId,
 } from './portable-owner-records.js';
-import { collectPortableExportOriginFacts } from './portable-owner-registry.js';
+import { collectPortableOriginFacts } from './portable-owner-registry.js';
 import { PortableArchiveExportError, portableArchiveInvalid } from './portable-archive-errors.js';
+import {
+  cleanupPortableScratchLeaf,
+  createPortableScratchLeaf,
+  openPortableScratchLeaf,
+  verifyPortableScratchFiles,
+  type PortableScratchLeaf,
+} from './portable-scratch-discipline.js';
 import {
   PORTABLE_ARCHIVE_RELATION_INDEX_LEAF_NAMES as RELATION_INDEX_LEAF_NAMES,
   PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS as RELATION_INDEX_SIDECARS,
@@ -274,15 +276,16 @@ export class PortableArchiveExportCoordinator {
         const sourceEvidence = new SqliteSourceEvidencePortableExportRepository(snapshot);
         const cognition = new SqliteCognitionPortableExportRepository(snapshot);
         if (userControl.user().userId !== user.userId) throw invalid('user');
-        const codecs = createPortableExportCodecs({ userControl, dataLifecycle, sourceEvidence, cognition });
+        const sources = { userControl, dataLifecycle, sourceEvidence, cognition };
+        const codecs = createPortableOwnerCodecs();
         const aliasKey = Buffer.alloc(32);
         let ownerRecordCount = 0;
         let ownerRecordBytes = 0;
         const owners: PortableArchiveOwnerPreview[] = [];
         try {
-          const origins = freezePortableExportOrigins({ originAliasKey: aliasKey, facts: collectPortableExportOriginFacts(codecs) });
+          const origins = freezePortableExportOrigins({ originAliasKey: aliasKey, facts: collectPortableOriginFacts(codecs, sources) });
           for (const codec of codecs) {
-            const estimate = codec.estimate(origins);
+            const estimate = codec.estimate(sources, origins);
             ownerRecordCount += estimate.recordCount;
             ownerRecordBytes += estimate.logicalBytes;
             owners.push({
@@ -505,20 +508,21 @@ export class PortableArchiveExportCoordinator {
         const dataLifecycle = new SqliteDataLifecyclePortableExportRepository(snapshotDatabase);
         const sourceEvidence = new SqliteSourceEvidencePortableExportRepository(snapshotDatabase);
         const cognition = new SqliteCognitionPortableExportRepository(snapshotDatabase);
-        const codecs = createPortableExportCodecs({ userControl, dataLifecycle, sourceEvidence, cognition });
+        const sources = { userControl, dataLifecycle, sourceEvidence, cognition };
+        const codecs = createPortableOwnerCodecs();
         const receipt = await writePortableArchive({
           passphrase: input.passphrase,
           write: writer.write,
           relationships: writeRelationships,
           signal: input.signal,
           prepare: (context) => {
-            const origins = freezePortableExportOrigins({ originAliasKey: context.originAliasKey, facts: collectPortableExportOriginFacts(codecs) });
+            const origins = freezePortableExportOrigins({ originAliasKey: context.originAliasKey, facts: collectPortableOriginFacts(codecs, sources) });
             const owners = codecs.map((codec) => ({
               ownerId: codec.ownerId,
               ownerOrdinal: codec.ownerOrdinal,
               segmentVersion: codec.segmentVersion,
               criticality: codec.criticality,
-              estimate: codec.estimate(origins),
+              estimate: codec.estimate(sources, origins),
             }));
             const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : null;
             const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
@@ -527,7 +531,7 @@ export class PortableArchiveExportCoordinator {
               owners,
               items: async function* (): AsyncIterable<PortableArchiveLogicalItem> {
                 for (const codec of codecs) {
-                  for (const record of codec.records(origins)) yield { kind: 'OWNER_RECORD', record };
+                  for (const record of codec.records(sources, origins)) yield { kind: 'OWNER_RECORD', record };
                 }
                 for (const content of sourceEvidence.contentMetadata()) {
                   if (!content.hasPayload) continue;

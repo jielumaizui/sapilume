@@ -1,5 +1,9 @@
 import { isAbsolute, win32 } from 'node:path';
 import { z } from 'zod';
+import {
+  parsePortableArchiveFileIdentity,
+  type PortableArchiveFileIdentityV1,
+} from './portable-archive-file-identity.js';
 export {
   INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES,
   INSTALLATION_LIFECYCLE_MAX_FILE_BYTES,
@@ -22,7 +26,7 @@ const uuid = z.string().uuid();
 const unsignedDecimal = z.string().regex(/^[1-9][0-9]*$/u);
 const nonnegativeInteger = z.number().int().nonnegative().safe();
 
-const RootIdentityV1Schema = z.object({
+export const RootIdentityV1Schema = z.object({
   schema: z.literal('ROOT_IDENTITY_V1'),
   platform: z.enum(['darwin', 'win32']),
   canonicalPathSha256: sha256,
@@ -172,9 +176,9 @@ export const ExternalEffectSchema = z.object({
   definitionDigest,
 }).strict().readonly();
 
-const PairRefSchema = z.object({ pairId: uuid, pairSha256: sha256 }).strict().readonly();
+export const PairRefSchema = z.object({ pairId: uuid, pairSha256: sha256 }).strict().readonly();
 const InstallationStateRefSchema = z.object({ storeRevision: nonnegativeInteger, stateSha256: sha256 }).strict().readonly();
-const OperationArtifactSchema = z.object({
+export const OperationArtifactSchema = z.object({
   root: canonicalAbsolutePath,
   rootIdentity: RootIdentityV1Schema,
   manifestPath: canonicalAbsolutePath,
@@ -182,7 +186,7 @@ const OperationArtifactSchema = z.object({
   manifestSha256: sha256,
 }).strict().readonly();
 
-const ActivationReceiptSchema = z.object({
+export const ActivationReceiptSchema = z.object({
   schema: z.literal('LIFECYCLE_ACTIVATION_RECEIPT_V1'),
   operationId: uuid,
   pairRef: PairRefSchema,
@@ -244,14 +248,76 @@ const UninstallPhaseSchema = z.object({
   deletionAuthorizationDigest: sha256.nullable(),
 }).strict().readonly();
 
-const CurrentOperationSchema = z.discriminatedUnion('kind', [
+const CurrentOperationV1Options = [
   z.object({ operationId: uuid, kind: z.literal('BASELINE_ADOPT'), phasePayload: BaselinePhaseSchema }).strict(),
   z.object({ operationId: uuid, kind: z.literal('INSTALL'), phasePayload: InstallPhaseSchema }).strict(),
   z.object({ operationId: uuid, kind: z.literal('REPAIR'), phasePayload: RepairPhaseSchema }).strict(),
   z.object({ operationId: uuid, kind: z.literal('UNINSTALL'), phasePayload: UninstallPhaseSchema }).strict(),
+] as const;
+const CurrentOperationV1Schema = z.discriminatedUnion('kind', CurrentOperationV1Options).readonly();
+
+const PortableArchiveFileIdentitySchema = z.custom<PortableArchiveFileIdentityV1>((value) => {
+  try {
+    parsePortableArchiveFileIdentity(value);
+    return true;
+  } catch {
+    return false;
+  }
+}, 'portable archive file identity is invalid').readonly();
+
+export const PortableStagingValidationReceiptSchema = z.object({
+  schema: z.literal('PORTABLE_STAGING_VALIDATION_RECEIPT_V1'),
+  dataGenerationId: uuid,
+  dataRootIdentity: RootIdentityV1Schema,
+  databaseRelative: z.literal('sapilume.db'),
+  databaseBytes: nonnegativeInteger,
+  databaseSha256: sha256,
+  activePairBindingId: boundedString,
+  schemaFamily: boundedString,
+  schemaVersion: nonnegativeInteger,
+  restoreEpoch: nonnegativeInteger,
+  checks: z.object({
+    quickCheck: z.literal('PASSED'),
+    foreignKeyCheck: z.literal('PASSED'),
+    ownerReferentialCheck: z.literal('PASSED'),
+    portableRoundTripCheck: z.literal('PASSED'),
+    dbBindingCheck: z.literal('PASSED'),
+  }).strict().readonly(),
+  validatedAtMs: nonnegativeInteger,
+}).strict().readonly();
+
+export const PortableRestoreFactsV2Schema = z.object({
+  schema: z.literal('PORTABLE_RESTORE_FACTS_V2'),
+  operationId: uuid,
+  archiveFileIdentity: PortableArchiveFileIdentitySchema,
+  emptyTargetDigest: sha256,
+  handoffDigest: sha256,
+  previousPair: ActivePairSchema,
+  targetPair: ActivePairSchema,
+  stagingValidationReceipt: PortableStagingValidationReceiptSchema,
+}).strict().readonly();
+
+const PortableRestorePhaseV2Schema = z.object({
+  schema: z.literal('PORTABLE_RESTORE_ACTIVATION_PHASE_V2'),
+  phase: z.enum(['PREPARED', 'ACTIVATING', 'RESTART_VERIFYING', 'FINALIZING']),
+  baseStoreRevision: nonnegativeInteger,
+  operationArtifact: OperationArtifactSchema,
+  previousPairRef: PairRefSchema,
+  targetPairRef: PairRefSchema,
+  handoffDigest: sha256,
+  activationReceipt: ActivationReceiptSchema.nullable(),
+}).strict().readonly();
+
+export const CurrentOperationV2Schema = z.discriminatedUnion('kind', [
+  ...CurrentOperationV1Options,
+  z.object({
+    operationId: uuid,
+    kind: z.literal('PORTABLE_RESTORE_ACTIVATION'),
+    phasePayload: PortableRestorePhaseV2Schema,
+  }).strict(),
 ]).readonly();
 
-const TerminalReceiptSchema = z.object({
+const TerminalReceiptBaseSchema = z.object({
   schema: z.literal('LIFECYCLE_TERMINAL_RECEIPT_V1'),
   operationId: uuid,
   kind: z.enum(['BASELINE_ADOPT', 'INSTALL', 'REPAIR', 'UNINSTALL']),
@@ -259,6 +325,11 @@ const TerminalReceiptSchema = z.object({
   completedAtMs: nonnegativeInteger,
   finalStoreRevision: nonnegativeInteger,
   summaryCode: z.string().regex(/^[\x21-\x7e]{1,128}$/u),
+}).strict();
+const TerminalReceiptSchema = TerminalReceiptBaseSchema.readonly();
+
+const TerminalReceiptV2Schema = TerminalReceiptBaseSchema.extend({
+  kind: z.enum(['BASELINE_ADOPT', 'INSTALL', 'REPAIR', 'UNINSTALL', 'PORTABLE_RESTORE_ACTIVATION']),
 }).strict().readonly();
 
 function compareUtf8(left: string, right: string): number {
@@ -269,7 +340,7 @@ function strictAscending<T>(items: readonly T[], compare: (left: T, right: T) =>
   return items.every((item, index) => index === 0 || compare(items[index - 1]!, item) < 0);
 }
 
-export const InstallationLifecycleCoordinatorV1Schema = z.object({
+const InstallationLifecycleCoordinatorV1BaseSchema = z.object({
   schema: z.literal('INSTALLATION_LIFECYCLE_COORDINATOR_V1'),
   createdAtMs: nonnegativeInteger,
   roots: RootsSchema,
@@ -283,19 +354,41 @@ export const InstallationLifecycleCoordinatorV1Schema = z.object({
     (items) => strictAscending(items, (left, right) => EXTERNAL_EFFECT_KINDS.indexOf(left.kind) - EXTERNAL_EFFECT_KINDS.indexOf(right.kind)),
     'external effects are not in canonical ordinal order',
   ),
-  currentOperation: CurrentOperationSchema.nullable(),
+  currentOperation: CurrentOperationV1Schema.nullable(),
   terminalReceipts: z.array(TerminalReceiptSchema).max(32).refine(
+    (items) => strictAscending(items, (left, right) => left.completedAtMs - right.completedAtMs || compareUtf8(left.operationId, right.operationId)),
+    'terminal receipts are not strictly sorted and unique',
+  ),
+}).strict();
+export const InstallationLifecycleCoordinatorV1Schema = InstallationLifecycleCoordinatorV1BaseSchema.readonly();
+
+export const InstallationLifecycleCoordinatorV2Schema = InstallationLifecycleCoordinatorV1BaseSchema.extend({
+  schema: z.literal('INSTALLATION_LIFECYCLE_COORDINATOR_V2'),
+  currentOperation: CurrentOperationV2Schema.nullable(),
+  terminalReceipts: z.array(TerminalReceiptV2Schema).max(32).refine(
     (items) => strictAscending(items, (left, right) => left.completedAtMs - right.completedAtMs || compareUtf8(left.operationId, right.operationId)),
     'terminal receipts are not strictly sorted and unique',
   ),
 }).strict().readonly();
 
-export const InstallationLifecyclePayloadV1Schema = z.object({
+const InstallationLifecyclePayloadV1BaseSchema = z.object({
   schema: z.literal('INSTALLATION_LIFECYCLE_STORE'),
   storeVersion: z.literal(1),
   launcherControl: StableLauncherControlV1Schema,
   coordinatorPayload: InstallationLifecycleCoordinatorV1Schema,
-}).strict().readonly().superRefine((payload, context) => {
+}).strict().readonly();
+
+const InstallationLifecyclePayloadV2BaseSchema = z.object({
+  schema: z.literal('INSTALLATION_LIFECYCLE_STORE'),
+  storeVersion: z.literal(2),
+  launcherControl: StableLauncherControlV1Schema,
+  coordinatorPayload: InstallationLifecycleCoordinatorV2Schema,
+}).strict().readonly();
+
+function validateLifecyclePayload(
+  payload: z.infer<typeof InstallationLifecyclePayloadV1BaseSchema> | z.infer<typeof InstallationLifecyclePayloadV2BaseSchema>,
+  context: z.RefinementCtx,
+): void {
   const issue = (message: string): void => context.addIssue({ code: 'custom', message });
   const control = payload.launcherControl.operationControl;
   const operation = payload.coordinatorPayload.currentOperation;
@@ -395,11 +488,31 @@ export const InstallationLifecyclePayloadV1Schema = z.object({
       issue('uninstall phase payload is inconsistent');
     }
   }
-});
+  if (operation?.kind === 'PORTABLE_RESTORE_ACTIVATION') {
+    const phase = operation.phasePayload;
+    const state = payload.launcherControl.installationState;
+    const active = state.mode === 'ACTIVE' ? state.activePair : null;
+    const rolledBack = control?.status === 'ROLLED_BACK';
+    const finalizingTarget = phase.phase === 'FINALIZING' && !rolledBack
+      && phase.activationReceipt !== null && active?.pairId === phase.targetPairRef.pairId;
+    const finalizingRollback = phase.phase === 'FINALIZING' && rolledBack
+      && phase.activationReceipt === null && active?.pairId === phase.previousPairRef.pairId;
+    if (phase.previousPairRef.pairId === phase.targetPairRef.pairId
+      || (phase.phase !== 'FINALIZING' && phase.activationReceipt !== null)
+      || (phase.phase === 'FINALIZING' && (!finalizingTarget && !finalizingRollback))
+      || (phase.phase === 'FINALIZING' && view !== null)) {
+      issue('portable restore activation phase payload is inconsistent');
+    }
+  }
+}
+
+export const InstallationLifecyclePayloadV1Schema = InstallationLifecyclePayloadV1BaseSchema.superRefine(validateLifecyclePayload);
+export const InstallationLifecyclePayloadSchema = InstallationLifecyclePayloadV2BaseSchema.superRefine(validateLifecyclePayload);
 
 export type InstallationLifecyclePayloadV1 = z.infer<typeof InstallationLifecyclePayloadV1Schema>;
-export type ActivePairV1 = Extract<
-  InstallationLifecyclePayloadV1['launcherControl']['installationState'],
+export type InstallationLifecyclePayload = z.infer<typeof InstallationLifecyclePayloadSchema>;
+export type ActivePair = Extract<
+  InstallationLifecyclePayload['launcherControl']['installationState'],
   { mode: 'ACTIVE' }
 >['activePair'];
 
@@ -407,5 +520,12 @@ export const InstallationLifecycleFileV1Schema = z.object({
   schema: z.literal('INSTALLATION_LIFECYCLE_FILE_V1'),
   schemaVersion: z.literal(1),
   payload: InstallationLifecyclePayloadV1Schema,
+  payloadSha256: sha256,
+}).strict().readonly();
+
+export const InstallationLifecycleFileV2Schema = z.object({
+  schema: z.literal('INSTALLATION_LIFECYCLE_FILE_V1'),
+  schemaVersion: z.literal(1),
+  payload: InstallationLifecyclePayloadSchema,
   payloadSha256: sha256,
 }).strict().readonly();

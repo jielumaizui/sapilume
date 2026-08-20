@@ -6,10 +6,10 @@ import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton }
 import { attestStableLaunchArtifacts } from './stable-launcher-attestation.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 import { applyStableLauncherTransition, decideStableLaunch } from './stable-launcher-store.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
 
-type LauncherControl = InstallationLifecyclePayloadV1['launcherControl'];
+type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
 
 const nodeLockDurability: ProcessDirectoryLockDurability = {

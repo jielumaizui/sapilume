@@ -5,17 +5,15 @@ import type {
   PortableArchiveOperationView,
 } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
-import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import {
-  cleanupPortableScratchLeaf,
+  ApplicationAdmissionCancelled,
+  type ApplicationAdmissionGate,
+} from '../support/request-quiescence.js';
+import {
   findOwnerOnlyRegularFile,
-  findPortableScratchLeaf,
-  isPortableScratchToken,
-  listPortableScratchLeafNames,
   publishRegularFileNoFollow,
   reopenPortableTarget,
   unlinkRegularFileNoFollow,
-  type PortableScratchLeaf,
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
 import { portableArchiveInvalid as invalid } from './portable-archive-errors.js';
@@ -27,6 +25,13 @@ import {
   portableArchiveFileIdentityScj1,
   portableArchiveFileSha256,
 } from './portable-archive-operation-files.js';
+import {
+  cleanupPortableScratchLeaf,
+  findPortableScratchLeaf,
+  isPortableScratchToken,
+  listPortableScratchLeafNames,
+  type PortableScratchLeaf,
+} from './portable-scratch-discipline.js';
 
 const PORTABLE_SCRATCH_SWEEP_LIMIT = PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS;
 
@@ -102,9 +107,15 @@ export class PortableArchiveRecovery {
   async stopMaintenance(): Promise<void> {
     if (this.maintenanceTimer !== null) clearInterval(this.maintenanceTimer);
     this.maintenanceTimer = null;
-    this.maintenanceController?.abort();
+    const controller = this.maintenanceController;
+    const run = this.maintenanceRun;
+    controller?.abort();
     this.maintenanceController = null;
-    await this.maintenanceRun;
+    try {
+      await run;
+    } catch (error) {
+      if (!(controller?.signal.aborted && error instanceof ApplicationAdmissionCancelled)) throw error;
+    }
   }
 
   private startMaintenanceTick(controller: AbortController): void {

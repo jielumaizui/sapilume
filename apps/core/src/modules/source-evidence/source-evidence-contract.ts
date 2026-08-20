@@ -66,8 +66,8 @@ export type RevisionKind = z.infer<typeof RevisionKindSchema>;
 export const CompletenessSchema = z.enum(['COMPLETE', 'PARTIAL']);
 export type Completeness = z.infer<typeof CompletenessSchema>;
 
-/** LIVE is real-time capture; HISTORY_BACKFILL is a confirmed native-history import. */
-export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL']);
+/** Native capture origins plus the explicit non-native portable restore branch. */
+export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE']);
 export type ConversationOrigin = z.infer<typeof ConversationOriginSchema>;
 
 export const SourceRevisionRecordSchema = z

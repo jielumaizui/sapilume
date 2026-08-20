@@ -25,6 +25,16 @@ export interface PortableSourceOriginFact {
   readonly matchingHistoryStreamCount: number;
   readonly matchingHistorySurface: string | null;
   readonly matchingHistoryReaderVersion: number | null;
+  readonly portableOrigin?: {
+    readonly previousOriginAlias: string;
+    readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+    readonly sourceKind: SourceKind;
+    readonly agentType: string | null;
+    readonly surface: string | null;
+    readonly readerVersion: number | null;
+    readonly captureOrigin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
+    readonly fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL';
+  } | null;
 }
 
 export interface PortableSourceRecord {

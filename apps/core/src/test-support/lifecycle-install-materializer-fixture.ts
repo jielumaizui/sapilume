@@ -95,7 +95,7 @@ export function lifecycleTestMaterializer(
         platform: 'darwin' as const,
         arch: 'arm64' as const,
         schemaFamily: 'sapilume-global-v1',
-        schemaVersion: 30,
+        schemaVersion: 31,
         restoreEpoch: 0,
       },
       stableRuntime: runtime.descriptor,

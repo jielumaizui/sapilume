@@ -188,6 +188,7 @@ export function portableArchiveWorstCaseBytes(input: {
 async function preflightWritePlan(input: {
   readonly plan: PortableArchiveWritePlan;
   readonly owners: readonly { readonly segment: PortableArchiveOwnerSegment; readonly plaintext: Buffer }[];
+  readonly relationshipIndex: PortableArchiveRelationshipIndex;
 }): Promise<void> {
   let logicalItems = 0;
   let contentItems = 0;
@@ -197,7 +198,17 @@ async function preflightWritePlan(input: {
   let contentFrames = 0;
   let enteredContent = false;
   let lastContentId: string | null = null;
-  const ownerProgress = input.owners.map(() => ({ recordCount: 0, logicalBytes: 0 }));
+  let restoreEpochCount = 0;
+  let restoreEpoch: number | null = null;
+  const pins = createHash('sha256');
+  const recordOrder: (RecordOrder | null)[] = [null, null, null, null];
+  const relationships = new PortableArchiveRelationships(input.relationshipIndex);
+  const ownerProgress = input.owners.map(() => ({
+    recordCount: 0,
+    contentRefCount: 0,
+    logicalBytes: 0,
+    digest: createHash('sha256'),
+  }));
 
   for await (const item of asItems(input.plan.items())) {
     if (logicalItems >= PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS) invalid();
@@ -205,10 +216,28 @@ async function preflightWritePlan(input: {
       if (enteredContent) invalid();
       const record = item.record;
       if (record.ownerId !== ownerId(record.ownerOrdinal) || record.bytes.length === 0 || record.bytes.length > 16 * 1024 * 1024) invalid();
+      const decoded = decodeOwnerRecord(record.bytes, record.ownerOrdinal);
+      if (decoded.recordId !== record.recordId || decoded.recordType !== record.recordType
+        || decoded.ordinal !== record.ordinal || decoded.contentRefs.join('\0') !== record.contentRefs.join('\0')) invalid();
       const state = ownerProgress[record.ownerOrdinal]!;
       const expected = input.owners[record.ownerOrdinal]!.segment.estimate;
       if (record.ordinal !== state.recordCount || state.recordCount >= expected.recordCount) invalid();
+      recordOrder[record.ownerOrdinal] = assertRecordOrder(
+        recordOrder[record.ownerOrdinal]!, decoded.recordType, decoded.primaryKeyScj1,
+      );
+      relationships.observe(record.ownerId, decoded.recordType, decoded.body);
+      relationships.observeContentMetadata(decoded.contentMeta);
+      for (const contentId of decoded.contentRefs) if (!relationships.hasContentMetadata(contentId)) invalid();
+      if (record.ownerId === 'data-lifecycle' && record.recordType === 'RESTORE_EPOCH') {
+        restoreEpochCount += 1;
+        restoreEpoch = numberValue(decoded.body.restoreEpoch);
+      }
+      const length = Buffer.allocUnsafe(4);
+      length.writeUInt32BE(record.bytes.length, 0);
+      state.digest.update(length).update(record.bytes);
+      length.fill(0);
       state.recordCount += 1;
+      state.contentRefCount += decoded.contentRefs.length;
       state.logicalBytes += record.bytes.length;
       ownerRecordBytes += record.bytes.length;
       ownerFrames += fragmentCount(record.bytes.length, 43);
@@ -220,6 +249,14 @@ async function preflightWritePlan(input: {
       contentBytes += item.byteLength;
       contentFrames += fragmentCount(item.byteLength, Buffer.byteLength(item.contentId, 'utf8'));
       lastContentId = item.contentId;
+      relationships.assertContent(item.contentId, item.sha256, item.byteLength);
+      relationships.markContentSeen(item.contentId);
+      const tuple = Buffer.from(canonicalJsonScj1([item.contentId, item.sha256, item.byteLength]), 'utf8');
+      const tupleLength = Buffer.allocUnsafe(4);
+      tupleLength.writeUInt32BE(tuple.length, 0);
+      pins.update(tupleLength).update(tuple);
+      tupleLength.fill(0);
+      tuple.fill(0);
     }
     logicalItems += 1;
     if (!Number.isSafeInteger(ownerRecordBytes) || !Number.isSafeInteger(contentBytes)
@@ -228,9 +265,12 @@ async function preflightWritePlan(input: {
 
   for (const [ordinal, state] of ownerProgress.entries()) {
     const expected = input.owners[ordinal]!.segment.estimate;
-    if (state.recordCount !== expected.recordCount || state.logicalBytes !== expected.logicalBytes) invalid();
+    if (state.recordCount !== expected.recordCount || state.contentRefCount !== expected.contentRefCount
+      || state.logicalBytes !== expected.logicalBytes || state.digest.digest('hex') !== expected.recordsDigest) invalid();
   }
-  if (contentItems !== input.plan.cut.pinCount) invalid();
+  relationships.finish();
+  if (restoreEpochCount !== 1 || restoreEpoch !== input.plan.cut.restoreEpoch
+    || contentItems !== input.plan.cut.pinCount || pins.digest('hex') !== input.plan.cut.pinDigest) invalid();
 
   // Inventory entries are deliberately written to the operation scratch
   // journal, so their exact chunking is not retained here. Reserve their
@@ -305,7 +345,7 @@ export async function writePortableArchive(input: {
     if (plaintext.length > FRAME_MAX_BYTES) invalid();
     return { segment, plaintext, digest: sha256(plaintext) };
       });
-      await preflightWritePlan({ plan, owners });
+      await preflightWritePlan({ plan, owners, relationshipIndex: input.relationships });
       const archiveId = context.publicHeader.archiveId;
       const publicHeaderDigest = context.publicHeaderDigest;
       const progress = owners.map((): OwnerProgress => ({
@@ -328,7 +368,6 @@ export async function writePortableArchive(input: {
   let pinCount = 0;
   const pins = createHash('sha256');
   const recordOrder: (RecordOrder | null)[] = [null, null, null, null];
-  const relationships = new PortableArchiveRelationships(input.relationships);
   let lastContentId: string | null = null;
   let lastOwnerOrdinal = 0;
   let enteredContent = false;
@@ -364,7 +403,6 @@ export async function writePortableArchive(input: {
           restoreEpochCount += 1;
           restoreEpoch = numberValue(decoded.body.restoreEpoch);
         }
-        relationships.observe(record.ownerId, decoded.recordType, decoded.body);
         const state = progress[ordinal]!;
         const expected = owners[ordinal]!.segment.estimate;
         if (record.ordinal !== state.recordCount || ordinal < lastOwnerOrdinal) {
@@ -401,8 +439,6 @@ export async function writePortableArchive(input: {
         state.logicalBytes += record.bytes.length;
         ownerRecordBytes += record.bytes.length;
         logicalItemCount += 1;
-        relationships.observeContentMetadata(decoded.contentMeta);
-        for (const contentId of decoded.contentRefs) if (!relationships.hasContentMetadata(contentId)) invalid();
         await plan.inventory.append({
           kind: 'OWNER_RECORD', ownerId: record.ownerId, id: record.recordId, totalBytes: record.bytes.length,
           fullDigest: fullDigest.toString('hex'), firstGlobalSequence, partCount,
@@ -418,7 +454,6 @@ export async function writePortableArchive(input: {
       }
       if (!validText(item.contentId, 512) || !validNonnegative(item.byteLength) || item.byteLength > MAX_CONTENT_BYTES
         || !validSha256(item.sha256) || (lastContentId !== null && Buffer.compare(Buffer.from(item.contentId), Buffer.from(lastContentId)) <= 0)) invalid();
-      relationships.assertContent(item.contentId, item.sha256, item.byteLength);
       const fullDigest = Buffer.from(item.sha256, 'hex');
       const capacity = FRAME_MAX_BYTES - 62 - Buffer.byteLength(item.contentId, 'utf8');
       const partCount = Math.max(1, Math.ceil(item.byteLength / capacity));
@@ -464,7 +499,6 @@ export async function writePortableArchive(input: {
       contentBytes += item.byteLength;
       logicalItemCount += 1;
       lastContentId = item.contentId;
-      relationships.markContentSeen(item.contentId);
       const tuple = Buffer.from(canonicalJsonScj1([item.contentId, item.sha256, item.byteLength]), 'utf8');
       const tupleLength = Buffer.allocUnsafe(4);
       tupleLength.writeUInt32BE(tuple.length, 0);
@@ -479,7 +513,6 @@ export async function writePortableArchive(input: {
       if (state.recordCount !== expected.recordCount || state.contentRefCount !== expected.contentRefCount || state.logicalBytes !== expected.logicalBytes
         || state.digest.digest('hex') !== expected.recordsDigest) invalid();
     }
-    relationships.finish();
     if (restoreEpochCount !== 1 || restoreEpoch !== plan.cut.restoreEpoch
       || pinCount !== plan.cut.pinCount || pins.digest('hex') !== plan.cut.pinDigest) invalid();
 

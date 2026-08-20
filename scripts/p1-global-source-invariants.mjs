@@ -352,7 +352,7 @@ export function analyzeSourceContract(files, isProductionPath) {
           /UNIQUE \(user_id, request_id\)/.test(historyMigration) &&
           /schema_version = 12/.test(historyMigration),
         originWiring:
-          /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL'\]\)/.test(officeContract) &&
+          /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE'\]\)/.test(officeContract) &&
           /origin: turn\.origin/.test(connectorCapture) &&
           /origin: 'LIVE'/.test(fileCommit) &&
           /row\.origin === 'LIVE'/.test(

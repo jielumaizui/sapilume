@@ -9,8 +9,8 @@ export const mutations = [
   {
     name: 'portable owner records remain the direct lazy codec path',
     target: 'apps/core/src/composition/portable-owner-records.ts',
-    search: '      return ordered(ownerId, input.definitions(origins));',
-    replacement: '      return [];',
+    search: '    records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord> {\n      return ordered(ownerId, input.definitions(sources, origins));\n    },',
+    replacement: '    records(): Iterable<PortableOwnerRecord> {\n      return [];\n    },',
     suite: 'src/composition/portable-owner-records.test.ts',
   },
   {

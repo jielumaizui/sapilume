@@ -35,7 +35,7 @@ describe('stable launcher store projection', () => {
     const payload = lifecyclePayloadFixture('/tmp/lifecycle', 'ACTIVE');
     const view = readStableLauncherStore(installationLifecycleStoreCodec.encode(payload));
 
-    expect(view.storeVersion).toBe(1);
+    expect(view.storeVersion).toBe(2);
     expect(decideStableLaunch(view.launcherControl)).toEqual({
       action: 'START_ACTIVE',
       pair: payload.launcherControl.installationState.mode === 'ACTIVE'

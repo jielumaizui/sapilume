@@ -1,10 +1,10 @@
-import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-export type LifecycleExternalEffect = InstallationLifecyclePayloadV1['coordinatorPayload']['externalEffects'][number];
+export type LifecycleExternalEffect = InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
 
 export interface LifecycleExternalEffectContext {
   readonly installationId: string;
-  readonly pair: ActivePairV1;
+  readonly pair: ActivePair;
 }
 
 export const LIFECYCLE_EXTERNAL_EFFECT_KINDS = Object.freeze([

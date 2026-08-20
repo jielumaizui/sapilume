@@ -6,6 +6,8 @@ import { TestProcessResourceOwner } from '../../apps/core/src/test-support/test-
 export interface ProcessMessage {
   type: string;
   canonicalUrl?: string;
+  dataDir?: string;
+  runtimeRoot?: string;
   url?: string;
   cognitionCount?: number;
   sourceId?: string | null;

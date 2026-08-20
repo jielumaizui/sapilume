@@ -1,6 +1,6 @@
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-export type LifecycleTerminalReceipt = InstallationLifecyclePayloadV1['coordinatorPayload']['terminalReceipts'][number];
+export type LifecycleTerminalReceipt = InstallationLifecyclePayload['coordinatorPayload']['terminalReceipts'][number];
 
 /** One bounded chronological receipt owner shared by every lifecycle kind. */
 export function appendLifecycleTerminalReceipt(

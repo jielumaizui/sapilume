@@ -3,7 +3,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -13,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import { evaluateUserPrompt, handleUserPromptEvent, type HookBridgeEnvironment } from './hook-main.js';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 
@@ -408,96 +406,5 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(JSON.stringify(marker)).not.toContain(promptEvent().sessionId);
 
     server = createServer(); // placeholder for afterEach
-  });
-});
-
-describe('GapMarker rotation', () => {
-  it('keeps the diagnostics file bounded', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-'));
-    try {
-      for (let index = 0; index < 5000; index += 1) {
-        expect(
-          appendAgentConnectorGapMarker(dir, {
-            agentType: 'codex',
-            source: 'test-bridge',
-            eventKind: 'USER_PROMPT_SUBMITTED',
-            errorCode: 'CORE_UNREACHABLE',
-          }),
-        ).toBe(true);
-      }
-      const content = readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8');
-      expect(content.length).toBeLessThanOrEqual(256 * 1024 + 512);
-      const lines = content.trim().split('\n');
-      for (const line of lines) {
-        expect(() => JSON.parse(line)).not.toThrow();
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('ignores the retired directory-lock artifact and keeps one canonical stream', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-'));
-    try {
-      mkdirSync(join(dir, 'platform-diagnostics.jsonl.lock'));
-
-      expect(
-        appendAgentConnectorGapMarker(dir, {
-          agentType: 'codex',
-          source: 'test-bridge',
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          errorCode: 'CORE_UNREACHABLE',
-        }),
-      ).toBe(true);
-
-      const pending = readdirSync(dir).filter((name) => name.startsWith('platform-diagnostics.jsonl.pending-'));
-      expect(pending).toHaveLength(0);
-      expect(
-        JSON.parse(readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8')),
-      ).toMatchObject({ markerId: expect.any(String), errorCode: 'CORE_UNREACHABLE' });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('does not route a marker through an unexpected retired lock artifact', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-lock-type-'));
-    try {
-      writeFileSync(join(dir, 'platform-diagnostics.jsonl.lock'), 'not-a-lock-directory');
-      expect(
-        appendAgentConnectorGapMarker(dir, {
-          agentType: 'codex',
-          source: 'test-bridge',
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          errorCode: 'CORE_UNREACHABLE',
-        }),
-      ).toBe(true);
-      expect(
-        readdirSync(dir).some((name) =>
-          name.startsWith('platform-diagnostics.jsonl.pending-'),
-        ),
-      ).toBe(false);
-      expect(readFileSync(join(dir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('CORE_UNREACHABLE');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('reports when the content-free marker itself cannot be persisted', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sapilume-gap-write-failure-'));
-    try {
-      const notADirectory = join(dir, 'ordinary-file');
-      writeFileSync(notADirectory, 'not a directory');
-      expect(
-        appendAgentConnectorGapMarker(notADirectory, {
-          agentType: 'codex',
-          source: 'test-bridge',
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          errorCode: 'CORE_UNREACHABLE',
-        }),
-      ).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

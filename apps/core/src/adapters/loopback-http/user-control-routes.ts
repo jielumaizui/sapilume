@@ -74,6 +74,7 @@ type UserControlRouteContext = VerticalRouteContext<
   | 'diagnosticsReadModel'
   | 'modelProfiles'
   | 'needsAttention'
+  | 'synchronizeAgentCatalog'
   | 'transaction'
   | 'userControl',
   'requireWebSession'
@@ -149,11 +150,16 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   app.post('/api/v1/user-control/onboarding/complete', async (request, reply) => {
     const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'LOCALE_INVALID');
-    return userControlResponse(
-      reply,
-      () => options.userControl.completeOnboarding(parsed.data.locale),
-      sendError,
-    );
+    let completed: UserControlState;
+    try {
+      completed = options.userControl.completeOnboarding(parsed.data.locale);
+    } catch (error) {
+      if (error instanceof UserControlTransitionInvalid) return sendError(reply, 409, error.code);
+      if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
+      throw error;
+    }
+    await options.synchronizeAgentCatalog();
+    return UserControlCommandResponseSchema.parse({ userControl: completed });
   });
 
   app.post('/api/v1/user-control/onboarding/restart', async (request, reply) => {

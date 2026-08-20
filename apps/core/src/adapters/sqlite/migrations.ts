@@ -7,6 +7,7 @@ export const GLOBAL_SCHEMA_FAMILY = 'sapilume-global-v1';
 export const GLOBAL_SCHEMA_PAYLOAD_KIND = 'RUNTIME';
 
 const MIGRATION_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
+const FOREIGN_KEY_REBUILD_DIRECTIVE = '-- SAPILUME_MIGRATION_REQUIRES_FOREIGN_KEYS_OFF\n';
 
 export type SchemaFamilyErrorCode =
   | 'INCOMPATIBLE_SCHEMA_FAMILY'
@@ -27,6 +28,7 @@ interface MigrationFile {
   name: string;
   sha256: string;
   sql: string;
+  foreignKeyRebuild: boolean;
 }
 
 interface SchemaMetadataRow {
@@ -55,11 +57,17 @@ function migrationFiles(migrationsDir: string): MigrationFile[] {
         throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `invalid migration name: ${name}`);
       }
       const bytes = readFileSync(join(migrationsDir, name));
+      const sql = bytes.toString('utf8');
+      const directiveCount = sql.split(FOREIGN_KEY_REBUILD_DIRECTIVE).length - 1;
+      if (directiveCount > 1 || (directiveCount === 1 && !sql.startsWith(FOREIGN_KEY_REBUILD_DIRECTIVE))) {
+        throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `invalid migration directive: ${name}`);
+      }
       return {
         version: Number(match[1]),
         name,
         sha256: sha256(bytes),
-        sql: bytes.toString('utf8'),
+        sql,
+        foreignKeyRebuild: directiveCount === 1,
       };
     })
     .sort((left, right) => left.version - right.version);
@@ -219,7 +227,7 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     if (migration.version !== applied.size + 1) {
       throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'forward migration sequence is not continuous');
     }
-    db.transaction(() => {
+    const apply = (): void => db.transaction(() => {
       db.exec(migration.sql);
       assertGlobalSchema(db, migration.version);
       db.run(
@@ -231,6 +239,20 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
         Date.now(),
       );
     });
+    if (migration.foreignKeyRebuild) {
+      if (db.pragmaValue<number>('foreign_keys') !== 1) {
+        throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'schema rebuild requires foreign key enforcement');
+      }
+      db.setForeignKeyEnforcement(false);
+      try {
+        apply();
+      } finally {
+        db.setForeignKeyEnforcement(true);
+      }
+      assertGlobalSchema(db, migration.version);
+    } else {
+      apply();
+    }
     applied.add(migration.version);
     appliedNow.push(migration.version);
   }

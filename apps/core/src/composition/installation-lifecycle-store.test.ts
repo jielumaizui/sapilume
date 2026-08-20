@@ -1,10 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import {
+  InstallationLifecyclePayloadV1Schema,
+  type InstallationLifecyclePayload,
+  type InstallationLifecyclePayloadV1,
+} from './installation-lifecycle-contract.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
@@ -27,6 +31,22 @@ afterEach(() => {
 });
 
 const payload = lifecyclePayloadFixture;
+
+function v1Bytes(current: InstallationLifecyclePayload, patch?: (value: InstallationLifecyclePayloadV1) => InstallationLifecyclePayloadV1): string {
+  const legacy = InstallationLifecyclePayloadV1Schema.parse({
+    ...current,
+    storeVersion: 1,
+    coordinatorPayload: { ...current.coordinatorPayload, schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V1' },
+  });
+  const payloadValue = InstallationLifecyclePayloadV1Schema.parse(patch?.(legacy) ?? legacy);
+  const payloadScj1 = canonicalJsonScj1(payloadValue);
+  return canonicalJsonScj1({
+    schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+    schemaVersion: 1,
+    payload: payloadValue,
+    payloadSha256: createHash('sha256').update(Buffer.from(payloadScj1, 'utf8')).digest('hex'),
+  });
+}
 
 describe('InstallationLifecycleStore', () => {
   it('publishes one exact SCJ1 envelope and performs revision CAS through the same owner', () => {
@@ -64,7 +84,7 @@ describe('InstallationLifecycleStore', () => {
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
     store.create(initial, baton);
 
-    expect(() => installationLifecycleStoreCodec.encode({ ...initial, extra: true } as InstallationLifecyclePayloadV1)).toThrow('contract failed');
+    expect(() => installationLifecycleStoreCodec.encode({ ...initial, extra: true } as InstallationLifecyclePayload)).toThrow('contract failed');
     expect(() => store.compareAndSwap(0, baton, (current) => ({
       ...current,
       launcherControl: { ...current.launcherControl, storeRevision: 2 },
@@ -91,5 +111,69 @@ describe('InstallationLifecycleStore', () => {
         operationControl: { operationId: randomUUID(), kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: 1 },
       },
     })).toThrow('operation control and coordinator operation disagree');
+  });
+
+  it('migrates a fully valid idle v1 store to v2 with one revision CAS and no dual reader', () => {
+    const root = temporaryRoot();
+    const path = join(root, 'installation-lifecycle.json');
+    const legacy = v1Bytes(payload(root, 'ACTIVE'));
+    writeFileSync(path, legacy, { mode: 0o600 });
+    const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    const store = new InstallationLifecycleStore(path);
+
+    const migrated = store.migrateV1ToV2(0, baton);
+    expect(migrated).toMatchObject({ storeVersion: 2, launcherControl: { storeRevision: 1 } });
+    expect(migrated.coordinatorPayload.schema).toBe('INSTALLATION_LIFECYCLE_COORDINATOR_V2');
+    expect(() => store.migrateV1ToV2(0, baton)).toThrow('v1 file contract failed');
+    expect(readFileSync(path, 'utf8')).not.toBe(legacy);
+    baton.release();
+  });
+
+  it('leaves v1 bytes exact when migration sees a revision conflict, current operation or malformed contract', () => {
+    const root = temporaryRoot();
+    const path = join(root, 'installation-lifecycle.json');
+    const store = new InstallationLifecycleStore(path);
+    const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    const initial = payload(root, 'ACTIVE');
+
+    const revisionConflict = v1Bytes(initial);
+    writeFileSync(path, revisionConflict, { mode: 0o600 });
+    expect(() => store.migrateV1ToV2(4, baton)).toThrow(InstallationLifecycleStoreConflict);
+    expect(readFileSync(path, 'utf8')).toBe(revisionConflict);
+
+    const operationId = randomUUID();
+    const withOperation = v1Bytes(initial, (value) => ({
+      ...value,
+      launcherControl: {
+        ...value.launcherControl,
+        applicationBarrier: { mode: 'CLOSED', revision: 1, reason: 'REPAIR', sinceMs: 2 },
+        operationControl: { operationId, kindToken: 'REPAIR', status: 'RUNNING', updatedAtMs: 2 },
+      },
+      coordinatorPayload: {
+        ...value.coordinatorPayload,
+        currentOperation: {
+          operationId,
+          kind: 'REPAIR',
+          phasePayload: {
+            schema: 'REPAIR_PHASE_V1', phase: 'PREPARING', baseStoreRevision: 0,
+            operationArtifact: null, repairScope: ['SERVICE'],
+            expectedPairRef: {
+              pairId: value.launcherControl.installationState.mode === 'ACTIVE'
+                ? value.launcherControl.installationState.activePair.pairId : randomUUID(),
+              pairSha256: 'a'.repeat(64),
+            },
+          },
+        },
+      },
+    }));
+    writeFileSync(path, withOperation, { mode: 0o600 });
+    expect(() => store.migrateV1ToV2(0, baton)).toThrow('requires no current lifecycle operation');
+    expect(readFileSync(path, 'utf8')).toBe(withOperation);
+
+    const malformed = withOperation.replace('REPAIR_PHASE_V1', 'REPAIR_PHASE_V0');
+    writeFileSync(path, malformed, { mode: 0o600 });
+    expect(() => store.migrateV1ToV2(0, baton)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(malformed);
+    baton.release();
   });
 });

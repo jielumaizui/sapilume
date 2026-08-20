@@ -294,10 +294,13 @@ export class BrowserSessionTransport {
     const parameters = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     this.pendingBootstrapTicket = parameters.get('sapilume-bootstrap');
     if (this.pendingBootstrapTicket !== null) {
+      const search = new URLSearchParams(window.location.search);
+      search.delete('sapilume-open');
+      const query = search.toString();
       window.history.replaceState(
         null,
         '',
-        `${window.location.pathname}${window.location.search}`,
+        `${window.location.pathname}${query.length === 0 ? '' : `?${query}`}`,
       );
     }
     return this.pendingBootstrapTicket;

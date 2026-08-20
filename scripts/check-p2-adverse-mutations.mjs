@@ -560,7 +560,7 @@ const inlineMutations = [
   },
   {
     name: 'quality conflict sparse-scan index',
-    target: 'db/global-migrations/0021_cognition_quality_moc.sql',
+    target: 'db/global-migrations/0031_portable_restore.sql',
     search: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS';",
     replacement: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'SUPPORTS';",
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',

@@ -11,41 +11,14 @@ import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
+import { join } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-
-// Installation detection is the production read-only probe. The plugin probe
-// stays deterministic because E2E must never install into the user's profile.
-const E2E_PLUGIN_PROBE = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
-
-// Performance fixtures exercise the Control Center data surfaces, not Agent
-// installation detection. Keeping this probe explicit prevents that isolated
-// path from reading the user's CODEX_HOME; real Agent E2E continues to use the
-// production read-only probe by default.
-const E2E_NO_CODEX_PROBE = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
+import {
+  acquireE2EInstalledCore,
+  E2ECoreService,
+  resolveE2EInstallLayout,
+} from './installed-core-lifecycle.mjs';
+import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
 
 function isolatedCodexProbe(installationId) {
   return {
@@ -62,19 +35,29 @@ function isolatedCodexProbe(installationId) {
 }
 
 const mode = process.argv[2];
-const dataDir = process.argv[3];
+const installationRoot = process.argv[3];
 const credentialSocketPath = process.argv[4];
 
-if (mode === undefined || dataDir === undefined || credentialSocketPath === undefined) {
-  throw new Error('command worker requires mode, data-dir and credential socket');
+if (mode === undefined || installationRoot === undefined || credentialSocketPath === undefined) {
+  throw new Error('command worker requires mode, installation root and credential socket');
 }
 
 class E2EPlatformAdapter {
   kind = 'e2e-process';
+  credentialStoreLabel = 'isolated E2E credential broker';
   credentials = new BrokerSecureCredentialStore(credentialSocketPath);
+  activeDataDir = installationRoot;
 
   defaultDataDir() {
-    return dataDir;
+    return this.activeDataDir;
+  }
+
+  resolveInstallLayout(_env, root = installationRoot) {
+    return resolveE2EInstallLayout(root);
+  }
+
+  createCoreLauncher(layout) {
+    return new E2ECoreService(layout);
   }
 
   openBrowser(url) {
@@ -172,7 +155,7 @@ function e2eModelTransport(url, init) {
 }
 
 // P2-01D: the optional synthetic conversation history reader. The fixture JSON
-// lives inside the temporary data dir; the reader is injected through the
+// lives inside the isolated installation root; the reader is injected through the
 // composition (conversationHistoryReaders), and seeding calls owner APIs on
 // the composition's own stack — never a direct database write.
 class SyntheticHistoryReader {
@@ -358,17 +341,21 @@ async function seedPortableArchiveFixture(core) {
 
 async function runCore(platform) {
   const rawPort = process.argv[5];
+  const installed = await acquireE2EInstalledCore({
+    installationRoot,
+    requestedPort: rawPort === undefined ? undefined : Number(rawPort),
+    credentials: platform.credentials,
+  });
+  platform.activeDataDir = installed.dataDir;
   const flags = {
-    dataDir,
+    dataDir: installationRoot,
     ...(rawPort === undefined ? {} : { port: Number(rawPort) }),
     noOpen: false,
   };
   const isolatedInstallationId = process.env.SAPILUME_E2E_CODEX_INSTALLATION_ID;
-  const codexProbe = isolatedInstallationId !== undefined
-    ? isolatedCodexProbe(isolatedInstallationId)
-    : process.env.SAPILUME_E2E_NO_CODEX_PROBE === '1'
-      ? E2E_NO_CODEX_PROBE
-      : undefined;
+  const agentProbes = isolatedInstallationId === undefined
+    ? ISOLATED_AGENT_PROBES
+    : { ...ISOLATED_AGENT_PROBES, codexProbe: isolatedCodexProbe(isolatedInstallationId) };
   const historyFixturePath = process.env.SAPILUME_E2E_HISTORY_FIXTURE;
   const historyFixture = historyFixturePath === undefined
     ? null
@@ -376,30 +363,48 @@ async function runCore(platform) {
   const historyReader = historyFixture === null
     ? null
     : new SyntheticHistoryReader(historyFixture);
-  const core = await startCore({
-    ...toStartCoreOptions(flags),
-    platform,
-    ...(codexProbe === undefined ? {} : { codexProbe }),
-    codexPluginProbe: E2E_PLUGIN_PROBE,
-    modelTransport: e2eModelTransport,
-    ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
+  let core;
+  try {
+    core = await startCore({
+      ...toStartCoreOptions(flags),
+      platform,
+      lifecycle: installed.lifecycle,
+      ...agentProbes,
+      modelTransport: e2eModelTransport,
+      ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
+    });
+  } catch (error) {
+    installed.release();
+    throw error;
+  }
+  send({
+    type: 'core-ready',
+    canonicalUrl: core.url,
+    dataDir: core.dataDir,
+    runtimeRoot: join(installed.layout.controlRoot, 'runtime'),
   });
-  send({ type: 'core-ready', canonicalUrl: core.url });
   let closing = false;
   const close = async (exitCode, notifyParent) => {
     if (closing) return;
     closing = true;
+    let failure = null;
     try {
       await core.close();
+    } catch (error) {
+      failure = error;
+    } finally {
+      installed.release();
+    }
+    if (failure === null) {
       if (notifyParent) send({ type: 'core-stopped' });
       setImmediate(() => process.exit(exitCode));
-    } catch (error) {
+    } else {
       if (notifyParent) {
         send({
           type: 'fatal',
           error: {
-            code: error?.code,
-            message: error instanceof Error ? error.message : String(error),
+            code: failure?.code,
+            message: failure instanceof Error ? failure.message : String(failure),
           },
         });
       }
@@ -453,7 +458,7 @@ async function runCore(platform) {
 }
 
 async function runLauncher(platform) {
-  const opened = await executeOpenCommand({ dataDir, noOpen: false }, platform);
+  const opened = await executeOpenCommand({ dataDir: installationRoot, noOpen: false }, platform);
   send({ type: 'launcher-done', canonicalUrl: opened.canonicalUrl });
   setImmediate(() => process.exit(0));
 }

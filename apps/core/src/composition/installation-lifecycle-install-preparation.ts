@@ -6,7 +6,7 @@ import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from '.
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { createInitialInstallationPayload } from './lifecycle-install-artifact.js';
@@ -23,7 +23,7 @@ export interface PreparedInstallTransition {
   readonly prepared: ReturnType<InstallationArtifactMaterializer['prepare']>;
   readonly installMode: 'FRESH' | 'RETAINED_REINSTALL' | 'FRESH_REINSTALL';
   readonly sourceStateRef: { readonly storeRevision: number; readonly stateSha256: string } | null;
-  readonly sourceInstallationState: InstallationLifecyclePayloadV1['launcherControl']['installationState'] | null;
+  readonly sourceInstallationState: InstallationLifecyclePayload['launcherControl']['installationState'] | null;
   readonly credentialRefs: readonly { readonly service: string; readonly account: string }[];
 }
 
@@ -74,7 +74,7 @@ export class InstallationLifecycleInstallPreparation {
 
   beginRetained(
     baton: InstallationLifecycleLockBaton,
-    initial: InstallationLifecyclePayloadV1,
+    initial: InstallationLifecyclePayload,
   ): PreparedInstallTransition {
     if (initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED') {
       throw invalid('retained reinstall requires retained data');
@@ -115,7 +115,7 @@ export class InstallationLifecycleInstallPreparation {
 
   beginFreshReinstall(
     baton: InstallationLifecycleLockBaton,
-    initial: InstallationLifecyclePayloadV1,
+    initial: InstallationLifecyclePayload,
   ): PreparedInstallTransition {
     if (initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED') {
       throw invalid('fresh reinstall requires deleted data state');

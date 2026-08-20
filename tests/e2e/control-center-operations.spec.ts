@@ -23,6 +23,7 @@ import {
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Page, TestInfo } from '@playwright/test';
 
 test('backup and restore round-trip through the Data & privacy section', async ({
   browser,
@@ -349,98 +350,100 @@ test('global routing and Agent state remain coherent across pages and a Core res
   await context.close();
 });
 
-test('desktop layout matrix stays intact across widths, languages and themes', async ({
-  browser,
-}: {
-  browser: Browser;
-}, testInfo) => {
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  const widths = [1024, 1280, 1440, 1512, 1728, 1920] as const;
-  const configurations = [
-    { locale: 'en', theme: 'dawn' },
-    { locale: 'zh', theme: 'dawn' },
-    { locale: 'en', theme: 'moon' },
-    { locale: 'zh', theme: 'moon' },
-  ] as const;
+const DESKTOP_LAYOUT_WIDTHS = [1024, 1280, 1440, 1512, 1728, 1920] as const;
+const DESKTOP_LAYOUT_CONFIGURATIONS = [
+  { locale: 'en', theme: 'dawn' },
+  { locale: 'zh', theme: 'dawn' },
+  { locale: 'en', theme: 'moon' },
+  { locale: 'zh', theme: 'moon' },
+] as const;
 
-  for (const [configurationIndex, configuration] of configurations.entries()) {
-    await setInterfaceConfiguration(
-      page,
-      configuration.locale,
-      configuration.theme,
-      '100',
-      'system',
-    );
-    await expect(page.locator('html')).toHaveAttribute('data-theme', configuration.theme);
+async function verifyDesktopLayoutConfiguration(
+  page: Page,
+  testInfo: TestInfo,
+  configuration: typeof DESKTOP_LAYOUT_CONFIGURATIONS[number],
+  includeDetailedEvidence: boolean,
+): Promise<void> {
+  await setInterfaceConfiguration(page, configuration.locale, configuration.theme, '100', 'system');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', configuration.theme);
 
-    for (const width of widths) {
-      await page.setViewportSize({ width, height: 1000 });
-      for (const route of LAYOUT_ROUTES) {
+  for (const width of DESKTOP_LAYOUT_WIDTHS) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const route of LAYOUT_ROUTES) {
+      await navigateTo(page, route.path);
+      await expect(route.path === '/'
+        ? page.locator('[data-garden-hero]')
+        : page.getByRole('heading', {
+            name: route.heading[configuration.locale],
+            exact: true,
+          })).toBeVisible();
+      const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
+      await expectLayoutIntegrity(page, stateLabel);
+      if (route.path === '/') await expectFixedGardenHeroLines(page, stateLabel);
+      if (route.path === '/' && (width === 1024 || width === 1440 || width === 1920)) {
+        // Evidence only: these images are reviewed manually and are not
+        // auto-approved visual snapshots.
+        const screenshotName = `Garden-${width}-${configuration.locale}-${configuration.theme}.png`;
+        const screenshotPath = testInfo.outputPath(screenshotName);
+        await page.screenshot({ path: screenshotPath, fullPage: true });
+        await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
+      }
+      if (includeDetailedEvidence) {
+        await expectResponsiveColumns(
+          page,
+          route.path,
+          route.path === '/'
+            ? width <= 1280
+            : route.path === '/system'
+              ? false
+              : width < 1200,
+        );
+      }
+    }
+
+    if (includeDetailedEvidence && (width === 1024 || width === 1920)) {
+      await navigateTo(page, '/agents');
+      await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
+      await expectInspectorGeometry(page, `${width}px`);
+      await expectLayoutIntegrity(page, `${width}px Inspector`);
+      await page.keyboard.press('Escape');
+    }
+
+    if (includeDetailedEvidence && width === 1440) {
+      for (const route of [
+        { path: '/sources', heading: 'Sources', artifact: 'Sources' },
+        { path: '/workshop', heading: 'Cognition Workshop', artifact: 'Workshop' },
+        { path: '/hive', heading: 'Cognition Hive', artifact: 'Hive' },
+      ] as const) {
         await navigateTo(page, route.path);
-        await expect(route.path === '/'
-          ? page.locator('[data-garden-hero]')
-          : page.getByRole('heading', {
-              name: route.heading[configuration.locale],
-              exact: true,
-            })).toBeVisible();
-        const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
-        await expectLayoutIntegrity(page, stateLabel);
-        if (route.path === '/') {
-          await expectFixedGardenHeroLines(page, stateLabel);
-        }
-        if (route.path === '/' && (width === 1024 || width === 1440 || width === 1920)) {
-          // Evidence only: these images are reviewed manually and are not
-          // auto-approved visual snapshots.
-          const screenshotName = `Garden-${width}-${configuration.locale}-${configuration.theme}.png`;
-          const screenshotPath = testInfo.outputPath(screenshotName);
-          await page.screenshot({ path: screenshotPath, fullPage: true });
-          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
-        }
-        if (configurationIndex === 0) {
-          await expectResponsiveColumns(
-            page,
-            route.path,
-            route.path === '/'
-              ? width <= 1280
-              : route.path === '/system'
-                ? false
-                : width < 1200,
-          );
-        }
-      }
-
-      if (configurationIndex === 0 && (width === 1024 || width === 1920)) {
-        await navigateTo(page, '/agents');
-        await agentCard(page, 'codex').getByRole('button', { name: 'View details', exact: true }).click();
-        await expect(page.getByRole('dialog', { name: 'Codex details' })).toBeVisible();
-        await expectInspectorGeometry(page, `${width}px`);
-        await expectLayoutIntegrity(page, `${width}px Inspector`);
-        await page.keyboard.press('Escape');
-      }
-
-      if (configurationIndex === 0 && width === 1440) {
-        for (const route of [
-          { path: '/sources', heading: 'Sources', artifact: 'Sources' },
-          { path: '/workshop', heading: 'Cognition Workshop', artifact: 'Workshop' },
-          { path: '/hive', heading: 'Cognition Hive', artifact: 'Hive' },
-        ] as const) {
-          await navigateTo(page, route.path);
-          await expect(page.getByRole('heading', { level: 1, name: route.heading, exact: true })).toBeVisible();
-          await expectLayoutIntegrity(page, `1440/en/dawn${route.path}`);
-          const screenshotName = `${route.artifact}-1440-en-dawn.png`;
-          const screenshotPath = testInfo.outputPath(screenshotName);
-          await page.screenshot({ path: screenshotPath, fullPage: true });
-          await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
-        }
+        await expect(page.getByRole('heading', { level: 1, name: route.heading, exact: true })).toBeVisible();
+        await expectLayoutIntegrity(page, `1440/en/dawn${route.path}`);
+        const screenshotName = `${route.artifact}-1440-en-dawn.png`;
+        const screenshotPath = testInfo.outputPath(screenshotName);
+        await page.screenshot({ path: screenshotPath, fullPage: true });
+        await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
       }
     }
   }
+}
 
-  await setInterfaceConfiguration(page, 'en', 'system', '100', 'system');
-  await context.close();
-});
+for (const [configurationIndex, configuration] of DESKTOP_LAYOUT_CONFIGURATIONS.entries()) {
+  test(`desktop layout matrix stays intact for ${configuration.locale}/${configuration.theme}`, async ({
+    browser,
+  }: {
+    browser: Browser;
+  }, testInfo) => {
+    const context = await browser.newContext({ locale: 'en-US' });
+    try {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await verifyDesktopLayoutConfiguration(page, testInfo, configuration, configurationIndex === 0);
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 test('125% text, system preferences and a 150% effective viewport survive reload and Core restart', async ({
   browser,

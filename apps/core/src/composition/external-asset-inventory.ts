@@ -11,9 +11,9 @@ import { materializeArtifactRoot, removeOwnedArtifactTree, type ArtifactMaterial
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-type ExternalAssets = NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['externalAssets']>;
+type ExternalAssets = NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
 const invalid = (detail: string): Error => new Error(`EXTERNAL_ASSET_INVENTORY_INVALID: ${detail}`);
 
 function inventoryBytes(files: readonly { path: string; bytes: number; sha256: string; modeClass: string }[]): Buffer {

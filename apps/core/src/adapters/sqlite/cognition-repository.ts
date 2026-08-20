@@ -1,4 +1,8 @@
-import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
+import {
+  CognitionStateCorrupt,
+  type CognitionLexicalProjection,
+  type CognitionTargetSpanRef,
+} from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
   CognitionExportRevisionPage,
@@ -696,6 +700,19 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     if (changed === undefined) return false;
     this.recordWorkshopChange(changed.operation_id, changedAtMs);
     return true;
+  }
+
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
+    const head = this.getRevisionHead(revisionId);
+    if (head === null || !head.isCurrentHead || head.lifecycle !== 'ACTIVE' || head.deleted) return null;
+    return {
+      revisionId: head.revisionId,
+      cognitionId: head.cognitionId,
+      statement: head.statement,
+      type: head.type,
+      applicability: head.applicability,
+      temporalValidity: head.temporalValidity,
+    };
   }
 
   listCurrentRevisionRefs(): readonly {

@@ -3,8 +3,8 @@ import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/sa
 import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
 import type { InstallLayout } from './install-layout.js';
 import {
-  InstallationLifecyclePayloadV1Schema,
-  type InstallationLifecyclePayloadV1,
+  InstallationLifecyclePayloadSchema,
+  type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import {
   buildLifecycleActionPlan,
@@ -19,7 +19,7 @@ import {
 import { lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
 
 type InstallArtifact = NonNullable<Extract<
-  NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['currentOperation']>,
+  NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>,
   { kind: 'INSTALL' }
 >['phasePayload']['operationArtifact']>;
 
@@ -41,10 +41,10 @@ export function createInitialInstallationPayload(input: {
   };
   readonly definitionDigest: string;
   readonly nowMs: number;
-}): InstallationLifecyclePayloadV1 {
-  return InstallationLifecyclePayloadV1Schema.parse({
+}): InstallationLifecyclePayload {
+  return InstallationLifecyclePayloadSchema.parse({
     schema: 'INSTALLATION_LIFECYCLE_STORE',
-    storeVersion: 1,
+    storeVersion: 2,
     launcherControl: {
       schema: 'STABLE_LAUNCHER_STORE_PROJECTION_V1',
       storeRevision: 0,
@@ -60,7 +60,7 @@ export function createInitialInstallationPayload(input: {
       operationControl: { operationId: input.operationId, kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: input.nowMs },
     },
     coordinatorPayload: {
-      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V1',
+      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2',
       createdAtMs: input.nowMs,
       roots: {
         installationRoot: input.layout.installationRoot,
@@ -100,7 +100,7 @@ export function publishInstallOperationArtifact(input: {
   readonly operationId: string;
   readonly installMode: 'FRESH' | 'RETAINED_REINSTALL' | 'FRESH_REINSTALL';
   readonly sourceStateRef: { readonly storeRevision: number; readonly stateSha256: string } | null;
-  readonly sourceInstallationState: InstallationLifecyclePayloadV1['launcherControl']['installationState'] | null;
+  readonly sourceInstallationState: InstallationLifecyclePayload['launcherControl']['installationState'] | null;
   readonly prepared: PreparedFreshInstall;
   readonly definitionBytes: Uint8Array;
   readonly serviceId: string;

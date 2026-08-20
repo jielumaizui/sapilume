@@ -47,14 +47,24 @@ function validSha256(value: string): boolean {
 }
 
 interface OriginFactRow extends SourceRow {
+  portable_origin_id: string | null;
+  revision_count: number;
   live_revision_count: number;
   history_backfill_revision_count: number;
+  portable_revision_count: number;
   evidence_count: number;
   matching_origin_agent_evidence_count: number;
   non_null_evidence_agent_count: number;
   matching_history_stream_count: number;
   matching_history_surface: string | null;
   matching_history_reader_version: number | null;
+  portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION' | null;
+  portable_source_kind: PortableSourceOriginFact['sourceKind'] | null;
+  portable_agent_type: string | null;
+  portable_surface: string | null;
+  portable_reader_version: number | null;
+  portable_capture_origin: 'LIVE' | 'HISTORY_BACKFILL' | 'MIXED' | null;
+  portable_fidelity: 'LIVE_CAPTURE' | 'UNMAPPED_CURRENT_SCHEMA' | 'CANONICAL' | null;
 }
 
 /** SQLite snapshot reader for SourceEvidence's portable-safe canonical facts. */
@@ -65,8 +75,10 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     for (const row of this.db.iterate<OriginFactRow>(`
       WITH revision_counts AS (
         SELECT source_id,
+          COUNT(*) AS revision_count,
           SUM(CASE WHEN origin = 'LIVE' THEN 1 ELSE 0 END) AS live_revision_count,
-          SUM(CASE WHEN origin = 'HISTORY_BACKFILL' THEN 1 ELSE 0 END) AS history_backfill_revision_count
+          SUM(CASE WHEN origin = 'HISTORY_BACKFILL' THEN 1 ELSE 0 END) AS history_backfill_revision_count,
+          SUM(CASE WHEN origin = 'PORTABLE_RESTORE' THEN 1 ELSE 0 END) AS portable_revision_count
         FROM se_source_revisions
         GROUP BY source_id
       ), evidence_counts AS (
@@ -87,14 +99,23 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         GROUP BY stream.user_id, stream.agent_registration_id, stream.connector_installation_id, stream.native_session_id
       )
       SELECT source.*,
+        COALESCE(revision_counts.revision_count, 0) AS revision_count,
         COALESCE(revision_counts.live_revision_count, 0) AS live_revision_count,
         COALESCE(revision_counts.history_backfill_revision_count, 0) AS history_backfill_revision_count,
+        COALESCE(revision_counts.portable_revision_count, 0) AS portable_revision_count,
         COALESCE(evidence_counts.evidence_count, 0) AS evidence_count,
         COALESCE(evidence_counts.matching_origin_agent_evidence_count, 0) AS matching_origin_agent_evidence_count,
         COALESCE(evidence_counts.non_null_evidence_agent_count, 0) AS non_null_evidence_agent_count,
         COALESCE(history_counts.matching_history_stream_count, 0) AS matching_history_stream_count,
         first_stream.surface_id AS matching_history_surface,
-        first_stream.reader_version AS matching_history_reader_version
+        first_stream.reader_version AS matching_history_reader_version,
+        portable.origin_class AS portable_origin_class,
+        portable.source_kind AS portable_source_kind,
+        portable.agent_type AS portable_agent_type,
+        portable.surface AS portable_surface,
+        portable.reader_version AS portable_reader_version,
+        portable.capture_origin AS portable_capture_origin,
+        portable.fidelity AS portable_fidelity
       FROM se_sources AS source
       LEFT JOIN revision_counts ON revision_counts.source_id = source.source_id
       LEFT JOIN evidence_counts ON evidence_counts.source_id = source.source_id
@@ -104,17 +125,24 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         AND history_counts.native_session_id = source.native_session_id
       LEFT JOIN se_conversation_history_streams AS first_stream
         ON first_stream.history_stream_id = history_counts.first_history_stream_id
+      LEFT JOIN se_portable_origins AS portable
+        ON portable.portable_origin_id = source.portable_origin_id
       ORDER BY source.source_id COLLATE BINARY
     `)) {
       const source = sourceFromRow(row);
+      const portable = row.portable_origin_id !== null;
       if (
         source === null || source.stableOriginKey.length === 0 || source.stableOriginKey.length > 16 * 1024
-        || !validNonnegative(row.live_revision_count) || !validNonnegative(row.history_backfill_revision_count)
+        || !validNonnegative(row.revision_count) || !validNonnegative(row.live_revision_count)
+        || !validNonnegative(row.history_backfill_revision_count) || !validNonnegative(row.portable_revision_count)
         || !validNonnegative(row.evidence_count) || !validNonnegative(row.matching_origin_agent_evidence_count)
         || !validNonnegative(row.non_null_evidence_agent_count)
         || !validNonnegative(row.matching_history_stream_count)
         || (row.matching_history_surface !== null && !boundedText(row.matching_history_surface, 200))
         || (row.matching_history_reader_version !== null && !validPositive(row.matching_history_reader_version))
+        || portable !== (row.portable_origin_class !== null)
+        || (portable && row.portable_revision_count !== row.revision_count)
+        || (!portable && row.portable_revision_count !== 0)
       ) throw new SourceEvidenceStateCorrupt();
       yield {
         sourceId: source.sourceId,
@@ -133,6 +161,16 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         matchingHistoryStreamCount: row.matching_history_stream_count,
         matchingHistorySurface: row.matching_history_surface,
         matchingHistoryReaderVersion: row.matching_history_reader_version,
+        portableOrigin: row.portable_origin_class === null ? null : {
+          previousOriginAlias: row.portable_origin_id!,
+          originClass: row.portable_origin_class as Exclude<typeof row.portable_origin_class, 'COGNITION_DERIVATION' | null>,
+          sourceKind: row.portable_source_kind!,
+          agentType: row.portable_agent_type,
+          surface: row.portable_surface,
+          readerVersion: row.portable_reader_version,
+          captureOrigin: row.portable_capture_origin,
+          fidelity: row.portable_fidelity!,
+        },
       };
     }
   }

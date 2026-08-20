@@ -11,6 +11,7 @@ import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import styles from './portable-archive.module.css';
+import { PortableRestoreForm } from './PortableRestoreForm';
 
 const ACTIVE_STATES = new Set<PortableArchiveStatus['state']>(['ENCRYPTING', 'VERIFYING', 'PUBLISH_INTENT', 'PUBLISHING']);
 const RETRIEVAL_ATTEMPTS = 3;
@@ -197,6 +198,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
 
   const cancel = async (): Promise<void> => {
     if (preview === null) return;
+    setPassphrase('');
     try {
       setStatus((await portableArchiveClient.cancel(preview.operationId)).status);
     } catch (error) {
@@ -291,6 +293,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
       ) : null}
 
       {failure === null ? null : <p role="alert">{commandErrorText(failure, locale)}</p>}
+      <PortableRestoreForm locale={locale} />
     </section>
   );
 }

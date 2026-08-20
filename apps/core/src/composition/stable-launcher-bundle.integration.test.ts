@@ -11,7 +11,7 @@ import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
-import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 const roots: string[] = [];
 afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
@@ -19,7 +19,7 @@ afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: tru
 describe('bundled stable launcher', () => {
   const invalid = (detail: string): Error => new Error(detail);
 
-  function writeCoreEntry(pair: ActivePairV1, marker: string): ActivePairV1 {
+  function writeCoreEntry(pair: ActivePair, marker: string): ActivePair {
     mkdirSync(join(pair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(join(pair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
     mkdirSync(pair.dataDir, { recursive: true, mode: 0o700 });
@@ -48,8 +48,8 @@ describe('bundled stable launcher', () => {
     };
   }
 
-  function prepareStableAssets(payload: InstallationLifecyclePayloadV1, installationRoot: string): {
-    payload: InstallationLifecyclePayloadV1;
+  function prepareStableAssets(payload: InstallationLifecyclePayload, installationRoot: string): {
+    payload: InstallationLifecyclePayload;
     launcher: string;
     runtimeNode: string;
   } {
@@ -150,7 +150,7 @@ describe('bundled stable launcher', () => {
     let previousPair = payload.launcherControl.installationState.activePair;
     const executableGenerationId = randomUUID();
     const dataGenerationId = randomUUID();
-    let targetPair: ActivePairV1 = {
+    let targetPair: ActivePair = {
       ...previousPair, pairId: randomUUID(), executableGenerationId, dataGenerationId,
       executableRoot: join(installationRoot, 'generations', 'executable', executableGenerationId),
       dataDir: join(installationRoot, 'generations', 'data', dataGenerationId), activePairBindingId: 'target-binding',

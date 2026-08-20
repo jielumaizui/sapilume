@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
-import { InstallationLifecyclePayloadV1Schema, type InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import {
+  InstallationLifecyclePayloadSchema,
+  InstallationLifecyclePayloadV1Schema,
+  type InstallationLifecyclePayload,
+} from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -96,7 +100,7 @@ function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
     ui: 'PASSED' as const,
     observedAtMs: 9,
   } : null;
-  const payload = InstallationLifecyclePayloadV1Schema.parse({
+  const payload = InstallationLifecyclePayloadSchema.parse({
     ...base,
     launcherControl: {
       ...base.launcherControl,
@@ -134,16 +138,61 @@ function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
         },
       },
     },
-  }) as InstallationLifecyclePayloadV1;
+  }) as InstallationLifecyclePayload;
   const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
   batons.push(baton);
   const storePath = join(controlRoot, 'installation-lifecycle.json');
   new InstallationLifecycleStore(storePath).create(payload, baton);
   const serviceDescriptor: CoreServiceDescriptor = { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' };
-  return { operationId, attemptId, artifact, baton, pair, service, serviceDescriptor, storePath, uiRoot };
+  return {
+    operationId, attemptId, artifact, baton, pair, service, serviceDescriptor, storePath, uiRoot,
+    generationsRoot: join(installationRoot, 'generations'),
+  };
 }
 
 describe('stable Core activation', () => {
+  it('accepts a healthy v1 lifecycle store during ordinary pre-migration boot', async () => {
+    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-v1-activation-'));
+    roots.push(installationRoot);
+    const controlRoot = join(installationRoot, 'control');
+    mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
+    const current = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    if (current.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('active fixture required');
+    const legacy = InstallationLifecyclePayloadV1Schema.parse({
+      ...current,
+      storeVersion: 1,
+      coordinatorPayload: {
+        ...current.coordinatorPayload,
+        schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V1',
+      },
+    });
+    const payloadScj1 = canonicalJsonScj1(legacy, Error);
+    const storePath = join(controlRoot, 'installation-lifecycle.json');
+    writeFileSync(storePath, canonicalJsonScj1({
+      schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+      schemaVersion: 1,
+      payload: legacy,
+      payloadSha256: digest(payloadScj1),
+    }, Error), { mode: 0o600 });
+    const uiRoot = join(installationRoot, 'ui');
+    mkdirSync(uiRoot, { mode: 0o700 });
+    const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
+    batons.push(baton);
+    const service = new OwnedService('unused-v1-definition', installationRoot);
+
+    await expect(attestStableCoreActivation({
+      storePath,
+      generationsRoot: join(installationRoot, 'generations'),
+      baton,
+      pair: current.launcherControl.installationState.activePair,
+      launchAttemptToken: null,
+      uiRoot,
+      nowMs: 10,
+      service,
+      serviceDescriptor: { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' },
+    })).resolves.toBe(true);
+  });
+
   it('attests the native service and commits only after artifact absence', async () => {
     const value = fixture('RESTART_VERIFYING');
     await expect(attestStableCoreActivation({

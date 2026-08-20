@@ -13,7 +13,7 @@ afterEach(harness.cleanup);
 describe('installation lifecycle SQLite projection', () => {
   it('adds only the exact data-generation and active-pair binding columns', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(30);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(31);
 
     expect(database.all<{ name: string; type: string; notnull: number; pk: number }>(
       `SELECT name, type, "notnull", pk FROM pragma_table_info('app_installations') ORDER BY cid`,

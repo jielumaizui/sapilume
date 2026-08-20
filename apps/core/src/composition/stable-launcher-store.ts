@@ -5,9 +5,9 @@ import {
   INSTALLATION_LIFECYCLE_MAX_FILE_BYTES,
   INSTALLATION_LIFECYCLE_MAX_LAUNCHER_BYTES,
 } from './installation-lifecycle-limits.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-type LauncherControl = InstallationLifecyclePayloadV1['launcherControl'];
+type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
 
 export class StableLauncherStoreInvalid extends Error {
@@ -321,9 +321,14 @@ export function decideStableLaunch(control: LauncherControl): StableLaunchDecisi
   if (state.mode === 'UNINSTALLED_DATA_RETAINED') return { action: 'NOT_INSTALLED_DATA_RETAINED' };
   if (state.mode === 'UNINSTALLED_DATA_DELETED') return { action: 'NOT_INSTALLED_DATA_DELETED' };
   const view = control.launcherView;
-  if (view === null) return control.applicationBarrier.mode === 'OPEN'
-    ? { action: 'START_ACTIVE', pair: state.activePair }
-    : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };
+  if (view === null) {
+    const resumableRestoreFinalization = control.applicationBarrier.mode === 'CLOSED'
+      && control.operationControl?.kindToken === 'PORTABLE_RESTORE_ACTIVATION'
+      && ['RUNNING', 'ROLLED_BACK'].includes(control.operationControl.status);
+    return control.applicationBarrier.mode === 'OPEN' || resumableRestoreFinalization
+      ? { action: 'START_ACTIVE', pair: state.activePair }
+      : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };
+  }
   if (view.activationPhase === 'PREPARED' || view.activationPhase === 'ACTIVATING') return { action: 'HOLD_TRANSITION' };
   if (view.activationPhase === 'RESTART_VERIFYING') {
     if (view.launchAttempt === null) return { action: 'WRITE_TARGET_INTENT', pair: view.targetPair };

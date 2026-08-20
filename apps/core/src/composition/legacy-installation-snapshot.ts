@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { rootIdentityV1, type RootIdentityV1 } from './fs-target-discipline.js';
+import { hashBoundedRegularFileNoFollow } from './bounded-file-digest.js';
 import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
 
 const MAX_CONTROL_FILE_BYTES = 1024 * 1024;
@@ -54,38 +54,10 @@ export function verifyLegacySnapshotEntry(entry: LegacySnapshotEntry): void {
     throw invalid(`${entry.name} identity changed after classification`);
   }
   if (entry.type === 'REGULAR_FILE') {
-    const reopened = hashBoundedRegularFile(entry.path, entry.name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES);
+    const reopened = hashBoundedRegularFileNoFollow(
+      entry.path, entry.name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES, invalid,
+    );
     if (reopened.bytes !== entry.bytes || reopened.sha256 !== entry.sha256) throw invalid(`${entry.name} content changed after classification`);
-  }
-}
-
-function hashBoundedRegularFile(path: string, maximumBytes: number): { bytes: number; sha256: string } {
-  const before = lstatSync(path, { bigint: true });
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
-    throw invalid(`${path} is not one bounded single-link regular file`);
-  }
-  const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const opened = fstatSync(descriptor, { bigint: true });
-    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
-      throw invalid(`${path} changed while opening`);
-    }
-    const hash = createHash('sha256');
-    const buffer = Buffer.allocUnsafe(64 * 1024);
-    for (let position = 0n; position < opened.size;) {
-      const length = Number(opened.size - position > BigInt(buffer.length) ? BigInt(buffer.length) : opened.size - position);
-      const read = readSync(descriptor, buffer, 0, length, Number(position));
-      if (read <= 0) throw invalid(`${path} read stalled`);
-      hash.update(buffer.subarray(0, read));
-      position += BigInt(read);
-    }
-    const after = fstatSync(descriptor, { bigint: true });
-    if (after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs) {
-      throw invalid(`${path} changed while hashing`);
-    }
-    return { bytes: Number(opened.size), sha256: hash.digest('hex') };
-  } finally {
-    closeSync(descriptor);
   }
 }
 
@@ -99,7 +71,7 @@ function describe(path: string, name: string, type: 'DIRECTORY' | 'REGULAR_FILE'
     throw invalid(`${name} is not owner-only`);
   }
   const bounded = type === 'REGULAR_FILE'
-    ? hashBoundedRegularFile(path, name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES)
+    ? hashBoundedRegularFileNoFollow(path, name === REQUIRED_DATABASE ? 2 * 1024 ** 3 : MAX_CONTROL_FILE_BYTES, invalid)
     : { bytes: null, sha256: null };
   return Object.freeze({
     name, path, type, ...bounded,

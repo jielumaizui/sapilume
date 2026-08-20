@@ -15,9 +15,9 @@ import { readBackupKey, inspectBackupArchive } from './backup-archive.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import {
-  InstallationLifecyclePayloadV1Schema,
+  InstallationLifecyclePayloadSchema,
   ActivePairSchema,
-  type InstallationLifecyclePayloadV1,
+  type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -180,8 +180,8 @@ export class InstallationLifecycleBaselineEngine {
       };
       const planned = this.dependencies.materializer.planStable();
       const nowMs = Date.now();
-      const proposed = InstallationLifecyclePayloadV1Schema.parse({
-        schema: 'INSTALLATION_LIFECYCLE_STORE', storeVersion: 1,
+      const proposed = InstallationLifecyclePayloadSchema.parse({
+        schema: 'INSTALLATION_LIFECYCLE_STORE', storeVersion: 2,
         launcherControl: {
           schema: 'STABLE_LAUNCHER_STORE_PROJECTION_V1', storeRevision: 0,
           installationId: census.installationId, operationalHealth: 'HEALTHY',
@@ -193,7 +193,7 @@ export class InstallationLifecycleBaselineEngine {
           operationControl: { operationId, kindToken: 'BASELINE_ADOPT', status: 'RUNNING', updatedAtMs: nowMs },
         },
         coordinatorPayload: {
-          schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V1', createdAtMs: nowMs,
+          schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2', createdAtMs: nowMs,
           roots: {
             installationRoot: this.layout.installationRoot, controlRoot: this.layout.controlRoot,
             managedOutputRoot: this.layout.managedOutputRoot, generationsRoot: this.layout.generationsRoot,
@@ -419,7 +419,7 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private async resumeRetirement(
-    initial: InstallationLifecyclePayloadV1,
+    initial: InstallationLifecyclePayload,
     descriptor: CoreServiceDescriptor,
     expectedDefinition: string,
   ): Promise<void> {
@@ -515,7 +515,7 @@ export class InstallationLifecycleBaselineEngine {
           const bytes = kind === 'REGISTER' ? action.after : action.before;
           if (bytes === null) throw invalid(`baseline ${kind} effect has no state`);
           return parseCanonicalJsonScj1(Buffer.from(bytes).toString('utf8'), invalid) as
-            InstallationLifecyclePayloadV1['coordinatorPayload']['externalEffects'][number];
+            InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
         });
         const newEffects = effects('REGISTER');
         const oldEffects = effects('UNREGISTER');
@@ -535,7 +535,7 @@ export class InstallationLifecycleBaselineEngine {
         const assetActions = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
         if (assetActions.length !== 1 || assetActions[0]!.after === null) throw invalid('baseline external asset action is invalid');
         removeExternalAssets(parseCanonicalJsonScj1(Buffer.from(assetActions[0]!.after).toString('utf8'), invalid) as
-          NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['externalAssets']>, this.layout);
+          NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>, this.layout);
         const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
         if (executable.length !== 1 || executable[0]!.after === null) throw invalid('baseline executable action is invalid');
         removeLifecycleExecutable(pair, executable[0]!.after, this.layout);
@@ -595,7 +595,7 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private finalizeSuccess(
-    current: InstallationLifecyclePayloadV1,
+    current: InstallationLifecyclePayload,
     controlLock: ReturnType<typeof acquireInstallationLifecycleLock>,
   ): void {
     const operation = current.coordinatorPayload.currentOperation;
@@ -626,12 +626,12 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   private advance(
-    current: InstallationLifecyclePayloadV1,
+    current: InstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
     operationId: string,
-    phase: Extract<NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>['phasePayload']['phase'],
-    patch?: ((value: InstallationLifecyclePayloadV1, operation: Extract<NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>) => InstallationLifecyclePayloadV1) | undefined,
-  ): InstallationLifecyclePayloadV1 {
+    phase: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>['phasePayload']['phase'],
+    patch?: ((value: InstallationLifecyclePayload, operation: Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'BASELINE_ADOPT' }>) => InstallationLifecyclePayload) | undefined,
+  ): InstallationLifecyclePayload {
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const operation = value.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'BASELINE_ADOPT' || operation.operationId !== operationId) throw invalid('baseline operation changed');

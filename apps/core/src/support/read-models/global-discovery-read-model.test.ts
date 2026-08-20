@@ -125,7 +125,10 @@ function setup(
      )`,
   );
   db.exec(`
-    INSERT INTO se_evidence VALUES (
+    INSERT INTO se_evidence (
+      evidence_id, source_revision_id, role, fragment_ordinal,
+      agent_registration_id, created_at_ms
+    ) VALUES (
       'evidence-1', 'revision-source-1', 'DOCUMENT', 0, NULL, 10
     );
   `);

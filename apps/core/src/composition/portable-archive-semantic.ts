@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
 
+import {
+  AllowedInfluenceSchema,
+  ApplicabilityProfileSchema,
+  CognitionTypeSchema,
+  TemporalValiditySchema,
+} from '../modules/cognition/cognition-domain-contract.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { PORTABLE_RECORD_TYPES, type PortableOwnerEstimate, type PortableOwnerRecord } from './portable-owner-records.js';
 
@@ -357,6 +363,7 @@ interface PortableSourceRevisionRelation {
   readonly parentSourceRevisionId: string | null;
   readonly contentId: string | null;
   readonly originAlias: string;
+  readonly revisionSeq: number;
 }
 
 class PortableArchiveRelationshipMap<T> {
@@ -429,6 +436,8 @@ export class PortableArchiveRelationships {
   private readonly origins: PortableArchiveRelationshipMap<PortableOriginRelation>;
   private readonly sources: PortableArchiveRelationshipMap<PortableSourceRelation>;
   private readonly sourceRevisions: PortableArchiveRelationshipMap<PortableSourceRevisionRelation>;
+  private readonly sourceRevisionSequences: PortableArchiveRelationshipMap<true>;
+  private readonly sourceRevisionSummaries: PortableArchiveRelationshipMap<{ readonly count: number; readonly maximum: number }>;
   private readonly representations: PortableArchiveRelationshipMap<{ readonly sourceRevisionId: string; readonly outputContentId: string }>;
   private readonly evidence: PortableArchiveRelationshipMap<{ readonly sourceRevisionId: string; readonly originAlias: string }>;
   private readonly evidenceSpans: PortableArchiveRelationshipMap<string>;
@@ -452,6 +461,8 @@ export class PortableArchiveRelationships {
     this.origins = new PortableArchiveRelationshipMap(index, 'origins');
     this.sources = new PortableArchiveRelationshipMap(index, 'sources');
     this.sourceRevisions = new PortableArchiveRelationshipMap(index, 'source-revisions');
+    this.sourceRevisionSequences = new PortableArchiveRelationshipMap(index, 'source-revision-sequences');
+    this.sourceRevisionSummaries = new PortableArchiveRelationshipMap(index, 'source-revision-summaries');
     this.representations = new PortableArchiveRelationshipMap(index, 'representations');
     this.evidence = new PortableArchiveRelationshipMap(index, 'evidence');
     this.evidenceSpans = new PortableArchiveRelationshipMap(index, 'evidence-spans');
@@ -562,14 +573,22 @@ export class PortableArchiveRelationships {
       }
       if (recordType === 'SOURCE_REVISION') {
         const id = stringValue(body.sourceRevisionId, 512);
-        if (this.sourceRevisions.has(id) || numberValue(body.revisionSeq) < 1
+        const sourceId = stringValue(body.sourceId, 512);
+        const revisionSeq = numberValue(body.revisionSeq);
+        const sequenceKey = canonicalJsonScj1([sourceId, revisionSeq]);
+        if (this.sourceRevisions.has(id) || this.sourceRevisionSequences.has(sequenceKey) || revisionSeq < 1
           || !['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED', 'FILE_IMPORTED', 'VERIFIED_OBSERVATION_RECORDED', 'USER_COMMAND_RECORDED'].includes(String(body.revisionKind))
           || !['COMPLETE', 'PARTIAL'].includes(String(body.completeness)) || !validNonnegative(numberValue(body.deletionGenerationObserved))
           || nullableNumber(body.occurredAtMs) === undefined || nullableNumber(body.capturedAtMs) === undefined || !validNonnegative(numberValue(body.committedAtMs))) invalid();
         this.sourceRevisions.set(id, {
-          sourceId: stringValue(body.sourceId, 512), parentSourceRevisionId: nullableText(body.parentSourceRevisionId, 512),
-          contentId: nullableText(body.contentId, 512), originAlias: aliasValue(body.originAlias),
+          sourceId, parentSourceRevisionId: nullableText(body.parentSourceRevisionId, 512), contentId: nullableText(body.contentId, 512),
+          originAlias: aliasValue(body.originAlias), revisionSeq,
         });
+        this.sourceRevisionSequences.set(sequenceKey, true);
+        const summary = this.sourceRevisionSummaries.get(sourceId) ?? { count: 0, maximum: 0 };
+        const next = { count: summary.count + 1, maximum: Math.max(summary.maximum, revisionSeq) };
+        if (summary.count === 0) this.sourceRevisionSummaries.set(sourceId, next);
+        else this.sourceRevisionSummaries.replace(sourceId, next);
         return;
       }
       if (recordType === 'REPRESENTATION') {
@@ -626,7 +645,19 @@ export class PortableArchiveRelationships {
         if (this.revisions.has(id) || numberValue(body.revisionNo) < 1 || !validText(stringValue(body.statement, 16 * 1024 * 1024), 16 * 1024 * 1024)
           || !['ACTIVE', 'RETRACTED'].includes(String(body.lifecycleState)) || !['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED'].includes(String(body.assertionStatus))
           || nullableNumber(body.effectiveFromMs) === undefined || nullableNumber(body.expiresAtMs) === undefined || !validNonnegative(numberValue(body.createdAtMs))) invalid();
-        stringValue(body.cognitionType, 512); jsonText(body.applicabilityJsonUtf8); jsonText(body.allowedInfluenceJsonUtf8); stringValue(body.temporalValidity, 512);
+        if (!CognitionTypeSchema.safeParse(body.cognitionType).success) invalid();
+        const applicability = JSON.parse(jsonText(body.applicabilityJsonUtf8));
+        const allowedInfluence = JSON.parse(jsonText(body.allowedInfluenceJsonUtf8));
+        if (!ApplicabilityProfileSchema.safeParse(applicability).success
+          || !AllowedInfluenceSchema.array().min(1).safeParse(allowedInfluence).success) invalid();
+        const temporalKind = oneOf(body.temporalValidity, ['STANDING', 'EFFECTIVE_FROM', 'EXPIRES_AT', 'EFFECTIVE_DURING']);
+        const effectiveFromMs = nullableNumber(body.effectiveFromMs);
+        const expiresAtMs = nullableNumber(body.expiresAtMs);
+        const temporalValidity = temporalKind === 'STANDING' ? { kind: temporalKind }
+          : temporalKind === 'EFFECTIVE_FROM' ? { kind: temporalKind, effectiveFromMs }
+          : temporalKind === 'EXPIRES_AT' ? { kind: temporalKind, expiresAtMs }
+          : { kind: temporalKind, effectiveFromMs, expiresAtMs };
+        if (!TemporalValiditySchema.safeParse(temporalValidity).success) invalid();
         const uncertainty = Buffer.from(stringValue(body.uncertaintyF64Be, 11), 'base64url');
         if (uncertainty.length !== 8 || !Number.isFinite(uncertainty.readDoubleBE(0)) || uncertainty.readDoubleBE(0) < 0 || uncertainty.readDoubleBE(0) > 1) invalid();
         this.revisions.set(id, { cognitionId: stringValue(body.cognitionId, 512), originAlias: aliasValue(body.originAlias) });
@@ -642,9 +673,12 @@ export class PortableArchiveRelationships {
       }
       if (recordType === 'RELATION') {
         stringValue(body.relationId, 512); oneOf(body.relationType, ['SUPPORTS', 'CONTRADICTS', 'REFINES', 'NARROWS', 'SUPERSEDES', 'APPLIES_TO', 'RELATED']);
+        const fromRevisionId = stringValue(body.fromRevisionId, 512);
+        const toRevisionId = stringValue(body.toRevisionId, 512);
         if (!['ACTIVE', 'HISTORICAL'].includes(String(body.lifecycleState)) || !validNonnegative(numberValue(body.createdAtMs))) invalid();
+        if (fromRevisionId === toRevisionId) invalid();
         nullableText(body.explanation, 16 * 1024 * 1024);
-        this.relations.push({ fromRevisionId: stringValue(body.fromRevisionId, 512), toRevisionId: stringValue(body.toRevisionId, 512), originAlias: aliasValue(body.originAlias) });
+        this.relations.push({ fromRevisionId, toRevisionId, originAlias: aliasValue(body.originAlias) });
         return;
       }
       if (recordType === 'TOPIC') {
@@ -709,14 +743,19 @@ export class PortableArchiveRelationships {
       const source = this.sources.get(tombstone.sourceId);
       if (source === undefined || source.sourceGeneration !== tombstone.sourceGeneration || this.deletionGenerations.get(`source\0${tombstone.sourceId}`) !== tombstone.generation) invalid();
     }
-    for (const source of this.sources.values()) {
+    for (const [sourceId, source] of this.sources) {
       const origin = this.origins.get(source.originAlias);
+      const revisionSummary = this.sourceRevisionSummaries.get(sourceId);
       if (source.userId !== this.userId || origin === undefined || origin.sourceKind !== source.sourceKind
-        || (source.sourceKind === 'AGENT_CONVERSATION' ? origin.originClass !== 'AGENT' : origin.originClass !== source.sourceKind)) invalid();
+        || (source.sourceKind === 'AGENT_CONVERSATION' ? origin.originClass !== 'AGENT' : origin.originClass !== source.sourceKind)
+        || (revisionSummary !== undefined && revisionSummary.count !== revisionSummary.maximum)) invalid();
     }
     for (const revision of this.sourceRevisions.values()) {
       const source = this.sources.get(revision.sourceId);
-      if (source === undefined || (revision.parentSourceRevisionId !== null && !this.sourceRevisions.has(revision.parentSourceRevisionId))
+      const parent = revision.parentSourceRevisionId === null ? null : this.sourceRevisions.get(revision.parentSourceRevisionId);
+      if (source === undefined || (parent !== null && (parent === undefined || parent.sourceId !== revision.sourceId
+          || parent.revisionSeq >= revision.revisionSeq))
+        || (revision.revisionSeq === 1) !== (revision.parentSourceRevisionId === null)
         || revision.originAlias !== source?.originAlias || (revision.contentId !== null && !this.contentMetadata.has(revision.contentId))) invalid();
     }
     for (const representation of this.representations.values()) if (!this.sourceRevisions.has(representation.sourceRevisionId) || !this.contentMetadata.has(representation.outputContentId)) invalid();

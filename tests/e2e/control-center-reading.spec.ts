@@ -331,9 +331,8 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await expectGardenHealthy(page);
   await navigateTo(page, '/agents');
 
-  // The worker runs the production read-only Codex probe. On the required
-  // >=0.142.0 test host, first deployment enables the switch; only the plugin
-  // mutation remains an isolated fixture.
+  // The shared E2E owner injects one isolated compatible Codex observation;
+  // no test reads the developer's PATH or Agent profile.
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await expect(page.getByText('Codex', { exact: true })).toBeVisible();
   const codex = agentCard(page, 'codex');

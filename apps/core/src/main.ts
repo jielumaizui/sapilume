@@ -29,7 +29,7 @@ import {
 } from './platform/platform-adapter.js';
 import { executeTestDataReset, planTestDataReset } from './composition/test-data-reset.js';
 import { defaultMigrationsDir } from './composition/paths.js';
-import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './composition/installation-lifecycle-contract.js';
+import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
 import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
 import { canonicalJsonScj1 } from './support/canonical-json.js';
 import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
@@ -38,8 +38,8 @@ import { ProductionInstallationLifecycle } from './composition/production-instal
 export { openControlCenter } from './composition/control-center-launcher.js';
 
 export interface StableCoreLaunchInput {
-  readonly pair: ActivePairV1;
-  readonly applicationBarrier: InstallationLifecyclePayloadV1['launcherControl']['applicationBarrier'];
+  readonly pair: ActivePair;
+  readonly applicationBarrier: InstallationLifecyclePayload['launcherControl']['applicationBarrier'];
   readonly operationToken: string | null;
   readonly launchAttemptToken: string | null;
 }
@@ -88,6 +88,7 @@ export async function startStableCore(
       activate: async ({ uiRoot }) => {
         const ready = await attestStableCoreActivation({
           storePath,
+          generationsRoot: layout.generationsRoot,
           baton,
           pair: activePair,
           launchAttemptToken: input.launchAttemptToken,

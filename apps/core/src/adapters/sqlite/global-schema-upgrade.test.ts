@@ -189,12 +189,15 @@ describe('sapilume-global-v1 upgrade path', () => {
          (target_type, target_key, generation, updated_at_ms)
        VALUES ('USER', 'user-1', 7, 1)`,
     );
+    const relationAuthoritySql = `SELECT relation_id, from_revision_id, to_revision_id, relation_type,
+      admission_decision_id, created_by_operation_id, explanation, lifecycle_state, created_at_ms
+      FROM cg_relations ORDER BY relation_id`;
     const preservedAuthority = {
       heads: database.all(
         `SELECT cognition_id, current_revision_id, lifecycle_state
          FROM cg_cognitions ORDER BY cognition_id`,
       ),
-      relations: database.all('SELECT * FROM cg_relations ORDER BY relation_id'),
+      relations: database.all(relationAuthoritySql),
       permissionGeneration: database.get(
         `SELECT current_generation FROM dl_data_use_generations
          WHERE use_kind = 'CONTEXT_DELIVERY'`,
@@ -205,8 +208,8 @@ describe('sapilume-global-v1 upgrade path', () => {
       ),
     };
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 30 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 31 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -238,6 +241,7 @@ describe('sapilume-global-v1 upgrade path', () => {
       { version: 28 },
       { version: 29 },
       { version: 30 },
+      { version: 31 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
@@ -372,7 +376,7 @@ describe('sapilume-global-v1 upgrade path', () => {
         `SELECT cognition_id, current_revision_id, lifecycle_state
          FROM cg_cognitions ORDER BY cognition_id`,
       ),
-      relations: database.all('SELECT * FROM cg_relations ORDER BY relation_id'),
+      relations: database.all(relationAuthoritySql),
       permissionGeneration: database.get(
         `SELECT current_generation FROM dl_data_use_generations
          WHERE use_kind = 'CONTEXT_DELIVERY'`,

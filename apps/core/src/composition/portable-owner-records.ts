@@ -211,6 +211,8 @@ function* userControlOriginFacts(port: UserControlPortableExportReadPort): Itera
       agentType: registration.agentType,
     };
   }
+  const user = port.user();
+  yield { ownerId: 'user-control', key: `USER\0${user.userId}`, kind: 'USER', userId: user.userId };
 }
 
 function* dataLifecycleDefinitions(port: DataLifecyclePortableExportReadPort): Iterable<PortableRecordDefinition> {
@@ -491,22 +493,54 @@ function* cognitionOriginFacts(port: CognitionPortableExportReadPort): Iterable<
   }
 }
 
-export interface PortableExportCodec {
+export interface PortableOwnerExportSources {
+  readonly userControl: UserControlPortableExportReadPort;
+  readonly dataLifecycle: DataLifecyclePortableExportReadPort;
+  readonly sourceEvidence: SourceEvidencePortableExportReadPort;
+  readonly cognition: CognitionPortableExportReadPort;
+}
+
+export interface PortableOwnerRestoreRecord {
+  readonly ownerId: PortableOwnerId;
+  readonly ownerOrdinal: number;
+  readonly recordId: string;
+  readonly recordType: string;
+  readonly ordinal: number;
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly primaryKeyScj1: Buffer;
+  readonly contentRefs: readonly string[];
+}
+
+export interface PortableOwnerRestoreWritePort {
+  readonly ownerId: PortableOwnerId;
+  writeRecord(record: PortableOwnerRestoreRecord): void | Promise<void>;
+}
+
+export interface PortableContentRestoreWritePort {
+  readonly ownerId: 'source-evidence';
+  beginContent(contentId: string, byteLength: number, sha256: string): void | Promise<void>;
+  writeContent(chunk: Uint8Array): void | Promise<void>;
+  finishContent(): void | Promise<void>;
+}
+
+export interface PortableOwnerCodec {
   readonly ownerId: PortableOwnerId;
   readonly ownerOrdinal: number;
   readonly segmentVersion: 1;
   readonly criticality: 'CANONICAL_CRITICAL';
   readonly writeCompatibility: 1;
-  collectOriginFacts(): Iterable<PortableExportOriginFact>;
-  estimate(origins: PortableExportOrigins): PortableOwnerEstimate;
-  records(origins: PortableExportOrigins): Iterable<PortableOwnerRecord>;
+  readonly readCompatibility: readonly [1];
+  collectOriginFacts(sources: PortableOwnerExportSources): Iterable<PortableExportOriginFact>;
+  estimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate;
+  records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord>;
+  restore(target: PortableOwnerRestoreWritePort, record: PortableOwnerRestoreRecord): void | Promise<void>;
 }
 
 function codec(input: {
   readonly ownerId: PortableOwnerId;
-  readonly definitions: (origins: PortableExportOrigins) => Iterable<PortableRecordDefinition>;
-  readonly originFacts: () => Iterable<PortableExportOriginFact>;
-}): PortableExportCodec {
+  readonly definitions: (sources: PortableOwnerExportSources, origins: PortableExportOrigins) => Iterable<PortableRecordDefinition>;
+  readonly originFacts: (sources: PortableOwnerExportSources) => Iterable<PortableExportOriginFact>;
+}): PortableOwnerCodec {
   const { ownerId } = input;
   return Object.freeze({
     ownerId,
@@ -514,15 +548,16 @@ function codec(input: {
     segmentVersion: 1 as const,
     criticality: 'CANONICAL_CRITICAL' as const,
     writeCompatibility: 1 as const,
-    collectOriginFacts(): Iterable<PortableExportOriginFact> {
-      return input.originFacts();
+    readCompatibility: Object.freeze([1] as const),
+    collectOriginFacts(sources: PortableOwnerExportSources): Iterable<PortableExportOriginFact> {
+      return input.originFacts(sources);
     },
-    estimate(origins: PortableExportOrigins): PortableOwnerEstimate {
+    estimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
       const hash = createHash('sha256');
       let recordCount = 0;
       let contentRefCount = 0;
       let logicalBytes = 0;
-      for (const record of ordered(ownerId, input.definitions(origins))) {
+      for (const record of ordered(ownerId, input.definitions(sources, origins))) {
         const length = Buffer.allocUnsafe(4);
         length.writeUInt32BE(record.bytes.length, 0);
         hash.update(length);
@@ -541,39 +576,39 @@ function codec(input: {
         recordTypes: PORTABLE_RECORD_TYPES[ownerId],
       });
     },
-    records(origins: PortableExportOrigins): Iterable<PortableOwnerRecord> {
-      return ordered(ownerId, input.definitions(origins));
+    records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord> {
+      return ordered(ownerId, input.definitions(sources, origins));
+    },
+    restore(target: PortableOwnerRestoreWritePort, record: PortableOwnerRestoreRecord): void | Promise<void> {
+      if (target.ownerId !== ownerId || record.ownerId !== ownerId || record.ownerOrdinal !== ownerOrdinal(ownerId)
+        || !PORTABLE_RECORD_TYPES[ownerId].includes(record.recordType)) invalid();
+      return target.writeRecord(record);
     },
   });
 }
 
-/** Exactly the four C export-half entries. Registry construction rejects any duplicate owner/version. */
-export function createPortableExportCodecs(input: {
-  readonly userControl: UserControlPortableExportReadPort;
-  readonly dataLifecycle: DataLifecyclePortableExportReadPort;
-  readonly sourceEvidence: SourceEvidencePortableExportReadPort;
-  readonly cognition: CognitionPortableExportReadPort;
-}): readonly PortableExportCodec[] {
+/** The one four-owner round-trip registry; no export-only or restore-only registry exists. */
+export function createPortableOwnerCodecs(): readonly PortableOwnerCodec[] {
   const codecs = [
     codec({
       ownerId: 'user-control',
-      definitions: () => userControlDefinitions(input.userControl),
-      originFacts: () => userControlOriginFacts(input.userControl),
+      definitions: (sources) => userControlDefinitions(sources.userControl),
+      originFacts: (sources) => userControlOriginFacts(sources.userControl),
     }),
     codec({
       ownerId: 'data-lifecycle',
-      definitions: () => dataLifecycleDefinitions(input.dataLifecycle),
-      originFacts: () => dataLifecycleOriginFacts(input.dataLifecycle),
+      definitions: (sources) => dataLifecycleDefinitions(sources.dataLifecycle),
+      originFacts: (sources) => dataLifecycleOriginFacts(sources.dataLifecycle),
     }),
     codec({
       ownerId: 'source-evidence',
-      definitions: (origins) => sourceEvidenceDefinitions(input.sourceEvidence, origins),
-      originFacts: () => sourceEvidenceOriginFacts(input.sourceEvidence),
+      definitions: (sources, origins) => sourceEvidenceDefinitions(sources.sourceEvidence, origins),
+      originFacts: (sources) => sourceEvidenceOriginFacts(sources.sourceEvidence),
     }),
     codec({
       ownerId: 'cognition',
-      definitions: (origins) => cognitionDefinitions(input.cognition, origins),
-      originFacts: () => cognitionOriginFacts(input.cognition),
+      definitions: (sources, origins) => cognitionDefinitions(sources.cognition, origins),
+      originFacts: (sources) => cognitionOriginFacts(sources.cognition),
     }),
   ] as const;
   const seen = new Set<string>();

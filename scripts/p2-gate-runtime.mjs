@@ -1,0 +1,51 @@
+import { spawnSync } from 'node:child_process';
+import { lstatSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+
+import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+
+function fail(code, message) {
+  throw new Error(`${code}: ${message}`);
+}
+
+function requireLockedNativeHeaders(code) {
+  const headersRoot = process.env.npm_config_nodedir;
+  if (typeof headersRoot !== 'string' || !isAbsolute(headersRoot)) {
+    fail(code, 'requires run-locked-pnpm with an explicit verified Node archive');
+  }
+  const root = lstatSync(headersRoot, { bigint: true });
+  const header = lstatSync(join(headersRoot, 'include', 'node', 'node.h'), { bigint: true });
+  if (!root.isDirectory() || root.isSymbolicLink() || !header.isFile() || header.isSymbolicLink()) {
+    fail(code, 'locked Node headers are incomplete');
+  }
+}
+
+export function createP2GateRuntime(input) {
+  const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
+  if (input.requireNativeHeaders === true) requireLockedNativeHeaders(input.errorCode);
+  const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
+  const checked = (...argumentsList) => {
+    const result = spawnSync(nodeExecutable, argumentsList, {
+      cwd: input.repositoryRoot,
+      env: {
+        ...process.env,
+        PATH: `${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`,
+        npm_config_offline: 'true',
+        npm_config_prefer_offline: 'true',
+        npm_config_update_notifier: 'false',
+        npm_config_audit: 'false',
+        npm_config_fund: 'false',
+        PNPM_HOME: '',
+        COREPACK_HOME: '',
+      },
+      stdio: 'inherit',
+    });
+    if (result.error !== undefined) fail(input.errorCode, result.error.message);
+    return result.status === 0;
+  };
+  return Object.freeze({
+    checked,
+    nodeExecutable,
+    pnpm: (...argumentsList) => checked(pnpmEntrypoint, ...argumentsList),
+  });
+}

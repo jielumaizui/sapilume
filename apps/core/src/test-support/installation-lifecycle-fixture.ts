@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { InstallationLifecyclePayloadV1 } from '../composition/installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from '../composition/installation-lifecycle-contract.js';
 
-export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED' = 'RETAINED'): InstallationLifecyclePayloadV1 {
+export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED' = 'RETAINED'): InstallationLifecyclePayload {
   const installationId = randomUUID();
   const dataGenerationId = randomUUID();
   const identity = {
@@ -30,13 +30,13 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
     platform: 'darwin' as const,
     arch: 'arm64' as const,
     schemaFamily: 'sapilume-global-v1',
-    schemaVersion: 30,
+    schemaVersion: 31,
     restoreEpoch: 0,
   };
   activePair.executableRoot = join(root, 'generations', 'executable', activePair.executableGenerationId);
   return {
     schema: 'INSTALLATION_LIFECYCLE_STORE',
-    storeVersion: 1,
+    storeVersion: 2,
     launcherControl: {
       schema: 'STABLE_LAUNCHER_STORE_PROJECTION_V1',
       storeRevision: 0,
@@ -57,14 +57,14 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
             retainedDataGeneration: {
               dataGenerationId, activePairBindingId: 'binding', dataDir: activePair.dataDir, dataDirIdentity: identity,
               lastBuildIdentity: activePair.buildIdentity, provenance: 'DEVELOPMENT_LOCAL', platform: 'darwin', arch: 'arm64',
-              schemaFamily: 'sapilume-global-v1', schemaVersion: 30, restoreEpoch: 0,
+              schemaFamily: 'sapilume-global-v1', schemaVersion: 31, restoreEpoch: 0,
             },
           },
       launcherView: null,
       operationControl: null,
     },
     coordinatorPayload: {
-      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V1', createdAtMs: 1,
+      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2', createdAtMs: 1,
       roots: {
         installationRoot: root, controlRoot: join(root, 'control'), managedOutputRoot: join(root, 'managed'),
         generationsRoot: join(root, 'generations'), operationsRoot: join(root, 'control', 'operations'),

@@ -55,6 +55,14 @@ export class LocalAgentGateway {
     return this.catalog.listAgents();
   }
 
+  listSessionCatalog(): AgentListEntry[] {
+    return this.catalog.listSessionCatalog();
+  }
+
+  hasPersistedRegistration(): boolean {
+    return this.catalog.hasPersistedRegistration();
+  }
+
   connectorFor(agentType: string): AgentConnectorPort | null {
     return this.dependencies.providers.connectorFor(agentType);
   }

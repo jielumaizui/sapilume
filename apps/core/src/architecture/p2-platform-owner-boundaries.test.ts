@@ -19,11 +19,14 @@ const platformSources = [
 ];
 
 describe('P2-06 platform-service ownership boundary', () => {
-  it('runs every installation lifecycle gate through the published Node toolchain owner', () => {
+  it('runs every platform reliability gate through one published Node toolchain owner', () => {
     const rootPackage = JSON.parse(
       readFileSync(join(repositoryRoot, 'package.json'), 'utf8'),
     ) as { scripts?: Record<string, string> };
     const gate = readFileSync(join(repositoryRoot, 'scripts/p2-lifecycle-gate.mjs'), 'utf8');
+    const portableGate = readFileSync(join(repositoryRoot, 'scripts/p2-portable-gate.mjs'), 'utf8');
+    const restoreGate = readFileSync(join(repositoryRoot, 'scripts/p2-restore-gate.mjs'), 'utf8');
+    const runtime = readFileSync(join(repositoryRoot, 'scripts/p2-gate-runtime.mjs'), 'utf8');
 
     expect(rootPackage.scripts?.['test:p2-lifecycle']).toBe(
       'node scripts/p2-lifecycle-gate.mjs test',
@@ -31,12 +34,24 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(rootPackage.scripts?.['test:performance:p2-lifecycle']).toBe(
       'node scripts/p2-lifecycle-gate.mjs performance',
     );
+    expect(rootPackage.scripts?.['test:p2-restore']).toBe(
+      'node scripts/p2-restore-gate.mjs test',
+    );
+    expect(rootPackage.scripts?.['test:performance:p2-restore']).toBe(
+      'node scripts/p2-restore-gate.mjs performance',
+    );
     expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
       'pnpm test:performance:p2-lifecycle',
     );
-    expect(gate).toContain('requirePublishedNodeRuntime()');
-    expect(gate).toContain("join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')");
-    expect(gate).toContain("run(nodeExecutable, [pnpmEntrypoint, ...argumentsList])");
+    expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
+      'pnpm test:performance:p2-restore',
+    );
+    for (const owner of [gate, portableGate, restoreGate]) {
+      expect(owner).toContain('createP2GateRuntime({');
+    }
+    expect(runtime).toContain('requirePublishedNodeRuntime()');
+    expect(runtime).toContain("join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')");
+    expect(runtime).toContain('spawnSync(nodeExecutable, argumentsList');
   });
 
   it('routes production startup and every bridge through the lifecycle control root', () => {
@@ -170,6 +185,10 @@ describe('P2-06 platform-service ownership boundary', () => {
       join(repositoryRoot, 'apps/core/src/composition/fs-target-discipline.ts'),
       'utf8',
     );
+    const portableScratchDiscipline = readFileSync(
+      join(repositoryRoot, 'apps/core/src/composition/portable-scratch-discipline.ts'),
+      'utf8',
+    );
     const bridgeSafeFiles = readFileSync(
       join(repositoryRoot, 'packages/agent-connector-bridge/src/safe-files.ts'),
       'utf8',
@@ -186,14 +205,16 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(bridgeSafeFiles).toContain('sealWindowsOwnerOnlyPath');
     expect(bridgeSafeFiles).toContain('assertWindowsOwnerOnlyPath');
     expect(filesystemDiscipline).toContain("from '@sapilume/agent-connector-bridge/secure-native-files'");
-    expect(filesystemDiscipline).toContain('ensureOwnerOnlyScratchDirectory');
-    expect(filesystemDiscipline).toContain('createOwnerOnlyScratchDirectory');
+    expect(portableScratchDiscipline).toContain("from '@sapilume/agent-connector-bridge/secure-native-files'");
+    expect(portableScratchDiscipline).toContain('ensureOwnerOnlyScratchDirectory');
+    expect(portableScratchDiscipline).toContain('createOwnerOnlyScratchDirectory');
     expect(filesystemDiscipline).toContain('createOwnerOnlyScratchRegularFile');
-    expect(filesystemDiscipline).toContain('stabilizeOwnerOnlyScratchRegularFile');
     expect(filesystemDiscipline).toContain('describeOwnerOnlyScratchDirectory');
-    expect(filesystemDiscipline).toContain('ownerOnlyScratchDirectoryEntries');
-    expect(filesystemDiscipline).toContain('removeOwnerOnlyScratchDirectory');
+    expect(portableScratchDiscipline).toContain('stabilizeOwnerOnlyScratchRegularFile');
+    expect(portableScratchDiscipline).toContain('ownerOnlyScratchDirectoryEntries');
+    expect(portableScratchDiscipline).toContain('removeOwnerOnlyScratchDirectory');
     expect(filesystemDiscipline).not.toContain("from '@sapilume/agent-connector-bridge/safe-files'");
+    expect(portableScratchDiscipline).not.toContain("from '@sapilume/agent-connector-bridge/safe-files'");
     expect(windowsNative).toContain('verify_windows_scratch_directory_dacl');
     expect(windowsNative).toContain('verify_windows_inherited_scratch_file_dacl');
     expect(windowsNative).toContain('seal_windows_scratch_directory_dacl');

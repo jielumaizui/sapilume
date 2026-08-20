@@ -8,7 +8,7 @@ export interface Installation {
 
 export interface InstallationRepository {
   get(): Installation | null;
-  create(controlCenterPort: number, installationId?: string): Installation;
+  create(controlCenterPort: number, installationId?: string, createdAtMs?: number): Installation;
   updateDevelopmentControlCenterPort(controlCenterPort: number): void;
   bindActivePair(input: {
     installationId: string;

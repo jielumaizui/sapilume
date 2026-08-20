@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +27,7 @@ import {
  * touches the database directly.
  */
 
-let dataDir: string;
+let installationRoot: string;
 let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
@@ -123,22 +123,21 @@ const HISTORY_FIXTURE = {
 async function startCoreInstance(historyFixturePath: string): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'core', dataDir, credentialSocketPath, String(await freePort())],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, String(await freePort())],
     {
       env: {
         ...process.env,
         SAPILUME_NO_AUTO_OPEN: '1',
-        SAPILUME_E2E_NO_CODEX_PROBE: '1',
         SAPILUME_E2E_HISTORY_FIXTURE: historyFixturePath,
       },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     },
   );
-  coreProcess = child;
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined) {
-    throw new Error('Core command process did not return the canonical URL');
+  if (result.canonicalUrl === undefined || result.dataDir === undefined) {
+    throw new Error('Core command process did not return its canonical URL and active data directory');
   }
+  coreProcess = child;
   canonicalUrl = result.canonicalUrl;
 }
 
@@ -156,7 +155,7 @@ async function stopCoreInstance(): Promise<void> {
 async function openControlCenter(page: Page): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'open', dataDir, credentialSocketPath],
+    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -236,19 +235,15 @@ async function navigateTo(page: Page, path: string) {
 
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
-  dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f201d-e2e-'));
-  mkdirSync(dataDir, { recursive: true });
-  credentialSocketPath = join(dataDir, 'credential.sock');
+  installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201d-e2e-'));
+  credentialSocketPath = join(installationRoot, 'credential.sock');
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
-  const historyFixturePath = join(dataDir, 'history-fixture.json');
+  const historyFixturePath = join(installationRoot, 'history-fixture.json');
   writeFileSync(historyFixturePath, JSON.stringify(HISTORY_FIXTURE));
   await startCoreInstance(historyFixturePath);
-  const seeded = waitForProcessMessage(coreProcess!, 'history-seeded');
-  coreProcess!.send?.({ type: 'seed-history' });
-  await seeded;
 });
 
 test.afterEach(async () => {
@@ -258,7 +253,7 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
-    () => rmSync(dataDir, { recursive: true, force: true }),
+    () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
 
@@ -271,6 +266,9 @@ test('conversation history fidelity and the compressed gate are honest in the br
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
+  const seeded = waitForProcessMessage(coreProcess!, 'history-seeded');
+  coreProcess!.send?.({ type: 'seed-history' });
+  await seeded;
   await navigateTo(page, '/sources');
   // The catalog now exposes both real adapters. This fixture seeds a Codex
   // stream, so select that actual stream owner instead of relying on catalog

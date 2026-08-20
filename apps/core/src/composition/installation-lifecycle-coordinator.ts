@@ -10,7 +10,7 @@ import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninsta
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
-import { ActivePairSchema, type InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import { ActivePairSchema, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -102,7 +102,7 @@ export class InstallationLifecycleCoordinator {
     }).execute();
   }
 
-  private effectContext(payload: InstallationLifecyclePayloadV1): LifecycleExternalEffectContext {
+  private effectContext(payload: InstallationLifecyclePayload): LifecycleExternalEffectContext {
     const operation = payload.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'INSTALL') throw invalid('external effect mutation requires an INSTALL operation');
     const pair = payload.launcherControl.installationState.activePair;
@@ -194,13 +194,13 @@ export class InstallationLifecycleCoordinator {
         });
         const plannedEffects = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT').map(({ after }) => {
           if (after === null) throw invalid('recoverable external effect has no after state');
-          return parseCanonicalJsonScj1(Buffer.from(after).toString('utf8'), invalid) as InstallationLifecyclePayloadV1['coordinatorPayload']['externalEffects'][number];
+          return parseCanonicalJsonScj1(Buffer.from(after).toString('utf8'), invalid) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
         });
         const assetsAction = actions.find(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
         if (assetsAction?.after === null || assetsAction === undefined) throw invalid('recoverable install has no external asset state');
         const externalAssets = parseCanonicalJsonScj1(
           Buffer.from(assetsAction.after).toString('utf8'), invalid,
-        ) as NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['externalAssets']>;
+        ) as NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
         attestExternalAssets(externalAssets, this.layout);
         const context = this.effectContext(current);
         const plannedNow = await this.dependencies.externalEffects.plan(context);
@@ -375,7 +375,7 @@ export class InstallationLifecycleCoordinator {
     readonly operationId: string;
     readonly installMode: 'FRESH' | 'RETAINED_REINSTALL' | 'FRESH_REINSTALL';
     readonly sourceStateRef: { readonly storeRevision: number; readonly stateSha256: string } | null;
-    readonly sourceInstallationState: InstallationLifecyclePayloadV1['launcherControl']['installationState'] | null;
+    readonly sourceInstallationState: InstallationLifecyclePayload['launcherControl']['installationState'] | null;
     readonly prepared: ReturnType<InstallationArtifactMaterializer['prepare']>;
     readonly definitionBytes: Buffer;
     readonly definitionDigest: string;

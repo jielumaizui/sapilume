@@ -28,8 +28,8 @@ describe('Cognition portable export snapshot port', () => {
     const subject = new SqliteCognitionPortableExportRepository(database);
 
     expect([...subject.originFacts()]).toEqual([
-      { originKind: 'REVISION', primaryId: 'revision-1', operationId: 'operation-1', admissionDecisionId: null },
-      { originKind: 'TOPIC', primaryId: 'topic-1', operationId: 'operation-1', admissionDecisionId: null },
+      { originKind: 'REVISION', primaryId: 'revision-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null },
+      { originKind: 'TOPIC', primaryId: 'topic-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null },
     ]);
     expect([...subject.cognitions()]).toEqual([expect.objectContaining({
       cognitionId: 'cognition-1', currentRevisionId: 'revision-1', lifecycleState: 'ACTIVE', currentStatementUtf8Bytes: 20,
@@ -66,5 +66,29 @@ describe('Cognition portable export snapshot port', () => {
     database.run(`UPDATE cg_revisions SET allowed_influence_json = '[]' WHERE cognitive_revision_id = 'revision-1'`);
     const subject = new SqliteCognitionPortableExportRepository(database);
     expect(() => [...subject.revisions()]).toThrow(CognitionStateCorrupt);
+  });
+
+  it('re-exports restored revision and topic provenance without requiring native operation rows', () => {
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'cognition-1', 'revision-1', 'WorldClaim');
+    const alias = 'a'.repeat(43);
+    database.exec(`
+      INSERT INTO se_portable_origins (
+        portable_origin_id, origin_class, source_kind, agent_type, surface,
+        reader_version, capture_origin, fidelity, exported_at_ms
+      ) VALUES ('${alias}', 'COGNITION_DERIVATION', NULL, NULL, NULL, NULL, NULL, 'CANONICAL', 1);
+      UPDATE cg_revisions SET created_by_operation_id = NULL, portable_origin_id = '${alias}'
+      WHERE cognitive_revision_id = 'revision-1';
+      INSERT INTO cg_topics (
+        topic_id, display_name, state, suggested_by_operation_id, portable_origin_id,
+        authorized_by_user_id, created_at_ms, updated_at_ms
+      ) VALUES ('topic-1', 'Portable', 'SUGGESTED', NULL, '${alias}', 'user-1', 2, 2);
+    `);
+    const subject = new SqliteCognitionPortableExportRepository(database);
+    expect([...subject.originFacts()]).toEqual([
+      { originKind: 'REVISION', primaryId: 'revision-1', provenance: 'PORTABLE_REEXPORT', previousOriginAlias: alias },
+      { originKind: 'TOPIC', primaryId: 'topic-1', provenance: 'PORTABLE_REEXPORT', previousOriginAlias: alias },
+    ]);
+    expect([...subject.topics()][0]).toEqual(expect.objectContaining({ topicId: 'topic-1', requiresOriginAlias: true }));
   });
 });

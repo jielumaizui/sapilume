@@ -1,5 +1,5 @@
 import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 /** The single artifact producer contract consumed by lifecycle operations. */
 export interface InstallationArtifactMaterializer {
@@ -16,7 +16,7 @@ export interface InstallationArtifactMaterializer {
   prepareRetained(input: {
     readonly pairId: string;
     readonly executableGenerationId: string;
-    readonly retained: Extract<InstallationLifecyclePayloadV1['launcherControl']['installationState'], { mode: 'UNINSTALLED_DATA_RETAINED' }>['retainedDataGeneration'];
+    readonly retained: Extract<InstallationLifecyclePayload['launcherControl']['installationState'], { mode: 'UNINSTALLED_DATA_RETAINED' }>['retainedDataGeneration'];
   }): PreparedFreshInstall;
   prepareBaseline?(input: {
     readonly pairId: string;

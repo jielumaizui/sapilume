@@ -136,6 +136,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       '@sapilume/core/control-center/portable-archive-contract',
       'apps/core/src/adapters/loopback-http/contracts/portable-archive.ts',
     ],
+    [
+      '@sapilume/core/control-center/portable-restore-contract',
+      'apps/core/src/adapters/loopback-http/contracts/portable-restore.ts',
+    ],
   ];
   return aliases.map(([find, path]) => ({ find, replacement: source(path) }));
 }

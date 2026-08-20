@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { Locale, OnboardingStep } from '@sapilume/core/user-control-contract';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { userControlClient } from '../../api/user-control-client';
@@ -10,19 +10,27 @@ import styles from './onboarding.module.css';
 
 type ActiveOnboardingStep = Exclude<OnboardingStep, 'done'>;
 
+const PortableRestoreForm = lazy(async () => {
+  const module = await import('../portable-archive/PortableRestoreForm');
+  return { default: module.PortableRestoreForm };
+});
+
 export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }) {
-  const { replaceUserControl } = useSession();
+  const { refresh, replaceUserControl } = useSession();
   const [busy, setBusy] = useState(false);
   const [commandError, setCommandError] = useState<unknown | null>(null);
   const { locale } = props;
 
   const runCommand = async (
     command: () => ReturnType<typeof userControlClient.acknowledgeBookmark>,
+    refreshSession = false,
   ) => {
     setBusy(true);
     setCommandError(null);
     try {
-      replaceUserControl(await command());
+      const userControl = await command();
+      if (refreshSession) await refresh();
+      else replaceUserControl(userControl);
     } catch (error) {
       setCommandError(() => error);
     } finally {
@@ -64,6 +72,11 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
           >
             {STRINGS.bookmarkContinue.zh} / {STRINGS.bookmarkContinue.en}
           </button>
+          <div className={styles.restoreEntry}>
+            <Suspense fallback={<p aria-busy="true">{t('loading', locale)}</p>}>
+              <PortableRestoreForm locale={locale} />
+            </Suspense>
+          </div>
         </main>
       </div>
     );
@@ -92,7 +105,10 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
               type="button"
               className="primary"
               disabled={busy}
-              onClick={() => void runCommand(() => userControlClient.completeOnboarding(locale))}
+              onClick={() => void runCommand(
+                () => userControlClient.completeOnboarding(locale),
+                true,
+              )}
             >
               {t('finishOnboarding', locale)}
             </button>

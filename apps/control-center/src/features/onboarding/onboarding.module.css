@@ -103,6 +103,12 @@
   gap: 18px;
 }
 
+.restoreEntry {
+  margin-top: 32px;
+  border-top: 1px solid var(--line);
+  padding-top: 28px;
+}
+
 @media (max-width: 1199px) {
   .header {
     grid-template-columns: 1fr;

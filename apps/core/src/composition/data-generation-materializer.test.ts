@@ -29,7 +29,7 @@ describe('data generation materializer', () => {
       migrationsDir: defaultMigrationsDir,
       platform: 'darwin',
     });
-    expect(result.schemaVersion).toBe(30);
+    expect(result.schemaVersion).toBe(31);
     expect(readdirSync(result.dataDir)).toEqual(['data-generation-owner.scj1', 'sapilume.db']);
     expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(0o600);
     const database = openDatabase(join(result.dataDir, 'sapilume.db'), 5_000);

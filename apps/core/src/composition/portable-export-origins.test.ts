@@ -4,8 +4,8 @@ import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecy
 import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
 import { freezePortableExportOrigins, PortableExportOriginError } from './portable-export-origins.js';
-import { collectPortableExportOriginFacts } from './portable-owner-registry.js';
-import { createPortableExportCodecs } from './portable-owner-records.js';
+import { collectPortableOriginFacts } from './portable-owner-registry.js';
+import { createPortableOwnerCodecs } from './portable-owner-records.js';
 
 const userControl: UserControlPortableExportReadPort = {
   user: () => ({ userId: 'user-1', locale: 'en', onboardingStep: 'done', createdAtMs: 1, updatedAtMs: 1 }),
@@ -45,7 +45,7 @@ function sourceEvidence(overrides: Partial<ReturnType<SourceEvidencePortableExpo
 
 const cognition: CognitionPortableExportReadPort = {
   originFacts: function* () {
-    yield { originKind: 'REVISION', primaryId: 'revision-1', operationId: 'operation-1', admissionDecisionId: null };
+    yield { originKind: 'REVISION', primaryId: 'revision-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null };
   },
   cognitions: function* () {}, revisions: function* () {}, revisionParents: function* () {},
   revisionEvidence: function* () {}, relations: function* () {}, topics: function* () {},
@@ -56,9 +56,9 @@ describe('portable export origin coordinator', () => {
   it('freezes unlinkable aliases and public descriptors before record emission', () => {
     const origins = freezePortableExportOrigins({
       originAliasKey: Buffer.alloc(32, 0x5a),
-      facts: collectPortableExportOriginFacts(createPortableExportCodecs({
+      facts: collectPortableOriginFacts(createPortableOwnerCodecs(), {
         userControl, dataLifecycle, sourceEvidence: sourceEvidence(), cognition,
-      })),
+      }),
     });
     const sourceAlias = origins.sourceAlias('source-1');
     expect(sourceAlias).toMatch(/^[A-Za-z0-9_-]{43}$/u);
@@ -75,9 +75,24 @@ describe('portable export origin coordinator', () => {
   it('rejects raw provenance mismatches before a writer can emit public bytes', () => {
     expect(() => freezePortableExportOrigins({
       originAliasKey: Buffer.alloc(32),
-      facts: collectPortableExportOriginFacts(createPortableExportCodecs({
+      facts: collectPortableOriginFacts(createPortableOwnerCodecs(), {
         userControl, dataLifecycle, sourceEvidence: sourceEvidence({ connectorInstallationId: null }), cognition,
-      })),
+      }),
     })).toThrow(PortableExportOriginError);
+  });
+
+  it('rejects a USER deletion generation that does not name the one archived user', () => {
+    const foreignDeletion: DataLifecyclePortableExportReadPort = {
+      ...dataLifecycle,
+      deletionGenerations: function* () {
+        yield { targetType: 'USER', targetKey: 'user-2', generation: 1, updatedAtMs: 1 };
+      },
+    };
+    expect(() => freezePortableExportOrigins({
+      originAliasKey: Buffer.alloc(32),
+      facts: collectPortableOriginFacts(createPortableOwnerCodecs(), {
+        userControl, dataLifecycle: foreignDeletion, sourceEvidence: sourceEvidence(), cognition,
+      }),
+    })).toThrowError(expect.objectContaining({ code: 'NONPORTABLE_DELETION_TARGET' }));
   });
 });

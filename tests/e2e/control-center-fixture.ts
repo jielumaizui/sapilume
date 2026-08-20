@@ -26,10 +26,12 @@ import {
 
 export let dataDir: string;
 export let canonicalUrl: string;
+let installationRoot: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
+const isolatedCodexInstallationId = 'sapilume-control-center-e2e-codex';
 
 /** Creates a vNext Codex producer record through the shared bridge owner. */
 function appendGapMarker(
@@ -55,21 +57,26 @@ export async function startCoreInstance(explicitPort?: number): Promise<void> {
     [
       commandWorkerScript,
       'core',
-      dataDir,
+      installationRoot,
       credentialSocketPath,
       ...(explicitPort === undefined ? [] : [String(explicitPort)]),
     ],
     {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+      env: {
+        ...process.env,
+        SAPILUME_NO_AUTO_OPEN: '1',
+        SAPILUME_E2E_CODEX_INSTALLATION_ID: isolatedCodexInstallationId,
+      },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     },
   );
-  coreProcess = child;
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined) {
-    throw new Error('Core command process did not return the canonical URL');
+  if (result.canonicalUrl === undefined || result.dataDir === undefined) {
+    throw new Error('Core command process did not return its canonical URL and active data directory');
   }
+  coreProcess = child;
   canonicalUrl = result.canonicalUrl;
+  dataDir = result.dataDir;
 }
 
 export async function stopCoreInstance(): Promise<void> {
@@ -91,7 +98,7 @@ export async function openControlCenter(
 ): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'open', dataDir, credentialSocketPath],
+    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -258,8 +265,8 @@ export async function expectGardenHealthy(page: Page): Promise<void> {
 export const test = base.extend<{ controlCenterLifecycle: void }>({
   controlCenterLifecycle: [async ({}, use) => {
     processOwner = new TestProcessResourceOwner();
-    dataDir = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
-    credentialSocketPath = join(dataDir, 'credential.sock');
+    installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
+    credentialSocketPath = join(installationRoot, 'credential.sock');
     try {
       credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -274,7 +281,7 @@ export const test = base.extend<{ controlCenterLifecycle: void }>({
         stopCoreInstance,
         () => shutdownCredentialBroker(broker),
         () => processOwner.close(),
-        () => rmSync(dataDir, { recursive: true, force: true }),
+        () => rmSync(installationRoot, { recursive: true, force: true }),
       ]);
     }
   }, { auto: true }],

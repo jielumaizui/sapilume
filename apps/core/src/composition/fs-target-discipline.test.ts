@@ -6,12 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   createManagedDestination,
-  cleanupPortableScratchLeaf,
-  createPortableScratchLeaf,
   createOwnerOnlyRegularFileWriter,
   directoryIdentity,
   enforceOwnerOnlyUmask,
-  listPortableScratchLeafNames,
   portableTargetBinding,
   publishRegularFileNoFollow,
   parseArtifactPathV1,
@@ -22,8 +19,13 @@ import {
   readOwnerOnlyRegularFileChunks,
   reopenPortableTarget,
   unlinkRegularFileNoFollow,
-  verifyPortableScratchFiles,
 } from './fs-target-discipline.js';
+import {
+  cleanupPortableScratchLeaf,
+  createPortableScratchLeaf,
+  listPortableScratchLeafNames,
+  verifyPortableScratchFiles,
+} from './portable-scratch-discipline.js';
 
 const roots: string[] = [];
 

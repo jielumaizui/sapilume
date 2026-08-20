@@ -6,9 +6,9 @@ import { dirname } from 'node:path';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { INSTALLATION_LIFECYCLE_MAX_FILE_BYTES } from './installation-lifecycle-limits.js';
 import { encodeStableLauncherStore, readStableLauncherStore, type StableLauncherStoreView } from './stable-launcher-store.js';
-import type { InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
-type LauncherControl = InstallationLifecyclePayloadV1['launcherControl'];
+type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 
 function fsyncDirectory(path: string): void {
   const fd = openSync(path, constants.O_RDONLY);

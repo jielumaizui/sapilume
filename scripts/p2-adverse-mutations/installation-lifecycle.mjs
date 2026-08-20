@@ -9,8 +9,8 @@ export const mutations = [
   {
     name: 'lifecycle store rejects a stale CAS revision',
     target: 'apps/core/src/composition/installation-lifecycle-store.ts',
-    search: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayloadV1) => InstallationLifecyclePayloadV1,\n  ): InstallationLifecyclePayloadV1 {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {",
-    replacement: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayloadV1) => InstallationLifecyclePayloadV1,\n  ): InstallationLifecyclePayloadV1 {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || false) {",
+    search: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayload) => InstallationLifecyclePayload,\n  ): InstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {",
+    replacement: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayload) => InstallationLifecyclePayload,\n  ): InstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || false) {",
     suite: 'src/composition/installation-lifecycle-store.test.ts',
   },
   {
@@ -23,8 +23,8 @@ export const mutations = [
   {
     name: 'stable launcher cannot bypass a closed application barrier',
     target: 'apps/core/src/composition/stable-launcher-store.ts',
-    search: "  if (view === null) return control.applicationBarrier.mode === 'OPEN'",
-    replacement: '  if (view === null) return true',
+    search: "      : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };",
+    replacement: "      : { action: 'START_ACTIVE', pair: state.activePair };",
     suite: 'src/composition/stable-launcher-store.test.ts',
   },
   {
@@ -101,8 +101,15 @@ export const mutations = [
   {
     name: 'lifecycle performance gate cannot disappear from the aggregate denominator',
     target: 'package.json',
-    search: ' && pnpm test:performance:p2-lifecycle",',
-    replacement: '",',
+    search: ' && pnpm test:performance:p2-lifecycle && pnpm test:performance:p2-restore",',
+    replacement: ' && pnpm test:performance:p2-restore",',
+    suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+  },
+  {
+    name: 'portable restore focused gate cannot fall back to PATH Node',
+    target: 'package.json',
+    search: '"test:p2-restore": "node scripts/p2-restore-gate.mjs test",',
+    replacement: '"test:p2-restore": "pnpm --filter @sapilume/core exec vitest run",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
 ];

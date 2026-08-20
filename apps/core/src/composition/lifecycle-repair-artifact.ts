@@ -1,5 +1,5 @@
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import {
   buildLifecycleActionPlan,
   credentialPresenceState,
@@ -18,7 +18,7 @@ import {
   readLifecycleOperationFacts,
 } from './lifecycle-operation-artifact.js';
 
-type RepairOperation = Extract<NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['currentOperation']>, { kind: 'REPAIR' }>;
+type RepairOperation = Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'REPAIR' }>;
 type RepairScope = RepairOperation['phasePayload']['repairScope'][number];
 type Artifact = NonNullable<RepairOperation['phasePayload']['operationArtifact']>;
 type StateRef = Readonly<{ storeRevision: number; stateSha256: string }>;
@@ -29,7 +29,7 @@ const scj1 = (value: unknown): Buffer => scj1Bytes(value, invalid);
 export interface RepairArtifactPlan {
   readonly operationId: string;
   readonly repairScope: readonly RepairScope[];
-  readonly expectedPair: ActivePairV1;
+  readonly expectedPair: ActivePair;
   readonly beforeStateRef: StateRef;
   readonly expectedStateRef: StateRef;
   readonly serviceId: string;

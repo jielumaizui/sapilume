@@ -95,7 +95,7 @@ export const CognitionDetailResponseSchema = z.object({
   assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
   provenanceHealth: z.enum(['HEALTHY', 'DEGRADED', 'MISSING']),
   sourceIds: z.array(z.string().min(1)),
-  createdByOperationId: z.string().min(1),
+  createdByOperationId: z.string().min(1).nullable(),
   evidenceRefs: z.array(EvidenceCoordinatesSchema.extend({ sourceId: z.string().min(1) }).strict()),
   contextPackId: z.string().min(1).nullable(),
   quality: z.object({

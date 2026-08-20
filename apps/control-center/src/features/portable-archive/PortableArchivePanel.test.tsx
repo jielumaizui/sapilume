@@ -105,7 +105,7 @@ describe('PortableArchivePanel', () => {
 
   it('requires an exact Core preview before collecting a passphrase and sends it once to start', async () => {
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
-    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(container.querySelector('#portable-archive-passphrase')).toBeNull();
 
     await act(async () => {
       setInputValue(input(container, 'text'), '/safe/archive.sappa');
@@ -134,7 +134,7 @@ describe('PortableArchivePanel', () => {
       passphrase: 'a safe passphrase',
       destinationPath: '/safe/archive.sappa',
     });
-    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(container.querySelector('#portable-archive-passphrase')).toBeNull();
   });
 
   it('offers cancellation only during encryption, not while verification is authoritative', async () => {
@@ -186,7 +186,7 @@ describe('PortableArchivePanel', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    expect(container.querySelector('#portable-archive-passphrase')).not.toBeNull();
     await act(async () => {
       buttonWithText(container, 'Cancel archive').click();
       await Promise.resolve();
@@ -194,7 +194,25 @@ describe('PortableArchivePanel', () => {
 
     expect(mocks.cancel).toHaveBeenCalledWith(operationId);
     expect(container.textContent).toContain('The archive was cancelled; no file was published.');
-    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(container.querySelector('#portable-archive-passphrase')).toBeNull();
+  });
+
+  it('clears a typed passphrase even when preview cancellation fails', async () => {
+    mocks.cancel.mockRejectedValue(new Error('temporary cancellation failure'));
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a sensitive passphrase');
+      buttonWithText(container, 'Cancel archive').click();
+      await Promise.resolve();
+    });
+
+    expect(input(container, 'password').value).toBe('');
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('reconciles a stale encryption cancellation against the Core-authoritative terminal state', async () => {

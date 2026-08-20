@@ -22,7 +22,7 @@ export interface CognitionRevisionHeadRow {
   expires_at_ms: number | null;
   uncertainty: number;
   assertion_status: string;
-  created_by_operation_id: string;
+  created_by_operation_id: string | null;
   created_at_ms: number;
   lifecycle_state: string;
   current_revision_id: string;
@@ -39,7 +39,7 @@ const RevisionHeadSchema = z.object({
   temporalValidity: TemporalValiditySchema,
   uncertainty: z.number().min(0).max(1),
   assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
-  createdByOperationId: z.string().min(1),
+  createdByOperationId: z.string().min(1).nullable(),
   revisionCreatedAtMs: z.number().int().nonnegative(),
   lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
   isCurrentHead: z.boolean(),

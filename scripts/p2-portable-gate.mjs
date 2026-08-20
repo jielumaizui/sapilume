@@ -1,9 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { lstatSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { createP2GateRuntime } from './p2-gate-runtime.mjs';
 
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -56,75 +54,26 @@ function fail(message) {
   throw new Error(`P2_PORTABLE_GATE_FAILED: ${message}`);
 }
 
-function regularDirectory(path, message) {
-  const entry = lstatSync(path, { bigint: true });
-  if (!entry.isDirectory() || entry.isSymbolicLink()) fail(message);
-}
-
-/**
- * `run-locked-pnpm` creates this exact ephemeral header root from an explicit
- * verified Node archive. Refusing to start a native-capable gate without it
- * prevents node-gyp's destructive missing-header cleanup path.
- */
-function requireLockedNativeHeaders() {
-  const headersRoot = process.env.npm_config_nodedir;
-  if (typeof headersRoot !== 'string' || !isAbsolute(headersRoot)) {
-    fail('requires run-locked-pnpm with an explicit verified Node archive');
-  }
-  regularDirectory(headersRoot, 'locked Node headers are not a regular directory');
-  const nodeHeader = join(headersRoot, 'include', 'node', 'node.h');
-  const header = lstatSync(nodeHeader, { bigint: true });
-  if (!header.isFile() || header.isSymbolicLink()) fail('locked Node headers are incomplete');
-}
-
-function checked(nodeExecutable, argumentsList) {
-  const result = spawnSync(nodeExecutable, argumentsList, {
-    cwd: REPOSITORY_ROOT,
-    env: {
-      ...process.env,
-      PATH: `${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`,
-      npm_config_offline: 'true',
-      npm_config_prefer_offline: 'true',
-      npm_config_update_notifier: 'false',
-      npm_config_audit: 'false',
-      npm_config_fund: 'false',
-      PNPM_HOME: '',
-      COREPACK_HOME: '',
-    },
-    stdio: 'inherit',
-  });
-  if (result.error !== undefined) fail(result.error.message);
-  if (result.status !== 0) process.exitCode = result.status ?? 1;
-  return result.status === 0;
-}
-
-function pnpm(nodeExecutable, pnpmEntrypoint, ...argumentsList) {
-  return checked(nodeExecutable, [pnpmEntrypoint, ...argumentsList]);
-}
-
-function verifyRuntime(nodeExecutable) {
-  return checked(nodeExecutable, [join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs')]);
-}
-
-function runTests(nodeExecutable, pnpmEntrypoint) {
+function runTests(runtime) {
+  const { checked, pnpm } = runtime;
   return [
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/agent-connector-bridge', 'build'),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/core', 'build'),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/control-center', 'build'),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/agent-connector-bridge', 'exec', 'vitest', 'run', 'src/safe-files.test.ts'),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...PORTABLE_TEST_FILES),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/control-center', 'exec', 'vitest', 'run', 'src/features/portable-archive/PortableArchivePanel.test.tsx'),
-    () => pnpm(nodeExecutable, pnpmEntrypoint, 'exec', 'playwright', 'test', 'tests/e2e/p2-portable-archive.spec.ts'),
-    () => checked(nodeExecutable, [join(REPOSITORY_ROOT, 'scripts', 'check-p2-portable-mutations.mjs')]),
-    () => checked(nodeExecutable, ['--test', ...TOOLCHAIN_TEST_FILES]),
+    () => pnpm('build'),
+    () => pnpm('build:stable-runtime'),
+    () => pnpm('--filter', '@sapilume/agent-connector-bridge', 'exec', 'vitest', 'run', 'src/safe-files.test.ts'),
+    () => pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...PORTABLE_TEST_FILES),
+    () => pnpm('--filter', '@sapilume/control-center', 'exec', 'vitest', 'run', 'src/features/portable-archive/PortableArchivePanel.test.tsx'),
+    () => pnpm('exec', 'playwright', 'test', 'tests/e2e/p2-portable-archive.spec.ts'),
+    () => checked(join(REPOSITORY_ROOT, 'scripts', 'check-p2-portable-mutations.mjs')),
+    () => checked('--test', ...TOOLCHAIN_TEST_FILES),
   ].every((step) => step());
 }
 
-function runPerformance(nodeExecutable, pnpmEntrypoint) {
+function runPerformance(runtime) {
+  const { checked, pnpm } = runtime;
   return [
-    () => pnpm(nodeExecutable, pnpmEntrypoint, '--filter', '@sapilume/core', 'build'),
-    () => checked(nodeExecutable, [join(REPOSITORY_ROOT, 'scripts', 'p2-portable-prewire.mjs')]),
-    () => checked(nodeExecutable, [join(REPOSITORY_ROOT, 'scripts', 'p2-portable-performance.mjs')]),
+    () => pnpm('--filter', '@sapilume/core', 'build'),
+    () => checked(join(REPOSITORY_ROOT, 'scripts', 'p2-portable-prewire.mjs')),
+    () => checked(join(REPOSITORY_ROOT, 'scripts', 'p2-portable-performance.mjs')),
   ].every((step) => step());
 }
 
@@ -132,13 +81,15 @@ function main() {
   if (process.argv.length !== 3 || !['test', 'performance'].includes(process.argv[2])) {
     fail('usage: test|performance');
   }
-  const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
-  requireLockedNativeHeaders();
-  const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
-  if (!verifyRuntime(nodeExecutable)) return;
+  const runtime = createP2GateRuntime({
+    repositoryRoot: REPOSITORY_ROOT,
+    requireNativeHeaders: true,
+    errorCode: 'P2_PORTABLE_GATE_FAILED',
+  });
+  if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) return;
   const passed = process.argv[2] === 'test'
-    ? runTests(nodeExecutable, pnpmEntrypoint)
-    : runPerformance(nodeExecutable, pnpmEntrypoint);
+    ? runTests(runtime)
+    : runPerformance(runtime);
   if (!passed) process.exitCode = 1;
 }
 

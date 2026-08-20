@@ -19,6 +19,7 @@ import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
 import { registerExportRoutes } from './export-routes.js';
 import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
+import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
@@ -212,13 +213,14 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
   const sessionPayload = (session: { sessionId: string; csrfToken: string }) => {
     const readModels = options.readModelStatus.all();
+    const userControl = options.userControl.getState();
     return ControlCenterSessionSchema.parse({
       sessionId: session.sessionId,
       csrfToken: session.csrfToken,
       installationId: options.installationId,
-      userControl: options.userControl.getState(),
+      userControl,
       dataUses: dataUseOverviews(options.dataLifecycle),
-      agents: options.agentGateway.listAgents(),
+      agents: options.agentGateway.listSessionCatalog(),
       needsAttention: options.needsAttention.pageOpen(),
       diagnostics: options.diagnosticsReadModel.summary(),
       readModels,
@@ -276,6 +278,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerConversationHistoryRoutes(controlCenterRoutes);
   registerExportRoutes(controlCenterRoutes);
   registerPortableArchiveRoutes(controlCenterRoutes);
+  registerPortableRestoreRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

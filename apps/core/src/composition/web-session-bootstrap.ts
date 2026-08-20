@@ -63,5 +63,8 @@ export class WebSessionBootstrap {
 }
 
 export function openTicketUrl(canonicalAddress: string, ticket: string): string {
-  return `${canonicalAddress}#sapilume-bootstrap=${encodeURIComponent(ticket)}`;
+  const url = new URL(canonicalAddress);
+  url.searchParams.set('sapilume-open', randomBytes(12).toString('base64url'));
+  url.hash = `sapilume-bootstrap=${encodeURIComponent(ticket)}`;
+  return url.href;
 }

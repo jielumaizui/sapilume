@@ -122,6 +122,7 @@ const generationPathsPlugin = {
           export const corePackageJsonUrl = new URL('../package.json', import.meta.url);
           export const repoRootDir = corePackageDir;
           export const defaultMigrationsDir = join(corePackageDir, 'db', 'global-migrations');
+          export const defaultRestoreSchemaClassificationPath = join(corePackageDir, 'db', 'p2-restore-schema-classification.v1.json');
           export const defaultControlCenterUiDir = join(corePackageDir, 'control-center');
           export const databaseIntegrityEntrypoint = join(corePackageDir, 'core', 'database-integrity-entry.js');
           export const codexPluginTemplatesDir = join(corePackageDir, 'agent-assets', 'codex-marketplace');
@@ -239,6 +240,10 @@ try {
   copyRegular(betterSqliteAddon, join(stagingRoot, 'native', 'better_sqlite3.node'));
   copyRegular(sqliteVecAddon, join(stagingRoot, 'native', `vec0${platform === 'win32' ? '.dll' : '.dylib'}`));
   copyTree(join(repoRoot, 'db', 'global-migrations'), join(stagingRoot, 'db', 'global-migrations'), (path) => /^\d{4}_[A-Za-z0-9_-]+\.sql$/u.test(path));
+  copyRegular(
+    join(repoRoot, 'scripts', 'p2-restore-schema-classification.v1.json'),
+    join(stagingRoot, 'db', 'p2-restore-schema-classification.v1.json'),
+  );
   copyTree(
     join(repoRoot, 'apps', 'control-center', 'dist'),
     join(stagingRoot, 'control-center'),

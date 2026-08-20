@@ -1,10 +1,18 @@
-/** Coordinator-only provenance fact. Operation identifiers never enter owner records. */
-export interface PortableCognitionOriginFact {
+/** Coordinator-only provenance fact. Native operation IDs and prior archive aliases never enter owner records. */
+export type PortableCognitionOriginFact = {
   readonly originKind: 'REVISION' | 'RELATION' | 'TOPIC';
   readonly primaryId: string;
-  readonly operationId: string;
-  readonly admissionDecisionId: string | null;
-}
+} & (
+  | {
+    readonly provenance: 'NATIVE';
+    readonly operationId: string;
+    readonly admissionDecisionId: string | null;
+  }
+  | {
+    readonly provenance: 'PORTABLE_REEXPORT';
+    readonly previousOriginAlias: string;
+  }
+);
 
 export interface PortableCognitionRecord {
   readonly cognitionId: string;

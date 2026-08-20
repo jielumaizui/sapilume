@@ -142,7 +142,7 @@ test('creates one encrypted portable archive through Data & Privacy', async ({ p
     await expect(panel.getByTestId('portable-archive-receipt-facts')).toContainText('Local model artifacts: absent by design');
     await expectNoSeriousAccessibilityViolations(page, 'portable archive completion receipt');
     await expectLayoutIntegrity(page, 'portable archive completion receipt');
-    await expect(panel.getByLabel('Archive passphrase', { exact: true })).toHaveCount(0);
+    await expect(panel.locator('#portable-archive-passphrase')).toHaveCount(0);
     expect(existsSync(destination)).toBe(true);
     expect(statSync(destination).size).toBeGreaterThan(0);
   } finally {

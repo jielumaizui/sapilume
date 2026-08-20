@@ -18,6 +18,25 @@ function sha256(value: Buffer): string {
 }
 
 describe('SourceEvidence portable export snapshot port', () => {
+  it('keeps a newly admitted Source portable before its first revision arrives', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'portable-source-without-revision.db'));
+    runMigrations(database, defaultMigrationsDir);
+    database.exec(`
+      INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
+      INSERT INTO se_sources (
+        source_id, user_id, source_kind, stable_origin_key,
+        source_generation, lifecycle_state, created_at_ms
+      ) VALUES ('source-1', 'user-1', 'FILE', X'01', 1, 'ACTIVE', 1);
+    `);
+
+    expect([...new SqliteSourceEvidencePortableExportRepository(database).originFacts()]).toEqual([
+      expect.objectContaining({
+        sourceId: 'source-1', liveRevisionCount: 0, historyBackfillRevisionCount: 0,
+        evidenceCount: 0, matchingHistoryStreamCount: 0,
+      }),
+    ]);
+  });
+
   it('streams only portable canonical records while retaining raw provenance only for the coordinator', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-source-evidence.db'));
     runMigrations(database, defaultMigrationsDir);
@@ -50,7 +69,10 @@ describe('SourceEvidence portable export snapshot port', () => {
         'representation-1', 'revision-file', 'text', 1, 0,
         '${'b'.repeat(64)}', 'content-1', '${digest}', '[]', 15
       );
-      INSERT INTO se_evidence VALUES
+      INSERT INTO se_evidence (
+        evidence_id, source_revision_id, role, fragment_ordinal,
+        agent_registration_id, created_at_ms
+      ) VALUES
         ('evidence-agent', 'revision-agent', 'USER', 0, 'agent-1', 16),
         ('evidence-file', 'revision-file', 'DOCUMENT', 0, NULL, 17);
       INSERT INTO se_evidence_spans VALUES ('span-agent', 'evidence-agent', 0, 5, '${'c'.repeat(64)}', 1, 1, 18);
@@ -128,7 +150,10 @@ describe('SourceEvidence portable export snapshot port', () => {
         content_id, cwd_hint, native_turn_id, permission_generation_observed, deletion_generation_observed,
         occurred_at_ms, captured_at_ms, committed_at_ms, origin
       ) VALUES ('revision-1', 'source-1', NULL, 1, 'USER_PROMPT_SUBMITTED', 'COMPLETE', NULL, 'cwd', 'turn', 1, 1, NULL, 1, 1, 'HISTORY_BACKFILL');
-      INSERT INTO se_evidence VALUES ('evidence-1', 'revision-1', 'USER', 0, 'agent-1', 1);
+      INSERT INTO se_evidence (
+        evidence_id, source_revision_id, role, fragment_ordinal,
+        agent_registration_id, created_at_ms
+      ) VALUES ('evidence-1', 'revision-1', 'USER', 0, 'agent-1', 1);
       INSERT INTO se_conversation_history_streams (
         history_stream_id, user_id, agent_registration_id, connector_installation_id,
         surface_id, native_session_id, reader_id, reader_version, cursor_json, state,

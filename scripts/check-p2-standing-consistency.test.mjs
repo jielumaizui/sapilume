@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   SUPERSEDED_MARKER,
   canonicalStandingFromManifest,
+  validateRestoreSchemaClassification,
   validateP2Standing,
 } from './p2-standing-consistency-lib.mjs';
 
@@ -89,6 +90,38 @@ function reliabilitySnapshot(status = reliabilityStatus()) {
 
 test('accepts one canonical standing projected by current documents', () => {
   assert.deepEqual(validateP2Standing(validSnapshot()), []);
+});
+
+test('binds each portable restore schema category to the exact design registry copy', () => {
+  const digest = 'a'.repeat(64);
+  const objects = [
+    ['sl_schema_metadata', 'SEED_FROM_CURRENT_BUILD'],
+    ['uc_users', 'TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE'],
+    ['se_sources', 'RESTORE'],
+    ['cg_operations', 'BLOCK_IF_NONEMPTY'],
+    ['app_cognition_fts', 'REBUILD'],
+    ['app_web_sessions', 'DISCARD_AS_DEVICE_LOCAL'],
+  ].map(([objectName, category]) => ({ objectName, category }));
+  const design = [
+    '`SEED_FROM_CURRENT_BUILD` exact objects： `sl_schema_metadata`',
+    '`TARGET_EPHEMERAL_BOOTSTRAP` exact object `uc_users`',
+    '`RESTORE` exact objects： `se_sources`',
+    '`BLOCK_IF_NONEMPTY` exact objects `cg_operations`',
+    '`REBUILD` exact objects `app_cognition_fts`',
+    '`DISCARD_AS_DEVICE_LOCAL` exact objects `app_web_sessions`',
+    '当前最终schema没有view',
+  ].join('\n');
+  const binding = {
+    expectedSha256: digest,
+    sha256: digest,
+    registry: { schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', schemaVersion: 31, objects },
+    design,
+  };
+  assert.deepEqual(validateRestoreSchemaClassification(binding), []);
+  binding.registry.objects[2].category = 'REBUILD';
+  assert.match(validateRestoreSchemaClassification(binding).join('\n'), /REBUILD missing se_sources/u);
+  binding.sha256 = 'b'.repeat(64);
+  assert.match(validateRestoreSchemaClassification(binding).join('\n'), /digest drifted/u);
 });
 
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {

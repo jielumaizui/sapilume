@@ -576,9 +576,20 @@ describe('LocalAgentGateway catalog sync', () => {
   it('refuses to answer listAgents before the first sync', () => {
     const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE));
 
+    expect(gateway.hasPersistedRegistration()).toBe(false);
+    expect(gateway.listSessionCatalog()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ agentType: 'codex', provider: null }),
+    ]));
     expect(thrownBy(() => gateway.listAgents())).toMatchObject({
       code: 'LOCAL_AGENT_GATEWAY_NOT_SYNCED',
     });
+  });
+
+  it('exposes persisted registration as the restart sync owner', async () => {
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE));
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+
+    expect(gateway.hasPersistedRegistration()).toBe(true);
   });
 
   it('keeps the observed state fresh across re-syncs', async () => {

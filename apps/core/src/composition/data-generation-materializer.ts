@@ -1,25 +1,31 @@
-import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
-import { directoryIdentity, ownerOnlyDirectoryIdentity, rootIdentityV1 } from './fs-target-discipline.js';
+import {
+  directoryIdentity,
+  ownerOnlyDirectoryIdentity,
+  regularFileIdentity,
+  reserveOwnerOnlyRegularFile,
+  rootIdentityV1,
+} from './fs-target-discipline.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
 const invalid = (detail: string): Error => new Error(`DATA_GENERATION_MATERIALIZATION_INVALID: ${detail}`);
 
-/** Creates and binds one new SQLite generation before any lifecycle store can point at it. */
-export function materializeDataGeneration(input: {
+export interface DataGenerationIdentityInput {
   readonly generationsRoot: string;
   readonly dataGenerationId: string;
   readonly activePairBindingId: string;
   readonly installationId: string;
   readonly controlCenterPort: number;
-  readonly migrationsDir: string;
   readonly platform: 'darwin' | 'win32';
-}) {
+}
+
+/** The sole producer for a durable, identity-owned data generation root. */
+export function prepareDataGenerationRoot(input: DataGenerationIdentityInput) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(input.dataGenerationId)) {
     throw invalid('data generation identity is not a canonical UUID');
   }
@@ -48,7 +54,27 @@ export function materializeDataGeneration(input: {
       createUtf8RegularFileIfMissingOrExact(join(dataDir, 'data-generation-owner.scj1'), ownerBytes);
     }
   }
-  const databasePath = join(dataDir, 'sapilume.db');
+  return Object.freeze({
+    dataDir,
+    dataDirIdentity: rootIdentityV1(dataDir, invalid, input.platform),
+  });
+}
+
+/** Reserves or verifies the one owner-only SQLite leaf for a data generation. */
+export function dataGenerationDatabasePath(dataDir: string): string {
+  const parent = ownerOnlyDirectoryIdentity(dataDir, invalid);
+  const path = join(parent.path, 'sapilume.db');
+  if (secureNativeFiles.ownerOnlyLeafIsAbsent(path, BigInt(parent.dev), BigInt(parent.ino))) {
+    return reserveOwnerOnlyRegularFile({ parent, leafName: 'sapilume.db', invalid }).path;
+  }
+  return regularFileIdentity(path, invalid, { ownerOnly: true, requireSingleLink: true }).path;
+}
+
+/** Creates and binds one new SQLite generation before any lifecycle store can point at it. */
+export function materializeDataGeneration(input: DataGenerationIdentityInput & { readonly migrationsDir: string }) {
+  const root = prepareDataGenerationRoot(input);
+  const { dataDir } = root;
+  const databasePath = dataGenerationDatabasePath(dataDir);
   const database = openDatabase(databasePath, 5_000);
   try {
     runMigrations(database, input.migrationsDir);
@@ -73,10 +99,8 @@ export function materializeDataGeneration(input: {
   } finally {
     database.close();
   }
-  if (process.platform !== 'win32') chmodSync(databasePath, 0o600);
   return Object.freeze({
-    dataDir,
-    dataDirIdentity: rootIdentityV1(dataDir, invalid, input.platform),
+    ...root,
     schemaFamily: 'sapilume-global-v1',
     schemaVersion: highestAvailableMigrationVersion(input.migrationsDir),
     restoreEpoch: 0,

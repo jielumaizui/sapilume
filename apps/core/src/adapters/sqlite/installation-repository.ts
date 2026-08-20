@@ -33,11 +33,12 @@ export class SqliteInstallationRepository implements InstallationRepository {
       : null;
   }
 
-  create(controlCenterPort: number, installationId: string = randomUUID()): Installation {
+  create(controlCenterPort: number, installationId: string = randomUUID(), createdAtMs: number = Date.now()): Installation {
+    if (!Number.isSafeInteger(createdAtMs) || createdAtMs < 0) throw new Error('INSTALLATION_CREATED_AT_INVALID');
     const installation: Installation = {
       installationId,
       controlCenterPort,
-      createdAtMs: Date.now(),
+      createdAtMs,
       dataGenerationId: null,
       activePairBindingId: null,
     };

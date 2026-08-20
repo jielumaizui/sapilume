@@ -7,7 +7,7 @@ import { stableCoreServiceDescriptor } from './install-layout.js';
 import {
   ActivePairSchema,
   InstallationStateSchema,
-  type InstallationLifecyclePayloadV1,
+  type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -129,7 +129,7 @@ export class InstallationLifecycleInstallRollback {
       const effects = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT').map((action) => {
         if (action.actionKind !== 'REGISTER' || action.after === null) throw invalid('external effect cleanup action is invalid');
         return parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid) as
-          InstallationLifecyclePayloadV1['coordinatorPayload']['externalEffects'][number];
+          InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
       });
       await this.dependencies.externalEffects.remove(effects, context);
 
@@ -148,7 +148,7 @@ export class InstallationLifecycleInstallRollback {
         throw invalid('external asset cleanup action is invalid');
       }
       const assetDescriptor = parseCanonicalJsonScj1(Buffer.from(assets[0]!.after).toString('utf8'), invalid) as
-        NonNullable<InstallationLifecyclePayloadV1['coordinatorPayload']['externalAssets']>;
+        NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
       removeExternalAssets(assetDescriptor, this.layout);
 
       const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
@@ -210,7 +210,7 @@ export class InstallationLifecycleInstallRollback {
   }
 
   private finalizeReinstall(
-    current: InstallationLifecyclePayloadV1,
+    current: InstallationLifecyclePayload,
     baton: ReturnType<typeof acquireInstallationLifecycleLock>,
   ): void {
     const operation = current.coordinatorPayload.currentOperation;

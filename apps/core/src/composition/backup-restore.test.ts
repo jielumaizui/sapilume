@@ -61,7 +61,10 @@ function seededDatabase(dataDir: string, installationId: string, grantState: 'gr
   db.run('INSERT INTO app_installations VALUES (?, 43119, 1, NULL, NULL)', installationId);
   db.run(`INSERT INTO uc_users VALUES ('user-1','zh','done',1,1)`);
   db.run(
-    `INSERT INTO se_sources VALUES ('source-1','user-1','FILE',?,NULL,NULL,NULL,1,'ACTIVE',1)`,
+    `INSERT INTO se_sources (
+       source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+       connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms
+     ) VALUES ('source-1','user-1','FILE',?,NULL,NULL,NULL,1,'ACTIVE',1)`,
     Buffer.from('origin'),
   );
   db.run(`INSERT INTO se_content_objects VALUES ('content-1',?,7,?,1,NULL)`, 'a'.repeat(64), Buffer.from('private'));
@@ -187,7 +190,10 @@ describe('global backup restore reconciliation', () => {
       `INSERT INTO cg_quality_cognition_summary VALUES ('cognition-1', 1, 9000000000500, 9000000000500)`,
     );
     archive.db.exec(
-      `INSERT INTO cg_topics VALUES ('restore-topic', 'Restored topic', 'CONFIRMED', NULL, 'user-1', 2, 2);
+      `INSERT INTO cg_topics (
+         topic_id, display_name, state, suggested_by_operation_id,
+         authorized_by_user_id, created_at_ms, updated_at_ms
+       ) VALUES ('restore-topic', 'Restored topic', 'CONFIRMED', NULL, 'user-1', 2, 2);
        INSERT INTO cg_topic_memberships (topic_id, cognition_id, created_at_ms)
        VALUES ('restore-topic', 'cognition-1', 2);
        INSERT INTO cg_collections VALUES ('restore-collection', 'Restored collection', 'user-1', 2, 2);

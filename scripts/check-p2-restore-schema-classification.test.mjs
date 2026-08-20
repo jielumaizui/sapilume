@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { checkClassification } from './check-p2-restore-schema-classification.mjs';
+
+const ROOT = new URL('..', import.meta.url).pathname;
+const REGISTRY = join(ROOT, 'scripts/p2-restore-schema-classification.v1.json');
+const MIGRATIONS = join(ROOT, 'db/global-migrations');
+const directories = [];
+
+function temporaryDirectory() {
+  const directory = mkdtempSync(join(tmpdir(), 'sapilume-restore-schema-'));
+  directories.push(directory);
+  return directory;
+}
+
+function mutatedRegistry(mutate) {
+  const registry = JSON.parse(readFileSync(REGISTRY, 'utf8'));
+  mutate(registry.objects);
+  const path = join(temporaryDirectory(), 'registry.json');
+  writeFileSync(path, `${JSON.stringify(registry, null, 2)}\n`);
+  return path;
+}
+
+test.afterEach(() => {
+  while (directories.length > 0) rmSync(directories.pop(), { recursive: true, force: true });
+});
+
+test('classifies every schema object and binds every index and trigger to a classified owner', () => {
+  assert.deepEqual(checkClassification(), { objectCount: 138, ownedSchemaObjectCount: 144 });
+});
+
+test('rejects missing, duplicate and incorrectly bound FTS entries', async (context) => {
+  await context.test('missing object', () => {
+    const path = mutatedRegistry((objects) => objects.splice(
+      objects.findIndex((entry) => entry.objectName === 'cg_operations'),
+      1,
+    ));
+    assert.throws(() => checkClassification({ registryPath: path }), /registry has 137 objects but schema has 138/u);
+  });
+  await context.test('duplicate object', () => {
+    const path = mutatedRegistry((objects) => objects.push({ ...objects[0] }));
+    assert.throws(() => checkClassification({ registryPath: path }), /duplicate object/u);
+  });
+  await context.test('wrong FTS parent', () => {
+    const path = mutatedRegistry((objects) => {
+      objects.find((entry) => entry.objectName === 'se_exact_quote_index_data').parentVirtualTable = 'app_cognition_fts';
+    });
+    assert.throws(() => checkClassification({ registryPath: path }), /shadow name mismatch/u);
+  });
+});
+
+test('rejects an unclassified migration object and current-build authority seed drift', async (context) => {
+  await context.test('new object', () => {
+    const migrations = join(temporaryDirectory(), 'migrations');
+    cpSync(MIGRATIONS, migrations, { recursive: true });
+    const path = join(migrations, '0031_portable_restore.sql');
+    writeFileSync(path, `${readFileSync(path, 'utf8')}\nCREATE TABLE invented_second_owner (id TEXT);\n`);
+    assert.throws(() => checkClassification({ migrationsDir: migrations }), /registry has 138 objects but schema has 139/u);
+  });
+  await context.test('authority seed drift', () => {
+    const migrations = join(temporaryDirectory(), 'migrations');
+    cpSync(MIGRATIONS, migrations, { recursive: true });
+    const path = join(migrations, '0001_global_baseline.sql');
+    const source = readFileSync(path, 'utf8');
+    const mutated = source.replace("('NEW_FILE_IMPORT', 0, 0)", "('NEW_FILE_IMPORT', 1, 0)");
+    assert.notEqual(mutated, source, 'authority seed mutation must change the migration');
+    writeFileSync(path, mutated);
+    assert.throws(() => checkClassification({ migrationsDir: migrations }), /data-use authority seed/u);
+  });
+});

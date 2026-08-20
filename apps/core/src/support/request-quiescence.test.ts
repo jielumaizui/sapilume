@@ -121,4 +121,17 @@ describe('ApplicationAdmissionGate', () => {
     gate.leave('next');
     gate.leave('restore');
   });
+
+  it('keeps new requests closed after a restore handoff until the lifecycle owner reopens admission', async () => {
+    const gate = new ApplicationAdmissionGate();
+    gate.close();
+    let entered = false;
+    const pending = gate.enter('after-handoff', 'READ').then(() => { entered = true; });
+    await Promise.resolve();
+    expect(entered).toBe(false);
+    gate.open();
+    await pending;
+    expect(entered).toBe(true);
+    gate.leave('after-handoff');
+  });
 });

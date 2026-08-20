@@ -169,4 +169,12 @@ describe('portable archive routes', () => {
     expect(JSON.parse(status.body)).toMatchObject({ status: { state: 'CUT_READY', cleanupState: 'PENDING', archive: null } });
     expect(existsSync(destinationPath)).toBe(false);
   });
+
+  it('does not expose restore activation without the installation lifecycle owner', async () => {
+    const { core, commandHeaders, destinationPath } = await fixture();
+    expect(await postJson(core, commandHeaders, '/api/v1/portable-restores/preview', {
+      archivePath: destinationPath,
+      passphrase: 'a valid portable passphrase',
+    })).toEqual({ status: 409, json: { error: { code: 'PORTABLE_RESTORE_LIFECYCLE_REQUIRED' } } });
+  });
 });

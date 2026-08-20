@@ -4,8 +4,8 @@ import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecy
 import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
-import { collectPortableExportOriginFacts } from './portable-owner-registry.js';
-import { createPortableExportCodecs } from './portable-owner-records.js';
+import { collectPortableOriginFacts } from './portable-owner-registry.js';
+import { createPortableOwnerCodecs } from './portable-owner-records.js';
 
 const userControl: UserControlPortableExportReadPort = {
   user: () => ({ userId: 'user-1', locale: 'en', onboardingStep: 'done', createdAtMs: 1, updatedAtMs: 2 }),
@@ -62,8 +62,8 @@ const sourceEvidence: SourceEvidencePortableExportReadPort = {
 
 const cognition: CognitionPortableExportReadPort = {
   originFacts: function* () {
-    yield { originKind: 'RELATION', primaryId: 'relation-1', operationId: 'operation-2', admissionDecisionId: 'admission-1' };
-    yield { originKind: 'REVISION', primaryId: 'cognition-revision-1', operationId: 'operation-1', admissionDecisionId: null };
+    yield { originKind: 'RELATION', primaryId: 'relation-1', provenance: 'NATIVE', operationId: 'operation-2', admissionDecisionId: 'admission-1' };
+    yield { originKind: 'REVISION', primaryId: 'cognition-revision-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null };
   },
   cognitions: function* () {
     yield { cognitionId: 'cognition-1', currentRevisionId: 'cognition-revision-1', lifecycleState: 'ACTIVE', createdAtMs: 13, currentStatementUtf8Bytes: 5 };
@@ -92,24 +92,25 @@ const cognition: CognitionPortableExportReadPort = {
 
 describe('portable owner records', () => {
   it('has one deterministic four-owner registry and materializes exact owner envelopes', async () => {
-    const codecs = createPortableExportCodecs({ userControl, dataLifecycle, sourceEvidence, cognition });
+    const sources = { userControl, dataLifecycle, sourceEvidence, cognition };
+    const codecs = createPortableOwnerCodecs();
     const origins = freezePortableExportOrigins({
       originAliasKey: Buffer.alloc(32, 1),
-      facts: collectPortableExportOriginFacts(codecs),
+      facts: collectPortableOriginFacts(codecs, sources),
     });
     expect(codecs.map((codec) => [codec.ownerId, codec.ownerOrdinal, codec.segmentVersion])).toEqual([
       ['user-control', 0, 1], ['data-lifecycle', 1, 1], ['source-evidence', 2, 1], ['cognition', 3, 1],
     ]);
     const sourceCodec = codecs[2]!;
-    const records = [...sourceCodec.records(origins)];
+    const records = [...sourceCodec.records(sources, origins)];
     expect(records.map((record) => record.recordType)).toEqual([
       'CONTENT_META', 'EVIDENCE', 'EVIDENCE_SPAN', 'ORGANIZATION', 'PORTABLE_ORIGIN', 'PORTABLE_ORIGIN', 'PORTABLE_ORIGIN', 'REPRESENTATION', 'SOURCE', 'SOURCE_REVISION',
     ]);
     expect(records.every((record, ordinal) => record.ordinal === ordinal && record.recordId.length === 43)).toBe(true);
     expect(records.find((record) => record.recordType === 'SOURCE')!.body).toMatchObject({ originAlias: origins.sourceAlias('source-1') });
     expect(records.find((record) => record.recordType === 'SOURCE_REVISION')!.contentRefs).toEqual(['content-1']);
-    expect(sourceCodec.estimate(origins)).toMatchObject({ recordCount: 10, contentRefCount: 2 });
-    const cognitionRecords = [...codecs[3]!.records(origins)];
+    expect(sourceCodec.estimate(sources, origins)).toMatchObject({ recordCount: 10, contentRefCount: 2 });
+    const cognitionRecords = [...codecs[3]!.records(sources, origins)];
     expect(cognitionRecords.map((record) => record.recordType)).toEqual(['COGNITION', 'COLLECTION', 'RELATION', 'REVISION']);
     const cognitionRecord = cognitionRecords.find((record) => record.recordType === 'REVISION')!;
     expect(cognitionRecord.body).toMatchObject({ uncertaintyF64Be: 'P-AAAAAAAAA' });

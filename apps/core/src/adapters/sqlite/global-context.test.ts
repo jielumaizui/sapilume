@@ -44,13 +44,19 @@ describe('global Context repository', () => {
         'source-revision-1', 'source-1', NULL, 1, 'FILE_IMPORTED', 'COMPLETE',
         'content-1', NULL, NULL, 0, 0, 1, 1, 1
       );
-      INSERT INTO se_evidence VALUES (
+      INSERT INTO se_evidence (
+        evidence_id, source_revision_id, role, fragment_ordinal,
+        agent_registration_id, created_at_ms
+      ) VALUES (
         'evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1
       );
       INSERT INTO se_evidence_spans VALUES (
         'span-1', 'evidence-1', 0, 1, '${'a'.repeat(64)}', 1, 1, 1
       );
-      INSERT INTO se_evidence VALUES (
+      INSERT INTO se_evidence (
+        evidence_id, source_revision_id, role, fragment_ordinal,
+        agent_registration_id, created_at_ms
+      ) VALUES (
         'evidence-2', 'source-revision-1', 'DOCUMENT', 1, NULL, 1
       );
       INSERT INTO se_evidence_spans VALUES (

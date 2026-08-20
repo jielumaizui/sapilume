@@ -13,7 +13,7 @@ afterEach(harness.cleanup);
 describe('portable archive operation schema', () => {
   it('freezes 0029 as the only durable portable operation and pin owner', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(30);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(31);
 
     expect(database.all<{ name: string; type: string; notnull: number; pk: number }>(
       `SELECT name, type, "notnull", pk FROM pragma_table_info('dl_portable_archive_operations') ORDER BY cid`,

@@ -52,7 +52,7 @@ describe('migration 0016 Embedding ownership transition', () => {
       '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},"processingLocation":{"mode":"EXACT","value":"REMOTE"},"provider":{"mode":"EXACT","value":"profile-embedding"},"profileGeneration":{"mode":"EXACT","value":1},"binding":{"mode":"ANY"},"modelRole":{"mode":"EXACT","value":"EMBEDDING"},"modelPurpose":{"mode":"EXACT","value":"EMBEDDING_INDEX"},"destinationFingerprint":{"mode":"EXACT","value":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}',
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
     expect(database.get(
       `SELECT limits_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-llm'`,
     )).toEqual({

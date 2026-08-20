@@ -55,7 +55,7 @@ export class CognitionLexicalIndex
     private readonly dependencies: {
       store: SqliteCognitionLexicalStore;
       /** Late-bound: the Cognition owner is built after this adapter. */
-      projectionSource: () => CognitionLexicalProjectionPort;
+      projectionSource: () => Pick<CognitionLexicalProjectionPort, 'readLexicalProjection' | 'listCurrentRevisionRefs'>;
       retryPolicy: DeletionRetryPolicy;
       claimLeaseMs: number;
       onTerminalFailure?: ((failure: LexicalTerminalFailure) => void) | undefined;

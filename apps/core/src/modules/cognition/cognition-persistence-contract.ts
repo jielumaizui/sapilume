@@ -13,6 +13,7 @@ import type {
 import type { ExactQuoteResolution } from '../source-evidence/source-evidence-persistence-contract.js';
 import type {
   CognitionChannel,
+  CognitionLexicalProjection,
   CognitionCommandKind,
   CognitionOperationState,
   CognitionOperationKind,
@@ -450,7 +451,7 @@ export interface CognitionRevisionHeadRecord {
   readonly temporalValidity: TemporalValidity;
   readonly uncertainty: number;
   readonly assertion: 'USER_CONFIRMED' | 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
-  readonly createdByOperationId: string;
+  readonly createdByOperationId: string | null;
   readonly revisionCreatedAtMs: number;
   readonly lifecycle: 'ACTIVE' | 'WITHDRAWN';
   readonly isCurrentHead: boolean;
@@ -710,6 +711,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
     readonly updatedAtMs: number;
   }): void;
   /** Every current-head revision of an ACTIVE, non-deleted cognition. */
+  readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
   listCurrentRevisionRefs(): readonly {
     readonly revisionId: string;
     readonly cognitionId: string;

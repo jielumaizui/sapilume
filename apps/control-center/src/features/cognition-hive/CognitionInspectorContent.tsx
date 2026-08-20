@@ -263,12 +263,13 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
       </section>}
       <section className={inspector.stack}>
         <h3>{t('cognitionProvenance', locale)}</h3>
-        <p>{t('cognitionProvenanceSummary', locale).replace('{count}', String(detail.evidenceRefs.length))}</p>
-        <button type="button" onClick={(event) => openInspector(
-          { kind: 'cognition-operation', id: detail.createdByOperationId },
+        <p>{t(detail.createdByOperationId === null ? 'cognitionPortableProvenanceSummary' : 'cognitionProvenanceSummary', locale)
+          .replace('{count}', String(detail.evidenceRefs.length))}</p>
+        {detail.createdByOperationId === null ? null : <button type="button" onClick={(event) => openInspector(
+          { kind: 'cognition-operation', id: detail.createdByOperationId! },
           event.currentTarget,
           pathForRoute('workshop'),
-        )}>{t('cognitionOpenWorkshopOperation', locale)}</button>
+        )}>{t('cognitionOpenWorkshopOperation', locale)}</button>}
       </section>
       {detail.contextPackId === null ? null : (
         <section className={inspector.stack}>

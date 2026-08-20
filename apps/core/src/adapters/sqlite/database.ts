@@ -43,6 +43,10 @@ export class SqliteDatabase {
     return this.driver.open;
   }
 
+  get inTransaction(): boolean {
+    return this.driver.inTransaction;
+  }
+
   exec(sql: string): void {
     this.driver.exec(sql);
   }
@@ -80,9 +84,25 @@ export class SqliteDatabase {
     return this.driver.pragma(source, { simple: true }) as T;
   }
 
+  /** Schema-rebuild migrations only; verifies the connection accepted the out-of-transaction change. */
+  setForeignKeyEnforcement(enabled: boolean): void {
+    this.driver.pragma(`foreign_keys = ${enabled ? 'ON' : 'OFF'}`);
+    if (this.driver.pragma('foreign_keys', { simple: true }) !== (enabled ? 1 : 0)) {
+      throw new Error('SQLITE_FOREIGN_KEY_MODE_CHANGE_REJECTED');
+    }
+  }
+
   /** Called only after the schema-family probe has accepted the database. */
   enableWriteAheadLog(): void {
     this.driver.pragma('journal_mode = WAL');
+  }
+
+  /** Seals a closed-generation candidate as one self-contained database file. */
+  disableWriteAheadLog(): void {
+    this.driver.pragma('wal_checkpoint(TRUNCATE)');
+    if (this.driver.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
+      throw new Error('SQLITE_DELETE_JOURNAL_MODE_REJECTED');
+    }
   }
 
   async backup(

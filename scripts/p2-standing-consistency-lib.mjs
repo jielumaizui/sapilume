@@ -9,6 +9,14 @@ const LOCAL_VERIFIED = 'LOCAL_VERIFIED';
 const NOT_STARTED = 'NOT_STARTED';
 const IN_PROGRESS = 'IN_PROGRESS';
 const RELIABILITY_SLICE_ORDER = ['C', 'E', 'D', 'F', 'G', 'H', 'I'];
+const RESTORE_SCHEMA_CATEGORY_SECTIONS = [
+  ['SEED_FROM_CURRENT_BUILD', '`SEED_FROM_CURRENT_BUILD` exact objects：', '`TARGET_EPHEMERAL_BOOTSTRAP` exact object'],
+  ['TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE', '`TARGET_EPHEMERAL_BOOTSTRAP` exact object', '`RESTORE` exact objects：'],
+  ['RESTORE', '`RESTORE` exact objects：', '`BLOCK_IF_NONEMPTY` exact objects'],
+  ['BLOCK_IF_NONEMPTY', '`BLOCK_IF_NONEMPTY` exact objects', '`REBUILD` exact objects'],
+  ['REBUILD', '`REBUILD` exact objects', '`DISCARD_AS_DEVICE_LOCAL` exact objects'],
+  ['DISCARD_AS_DEVICE_LOCAL', '`DISCARD_AS_DEVICE_LOCAL` exact objects', '当前最终schema没有view'],
+];
 const RELIABILITY_MILESTONES = [
   {
     slice: 'C', localStatus: IN_PROGRESS,
@@ -116,6 +124,44 @@ function projectsCurrentStanding(text, canonicalStanding) {
   return text.match(CURRENT_STANDING_PROJECTION)?.[1] === canonicalStanding;
 }
 
+export function validateRestoreSchemaClassification(binding) {
+  const errors = [];
+  if (binding === undefined || !/^[a-f0-9]{64}$/u.test(binding.expectedSha256 ?? '')
+    || !/^[a-f0-9]{64}$/u.test(binding.sha256 ?? '')) {
+    return ['portable restore schema classification binding is missing or malformed'];
+  }
+  addError(errors, binding.sha256 === binding.expectedSha256, 'portable restore schema classification digest drifted');
+  const objects = binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1'
+    && binding.registry.schemaVersion === 31 && Array.isArray(binding.registry.objects)
+    ? binding.registry.objects : null;
+  if (objects === null || typeof binding.design !== 'string') {
+    errors.push('portable restore schema classification registry or design is malformed');
+    return errors;
+  }
+  const names = new Set();
+  for (const object of objects) {
+    if (typeof object?.objectName !== 'string' || typeof object.category !== 'string' || names.has(object.objectName)) {
+      errors.push('portable restore schema classification object set is malformed');
+      return errors;
+    }
+    names.add(object.objectName);
+  }
+  for (const [category, startMarker, endMarker] of RESTORE_SCHEMA_CATEGORY_SECTIONS) {
+    const start = binding.design.indexOf(startMarker);
+    const end = binding.design.indexOf(endMarker, start + startMarker.length);
+    if (start < 0 || end < 0) {
+      errors.push(`portable restore design category section is missing: ${category}`);
+      continue;
+    }
+    const section = binding.design.slice(start, end);
+    const missing = objects
+      .filter((object) => object.category === category && !section.includes(`\`${object.objectName}\``))
+      .map((object) => object.objectName);
+    if (missing.length > 0) errors.push(`portable restore design category drifted: ${category} missing ${missing.join(',')}`);
+  }
+  return errors;
+}
+
 export function validateP2Standing(snapshot) {
   const errors = [];
   const manifest = snapshot.manifest.status;
@@ -149,6 +195,13 @@ export function validateP2Standing(snapshot) {
         'active migrations do not match the reliability matrix milestone',
       );
     }
+  }
+  if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined
+    && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
+    errors.push(...validateRestoreSchemaClassification({
+      ...snapshot.restoreSchemaClassification,
+      expectedSha256: manifest.p2_06_reliability.restoreSchemaClassificationSha256,
+    }));
   }
   const projectedCurrentSlice = reliability?.currentSlice ?? manifest.current_slice;
   addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');

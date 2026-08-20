@@ -1,0 +1,1248 @@
+{
+  "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
+  "schemaVersion": 31,
+  "objects": [
+    {
+      "objectName": "app_activity_log",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_fts",
+      "type": "virtual-table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_fts_config",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_cognition_fts"
+    },
+    {
+      "objectName": "app_cognition_fts_content",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_cognition_fts"
+    },
+    {
+      "objectName": "app_cognition_fts_data",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_cognition_fts"
+    },
+    {
+      "objectName": "app_cognition_fts_docsize",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_cognition_fts"
+    },
+    {
+      "objectName": "app_cognition_fts_idx",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_cognition_fts"
+    },
+    {
+      "objectName": "app_cognition_fts_watermark",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_fts_work_receipts",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_hive_cells",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_hive_edges",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_hive_layout_meta",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_moc_edges",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_moc_memberships",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_moc_nodes",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_vector_generations",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_vector_items",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_workshop_findings",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_cognition_workshop_rows",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_configuration_revisions",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_configuration_values",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_display_cache_epochs",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_gap_marker_projection_receipts",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_garden_cognition_contributions",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_garden_operation_contributions",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_garden_summary",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_installations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_needs_attention",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_needs_attention_generation",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_projection_watermarks",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_projection_work_receipts",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_settings",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_source_library_rows",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_source_metadata_fts",
+      "type": "virtual-table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_source_metadata_fts_config",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_source_metadata_fts"
+    },
+    {
+      "objectName": "app_source_metadata_fts_data",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_source_metadata_fts"
+    },
+    {
+      "objectName": "app_source_metadata_fts_docsize",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_source_metadata_fts"
+    },
+    {
+      "objectName": "app_source_metadata_fts_idx",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_source_metadata_fts"
+    },
+    {
+      "objectName": "app_web_sessions",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Application",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_workshop_fts",
+      "type": "virtual-table",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "app_workshop_fts_config",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "app_workshop_fts_content",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "app_workshop_fts_data",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "app_workshop_fts_docsize",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "app_workshop_fts_idx",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "ApplicationProjection",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "ar_context_delivery_results",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "AgentRuntime",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ar_run_coordination_records",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "AgentRuntime",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_admission_decisions",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_cognitions",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_collection_edges",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_collection_items",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_collections",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_consolidation_cuts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_conversation_episodes",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_coverage_segments",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_delivery_exceptions",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_distillation_states",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_explicit_commands",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_interpretations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_model_calls",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_organization_create_receipts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_owner_state",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "CURRENT_BUILD_SINGLETON",
+      "action": "RECOMPUTE_FROM_RESTORED_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_proposals",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_cognition_summary",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_current_finding_cognitions",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_evaluation_seen",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_evaluation_state",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_finding_cognitions",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_finding_heads",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_quality_finding_versions",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "Cognition",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_relation_candidates",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_relations",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_revision_evidence",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_revision_parents",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_revisions",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_topic_memberships",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_topics",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_triggers",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_decisions",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_evidence_answer_citations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_evidence_answer_claims",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_pack_evidence_spans",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_pack_items",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_pack_sources",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_packs",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_context_retrieval_traces",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_evidence_qa_qualifications",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_work_receipts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Context",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_data_use_generations",
+      "type": "table",
+      "category": "SEED_FROM_CURRENT_BUILD",
+      "owner": "DataLifecycle",
+      "predicate": "CURRENT_BUILD_AUTHORITY_SEED",
+      "action": "KEEP_CURRENT_BUILD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_data_use_grants",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_deletion_generations",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_deletion_tombstones",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_export_previews",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_lifecycle_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_lifecycle_participant_results",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_owner_generation_watermarks",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "DataLifecycle",
+      "predicate": "CURRENT_BUILD_SINGLETON",
+      "action": "RECOMPUTE_FROM_RESTORED_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_portable_archive_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_portable_content_pins",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_portable_restore_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "ONLY_CURRENT_RESTORE_OPERATION",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_source_deletion_preview_items",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_source_deletion_previews",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_connector_inbox",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_connector_turns",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_content_objects",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_conversation_history_ranges",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_conversation_history_streams",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_directory_bindings",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_directory_entries",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_directory_scan_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_evidence",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_evidence_spans",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_exact_quote_documents",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_exact_quote_index",
+      "type": "virtual-table",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_exact_quote_index_config",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "se_exact_quote_index"
+    },
+    {
+      "objectName": "se_exact_quote_index_data",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "se_exact_quote_index"
+    },
+    {
+      "objectName": "se_exact_quote_index_docsize",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "se_exact_quote_index"
+    },
+    {
+      "objectName": "se_exact_quote_index_idx",
+      "type": "fts-shadow",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": "se_exact_quote_index"
+    },
+    {
+      "objectName": "se_exact_quote_index_work",
+      "type": "table",
+      "category": "REBUILD",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
+      "action": "REBUILD_FROM_CANONICAL_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_history_import_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_history_import_previews",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_import_receipts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_portable_origins",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_source_folders",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_source_organizations",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_source_representations",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_source_revisions",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_sources",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_span_native_locators",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "SourceEvidence",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "sl_schema_metadata",
+      "type": "table",
+      "category": "SEED_FROM_CURRENT_BUILD",
+      "owner": "SchemaLifecycle",
+      "predicate": "CURRENT_SCHEMA_BUILD_SEED",
+      "action": "KEEP_CURRENT_BUILD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "sl_schema_migrations",
+      "type": "table",
+      "category": "SEED_FROM_CURRENT_BUILD",
+      "owner": "SchemaLifecycle",
+      "predicate": "CURRENT_SCHEMA_BUILD_SEED",
+      "action": "KEEP_CURRENT_BUILD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "sqlite_sequence",
+      "type": "table",
+      "category": "SEED_FROM_CURRENT_BUILD",
+      "owner": "SQLite",
+      "predicate": "CURRENT_SCHEMA_AUTOINCREMENT_SEED",
+      "action": "REGENERATE_FROM_RESTORE_INSERTS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_agent_connection_preferences",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "UserControl",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_agent_registrations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "UserControl",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_cognition_model_profiles",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "UserControl",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_credential_cleanup_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "UserControl",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_local_agent_bindings",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "UserControl",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_users",
+      "type": "table",
+      "category": "TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE",
+      "owner": "UserControl",
+      "predicate": "EXACT_EPHEMERAL_BOOTSTRAP_USER",
+      "action": "REPLACE_WITH_ARCHIVE_USER",
+      "parentVirtualTable": null
+    }
+  ]
+}

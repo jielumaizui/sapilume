@@ -5,9 +5,9 @@ import {
   readOwnerOnlyRegularFileChunks,
   unlinkRegularFileNoFollow,
   type OwnerOnlyRegularFileWriter,
-  type PortableScratchLeaf,
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
+import type { PortableScratchLeaf } from './portable-scratch-discipline.js';
 import type {
   PortableArchiveInventoryEntry,
   PortableArchiveInventoryJournal,
@@ -32,8 +32,9 @@ export function portableArchiveInventoryLeafNames(prefix: string): readonly stri
 }
 
 /** The complete, finite physical denominator for both external-sort journals. */
-export function portableArchiveInventorySortLeafNames(): readonly string[] {
-  return ['write', 'verify'].flatMap((prefix) => Array.from(
+export function portableArchiveInventorySortLeafNames(prefixes: readonly string[] = ['write', 'verify']): readonly string[] {
+  if (prefixes.some((prefix) => !/^[a-z0-9-]{1,32}$/u.test(prefix))) throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
+  return prefixes.flatMap((prefix) => Array.from(
     { length: 5 * MAX_SORT_RUNS_PER_GROUP },
     (_, index) => `${prefix}-sort-${Math.floor(index / MAX_SORT_RUNS_PER_GROUP)}-${index % MAX_SORT_RUNS_PER_GROUP}.bin`,
   ));

@@ -58,33 +58,55 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
   constructor(private readonly db: SqliteDatabase) {}
 
   *originFacts(): Iterable<PortableCognitionOriginFact> {
-    for (const row of this.db.iterate<{ relation_id: string; operation_id: string; admission_decision_id: string }>(`
-      SELECT relation_id, created_by_operation_id AS operation_id, admission_decision_id
-      FROM cg_relations ORDER BY relation_id COLLATE BINARY
+    for (const row of this.db.iterate<{ relation_id: string; operation_id: string | null; admission_decision_id: string | null; portable_origin_id: string | null; origin_class: string | null }>(`
+      SELECT relation.relation_id, relation.created_by_operation_id AS operation_id,
+             relation.admission_decision_id, relation.portable_origin_id, origin.origin_class
+      FROM cg_relations relation
+      LEFT JOIN se_portable_origins origin ON origin.portable_origin_id = relation.portable_origin_id
+      ORDER BY relation.relation_id COLLATE BINARY
     `)) {
-      if (
-        !boundedText(row.relation_id, 4096) || !boundedText(row.operation_id, 4096)
-        || !boundedText(row.admission_decision_id, 4096)
-      ) throw new CognitionStateCorrupt();
-      yield {
-        originKind: 'RELATION', primaryId: row.relation_id, operationId: row.operation_id,
-        admissionDecisionId: row.admission_decision_id,
-      };
+      if (!boundedText(row.relation_id, 4096)) throw new CognitionStateCorrupt();
+      if (row.portable_origin_id !== null) {
+        if (row.operation_id !== null || row.admission_decision_id !== null || row.origin_class !== 'COGNITION_DERIVATION'
+          || !boundedText(row.portable_origin_id, 43)) throw new CognitionStateCorrupt();
+        yield { originKind: 'RELATION', primaryId: row.relation_id, provenance: 'PORTABLE_REEXPORT', previousOriginAlias: row.portable_origin_id };
+      } else {
+        if (!boundedText(row.operation_id ?? '', 4096) || !boundedText(row.admission_decision_id ?? '', 4096)) throw new CognitionStateCorrupt();
+        yield { originKind: 'RELATION', primaryId: row.relation_id, provenance: 'NATIVE', operationId: row.operation_id!, admissionDecisionId: row.admission_decision_id! };
+      }
     }
-    for (const row of this.db.iterate<{ revision_id: string; operation_id: string }>(`
-      SELECT cognitive_revision_id AS revision_id, created_by_operation_id AS operation_id
-      FROM cg_revisions ORDER BY cognitive_revision_id COLLATE BINARY
+    for (const row of this.db.iterate<{ revision_id: string; operation_id: string | null; portable_origin_id: string | null; origin_class: string | null }>(`
+      SELECT revision.cognitive_revision_id AS revision_id, revision.created_by_operation_id AS operation_id,
+             revision.portable_origin_id, origin.origin_class
+      FROM cg_revisions revision
+      LEFT JOIN se_portable_origins origin ON origin.portable_origin_id = revision.portable_origin_id
+      ORDER BY revision.cognitive_revision_id COLLATE BINARY
     `)) {
-      if (!boundedText(row.revision_id, 4096) || !boundedText(row.operation_id, 4096)) throw new CognitionStateCorrupt();
-      yield { originKind: 'REVISION', primaryId: row.revision_id, operationId: row.operation_id, admissionDecisionId: null };
+      if (!boundedText(row.revision_id, 4096)) throw new CognitionStateCorrupt();
+      if (row.portable_origin_id !== null) {
+        if (row.operation_id !== null || row.origin_class !== 'COGNITION_DERIVATION' || !boundedText(row.portable_origin_id, 43)) throw new CognitionStateCorrupt();
+        yield { originKind: 'REVISION', primaryId: row.revision_id, provenance: 'PORTABLE_REEXPORT', previousOriginAlias: row.portable_origin_id };
+      } else {
+        if (!boundedText(row.operation_id ?? '', 4096)) throw new CognitionStateCorrupt();
+        yield { originKind: 'REVISION', primaryId: row.revision_id, provenance: 'NATIVE', operationId: row.operation_id!, admissionDecisionId: null };
+      }
     }
-    for (const row of this.db.iterate<{ topic_id: string; operation_id: string }>(`
-      SELECT topic_id, suggested_by_operation_id AS operation_id
-      FROM cg_topics WHERE suggested_by_operation_id IS NOT NULL
-      ORDER BY topic_id COLLATE BINARY
+    for (const row of this.db.iterate<{ topic_id: string; operation_id: string | null; portable_origin_id: string | null; origin_class: string | null }>(`
+      SELECT topic.topic_id, topic.suggested_by_operation_id AS operation_id,
+             topic.portable_origin_id, origin.origin_class
+      FROM cg_topics topic
+      LEFT JOIN se_portable_origins origin ON origin.portable_origin_id = topic.portable_origin_id
+      WHERE topic.suggested_by_operation_id IS NOT NULL OR topic.portable_origin_id IS NOT NULL
+      ORDER BY topic.topic_id COLLATE BINARY
     `)) {
-      if (!boundedText(row.topic_id, 4096) || !boundedText(row.operation_id, 4096)) throw new CognitionStateCorrupt();
-      yield { originKind: 'TOPIC', primaryId: row.topic_id, operationId: row.operation_id, admissionDecisionId: null };
+      if (!boundedText(row.topic_id, 4096)) throw new CognitionStateCorrupt();
+      if (row.portable_origin_id !== null) {
+        if (row.operation_id !== null || row.origin_class !== 'COGNITION_DERIVATION' || !boundedText(row.portable_origin_id, 43)) throw new CognitionStateCorrupt();
+        yield { originKind: 'TOPIC', primaryId: row.topic_id, provenance: 'PORTABLE_REEXPORT', previousOriginAlias: row.portable_origin_id };
+      } else {
+        if (!boundedText(row.operation_id ?? '', 4096)) throw new CognitionStateCorrupt();
+        yield { originKind: 'TOPIC', primaryId: row.topic_id, provenance: 'NATIVE', operationId: row.operation_id!, admissionDecisionId: null };
+      }
     }
   }
 
@@ -242,7 +264,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       created_at_ms: number; updated_at_ms: number;
     }>(`
       SELECT topic_id, display_name, state, authorized_by_user_id,
-             CASE WHEN suggested_by_operation_id IS NULL THEN 0 ELSE 1 END AS requires_origin_alias,
+             CASE WHEN suggested_by_operation_id IS NULL AND portable_origin_id IS NULL THEN 0 ELSE 1 END AS requires_origin_alias,
              created_at_ms, updated_at_ms
       FROM cg_topics ORDER BY topic_id COLLATE BINARY
     `)) {

@@ -75,7 +75,7 @@ describe('vertical clients session authentication', () => {
       location: {
         hash: '#sapilume-bootstrap=one-time-ticket',
         pathname: '/agents',
-        search: '?inspect=agent',
+        search: '?inspect=agent&sapilume-open=navigation-nonce',
       },
       history: { replaceState },
       localStorage,

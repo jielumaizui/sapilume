@@ -17,10 +17,11 @@ import {
 /**
  * F1-02 E2E: real manual file import, scoped grant separation and Settings
  * CAS/error placement through the production browser surface. Everything
- * runs against a temporary data dir and synthetic file content.
+ * runs against an isolated lifecycle installation and synthetic file content.
  */
 
 let dataDir: string;
+let installationRoot: string;
 let canonicalUrl: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
@@ -38,7 +39,7 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
     [
       commandWorkerScript,
       'core',
-      dataDir,
+      installationRoot,
       credentialSocketPath,
       ...(explicitPort === undefined ? [] : [String(explicitPort)]),
     ],
@@ -47,12 +48,13 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     },
   );
-  coreProcess = child;
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined) {
-    throw new Error('Core command process did not return the canonical URL');
+  if (result.canonicalUrl === undefined || result.dataDir === undefined) {
+    throw new Error('Core command process did not return its canonical URL and active data directory');
   }
+  coreProcess = child;
   canonicalUrl = result.canonicalUrl;
+  dataDir = result.dataDir;
 }
 
 async function stopCoreInstance(): Promise<void> {
@@ -71,7 +73,7 @@ async function stopCoreInstance(): Promise<void> {
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'open', dataDir, credentialSocketPath],
+    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -156,8 +158,8 @@ async function navigateTo(page: Page, path: string) {
 
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
-  dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f102-e2e-'));
-  credentialSocketPath = join(dataDir, 'credential.sock');
+  installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f102-e2e-'));
+  credentialSocketPath = join(installationRoot, 'credential.sock');
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
@@ -172,7 +174,7 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
-    () => rmSync(dataDir, { recursive: true, force: true }),
+    () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
 

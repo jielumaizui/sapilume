@@ -65,6 +65,7 @@ export class CompletingLifecycleService implements CoreServiceController {
       const pair = active.launcherControl.installationState.activePair;
       await attestStableCoreActivation({
         storePath: this.storePath,
+        generationsRoot: join(this.root, 'generations'),
         baton,
         pair,
         launchAttemptToken: attemptId,

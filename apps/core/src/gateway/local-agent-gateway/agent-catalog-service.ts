@@ -75,4 +75,21 @@ export class AgentCatalogService {
       };
     });
   }
+
+  hasPersistedRegistration(): boolean {
+    return this.dependencies.providers.entries().some(({ descriptor }) =>
+      this.dependencies.userControl.getPrimaryAgentConnection(descriptor.agentType) !== null);
+  }
+
+  /**
+   * Session projection for an exact fresh lifecycle target. Zero registrations
+   * is the only valid pre-sync state; a partial catalog still fails closed.
+   */
+  listSessionCatalog(): AgentListEntry[] {
+    if (this.hasPersistedRegistration()) return this.listAgents();
+    return this.dependencies.providers.descriptors().map((descriptor) => ({
+      ...descriptor,
+      provider: null,
+    }));
+  }
 }

@@ -456,7 +456,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   /** Current Hive detail rechecks the authoritative head and its provenance. */
   inspectCurrentCognition(cognitionId: string): {
     readonly revision: CurrentCognitionRevision;
-    readonly createdByOperationId: string;
+    readonly createdByOperationId: string | null;
     readonly basis: readonly (CognitionTargetSpanRef & {
       readonly startUtf8Byte: number;
       readonly endUtf8Byte: number;
@@ -616,23 +616,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * any provenance is behind a deletion barrier — a rebuild never resurrects it.
    */
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null {
-    const head = this.repository.getRevisionHead(revisionId);
-    if (
-      head === null ||
-      !head.isCurrentHead ||
-      head.lifecycle !== 'ACTIVE' ||
-      head.deleted
-    ) {
-      return null;
-    }
-    return {
-      revisionId: head.revisionId,
-      cognitionId: head.cognitionId,
-      statement: head.statement,
-      type: head.type,
-      applicability: head.applicability,
-      temporalValidity: head.temporalValidity,
-    };
+    return this.repository.readLexicalProjection(revisionId);
   }
 
   /** The rebuild source: every current head of an ACTIVE, non-deleted cognition. */

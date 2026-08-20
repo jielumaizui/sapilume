@@ -5,10 +5,19 @@ import type {
   CoreServiceController,
   CoreServiceDescriptor,
 } from '@sapilume/agent-connector-bridge/core-service';
-import type { ActivePairV1 } from './installation-lifecycle-contract.js';
+import {
+  PortableRestoreFactsV2Schema,
+  type ActivePair,
+  type InstallationLifecyclePayload,
+} from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
+import {
+  lifecycleOperationArtifactState,
+  readLifecycleOperationFacts,
+  removeLifecycleOperationArtifact,
+} from './lifecycle-operation-artifact.js';
+import { removeLifecycleDataGeneration } from './lifecycle-owned-artifact-cleanup.js';
 import {
   appendLifecycleTerminalReceipt,
   type LifecycleTerminalReceipt,
@@ -22,6 +31,261 @@ function sha256Scj1(value: unknown): string {
 function assertDirectDirectory(path: string, code: string): void {
   const metadata = lstatSync(path);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error(code);
+}
+
+function assertAbsent(path: string, code: string): void {
+  try {
+    lstatSync(path);
+    throw new Error(code);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+function pairRef(pair: ActivePair): { readonly pairId: string; readonly pairSha256: string } {
+  return Object.freeze({ pairId: pair.pairId, pairSha256: sha256Scj1(pair) });
+}
+
+function restoreFacts(current: NonNullable<ReturnType<InstallationLifecycleStore['read']>>) {
+  const operation = current.coordinatorPayload.currentOperation;
+  if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') {
+    throw new Error('PORTABLE_RESTORE_ACTIVATION_CONTEXT_INVALID');
+  }
+  return PortableRestoreFactsV2Schema.parse(readLifecycleOperationFacts({
+    descriptor: operation.phasePayload.operationArtifact,
+    operationId: operation.operationId,
+    kind: operation.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  }));
+}
+
+function advancePortableRestoreToRestartVerifying(
+  store: InstallationLifecycleStore,
+  initial: InstallationLifecyclePayload,
+  baton: InstallationLifecycleLockBaton,
+): InstallationLifecyclePayload {
+  const phases = ['PREPARED', 'ACTIVATING', 'RESTART_VERIFYING'] as const;
+  let current = initial;
+  for (;;) {
+    const operation = current.coordinatorPayload.currentOperation;
+    if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') {
+      throw new Error('PORTABLE_RESTORE_ACTIVATION_CONTEXT_INVALID');
+    }
+    const index = phases.indexOf(operation.phasePayload.phase as (typeof phases)[number]);
+    if (index === phases.length - 1) return current;
+    if (index < 0) throw new Error('PORTABLE_RESTORE_ACTIVATION_PHASE_INVALID');
+    const next = phases[index + 1]!;
+    current = store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
+      const live = value.coordinatorPayload.currentOperation;
+      if (live?.operationId !== operation.operationId || live.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+        || live.phasePayload.phase !== operation.phasePayload.phase) {
+        throw new Error('PORTABLE_RESTORE_ACTIVATION_PHASE_CHANGED');
+      }
+      return {
+        ...value,
+        launcherControl: {
+          ...value.launcherControl,
+          storeRevision: value.launcherControl.storeRevision + 1,
+        },
+        coordinatorPayload: {
+          ...value.coordinatorPayload,
+          currentOperation: {
+            ...live,
+            phasePayload: { ...live.phasePayload, phase: next },
+          },
+        },
+      };
+    });
+  }
+}
+
+/** Resumes manifest-last cleanup and the terminal CAS after target attestation. */
+export function finalizePortableRestoreActivation(input: {
+  readonly storePath: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly operationId: string;
+  readonly nowMs: number;
+}): void {
+  if (!input.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
+  const store = new InstallationLifecycleStore(input.storePath);
+  const current = store.read();
+  const operation = current?.coordinatorPayload.currentOperation;
+  const active = current?.launcherControl.installationState.mode === 'ACTIVE'
+    ? current.launcherControl.installationState.activePair : null;
+  if (current === null || operation?.operationId !== input.operationId
+    || operation.kind !== 'PORTABLE_RESTORE_ACTIVATION' || operation.phasePayload.phase !== 'FINALIZING'
+    || operation.phasePayload.activationReceipt === null || active === null
+    || operation.phasePayload.targetPairRef.pairSha256 !== sha256Scj1(active)
+    || operation.phasePayload.activationReceipt.pairRef.pairSha256 !== sha256Scj1(active)
+    || current.launcherControl.launcherView !== null
+    || current.launcherControl.applicationBarrier.mode !== 'CLOSED'
+    || current.launcherControl.operationControl?.status !== 'RUNNING') {
+    throw new Error('PORTABLE_RESTORE_FINALIZATION_CONTEXT_INVALID');
+  }
+  const descriptor = operation.phasePayload.operationArtifact;
+  const artifactState = lifecycleOperationArtifactState({
+    descriptor,
+    operationId: operation.operationId,
+    kind: operation.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  if (artifactState === 'INTACT') {
+    const facts = restoreFacts(current);
+    if (sha256Scj1(facts.targetPair) !== sha256Scj1(active)
+      || facts.handoffDigest !== operation.phasePayload.handoffDigest
+      || sha256Scj1(pairRef(facts.previousPair)) !== sha256Scj1(operation.phasePayload.previousPairRef)) {
+      throw new Error('PORTABLE_RESTORE_FINALIZATION_FACTS_INVALID');
+    }
+    removeLifecycleDataGeneration(facts.previousPair, {
+      generationsRoot: current.coordinatorPayload.roots.generationsRoot,
+    });
+  }
+  removeLifecycleOperationArtifact({
+    descriptor,
+    operationId: operation.operationId,
+    kind: operation.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  assertAbsent(descriptor.root, 'PORTABLE_RESTORE_OPERATION_ARTIFACT_STILL_PRESENT');
+  store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => {
+    const live = value.coordinatorPayload.currentOperation;
+    if (live?.operationId !== operation.operationId || live.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+      || live.phasePayload.phase !== 'FINALIZING') {
+      throw new Error('PORTABLE_RESTORE_FINALIZATION_CONTEXT_CHANGED');
+    }
+    const finalStoreRevision = value.launcherControl.storeRevision + 1;
+    return {
+      ...value,
+      launcherControl: {
+        ...value.launcherControl,
+        storeRevision: finalStoreRevision,
+        operationalHealth: 'HEALTHY',
+        applicationBarrier: {
+          mode: 'OPEN',
+          revision: value.launcherControl.applicationBarrier.revision + 1,
+          reason: 'PORTABLE_RESTORE_ACTIVATED',
+          sinceMs: input.nowMs,
+        },
+        operationControl: null,
+      },
+      coordinatorPayload: {
+        ...value.coordinatorPayload,
+        currentOperation: null,
+        terminalReceipts: appendLifecycleTerminalReceipt(value.coordinatorPayload.terminalReceipts, {
+          schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1',
+          operationId: operation.operationId,
+          kind: operation.kind,
+          outcome: 'COMPLETED',
+          completedAtMs: input.nowMs,
+          finalStoreRevision,
+          summaryCode: 'PORTABLE_RESTORE_COMPLETED',
+        }),
+      },
+    };
+  });
+}
+
+/** Resumes target-generation cleanup and terminal rollback after previous-pair attestation. */
+export function finalizePortableRestoreRollback(input: {
+  readonly storePath: string;
+  readonly generationsRoot: string;
+  readonly baton: InstallationLifecycleLockBaton;
+  readonly operationId: string;
+  readonly nowMs: number;
+}): void {
+  if (!input.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
+  const store = new InstallationLifecycleStore(input.storePath);
+  let current = store.read();
+  let operation = current?.coordinatorPayload.currentOperation;
+  if (current === null || operation?.operationId !== input.operationId
+    || operation.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+    || !['RESTART_VERIFYING', 'FINALIZING'].includes(operation.phasePayload.phase)
+    || operation.phasePayload.activationReceipt !== null
+    || current.launcherControl.launcherView !== null
+    || current.launcherControl.applicationBarrier.mode !== 'CLOSED'
+    || current.launcherControl.operationControl?.status !== 'ROLLED_BACK'
+    || current.launcherControl.installationState.mode !== 'ACTIVE'
+    || operation.phasePayload.previousPairRef.pairSha256
+      !== sha256Scj1(current.launcherControl.installationState.activePair)) {
+    throw new Error('PORTABLE_RESTORE_ROLLBACK_FINALIZATION_CONTEXT_INVALID');
+  }
+  if (operation.phasePayload.phase === 'RESTART_VERIFYING') {
+    const facts = restoreFacts(current);
+    if (sha256Scj1(facts.previousPair) !== sha256Scj1(current.launcherControl.installationState.activePair)
+      || facts.handoffDigest !== operation.phasePayload.handoffDigest) {
+      throw new Error('PORTABLE_RESTORE_ROLLBACK_FINALIZATION_FACTS_INVALID');
+    }
+    removeLifecycleDataGeneration(facts.targetPair, { generationsRoot: input.generationsRoot });
+    current = store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => {
+      const live = value.coordinatorPayload.currentOperation;
+      if (live?.operationId !== operation!.operationId || live.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+        || live.phasePayload.phase !== 'RESTART_VERIFYING'
+        || value.launcherControl.operationControl?.status !== 'ROLLED_BACK'
+        || value.launcherControl.launcherView !== null) {
+        throw new Error('PORTABLE_RESTORE_ROLLBACK_FINALIZATION_CONTEXT_CHANGED');
+      }
+      return {
+        ...value,
+        launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
+        coordinatorPayload: {
+          ...value.coordinatorPayload,
+          currentOperation: {
+            ...live,
+            phasePayload: { ...live.phasePayload, phase: 'FINALIZING' },
+          },
+        },
+      };
+    });
+    operation = current.coordinatorPayload.currentOperation;
+  }
+  if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION' || operation.phasePayload.phase !== 'FINALIZING') {
+    throw new Error('PORTABLE_RESTORE_ROLLBACK_FINALIZATION_PHASE_INVALID');
+  }
+  removeLifecycleOperationArtifact({
+    descriptor: operation.phasePayload.operationArtifact,
+    operationId: operation.operationId,
+    kind: operation.kind,
+    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+  });
+  assertAbsent(operation.phasePayload.operationArtifact.root, 'PORTABLE_RESTORE_OPERATION_ARTIFACT_STILL_PRESENT');
+  store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => {
+    const live = value.coordinatorPayload.currentOperation;
+    const liveState = value.launcherControl.installationState;
+    if (live?.operationId !== operation!.operationId || live.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+      || live.phasePayload.phase !== 'FINALIZING'
+      || value.launcherControl.operationControl?.status !== 'ROLLED_BACK'
+      || liveState.mode !== 'ACTIVE'
+      || sha256Scj1(liveState.activePair) !== live.phasePayload.previousPairRef.pairSha256) {
+      throw new Error('PORTABLE_RESTORE_ROLLBACK_TERMINAL_CONTEXT_CHANGED');
+    }
+    const finalStoreRevision = value.launcherControl.storeRevision + 1;
+    return {
+      ...value,
+      launcherControl: {
+        ...value.launcherControl,
+        storeRevision: finalStoreRevision,
+        operationalHealth: 'HEALTHY',
+        applicationBarrier: {
+          mode: 'OPEN', revision: value.launcherControl.applicationBarrier.revision + 1,
+          reason: 'PORTABLE_RESTORE_ROLLED_BACK', sinceMs: input.nowMs,
+        },
+        operationControl: null,
+      },
+      coordinatorPayload: {
+        ...value.coordinatorPayload,
+        currentOperation: null,
+        terminalReceipts: appendLifecycleTerminalReceipt(value.coordinatorPayload.terminalReceipts, {
+          schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1',
+          operationId: operation!.operationId,
+          kind: operation!.kind,
+          outcome: 'ROLLED_BACK',
+          completedAtMs: input.nowMs,
+          finalStoreRevision,
+          summaryCode: 'PORTABLE_RESTORE_TARGET_CRASH_ROLLBACK',
+        }),
+      },
+    };
+  });
 }
 
 /** Waits for the loaded Core to archive one activation operation or expose its durable failure. */
@@ -123,8 +387,9 @@ export function finalizeInstallActivation(input: {
 /** Version-aware target attestation and terminal CAS owner used by the loaded Core. */
 export async function attestStableCoreActivation(input: {
   readonly storePath: string;
+  readonly generationsRoot: string;
   readonly baton: InstallationLifecycleLockBaton;
-  readonly pair: ActivePairV1;
+  readonly pair: ActivePair;
   readonly launchAttemptToken: string | null;
   readonly uiRoot: string;
   readonly nowMs: number;
@@ -134,12 +399,34 @@ export async function attestStableCoreActivation(input: {
   if (!input.baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
   assertDirectDirectory(input.uiRoot, 'STABLE_CORE_UI_ATTESTATION_FAILED');
   const store = new InstallationLifecycleStore(input.storePath);
-  const current = store.read();
+  const current = store.readBeforePortableRestore();
   if (current === null || current.launcherControl.installationState.mode !== 'ACTIVE'
     || sha256Scj1(current.launcherControl.installationState.activePair) !== sha256Scj1(input.pair)) {
     throw new Error('STABLE_CORE_PAIR_ATTESTATION_FAILED');
   }
   if (input.launchAttemptToken === null) {
+    const operation = current.coordinatorPayload.currentOperation;
+    if (operation?.kind === 'PORTABLE_RESTORE_ACTIVATION'
+      && current.launcherControl.launcherView === null
+      && ['RESTART_VERIFYING', 'FINALIZING'].includes(operation.phasePayload.phase)) {
+      if (current.launcherControl.operationControl?.status === 'ROLLED_BACK') {
+        finalizePortableRestoreRollback({
+          storePath: input.storePath,
+          generationsRoot: input.generationsRoot,
+          baton: input.baton,
+          operationId: operation.operationId,
+          nowMs: input.nowMs,
+        });
+      } else {
+        finalizePortableRestoreActivation({
+          storePath: input.storePath,
+          baton: input.baton,
+          operationId: operation.operationId,
+          nowMs: input.nowMs,
+        });
+      }
+      return true;
+    }
     return current.launcherControl.launcherView === null
       && current.launcherControl.applicationBarrier.mode === 'OPEN'
       && current.launcherControl.operationalHealth === 'HEALTHY';
@@ -156,9 +443,14 @@ export async function attestStableCoreActivation(input: {
     || serviceRef.definitionPath !== input.service.definitionPath || serviceRef.definitionDigest !== definitionDigest) {
     throw new Error('STABLE_CORE_SERVICE_ATTESTATION_FAILED');
   }
-  if (view?.activationPhase !== 'RESTART_VERIFYING' || view.launchAttempt?.attemptId !== input.launchAttemptToken
-    || view.targetPair.pairId !== input.pair.pairId || operation === null
-    || current.launcherControl.operationControl?.status !== 'RUNNING') {
+  const attempt = view?.launchAttempt;
+  const targetAttempt = view?.activationPhase === 'RESTART_VERIFYING'
+    && attempt?.phase === 'TARGET' && view.targetPair.pairId === input.pair.pairId;
+  const rollbackAttempt = view?.activationPhase === 'ROLLING_BACK'
+    && attempt?.phase === 'ROLLBACK_PREVIOUS' && view.previousPair?.pairId === input.pair.pairId;
+  if (attempt?.attemptId !== input.launchAttemptToken || operation === null
+    || current.launcherControl.operationControl?.status !== 'RUNNING'
+    || (!targetAttempt && !rollbackAttempt)) {
     throw new Error('STABLE_CORE_ACTIVATION_CONTEXT_INVALID');
   }
   const receipt = {
@@ -177,6 +469,7 @@ export async function attestStableCoreActivation(input: {
   };
 
   if (operation.kind === 'BASELINE_ADOPT') {
+    if (!targetAttempt) throw new Error('BASELINE_ACTIVATION_CONTEXT_INVALID');
     if (operation.phasePayload.phase !== 'RESTART_VERIFYING') throw new Error('BASELINE_ACTIVATION_PHASE_INVALID');
     store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => ({
       ...value,
@@ -195,7 +488,87 @@ export async function attestStableCoreActivation(input: {
     }));
     return false;
   }
-  if (operation.kind !== 'INSTALL' || operation.phasePayload.phase !== 'RESTART_VERIFYING'
+  if (operation.kind === 'PORTABLE_RESTORE_ACTIVATION') {
+    if (current.storeVersion !== 2) throw new Error('PORTABLE_RESTORE_STORE_VERSION_INVALID');
+    const restoreCurrent = advancePortableRestoreToRestartVerifying(store, current, input.baton);
+    const restoreOperation = restoreCurrent.coordinatorPayload.currentOperation;
+    if (restoreOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') {
+      throw new Error('PORTABLE_RESTORE_ACTIVATION_CONTEXT_INVALID');
+    }
+    const facts = restoreFacts(restoreCurrent);
+    if (facts.handoffDigest !== restoreOperation.phasePayload.handoffDigest
+      || sha256Scj1(pairRef(facts.previousPair)) !== sha256Scj1(restoreOperation.phasePayload.previousPairRef)
+      || sha256Scj1(pairRef(facts.targetPair)) !== sha256Scj1(restoreOperation.phasePayload.targetPairRef)
+      || sha256Scj1(facts.previousPair) !== sha256Scj1(view!.previousPair)
+      || sha256Scj1(facts.targetPair) !== sha256Scj1(view!.targetPair)) {
+      throw new Error('PORTABLE_RESTORE_ACTIVATION_FACTS_INVALID');
+    }
+    if (rollbackAttempt) {
+      if (sha256Scj1(facts.previousPair) !== sha256Scj1(input.pair)) {
+        throw new Error('PORTABLE_RESTORE_ROLLBACK_PAIR_INVALID');
+      }
+      store.compareAndSwap(restoreCurrent.launcherControl.storeRevision, input.baton, (value) => {
+        const live = value.coordinatorPayload.currentOperation;
+        const liveState = value.launcherControl.installationState;
+        if (live?.operationId !== restoreOperation.operationId || live.kind !== 'PORTABLE_RESTORE_ACTIVATION'
+          || live.phasePayload.phase !== 'RESTART_VERIFYING'
+          || value.launcherControl.launcherView?.activationPhase !== 'ROLLING_BACK'
+          || value.launcherControl.launcherView.launchAttempt?.attemptId !== input.launchAttemptToken
+          || liveState.mode !== 'ACTIVE' || sha256Scj1(liveState.activePair) !== sha256Scj1(facts.previousPair)) {
+          throw new Error('PORTABLE_RESTORE_ROLLBACK_CONTEXT_CHANGED');
+        }
+        return {
+          ...value,
+          launcherControl: {
+            ...value.launcherControl,
+            storeRevision: value.launcherControl.storeRevision + 1,
+            launcherView: null,
+            operationControl: {
+              operationId: restoreOperation.operationId,
+              kindToken: restoreOperation.kind,
+              status: 'ROLLED_BACK',
+              updatedAtMs: input.nowMs,
+            },
+          },
+        };
+      });
+      finalizePortableRestoreRollback({
+        storePath: input.storePath,
+        generationsRoot: input.generationsRoot,
+        baton: input.baton,
+        operationId: restoreOperation.operationId,
+        nowMs: input.nowMs,
+      });
+      return true;
+    }
+    if (!targetAttempt || sha256Scj1(facts.targetPair) !== sha256Scj1(input.pair)) {
+      throw new Error('PORTABLE_RESTORE_TARGET_PAIR_INVALID');
+    }
+    store.compareAndSwap(restoreCurrent.launcherControl.storeRevision, input.baton, (value) => ({
+      ...value,
+      launcherControl: {
+        ...value.launcherControl,
+        storeRevision: value.launcherControl.storeRevision + 1,
+        launcherView: null,
+      },
+      coordinatorPayload: {
+        ...value.coordinatorPayload,
+        currentOperation: {
+          ...restoreOperation,
+          phasePayload: { ...restoreOperation.phasePayload, phase: 'FINALIZING', activationReceipt: receipt },
+        },
+      },
+    }));
+    finalizePortableRestoreActivation({
+      storePath: input.storePath,
+      baton: input.baton,
+      operationId: restoreOperation.operationId,
+      nowMs: input.nowMs,
+    });
+    return true;
+  }
+  if (operation.kind !== 'INSTALL' || !targetAttempt
+    || operation.phasePayload.phase !== 'RESTART_VERIFYING'
     || operation.phasePayload.operationArtifact === null) {
     throw new Error('INSTALL_ACTIVATION_PHASE_INVALID');
   }

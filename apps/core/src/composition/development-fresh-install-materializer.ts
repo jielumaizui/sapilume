@@ -1,10 +1,10 @@
-import type { ActivePairV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair } from './installation-lifecycle-contract.js';
 import type { InstallLayout } from './install-layout.js';
 import { materializeDataGeneration } from './data-generation-materializer.js';
 import { materializeDevelopmentInstallArtifacts, planDevelopmentStableArtifacts } from './development-install-artifacts.js';
 
 export interface PreparedFreshInstall {
-  readonly pair: ActivePairV1;
+  readonly pair: ActivePair;
   readonly stableRuntime: {
     readonly root: string;
     readonly entrypointRelative: string;
@@ -18,7 +18,7 @@ export interface PreparedFreshInstall {
     readonly digest: string;
     readonly contractVersion: 1;
   };
-  readonly externalAssets: NonNullable<import('./installation-lifecycle-contract.js').InstallationLifecyclePayloadV1['coordinatorPayload']['externalAssets']>;
+  readonly externalAssets: NonNullable<import('./installation-lifecycle-contract.js').InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
   readonly executableInventoryBytes: Uint8Array;
   readonly runtimeInventoryBytes: Uint8Array;
 }
@@ -87,7 +87,7 @@ export class DevelopmentFreshInstallMaterializer {
       migrationsDir: this.source.migrationsDir,
       platform: this.source.platform,
     });
-    const pair: ActivePairV1 = {
+    const pair: ActivePair = {
       pairId: input.pairId,
       executableGenerationId: input.executableGenerationId,
       dataGenerationId: input.dataGenerationId,
@@ -125,7 +125,7 @@ export class DevelopmentFreshInstallMaterializer {
       readonly dataGenerationId: string;
       readonly activePairBindingId: string;
       readonly dataDir: string;
-      readonly dataDirIdentity: ActivePairV1['dataDirIdentity'];
+      readonly dataDirIdentity: ActivePair['dataDirIdentity'];
       readonly lastBuildIdentity: string;
       readonly provenance: 'DEVELOPMENT_LOCAL';
       readonly platform: 'darwin' | 'win32';
@@ -149,7 +149,7 @@ export class DevelopmentFreshInstallMaterializer {
       arch: this.source.arch,
       existingStable: true,
     });
-    const pair: ActivePairV1 = {
+    const pair: ActivePair = {
       pairId: input.pairId,
       executableGenerationId: input.executableGenerationId,
       dataGenerationId: input.retained.dataGenerationId,
@@ -187,7 +187,7 @@ export class DevelopmentFreshInstallMaterializer {
       dataGenerationId: string;
       activePairBindingId: string;
       dataDir: string;
-      dataDirIdentity: ActivePairV1['dataDirIdentity'];
+      dataDirIdentity: ActivePair['dataDirIdentity'];
       schemaFamily: string;
       schemaVersion: number;
       restoreEpoch: number;

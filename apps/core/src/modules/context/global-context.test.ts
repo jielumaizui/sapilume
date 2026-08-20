@@ -132,7 +132,10 @@ function harness(
        'content-1', NULL, NULL, 0, 0, 1, 1, 1
      )`,
   );
-  database.run(`INSERT INTO se_evidence VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1)`);
+  database.run(`INSERT INTO se_evidence (
+    evidence_id, source_revision_id, role, fragment_ordinal,
+    agent_registration_id, created_at_ms
+  ) VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1)`);
   database.run(
     `INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, 1, ?, 1, 1, 1)`,
     createHash('sha256').update(payload).digest('hex'),

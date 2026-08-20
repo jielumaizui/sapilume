@@ -12,7 +12,8 @@ import {
   type RootIdentityV1,
 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
-import type { ActivePairV1, InstallationLifecyclePayloadV1 } from './installation-lifecycle-contract.js';
+import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { cleanupEmptyPortableScratchRoot } from './portable-scratch-discipline.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_OWNED_ARTIFACT_CLEANUP_INVALID: ${detail}`);
@@ -22,7 +23,7 @@ function removeRoot(path: string, parentPath: string): void {
   removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(path, invalid), directoryIdentity(parentPath, invalid));
 }
 
-export function removeLifecycleExecutable(pair: ActivePairV1, expectedInventory: Uint8Array, layout: InstallLayout): void {
+export function removeLifecycleExecutable(pair: ActivePair, expectedInventory: Uint8Array, layout: InstallLayout): void {
   if (!existsSync(pair.executableRoot)) return;
   verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid);
   const actual = developmentExecutableContract({
@@ -34,14 +35,18 @@ export function removeLifecycleExecutable(pair: ActivePairV1, expectedInventory:
   removeRoot(pair.executableRoot, join(layout.generationsRoot, 'executable'));
 }
 
-export function removeLifecycleDataGeneration(pair: ActivePairV1, layout: InstallLayout): void {
+export function removeLifecycleDataGeneration(
+  pair: ActivePair,
+  layout: Pick<InstallLayout, 'generationsRoot'>,
+): void {
   if (!existsSync(pair.dataDir)) return;
   verifyRootIdentityV1(pair.dataDir, pair.dataDirIdentity, invalid);
+  cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);
   removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));
 }
 
 export function removeLifecycleStableRuntime(
-  stable: InstallationLifecyclePayloadV1['launcherControl']['stableRuntime'],
+  stable: InstallationLifecyclePayload['launcherControl']['stableRuntime'],
   expectedInventory: Uint8Array,
 ): void {
   if (!existsSync(stable.root)) return;

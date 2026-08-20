@@ -4,7 +4,14 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
   PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS,
 } from '../modules/data-lifecycle/portable-archive-limits.js';
-import { PORTABLE_RECORD_TYPES, type PortableOwnerRecord } from './portable-owner-records.js';
+import {
+  PORTABLE_RECORD_TYPES,
+  type PortableOwnerCodec,
+  type PortableContentRestoreWritePort,
+  type PortableOwnerRecord,
+  type PortableOwnerRestoreWritePort,
+} from './portable-owner-records.js';
+import { restorePortableOwnerRecord } from './portable-owner-registry.js';
 import {
   readPortableArchiveFrames,
   type PortableArchiveReadReceipt,
@@ -38,6 +45,25 @@ import {
   validText,
 } from './portable-archive-semantic.js';
 import { PortableArchiveRelationships } from './portable-archive-semantic.js';
+
+export interface PortableArchiveSemanticReadReceipt extends PortableArchiveReadReceipt {
+  readonly producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' };
+  readonly exclusions: {
+    readonly agentNativeState: 'EXCLUDED';
+    readonly credentials: 'EXCLUDED';
+    readonly derivedState: 'REBUILD';
+    readonly deviceLocalState: 'EXCLUDED';
+    readonly localModelArtifacts: 'ABSENT_BY_DESIGN';
+  };
+  readonly cutCreatedAtMs: number;
+  readonly databaseSchemaVersion: number;
+  readonly restoreEpoch: number;
+  readonly ownerRecordCount: number;
+  readonly ownerRecordBytes: number;
+  readonly contentCount: number;
+  readonly contentBytes: number;
+  readonly owners: readonly PortableArchiveOwnerSegment[];
+}
 
 interface DecodedFragment {
   readonly logicalId: string;
@@ -138,8 +164,13 @@ export async function readPortableArchive(input: {
   readonly passphrase: string;
   readonly inventory: PortableArchiveInventoryJournal;
   readonly relationships: PortableArchiveRelationshipIndex;
+  readonly restore?: {
+    readonly codecs: readonly PortableOwnerCodec[];
+    readonly targets: readonly PortableOwnerRestoreWritePort[];
+    readonly contentTarget: PortableContentRestoreWritePort;
+  } | undefined;
   readonly signal?: AbortSignal | undefined;
-}): Promise<PortableArchiveReadReceipt> {
+}): Promise<PortableArchiveSemanticReadReceipt> {
   const metadata: ({ readonly segment: PortableArchiveOwnerSegment; readonly digest: string } | null)[] = [null, null, null, null];
   const progress: ReadOwnerProgress[] = OWNER_IDS.map(() => ({
     recordCount: 0,
@@ -208,6 +239,18 @@ export async function readPortableArchive(input: {
         state.logicalBytes += bytes.length;
         relationships.observeContentMetadata(record.contentMeta);
         for (const contentId of record.contentRefs) if (!relationships.hasContentMetadata(contentId)) invalid();
+        if (input.restore !== undefined) {
+          await restorePortableOwnerRecord(input.restore.codecs, input.restore.targets, {
+            ownerId: ownerId(value.ownerOrdinal),
+            ownerOrdinal: value.ownerOrdinal,
+            recordId: record.recordId,
+            recordType: record.recordType,
+            ordinal: record.ordinal,
+            body: record.body,
+            primaryKeyScj1: record.primaryKeyScj1,
+            contentRefs: record.contentRefs,
+          });
+        }
         await input.inventory.append({
           kind: 'OWNER_RECORD', ownerId: ownerId(value.ownerOrdinal), id: record.recordId, totalBytes: bytes.length,
           fullDigest: value.fragment.fullDigest, firstGlobalSequence: globalSequence - value.fragment.partCount + 1,
@@ -221,6 +264,7 @@ export async function readPortableArchive(input: {
       if (value.ownerOrdinal !== 2 || (lastContentId !== null && Buffer.compare(Buffer.from(value.fragment.logicalId), Buffer.from(lastContentId)) <= 0)) invalid();
       relationships.assertContent(value.fragment.logicalId, value.fragment.fullDigest, value.fragment.totalLength);
       relationships.markContentSeen(value.fragment.logicalId);
+      if (input.restore !== undefined) await input.restore.contentTarget.finishContent();
       await input.inventory.append({
         kind: 'CONTENT', ownerId: 'source-evidence', id: value.fragment.logicalId, totalBytes: value.fragment.totalLength,
         fullDigest: value.fragment.fullDigest, firstGlobalSequence: globalSequence - value.fragment.partCount + 1,
@@ -277,6 +321,10 @@ export async function readPortableArchive(input: {
           || (fragment.partIndex + 1 === fragment.partCount && fragment.fragmentOffset + fragment.bytes.length !== fragment.totalLength)) invalid();
         if (active === null) {
           if (fragment.partIndex !== 0 || fragment.fragmentOffset !== 0) invalid();
+          if (frame.kind === 'CONTENT' && input.restore !== undefined) {
+            if (input.restore.contentTarget.ownerId !== 'source-evidence') invalid();
+            await input.restore.contentTarget.beginContent(fragment.logicalId, fragment.totalLength, fragment.fullDigest);
+          }
           active = {
             kind: frame.kind,
             ownerOrdinal: frame.ownerOrdinal,
@@ -293,6 +341,9 @@ export async function readPortableArchive(input: {
           || current.fragment.fullDigest !== fragment.fullDigest || current.nextPart !== fragment.partIndex
           || current.nextOffset !== fragment.fragmentOffset) invalid();
         current.digest.update(fragment.bytes);
+        if (frame.kind === 'CONTENT' && input.restore !== undefined) {
+          await input.restore.contentTarget.writeContent(fragment.bytes);
+        }
         if (current.recordBuffers !== null) current.recordBuffers.push(Buffer.from(fragment.bytes));
         current.nextPart += 1;
         current.nextOffset += fragment.bytes.length;
@@ -438,5 +489,23 @@ export async function readPortableArchive(input: {
     || !Array.isArray(verifiedEof.inventoryChunkDigests) || verifiedEof.inventoryChunkDigests.join('\0') !== inventoryDigests.join('\0')
     || numberValue(verifiedEof.preEofFrameCount) !== preEofFrames || numberValue(verifiedEof.preEofBytes) !== preEofBytes
     || verifiedEof.preEofRollingDigest !== rolling.digest('hex')) invalid();
-  return receipt;
+  return Object.freeze({
+    ...receipt,
+    producer: Object.freeze({ platform: producer.platform, arch: producer.arch }),
+    exclusions: Object.freeze({
+      agentNativeState: exclusions.agentNativeState,
+      credentials: exclusions.credentials,
+      derivedState: exclusions.derivedState,
+      deviceLocalState: exclusions.deviceLocalState,
+      localModelArtifacts: exclusions.localModelArtifacts,
+    }),
+    cutCreatedAtMs: numberValue(cut.cutCreatedAtMs),
+    databaseSchemaVersion: numberValue(compatibilitySchema.version),
+    restoreEpoch: numberValue(cut.restoreEpoch),
+    ownerRecordCount: progress.reduce((sum, value) => sum + value.recordCount, 0),
+    ownerRecordBytes,
+    contentCount: pinCount,
+    contentBytes,
+    owners: Object.freeze(metadata.map((value) => value!.segment)),
+  });
 }

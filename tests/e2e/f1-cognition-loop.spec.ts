@@ -12,10 +12,10 @@ import { routeFetchViaPage } from './browser-fetch';
 import { freePort, runE2ECleanup, shutdownCredentialBroker, spawnOwnedE2EProcess,
   TestProcessResourceOwner, waitForProcessMessage, type ProcessMessage } from './process-message';
 
-let dataDir: string;
+let dataDir: string, runtimeRoot: string, installationRoot: string;
 let canonicalUrl: string;
 let credentialSocketPath: string;
-let codexHome: string;
+let codexHome: string, isolatedWorkDir: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
@@ -46,7 +46,7 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
     [
       commandWorkerScript,
       'core',
-      dataDir,
+      installationRoot,
       credentialSocketPath,
       ...(explicitPort === undefined ? [] : [String(explicitPort)]),
     ],
@@ -59,12 +59,12 @@ async function startCoreInstance(explicitPort?: number): Promise<void> {
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     },
   );
-  coreProcess = child;
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined) {
-    throw new Error('Core command process did not return the canonical URL');
-  }
+  if (result.canonicalUrl === undefined || result.dataDir === undefined || result.runtimeRoot === undefined) throw new Error('Core command process did not return its canonical URL, active data directory and runtime root');
+  coreProcess = child;
   canonicalUrl = result.canonicalUrl;
+  dataDir = result.dataDir;
+  runtimeRoot = result.runtimeRoot;
 }
 
 async function runHook(payload: Record<string, unknown>, bridgeRequestId: string): Promise<Record<string, unknown>> {
@@ -73,7 +73,7 @@ async function runHook(payload: Record<string, unknown>, bridgeRequestId: string
     [
       connectorBridgeWorkerScript,
       'hook',
-      dataDir,
+      runtimeRoot,
       credentialSocketPath,
       codexHome,
       bridgeRequestId,
@@ -103,7 +103,7 @@ function promptPayload(turnId: string, prompt: string): Record<string, unknown> 
     session_id: 'sapilume-e2e-native-session',
     turn_id: turnId,
     transcript_path: join(codexHome, 'unused-transcript.jsonl'),
-    cwd: join(dataDir, 'isolated-work'),
+    cwd: isolatedWorkDir,
     hook_event_name: 'UserPromptSubmit',
     model: 'synthetic-e2e',
     permission_mode: 'default',
@@ -127,7 +127,7 @@ async function stopCoreInstance(): Promise<void> {
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [commandWorkerScript, 'open', dataDir, credentialSocketPath],
+    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -323,12 +323,12 @@ async function activateSyntheticModel(
 
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
-  dataDir = mkdtempSync(join(tmpdir(), 'sapilume-f106-e2e-'));
-  codexHome = join(dataDir, 'codex-home');
-  mkdirSync(codexHome, { recursive: true });
-  mkdirSync(join(dataDir, 'isolated-work'), { recursive: true });
+  installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f106-e2e-'));
+  codexHome = join(installationRoot, 'codex-home');
+  isolatedWorkDir = join(installationRoot, 'isolated-work');
+  for (const path of [codexHome, isolatedWorkDir]) mkdirSync(path, { recursive: true });
   writeFileSync(join(codexHome, 'installation_id'), `${isolatedCodexInstallationId}\n`);
-  credentialSocketPath = join(dataDir, 'credential.sock');
+  credentialSocketPath = join(installationRoot, 'credential.sock');
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
@@ -384,11 +384,11 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
     args: [
       connectorBridgeWorkerScript,
       'mcp',
-      dataDir,
+      runtimeRoot,
       credentialSocketPath,
       codexHome,
     ],
-    cwd: join(dataDir, 'isolated-work'),
+    cwd: isolatedWorkDir,
     stderr: 'pipe',
   });
   const mcp = new Client({ name: 'sapilume-e2e-client', version: '1.0.0' });
@@ -505,7 +505,7 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
-    () => rmSync(dataDir, { recursive: true, force: true }),
+    () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
 

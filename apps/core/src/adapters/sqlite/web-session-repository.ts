@@ -93,4 +93,8 @@ export class SqliteWebSessionRepository implements WebSessions {
     );
     return row !== undefined && row.csrf_token_hash === sha256(csrfToken);
   }
+
+  revokeAll(): number {
+    return this.db.run('DELETE FROM app_web_sessions').changes;
+  }
 }

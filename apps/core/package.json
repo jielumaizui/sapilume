@@ -70,6 +70,10 @@
     "./control-center/portable-archive-contract": {
       "types": "./src/adapters/loopback-http/contracts/portable-archive.ts",
       "import": "./dist/adapters/loopback-http/contracts/portable-archive.js"
+    },
+    "./control-center/portable-restore-contract": {
+      "types": "./src/adapters/loopback-http/contracts/portable-restore.ts",
+      "import": "./dist/adapters/loopback-http/contracts/portable-restore.js"
     }
   },
   "scripts": {

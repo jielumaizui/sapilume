@@ -9,6 +9,21 @@ import {
 } from './p1-global-invariants-test-support.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
+test('history origin wiring requires the exact native and portable origin set', () => {
+  const files = {
+    'apps/core/src/modules/source-evidence/source-evidence-contract.ts':
+      "export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE']);\n",
+    'apps/core/src/modules/source-evidence/source-connector-capture.ts': 'const record = { origin: turn.origin };\n',
+    'apps/core/src/modules/source-evidence/source-file-commit-service.ts': "const record = { origin: 'LIVE' };\n",
+    'apps/core/src/gateway/local-agent-gateway/connector-inbox-drainer.ts': "const live = row.origin === 'LIVE';\n",
+  };
+  assert.equal(analyzeSourceContract(files, () => true).historyContract.originWiring, true);
+
+  files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] =
+    "export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL']);\n";
+  assert.equal(analyzeSourceContract(files, () => true).historyContract.originWiring, false);
+});
+
 test('a Source wiring mutation fails only the Source domain and the aggregate gate', () => {
   const baseline = analyzeRepository(p1r05Fixture());
   const mutantFiles = p1r05Fixture();

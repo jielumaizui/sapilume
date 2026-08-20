@@ -2,7 +2,42 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06E_INSTALLATION_LIFECYCLE_LOCAL_VERIFIED / P2_06D_PORTABLE_RESTORE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0030 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06D_PORTABLE_RESTORE_LOCAL_VERIFIED / P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06D：Empty-install portable restore
+
+standing：`LOCAL_VERIFIED`。本切片完成 SAPPA01 empty-install restore、全量认证、schema 分类、模块 owner 回放、派生索引重建、lifecycle active-pair CAS 与重启激活，并新增 migration `0031`。restore 只接受 E lifecycle owner 确认的空目标，不建立临时 data-generation swap owner；下一切片为 F trusted package upgrade。
+
+### 冻结分母与唯一 owner
+
+- restore preview 必须先完成整个 archive 的 header/frame/terminal 认证与语义验证，再返回 bounded manifest；confirm 重新绑定 archive 文件 identity 与 digest，不能复用 preview 的弱路径。source archive、staging 与 active data generation 均由 no-follow identity/attestation owner 约束。
+- `InstallationLifecycleStore` 继续独占 active executable/data pair、application barrier 与 operation truth。restore 在 lifecycle baton 内校验 empty target，写入 staging generation，完成完整 owner replay、派生重建与 reopen proof 后才做一次 active-pair CAS；旧 active pair 不被覆盖，也不存在目录交换或第二 generation owner。
+- migration `0031_portable_restore.sql` 只新增 restore operation projection。固定 schema classification 将 138 个对象逐项归为 current-build seed、ephemeral bootstrap replacement、restore、nonempty blocker、rebuild 或 device-local discard；registry digest 由 standing gate 精确绑定，未分类或漂移对象直接失败。
+- 四个领域 owner 各自消费 portable records：SourceEvidence、Cognition、UserControl 与 DataLifecycle 不跨模块任意写表。lexical/FTS/read models/display cache 只从 canonical owners 重建，不能成为权限、删除、scope、revision 或 restore truth。
+- activation 使用 lifecycle terminal receipt 与稳定 launcher 重启同一 active pair；启动后的 bootstrap 重新验证 installation/data-generation binding。浏览器路径覆盖 preview、confirm、进度、终态与重启后可见数据。
+
+### 完整审核、共同根因与测试修正
+
+先冻结 archive authentication、empty-target admission、schema classification、四模块 replay、派生重建、staging durability、active-pair CAS、activation、UI/E2E、性能、工具链与 mutation 全分母，再统一修复共同根因。审核发现并收敛的主要问题为：普通 E2E native probe 会回落开发者 profile；onboarding rerun 未使用 persisted registration owner；bridge lifecycle runtime 可回落真实 LaunchAgents；layout matrix 被单测试超时压缩；conversation seed 早于 canonical catalog sync；性能/restore gate 可脱离锁定 runtime；测试 fixture 用非生产数据库布局与错误 record ordinal，无法证明真实 restore。
+
+根修落在 canonical owner：普通测试只从单一显式 absent probe owner 取值，唯一 Codex 探测用隔离 override；onboarding 完成刷新整个 persisted session；bridge 只用 lifecycle `runtimeRoot`；layout matrix 按配置分片但保留全部组合，未提高超时、retry 或 skip；conversation seed 移到 canonical onboarding sync 后。restore fixture 改为生产 `prepareDataGenerationRoot`/数据库路径与生命周期 baton，1000-source record ordinal 按流式 owner 顺序生成，没有保留旁路 fixture。
+
+### 同切片删除与归零
+
+- 没有 restore placeholder、directory swap、dual-read、compat reader、PATH Node fallback、开发者 profile fallback、真实 LaunchAgents fallback、临时 wrapper 或第二 operation/generation owner。
+- 旧测试假设随 canonical onboarding、probe、runtime-root 与 fixture owner 一起删除；四个 layout shard 取代单个超时用例，保留完全相同的尺寸/缩放分母。文件行数 ratchet 暴露测试重复 setup 后，通过合并同责任初始化保持原上限，没有抬高 ratchet。
+- D gate 新增 12 个 restore mutations，其中性能 gate 的 PATH/direct Vitest 与 aggregate omission 都必须被杀死；E aggregate mutation 同步改为当前唯一脚本结构，没有靠旧字符串假绿。
+
+### 最终门禁（同一工作树）
+
+- 锁定 Node `24.19.0` / pnpm `10.30.3` 的 `pnpm test:p2-restore`：schema classification 138 objects / 144 indexes-triggers；Core 17 files / 86 tests；Control Center 2 files / 13 tests；真实 restore Chromium 1/1；D mutations 12/12，全部 PASS。
+- 同一锁定 runtime 的 restore 性能门使用 1000 canonical Sources、每项 64 KiB 内容与派生索引，3 次 warmup + 5 次测量：preview authentication p95 `595.181 ms`、confirm/validate/restore/rebuild/handoff p95 `1563.586 ms`、activation p95 `26.340 ms`、total p95 `2162.824 ms`、peak RSS `610041856` bytes，低于冻结预算。
+- `pnpm test`：Core 228 files / 1186 passed（9 个显式 real/Windows skips）、Control Center 39 files / 162 passed，bridge 与六个 connector 全绿；`pnpm typecheck` PASS。
+- `pnpm test:e2e`：67/67 PASS，8.5 分钟，单 worker；无 retry、skip、超时放宽或分母收缩。
+- `pnpm check:p1-global-invariants`：静态 23/23、P2 adverse behavior 130 executable files、193/193 mutations killed；migration `0001`—`0031` 连续，585 files / 2611 edges / 267 workspace edges，`sccs=[]`、`largeFiles=[]`、`focusedRuntimeDependencies=[]`。
+- `git diff --check`：PASS。双仓 standing 门在产品提交与蓝图 manifest 精确绑定后执行。
+
+全部验证只使用合成 archive/content、隔离临时 data generation、profile/service fixture、本地 Chromium与仓库内发布工具链。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未执行 actual reset、macOS-real、Windows-real、remote Windows、当前环境 restore/cutover、release 或 push。
 
 ## P2-06E：Installation lifecycle owner
 

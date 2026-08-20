@@ -38,6 +38,7 @@ import type { ModelProfileService } from '../../application/model-profiles.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
 import type { PortableArchiveExportCoordinator } from '../../composition/portable-archive-export.js';
+import type { PortableArchiveRestoreCoordinator } from '../../composition/portable-archive-restore.js';
 
 /** Backup/restore use cases wired by the one composition root. */
 export interface BackupRestoreRoutes {
@@ -65,6 +66,8 @@ export interface ControlCenterServerOptions {
   installationId: string;
   sessions: WebSessions;
   userControl: UserControl;
+  /** Runs the one Agent catalog owner after a lifecycle fresh install leaves onboarding. */
+  synchronizeAgentCatalog(): Promise<void>;
   dataLifecycle: DataLifecycle;
   agentRuntime: AgentRuntime;
   agentGateway: LocalAgentGateway;
@@ -83,6 +86,7 @@ export interface ControlCenterServerOptions {
   sourceDirectorySync: SourceDirectorySyncService;
   humanReadableExport: HumanReadableExportCoordinator;
   portableArchive: PortableArchiveExportCoordinator;
+  portableRestore: PortableArchiveRestoreCoordinator | null;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
   cognitionQuality: CognitionQuality;
