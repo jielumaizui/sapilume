@@ -693,15 +693,18 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * spent — never a transport shortcut that answers "saved" early. Whatever
    * remains is picked up later by the lane.
    */
-  async driveInteractive(operationId: string, deadlineMs: number): Promise<void> {
+  async driveInteractive(
+    operationId: string,
+    deadlineMs: number,
+  ): Promise<CognitionCommandView | null> {
     for (;;) {
       const view = this.commandView(operationId);
       if (view === null || view.finalResult !== null || Date.now() >= deadlineMs) {
-        return;
+        return view;
       }
       const claim = this.claimSpecific(operationId);
       if (claim === null) {
-        return;
+        return this.commandView(operationId);
       }
       const signal = AbortSignal.timeout(Math.max(1, deadlineMs - Date.now()));
       await this.executeClaim(claim, signal);

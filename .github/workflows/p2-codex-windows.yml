@@ -5,12 +5,16 @@ on:
   push:
     paths:
       - '.github/workflows/p2-codex-windows.yml'
+      - '.github/workflows/p2-windows-reusable.yml'
       - 'apps/codex-connector/**'
-      - 'packages/agent-connector-bridge/**'
       - 'apps/core/src/adapters/codex/**'
       - 'apps/core/src/adapters/agent-connector/**'
       - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
+      - 'apps/core/src/composition/**'
+      - 'packages/agent-connector-bridge/**'
       - 'packages/contracts/**'
+      - 'scripts/**'
+      - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
 
@@ -18,52 +22,9 @@ permissions:
   contents: read
 
 jobs:
-  codex-windows:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - windows-2022
-          - windows-11-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    env:
-      SAPILUME_ALLOW_WINDOWS_CI: '1'
-      SAPILUME_ALLOW_CODEX_APP_SERVER_REAL: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.30.3
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: npm install --global @openai/codex@0.147.0
-      - run: pnpm build
-      - run: pnpm typecheck
-      - run: pnpm --filter @sapilume/codex-connector test
-      - name: Codex Windows platform and lifecycle
-        run: >-
-          pnpm --filter @sapilume/core exec vitest run
-          src/adapters/codex/codex-cli-process.test.ts
-          src/adapters/codex/codex-agent-adapter.test.ts
-          src/adapters/codex/codex-agent-adapter-handshake.test.ts
-          src/adapters/codex/codex-agent-catalog.integration.test.ts
-          src/adapters/codex/codex-conversation-history-reader.test.ts
-          src/adapters/codex/codex-native-history-source.test.ts
-          src/adapters/codex/codex-rollout-history-source.test.ts
-          src/adapters/codex/codex-session-end-watcher.test.ts
-          src/adapters/agent-connector/agent-connector-binding.integration.test.ts
-          src/adapters/agent-connector/agent-connector-gap-projection.test.ts
-          src/adapters/loopback-http/agent-connector-routes.test.ts
-          src/adapters/codex/platform/windows-codex-probe.test.ts
-          src/adapters/codex/platform/windows-process-identity.test.ts
-          src/adapters/codex/codex-app-server-thread-client.test.ts
-          src/adapters/codex/codex-app-server-real.integration.test.ts
-          src/adapters/codex/codex-plugin-probe.test.ts
-          src/adapters/codex/codex-plugin-installer.test.ts
-          src/adapters/codex/codex-windows-ci.integration.test.ts
-          src/architecture/p2-agent-adapter-boundaries.test.ts
-          src/architecture/import-cycles.test.ts
+  windows:
+    uses: ./.github/workflows/p2-windows-reusable.yml
+    with:
+      suite: codex
+    permissions:
+      contents: read

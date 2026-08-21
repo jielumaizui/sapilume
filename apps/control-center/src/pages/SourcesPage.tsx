@@ -25,6 +25,7 @@ import {
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 import { globalReadState } from '../display-cache/global-read-state';
+import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
 
 export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { refresh, session } = useSession();
@@ -47,6 +48,13 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'sources');
+  const convergenceRevision = useReadModelConvergenceRevision(data?.readModel.readiness ?? null);
+  const queryKey = [
+    kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all',
+    receivedAfter || 'start', receivedBefore || 'end',
+  ].join(':');
+  const resetKey = `${cacheRevision}:${queryKey}`;
+  const lastResetKey = useRef<string | null>(null);
   const sourceQuery = (cursor?: string) => ({
     cursor,
     sourceKind: kind || undefined,
@@ -69,7 +77,6 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
 
   const loadInitial = async (signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
-    const queryKey = [kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all', receivedAfter || 'start', receivedBefore || 'end'].join(':');
     setBusy(true);
     setQueryError(null);
     try {
@@ -117,11 +124,14 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
 
   useEffect(() => {
     requestEpoch.current += 1;
-    setData(null);
+    if (lastResetKey.current !== resetKey) {
+      lastResetKey.current = resetKey;
+      setData(null);
+    }
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [kind, coverage, folderId, originAgentId, receivedAfter, receivedBefore, cacheRevision]);
+  }, [resetKey, convergenceRevision]);
   useEffect(() => {
     const controller = new AbortController();
     void sourcesClient.sourceFolders(controller.signal)

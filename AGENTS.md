@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06G diagnostics and redacted support bundle 已完成本地实现与完整门禁。当前 standing：`P2_06G_DIAGNOSTICS_LOCAL_VERIFIED / P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。G 以单一 build-time `DiagnosticCheck` registry 收敛 offline doctor、online summary/full checks 与 redacted support bundle，直接消费 F 的唯一 `BoundedChildProcessSupervisor` 和 lifecycle truth；没有默认 Agent profile读取、任意 SQL/path、自动修复、上传或第二 diagnostics owner。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows 证据仍 pending，统一留到 I，不阻塞 H 本地审计。当前六个公开 native adapter继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-06H local full audit and closure 已完成本地实现、唯一完整总门与二次逆向审核。当前 standing：`P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED / P2_06I_WINDOWS_VALIDATION_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。H 已将 Windows workflow/toolchain/gate、前台调度、SQLite prepared-statement ownership、read-model convergence 与失效 mutation 收敛到 canonical owners；Project/SCC/GET repair/live legacy/large-file 分母均为零。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows 证据统一进入 I，尚未执行。当前六个公开 native adapter继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F 已本地验证，当前 G 必须直接消费 F 的唯一 `BoundedChildProcessSupervisor` 与 E/F lifecycle truth，把在线 Diagnostics、离线 doctor 和 redacted support bundle 收敛到单一 typed check registry；不得复制 timeout/kill/IPC owner，不得读取默认 Agent profile、自动修复或上传。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径；P2-06B Windows remote CI 已写入但真实 Windows 验收仍 pending，并由 I 汇总。每个问题先冻结完整分母，再按共同根因修复，审核完成后才形成产品本地提交并同步蓝图本地提交。
+- P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证，当前 I 只汇总 same-commit Windows x64/ARM64 remote receipts 与真实 Windows 证据，不得用本地门、workflow 存在或 mock 代替远端/实机验收。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布、14 个矩阵 cell 与实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。

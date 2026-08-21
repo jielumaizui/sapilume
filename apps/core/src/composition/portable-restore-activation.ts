@@ -6,7 +6,7 @@ import type {
 } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
-  InstallationLifecyclePayloadSchema,
+  parseCurrentInstallationLifecyclePayload,
   PortableStagingValidationReceiptSchema,
   type ActivePair,
   type CurrentInstallationLifecyclePayload,
@@ -163,7 +163,7 @@ export class PortableRestoreActivationCoordinator {
           || live.activePairRevision !== operation.expectedActivePairRevision) {
           throw invalid('lifecycle facts changed before PREPARED CAS');
         }
-        return InstallationLifecyclePayloadSchema.parse({
+        return parseCurrentInstallationLifecyclePayload({
           ...value,
           launcherControl: {
             ...live,

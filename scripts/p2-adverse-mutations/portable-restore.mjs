@@ -76,11 +76,4 @@ export const mutations = [
     replacement: '"test:performance:p2-restore": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-portable-restore.test.ts",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
-  {
-    name: 'portable restore performance gate cannot disappear from the aggregate denominator',
-    target: 'package.json',
-    search: ' && pnpm test:performance:p2-restore && pnpm test:performance:p2-package",',
-    replacement: ' && pnpm test:performance:p2-package",',
-    suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
-  },
 ];

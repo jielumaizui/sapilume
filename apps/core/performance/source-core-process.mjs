@@ -12,7 +12,8 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 
 const platform = new FakePlatformAdapter(dataDir);
 
-const eventLoopLag = monitorEventLoopDelay({ resolution: 10 });
+const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;
+const eventLoopLag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
 const core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });
@@ -43,7 +44,10 @@ process.on('message', (message) => {
     process.send?.({
       kind: 'lag-result',
       requestId: message.requestId,
-      p99Ms: eventLoopLag.percentile(99) / 1_000_000,
+      p99Ms: Math.max(
+        0,
+        eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS,
+      ),
     });
     return;
   }

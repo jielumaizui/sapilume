@@ -574,7 +574,7 @@ export async function attestStableCoreActivation(input: {
     return false;
   }
   if (operation.kind === 'PORTABLE_RESTORE_ACTIVATION') {
-    if (current.storeVersion !== 2) throw new Error('PORTABLE_RESTORE_STORE_VERSION_INVALID');
+    if (current.storeVersion === 1) throw new Error('PORTABLE_RESTORE_STORE_VERSION_INVALID');
     const restoreCurrent = advancePortableRestoreToRestartVerifying(store, current, input.baton);
     const restoreOperation = restoreCurrent.coordinatorPayload.currentOperation;
     if (restoreOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') {

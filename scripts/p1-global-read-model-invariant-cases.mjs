@@ -115,6 +115,11 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
       .replace('await terminateFailedStartup(child);', 'throw error;');
   assert.match(failures(leakingStartup).join('\n'), /canonical browser proof/);
 
+  const unadjustedEventLoopMeasurement = p1r08Fixture();
+  unadjustedEventLoopMeasurement['apps/core/performance/source-core-process.mjs'] =
+    'const lag = monitorEventLoopDelay({ resolution: 10 });\n';
+  assert.match(failures(unadjustedEventLoopMeasurement).join('\n'), /canonical browser proof/);
+
   const globalTail = p1r08Fixture();
   globalTail['apps/control-center/src/api/transport.ts'] += '\nconst operationTail = Promise.resolve();\n';
   assert.match(failures(globalTail).join('\n'), /honest state, recovery or navigation owner/);
@@ -209,6 +214,27 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   extendedDefinition.scripts['test:performance'] += ' && pnpm test:performance:p2-future';
   extended['package.json'] = JSON.stringify(extendedDefinition);
   assert.deepEqual(failures(extended), []);
+
+  const nestedPlatform = p1r09Fixture();
+  const nestedPlatformDefinition = JSON.parse(nestedPlatform['package.json']);
+  for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']) {
+    nestedPlatformDefinition.scripts[`test:performance:p2-${child}`] = child;
+  }
+  nestedPlatformDefinition.scripts['test:performance:p2-platform-reliability'] =
+    'node scripts/p2-platform-reliability-gate.mjs performance';
+  nestedPlatformDefinition.scripts['test:performance'] +=
+    ' && pnpm test:performance:p2-platform-reliability';
+  nestedPlatform['package.json'] = JSON.stringify(nestedPlatformDefinition);
+  nestedPlatform['scripts/p2-platform-reliability-gate.mjs'] =
+    ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']
+      .map((child) => `p2-${child}-gate.mjs`).join('\n');
+  assert.deepEqual(failures(nestedPlatform), []);
+
+  const incompleteNestedPlatform = structuredClone(nestedPlatform);
+  incompleteNestedPlatform['scripts/p2-platform-reliability-gate.mjs'] =
+    incompleteNestedPlatform['scripts/p2-platform-reliability-gate.mjs']
+      .replace('p2-diagnostics-gate.mjs', 'missing');
+  assert.match(failures(incompleteNestedPlatform).join('\n'), /aggregate runner/);
 
   const omittedDefinedChild = p1r09Fixture();
   const omittedDefinedChildDefinition = JSON.parse(omittedDefinedChild['package.json']);

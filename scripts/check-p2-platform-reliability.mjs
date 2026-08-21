@@ -1,0 +1,166 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+const SUITES = ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'];
+const DELETED_PATHS = [
+  'apps/core/src/composition/cline-plugin-lifecycle.ts',
+  'apps/core/src/composition/core-service-uninstall.ts',
+  'apps/core/src/composition/external-change-inventory.ts',
+  'apps/core/src/composition/hermes-plugin-lifecycle.ts',
+  'apps/core/src/composition/installer-opencode-plugin.test.ts',
+  'apps/core/src/composition/installer.ts',
+  'apps/core/src/composition/openclaw-plugin-lifecycle.ts',
+  'apps/core/src/composition/opencode-plugin-lifecycle.ts',
+];
+
+function fail(message) {
+  throw new Error(`P2_PLATFORM_RELIABILITY_CHECK_FAILED: ${message}`);
+}
+
+function repositoryRoot(argv) {
+  if (argv.length === 0) return resolve(import.meta.dirname, '..');
+  if (argv.length === 2 && argv[0] === '--root') return resolve(argv[1]);
+  fail('usage: [--root <repository>]');
+}
+
+const root = repositoryRoot(process.argv.slice(2));
+const read = (path) => readFileSync(join(root, path), 'utf8');
+const reusable = read('.github/workflows/p2-windows-reusable.yml');
+const packageJson = JSON.parse(read('package.json'));
+
+function requireText(source, text, detail) {
+  if (!source.includes(text)) fail(detail);
+}
+
+function requireReadOnlyPermissions(source, expectedBlocks, detail) {
+  const lines = source.split('\n');
+  let blocks = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const start = /^(\s*)permissions:\s*$/u.exec(lines[index]);
+    if (start === null) continue;
+    blocks += 1;
+    const indent = start[1].length;
+    const entries = [];
+    for (index += 1; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (line.trim().length === 0 || line.trimStart().startsWith('#')) continue;
+      const currentIndent = line.length - line.trimStart().length;
+      if (currentIndent <= indent) {
+        index -= 1;
+        break;
+      }
+      entries.push(line.trim());
+    }
+    if (entries.length !== 1 || entries[0] !== 'contents: read') fail(detail);
+  }
+  if (blocks !== expectedBlocks) fail(detail);
+}
+
+function triggerPathExists(pattern) {
+  const wildcard = pattern.search(/[*?]/u);
+  if (wildcard < 0) return existsSync(join(root, pattern));
+  const prefix = pattern.slice(0, wildcard).replace(/\/$/u, '');
+  if (existsSync(join(root, prefix))) return true;
+  const parent = dirname(prefix);
+  const leafPrefix = prefix.slice(parent.length + (parent === '.' ? 0 : 1));
+  const absoluteParent = join(root, parent);
+  return existsSync(absoluteParent)
+    && readdirSync(absoluteParent, { encoding: 'utf8' }).some((name) => name.startsWith(leafPrefix));
+}
+
+requireText(reusable, 'fail-fast: false', 'Windows matrix must not cancel the other architecture');
+requireText(reusable, '- windows-2022\n          - windows-11-arm', 'Windows x64/ARM64 matrix drifted');
+requireReadOnlyPermissions(reusable, 1, 'reusable workflow permissions drifted');
+requireText(reusable, 'persist-credentials: false', 'checkout credentials must not persist');
+if (reusable.indexOf('- name: Create isolated runner roots')
+  >= reusable.indexOf('- name: Checkout exact event commit')) {
+  fail('isolated profile roots must exist before checkout consumes the job environment');
+}
+requireText(reusable, 'retention-days: 1', 'remote receipts must expire after one day');
+requireText(reusable, 'if-no-files-found: error', 'missing remote receipt must fail');
+requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}',
+  'remote receipt artifact is not bound to the exact event commit');
+requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
+requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
+for (const variable of [
+  'SAPILUME_DATA_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR',
+  'HERMES_HOME', 'CLINE_HOME', 'OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH',
+  'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'NPM_CONFIG_USERCONFIG',
+]) requireText(reusable, `${variable}: $` + '{{ runner.temp }}', `${variable} escaped runner.temp`);
+
+for (const match of reusable.matchAll(/^\s*uses:\s*([^\s#]+)/gmu)) {
+  const action = match[1];
+  if (!/^actions\/(?:checkout|upload-artifact)@[a-f0-9]{40}$/u.test(action)) {
+    fail(`external action is not an approved immutable SHA: ${action}`);
+  }
+}
+if (/pnpm\/action-setup|actions\/setup-node|@(?![a-f0-9]{40}(?:\s|$))/u.test(
+  reusable.split('\n').filter((line) => line.includes('uses: actions/')).join('\n'),
+)) fail('mutable or duplicate toolchain action remains');
+
+for (const suite of SUITES) {
+  const path = `.github/workflows/p2-${suite}-windows.yml`;
+  const workflow = read(path);
+  requireText(workflow, 'uses: ./.github/workflows/p2-windows-reusable.yml', `${suite} bypasses the reusable owner`);
+  requireText(workflow, `suite: ${suite}`, `${suite} caller is bound to the wrong suite`);
+  requireReadOnlyPermissions(workflow, 2, `${suite} permissions drifted`);
+  const callerUses = [...workflow.matchAll(/^\s*uses:\s*(\S+)/gmu)].map((match) => match[1]);
+  if (callerUses.some((value) => !value.startsWith('./'))) fail(`${suite} caller owns an external action`);
+  const paths = [...workflow.matchAll(/^\s*- '([^']+)'\s*$/gmu)].map((match) => match[1]);
+  for (const pathPattern of paths) {
+    if (!triggerPathExists(pathPattern)) fail(`${suite} trigger references a missing path: ${pathPattern}`);
+  }
+}
+
+const workflowText = readdirSync(join(root, '.github/workflows'), { encoding: 'utf8' })
+  .filter((name) => name.endsWith('.yml')).map((name) => read(`.github/workflows/${name}`)).join('\n');
+if (/\$\{\{\s*(?:secrets\.|github\.token\b)/u.test(workflowText)) {
+  fail('Windows workflows must not consume repository secrets or the ambient token');
+}
+for (const deleted of DELETED_PATHS) {
+  if (workflowText.includes(deleted)) fail(`deleted production path remains in a workflow: ${deleted}`);
+}
+
+const gateRuntime = read('scripts/p2-gate-runtime.mjs');
+const lockedPnpm = read('scripts/run-locked-pnpm.mjs');
+const headers = read('scripts/prepare-node-build-headers.mjs');
+requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
+requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
+requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
+requireText(headers, 'extractNodeSelection(archive, layout, selected, staging, fail)', 'Windows ZIP headers bypass the archive owner');
+if (headers.includes("extractTarSelection(archive, 'J'")) fail('tar-only header extraction remains');
+requireText(read('scripts/p2-windows-ci-receipt.mjs'),
+  'windowsRunnerArchitecture(input.runner) !== process.arch',
+  'Windows receipt does not bind runner label to the tested architecture');
+
+const scripts = packageJson.scripts;
+if (scripts['test:performance:p2-platform-reliability'] !== 'node scripts/p2-platform-reliability-gate.mjs performance') {
+  fail('platform performance owner is absent');
+}
+if (scripts['check:p2-platform-reliability'] !== 'node scripts/p2-platform-reliability-gate.mjs test') {
+  fail('platform reliability owner is absent');
+}
+if (scripts['check:p2-06-local'] !== 'node scripts/p2-06-local-gate.mjs') fail('H total gate owner is absent');
+const rootPerformance = scripts['test:performance'];
+requireText(rootPerformance, 'pnpm test:performance:p2-platform-reliability', 'root performance omits H aggregate');
+for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']) {
+  if (rootPerformance.includes(`test:performance:p2-${child}`)) fail(`root performance duplicates ${child}`);
+}
+const performanceOwner = read('scripts/p2-platform-reliability-gate.mjs');
+for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']) {
+  requireText(performanceOwner, `p2-${child}-gate.mjs`, `platform performance omits ${child}`);
+}
+const totalGate = read('scripts/p2-06-local-gate.mjs');
+let priorCommandOffset = -1;
+for (const command of [
+  "['install', '--offline', '--frozen-lockfile']", "['build']", "['typecheck']", "['test']",
+  "['test:coverage']", "['test:e2e']", "['test:performance']", "['test:p2-portable']",
+  "['test:p2-lifecycle']", "['test:p2-restore']", "['test:p2-package']", "['test:p2-diagnostics']",
+  "['check:p2-standing']", "['check:p1-global-invariants']", "['check:p2-platform-reliability']",
+]) {
+  const offset = totalGate.indexOf(command);
+  if (offset <= priorCommandOffset) fail(`H total gate omits or reorders ${command}`);
+  priorCommandOffset = offset;
+}
+
+process.stdout.write('P2 platform reliability static check: PASS\n');

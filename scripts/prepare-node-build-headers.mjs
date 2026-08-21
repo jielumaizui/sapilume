@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { nodeArtifactFor } from './node-toolchain-contract.mjs';
 import {
   approvedRegularArtifact,
-  extractTarSelection,
+  extractNodeSelection,
   validatedNodeArchive,
 } from './node-toolchain-archive.mjs';
 
@@ -55,6 +55,18 @@ function walk(path, relativePath = '') {
   return files;
 }
 
+function expectedTree(files) {
+  const entries = new Set();
+  for (const file of files) {
+    const segments = file.split('/');
+    for (let index = 1; index < segments.length; index += 1) {
+      entries.add(`${segments.slice(0, index).join('/')}/`);
+    }
+    entries.add(file);
+  }
+  return [...entries].sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+}
+
 function main() {
   const { archive: requestedArchive, destination } = parseArguments(process.argv.slice(2));
   const artifact = nodeArtifactFor(process.platform, process.arch);
@@ -68,16 +80,14 @@ function main() {
   let published = false;
   try {
     const selected = layout.entries
-      .filter((entry) => entry.name.startsWith(`${layout.root}/include/node/`))
+      .filter((entry) => entry.name.startsWith(`${layout.root}/include/node/`)
+        && (layout.archiveType === 'zip' ? !entry.directory : entry.type === '-'))
       .map((entry) => entry.name);
     if (selected.length === 0) fail('Node archive has no headers');
-    extractTarSelection(archive, 'J', selected, staging, fail);
+    extractNodeSelection(archive, layout, selected, staging, fail);
     const extractedRoot = join(staging, layout.root);
     safeDirectory(extractedRoot, 'header archive did not produce its exact root');
-    const expected = layout.entries
-      .filter((entry) => entry.name.startsWith(`${layout.root}/include/`))
-      .map((entry) => entry.name.slice(layout.root.length + 1))
-      .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+    const expected = expectedTree(selected.map((entry) => entry.slice(layout.root.length + 1)));
     const actual = walk(extractedRoot).filter((entry) => entry !== '').sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
     if (actual.join('\n') !== expected.join('\n')) fail('extracted Node headers do not match the verified archive selection');
     renameSync(extractedRoot, destination);

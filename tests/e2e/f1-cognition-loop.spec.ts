@@ -204,6 +204,11 @@ async function navigateTo(page: Page, path: string) {
   await page.locator(`nav a[href="${path}"]`).click();
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }
+
+async function reloadAndWaitForRead(page: Page, pathname: string): Promise<void> {
+  await Promise.all([page.waitForResponse((candidate) => new URL(candidate.url()).pathname === pathname && candidate.status() === 200), page.reload()]);
+  await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+}
 class ModelContractServer {
   readonly recordedSpanCounts: number[] = [];
   private server: Server | null = null;
@@ -374,8 +379,7 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
   await page.getByRole('combobox').first().selectOption('AGENT_CONVERSATION');
   const conversationSource = page.getByRole('button', { name: /AGENT_CONVERSATION/ });
   await expect.poll(async () => {
-    await page.reload();
-    await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+    await reloadAndWaitForRead(page, '/api/v1/sources');
     return conversationSource.count();
   }, { timeout: 30_000 }).toBe(1);
 
@@ -584,8 +588,7 @@ test('an active verified model without the exact remote grant blocks before body
 
   await navigateTo(page, '/workshop');
   await expect.poll(async () => {
-    await page.reload();
-    await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+    await reloadAndWaitForRead(page, '/api/v1/cognition-operations');
     return page.getByText('Permission required', { exact: true }).count();
   }, { timeout: 30_000 }).toBeGreaterThan(0);
   expect(contract.recordedSpanCounts).toEqual([2]);
@@ -624,8 +627,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   await expect
     .poll(
       async () => {
-        await page.reload();
-        await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+        await reloadAndWaitForRead(page, '/api/v1/cognition-hive/tiles');
         return cognitionButton.count();
       },
       { timeout: 30_000 },
@@ -813,8 +815,7 @@ test('Source folders, organization, file update and empty explicit cascade survi
   await navigateTo(page, '/sources');
   const sourceButton = page.getByRole('button', { name: /organized-source\.md/u });
   await expect.poll(async () => {
-    await page.reload();
-    await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+    await reloadAndWaitForRead(page, '/api/v1/sources');
     return sourceButton.count();
   }, { timeout: 30_000 }).toBe(1);
 
@@ -910,8 +911,7 @@ test('default source deletion preserves cognition and never paints a stale cache
   await expect
     .poll(
       async () => {
-        await page.reload();
-        await expect(page.getByText('Opening page…', { exact: true })).toHaveCount(0);
+        await reloadAndWaitForRead(page, '/api/v1/cognition-hive/tiles');
         return cognitionButton.count();
       },
       { timeout: 30_000 },

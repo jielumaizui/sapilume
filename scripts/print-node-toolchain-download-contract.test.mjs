@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import test from 'node:test';
+
+const script = resolve(import.meta.dirname, 'print-node-toolchain-download-contract.mjs');
+
+test('emits exact official x64 and ARM64 Windows artifact contracts', () => {
+  for (const arch of ['x64', 'arm64']) {
+    const result = spawnSync(process.execPath, [script, '--platform', 'win32', '--arch', arch], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const contract = JSON.parse(result.stdout);
+    assert.equal(contract.schema, 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V1');
+    assert.equal(contract.arch, arch);
+    assert.match(contract.node.url, /^https:\/\/nodejs\.org\/dist\/v24\.19\.0\//u);
+    assert.equal(contract.pnpm.url, 'https://registry.npmjs.org/pnpm/-/pnpm-10.30.3.tgz');
+    assert.match(contract.node.sha256, /^[a-f0-9]{64}$/u);
+    assert.equal(contract.pnpm.sha256, 'ff0a72140f6a6d66c0b284f6c9560aff605518e28c29aeac25fb262b74331588');
+  }
+});
+
+test('rejects an unapproved workflow target', () => {
+  const result = spawnSync(process.execPath, [script, '--platform', 'darwin', '--arch', 'arm64'], {
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /accepts only win32 x64 or arm64/u);
+});

@@ -269,7 +269,7 @@ describe('DurableWorkRunner scheduling only', () => {
       lanes,
       onUnexpectedFailure: () => undefined,
     });
-    work.start(1, ['MAINTENANCE']);
+    work.start(1, { lanes: ['MAINTENANCE'] });
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('backlog did not drain')), 1_000);
       void completed.then(() => {
@@ -282,6 +282,59 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(executed).toBe(201);
   });
 
+  it('finishes an admitted maintenance claim, then resumes immediately after a finite foreground burst', async () => {
+    const executed: string[] = [];
+    let releaseFirst!: () => void;
+    let firstStarted!: () => void;
+    let secondFinished!: () => void;
+    const first = new Promise<void>((resolve) => { firstStarted = resolve; });
+    const second = new Promise<void>((resolve) => { secondFinished = resolve; });
+    const work = runner([participant({
+      id: 'maintenance',
+      lane: 'MAINTENANCE',
+      work: ['one', 'two'],
+      execute: async (held) => {
+        executed.push(held.workId);
+        if (held.workId === 'one') {
+          firstStarted();
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        } else {
+          secondFinished();
+        }
+      },
+    })]);
+
+    work.start(60_000, { lanes: ['MAINTENANCE'] });
+    await first;
+    let releaseForeground!: () => void;
+    const foreground = work.withForegroundPriority(
+      () => new Promise<void>((resolve) => { releaseForeground = resolve; }),
+    );
+    releaseFirst();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(executed).toEqual(['one']);
+
+    releaseForeground();
+    await foreground;
+    await Promise.race([
+      second,
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => reject(new Error('maintenance did not resume')), 1_000).unref();
+      }),
+    ]);
+    await work.stop();
+    expect(executed).toEqual(['one', 'two']);
+  });
+
+  it('releases foreground priority after failure without hiding the error', async () => {
+    const work = runner([participant({ id: 'maintenance', lane: 'MAINTENANCE' })]);
+    const failure = Object.assign(new Error('foreground failed'), { code: 'FOREGROUND_FAILED' });
+
+    await expect(work.withForegroundPriority(() => Promise.reject(failure)))
+      .rejects.toBe(failure);
+    expect(await work.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(1);
+  });
+
   it('admits due owner work immediately when the live runtime starts', async () => {
     vi.useFakeTimers();
     const trace: string[] = [];
@@ -291,9 +344,30 @@ describe('DurableWorkRunner scheduling only', () => {
       execute: async () => { trace.push('captured'); },
     })]);
 
-    work.start(60_000, ['CAPTURE']);
+    work.start(60_000, { lanes: ['CAPTURE'] });
     await vi.waitFor(() => expect(trace).toEqual(['captured']));
     expect(vi.getTimerCount()).toBe(1);
+    await work.stop();
+  });
+
+  it('defers a registered lane until its first normal poll without losing due work', async () => {
+    vi.useFakeTimers();
+    const trace: string[] = [];
+    const work = runner([participant({
+      id: 'startup-maintenance',
+      lane: 'MAINTENANCE',
+      execute: async () => { trace.push('maintained'); },
+    })]);
+
+    work.start(60_000, { lanes: ['MAINTENANCE'], initialPass: false });
+    await Promise.resolve();
+    expect(trace).toEqual([]);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(trace).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    // MAINTENANCE deliberately crosses a setImmediate boundary between its
+    // claim and apply transactions; let the fake clock enter that turn.
+    await vi.waitFor(() => expect(trace).toEqual(['maintained']));
     await work.stop();
   });
 
@@ -356,7 +430,7 @@ describe('DurableWorkRunner scheduling only', () => {
       }),
     });
     const work = runner([blocked]);
-    work.start(10, ['CAPTURE']);
+    work.start(10, { lanes: ['CAPTURE'] });
     await vi.advanceTimersByTimeAsync(10);
     let stopped = false;
     const stopping = work.stop().then(() => { stopped = true; });
@@ -384,7 +458,7 @@ describe('DurableWorkRunner scheduling only', () => {
       id: 'maintenance', lane: 'MAINTENANCE', execute: async () => { maintenanceRan = true; },
     });
     const work = runner([broken, maintenance], (lane, code) => failures.push([lane, code]));
-    work.start(10, ['CAPTURE', 'MAINTENANCE']);
+    work.start(10, { lanes: ['CAPTURE', 'MAINTENANCE'] });
     await vi.advanceTimersByTimeAsync(20);
     await work.stop();
 

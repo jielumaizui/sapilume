@@ -7,6 +7,7 @@ export type SqliteValue = string | number | bigint | Buffer | null;
 
 const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
 const WRITER_PAGE_CACHE_KIB = 64 * 1024;
+const PREPARED_STATEMENT_CACHE_LIMIT = 512;
 const SQLITE_VEC_VERSION = 'v0.1.9';
 
 function loadVectorExtension(driver: Database.Database): void {
@@ -37,6 +38,11 @@ export interface SqliteRunResult {
  * mechanics on this side of the seam.
  */
 export class SqliteDatabase {
+  private readonly statements = new Map<
+    string,
+    Database.Statement<SqliteValue[], unknown>
+  >();
+
   constructor(private readonly driver: Database.Database) {}
 
   get isOpen(): boolean {
@@ -48,28 +54,32 @@ export class SqliteDatabase {
   }
 
   exec(sql: string): void {
+    // exec owns schema/DDL batches as well as data scripts. Never let a
+    // previously compiled query plan survive an index/table mutation and turn
+    // an invariant probe into a stale-plan false green.
+    this.statements.clear();
     this.driver.exec(sql);
   }
 
   run(sql: string, ...parameters: SqliteValue[]): SqliteRunResult {
-    const result = this.driver.prepare(sql).run(...parameters);
+    const result = this.statement(sql).run(...parameters);
     return { changes: result.changes, lastInsertRowid: result.lastInsertRowid };
   }
 
   /** Prepares once for a bounded owner-local bulk insert/update inside a caller transaction. */
   runMany(sql: string, rows: readonly (readonly SqliteValue[])[]): number {
-    const statement = this.driver.prepare(sql);
+    const statement = this.statement(sql);
     let changes = 0;
     for (const row of rows) changes += statement.run(...row).changes;
     return changes;
   }
 
   get<T>(sql: string, ...parameters: SqliteValue[]): T | undefined {
-    return this.driver.prepare(sql).get(...parameters) as T | undefined;
+    return this.statement(sql).get(...parameters) as T | undefined;
   }
 
   all<T>(sql: string, ...parameters: SqliteValue[]): T[] {
-    return this.driver.prepare(sql).all(...parameters) as T[];
+    return this.statement(sql).all(...parameters) as T[];
   }
 
   iterate<T>(sql: string, ...parameters: SqliteValue[]): IterableIterator<T> {
@@ -122,6 +132,31 @@ export class SqliteDatabase {
 
   close(): void {
     this.driver.close();
+    this.statements.clear();
+  }
+
+  /**
+   * better-sqlite3 releases one-off native statements only when their JS
+   * wrappers are collected. A large owner transaction can therefore retain
+   * gigabytes while repeatedly preparing the same handful of repository SQL
+   * strings. Keep one bounded LRU at the adapter that owns preparation.
+   * Iterators deliberately stay outside it because a caller may keep an
+   * iterator busy while another query runs.
+   */
+  private statement(sql: string): Database.Statement<SqliteValue[], unknown> {
+    const cached = this.statements.get(sql);
+    if (cached !== undefined) {
+      this.statements.delete(sql);
+      this.statements.set(sql, cached);
+      return cached;
+    }
+    const statement = this.driver.prepare<SqliteValue[], unknown>(sql);
+    if (this.statements.size === PREPARED_STATEMENT_CACHE_LIMIT) {
+      const oldest = this.statements.keys().next().value;
+      if (oldest !== undefined) this.statements.delete(oldest);
+    }
+    this.statements.set(sql, statement);
+    return statement;
   }
 }
 

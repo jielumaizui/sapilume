@@ -23,6 +23,16 @@ export interface RunDueNowOptions {
   readonly inheritedExclusive?: ApplicationExclusiveAdmission;
 }
 
+export interface StartOwnerWorkOptions {
+  readonly lanes?: readonly OwnerWorkLane[];
+  /**
+   * Admit the first tick when the lane is registered. Core uses a deferred
+   * first pass for MODEL/MAINTENANCE so a large SQLite backlog cannot delay
+   * publishing the already-bound runtime surface.
+   */
+  readonly initialPass?: boolean;
+}
+
 export class OwnerWorkClaimInvalid extends Error {
   readonly code = 'OWNER_WORK_CLAIM_INVALID';
 
@@ -50,6 +60,14 @@ export class DurableWorkRunner {
   /** Foreground passes are also writer admission and must drain before a cut. */
   private readonly activeForegroundPasses = new Set<Promise<number>>();
   private claimAdmissionSuspended = false;
+  /**
+   * Bounded user-facing work may finish owner mutations directly instead of
+   * waiting for a polling lane. While such work is active, MAINTENANCE keeps
+   * any claim it already owns but does not claim another one. This is only an
+   * in-memory scheduling priority: owner receipts and retry state remain in
+   * their canonical tables, and CAPTURE/MODEL continue independently.
+   */
+  private foregroundPriorityHolders = 0;
 
   constructor(
     private readonly dependencies: {
@@ -94,6 +112,25 @@ export class DurableWorkRunner {
   }
 
   /**
+   * Gives a bounded foreground operation priority over new MAINTENANCE
+   * claims. Parallel/nested callers share one lease count; releasing the last
+   * lease immediately wakes the live MAINTENANCE lane instead of waiting for
+   * its next polling interval.
+   */
+  async withForegroundPriority<T>(operation: () => Promise<T>): Promise<T> {
+    this.foregroundPriorityHolders += 1;
+    try {
+      return await operation();
+    } finally {
+      this.foregroundPriorityHolders -= 1;
+      if (this.foregroundPriorityHolders === 0) {
+        const controller = this.controllers.get('MAINTENANCE');
+        if (controller !== undefined) this.startTick('MAINTENANCE', controller);
+      }
+    }
+  }
+
+  /**
    * Stops new durable-work claims and drains all claims that were already
    * admitted. Portable cuts use this before their short mutation-exclusive
    * section; the runner remains the sole scheduler and claim owner.
@@ -128,7 +165,8 @@ export class DurableWorkRunner {
     return attempted;
   }
 
-  start(intervalMs: number, lanes: readonly OwnerWorkLane[] = OWNER_WORK_LANES): void {
+  start(intervalMs: number, options: StartOwnerWorkOptions = {}): void {
+    const lanes = options.lanes ?? OWNER_WORK_LANES;
     for (const lane of lanes) {
       if (this.timers.has(lane)) {
         continue;
@@ -143,10 +181,11 @@ export class DurableWorkRunner {
       }, intervalMs);
       timer.unref();
       this.timers.set(lane, timer);
-      // The listener and runtime record are already live when composition
-      // starts the runner. Admit the first bounded tick now instead of adding
-      // one polling interval to every cold catch-up.
-      this.startTick(lane, controller);
+      if (options.initialPass !== false) {
+        // Callers that have already published their live surface may request
+        // immediate catch-up instead of paying one polling interval.
+        this.startTick(lane, controller);
+      }
     }
   }
 
@@ -218,6 +257,7 @@ export class DurableWorkRunner {
     inheritedExclusive?: ApplicationExclusiveAdmission,
   ): Promise<number> {
     if (this.claimAdmissionSuspended) return 0;
+    if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;
     const config = this.dependencies.lanes[lane];
     let attempted = 0;
     let structuralFailure: unknown = null;
@@ -267,7 +307,12 @@ export class DurableWorkRunner {
     inheritedExclusive?: ApplicationExclusiveAdmission,
   ): Promise<number> {
     let attempted = 0;
-    while (attempted < quantum && !signal.aborted && !this.claimAdmissionSuspended) {
+    while (
+      attempted < quantum &&
+      !signal.aborted &&
+      !this.claimAdmissionSuspended &&
+      this.foregroundPriorityHolders === 0
+    ) {
       const claims = this.claimDue(participant, Date.now(), 1);
       if (claims.length > 1) {
         throw new Error('MAINTENANCE_PARTICIPANT_PRECLAIMED_WORK');

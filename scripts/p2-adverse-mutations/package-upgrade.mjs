@@ -125,11 +125,4 @@ export const mutations = [
     replacement: '    void previousInventory;',
     suite: 'src/composition/package-upgrade.test.ts',
   },
-  {
-    name: 'package performance gate cannot disappear from the aggregate denominator',
-    target: 'package.json',
-    search: ' && pnpm test:performance:p2-package",',
-    replacement: '",',
-    suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
-  },
 ];

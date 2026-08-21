@@ -25,6 +25,7 @@ import {
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 import { globalReadState } from '../display-cache/global-read-state';
+import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
 
 const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
 function hiveQueryKey(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number }): string {
@@ -47,6 +48,9 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'hive');
+  const convergenceRevision = useReadModelConvergenceRevision(
+    tile?.readModel.readiness ?? list?.readModel.readiness ?? null,
+  );
   const tileWindow = useMemo(
     () => viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan),
     [viewport, scale, pan],
@@ -87,7 +91,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
       active = false;
       controller.abort();
     };
-  }, [tileKey, cacheRevision]);
+  }, [tileKey, cacheRevision, convergenceRevision]);
 
   const loadList = async (cursor?: string, signal?: AbortSignal) => {
     const epoch = listEpoch.current;
@@ -109,7 +113,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     const controller = new AbortController();
     void loadList(undefined, controller.signal);
     return () => controller.abort();
-  }, [cacheRevision]);
+  }, [cacheRevision, convergenceRevision]);
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
   const currentResponse = tile ?? list;
   const readState = globalReadState({

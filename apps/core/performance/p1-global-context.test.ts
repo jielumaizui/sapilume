@@ -131,9 +131,13 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   const evidencePayload = Buffer.from('canonical evidence');
   const evidenceDigest = createHash('sha256').update(evidencePayload).digest('hex');
   database.run(
-    `INSERT INTO se_sources VALUES (
+    `INSERT INTO se_sources (
+       source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
+       connector_installation_id, native_session_id, portable_origin_id,
+       source_generation, lifecycle_state, created_at_ms
+     ) VALUES (
        'source-performance', 'user-1', 'FILE', x'01', NULL, NULL, NULL,
-       1, 'ACTIVE', 1
+       NULL, 1, 'ACTIVE', 1
      )`,
   );
   database.run(
@@ -153,8 +157,11 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
      )`,
   );
   database.run(
-    `INSERT INTO se_evidence VALUES (
-       'evidence-performance', 'source-revision-performance', 'DOCUMENT', 0, NULL, 1
+    `INSERT INTO se_evidence (
+       evidence_id, source_revision_id, role, fragment_ordinal,
+       agent_registration_id, portable_origin_id, created_at_ms
+     ) VALUES (
+       'evidence-performance', 'source-revision-performance', 'DOCUMENT', 0, NULL, NULL, 1
      )`,
   );
   database.run(

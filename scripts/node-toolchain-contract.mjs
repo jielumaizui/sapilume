@@ -2,6 +2,7 @@ export const NODE_VERSION = '24.19.0';
 export const PNPM_VERSION = '10.30.3';
 export const PNPM_ARTIFACT = Object.freeze({
   name: 'pnpm-10.30.3.tgz',
+  url: 'https://registry.npmjs.org/pnpm/-/pnpm-10.30.3.tgz',
   bytes: 4491640,
   sha256: 'ff0a72140f6a6d66c0b284f6c9560aff605518e28c29aeac25fb262b74331588',
   integrity: 'sha512-yWHR4KLY41TsqlFmuCJRZmi39Ey1vZUSLVkN2Bki9gb1RzttI+xKW+Bef80Y6EiNR9l4u+mBhy8RRdBumnQAFw==',
@@ -33,7 +34,10 @@ export function nodeArtifactFor(platform, arch) {
   if (artifact === undefined) {
     throw new Error(`unsupported Node toolchain target: ${platform}/${arch}`);
   }
-  return artifact;
+  return Object.freeze({
+    ...artifact,
+    url: `https://nodejs.org/dist/v${NODE_VERSION}/${artifact.name}`,
+  });
 }
 
 export function toolchainDirectoryName(platform, arch) {

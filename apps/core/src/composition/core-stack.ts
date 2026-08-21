@@ -463,10 +463,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       failureProjection.history();
     },
   });
-  const commandRouter = new ApplicationCommandRouter({
-    cognition,
-    interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
-  });
   const retrieval = buildRetrievalStack({
     databasePath: deps.databasePath,
     vectors: cognitionVectorGeneration,
@@ -696,6 +692,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
         `${lane} owner-work lane failed with ${errorCode}`,
       );
     },
+  });
+  const commandRouter = new ApplicationCommandRouter({
+    cognition,
+    foregroundWork: durableWorkRunner,
+    interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
   const portableArchive = createPortableArchive({
     database, dataLifecycle, admissionGate: deps.admissionGate, durableWorkRunner,

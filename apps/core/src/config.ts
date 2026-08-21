@@ -160,7 +160,7 @@ export const config = {
     value: 250,
     unit: 'ms',
     owner: 'support',
-    defaultSource: 'F0-07 bounded owner polling cadence; due work also runs immediately at boot',
+    defaultSource: 'F0-07 bounded owner polling cadence; CAPTURE catches up at boot while MODEL/MAINTENANCE start after the live surface',
     adjustableBy: 'owning slice after measurement',
   }),
   ownerWorkClaimLeaseMs: entry({

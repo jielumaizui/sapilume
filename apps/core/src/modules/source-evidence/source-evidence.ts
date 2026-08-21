@@ -591,16 +591,16 @@ export class SourceEvidence {
     const scalarLength = unicodeScalarLength(input.quote);
     if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
     const resolution = this.exactQuoteReadTail
-      .then(() => {
+      .then(async () => {
         const nowMs = performance.now();
-        if (nowMs < this.exactQuoteTimerTurnDeadlineMs) return scheduler.yield();
-        // better-sqlite3 is synchronous. A bounded timer turn keeps a burst of
-        // exact-quote reads responsive to actual query cost rather than a
-        // machine-dependent request count, while preserving owner order.
-        this.exactQuoteTimerTurnDeadlineMs = nowMs + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
-        return scheduler.wait(0);
-      })
-      .then(() => this.resolveExactQuoteNow(input.quote));
+        if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
+          // better-sqlite3 is synchronous. Drain ordered reads for one bounded
+          // elapsed-time quantum, then enter a real timer turn before continuing.
+          await scheduler.wait(0);
+          this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
+        }
+        return this.resolveExactQuoteNow(input.quote);
+      });
     this.exactQuoteReadTail = resolution.then(() => undefined, () => undefined);
     return resolution;
   }

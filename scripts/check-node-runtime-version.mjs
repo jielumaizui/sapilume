@@ -58,7 +58,9 @@ function fileDescriptor(root, path, modeClass) {
     fail('toolchain inventory contains a non-regular or oversized file');
   }
   const expectedMode = modeClass === 'EXECUTABLE_0755' ? 0o755 : 0o644;
-  if (Number(entry.mode & 0o777n) !== expectedMode) fail('toolchain file mode does not match its inventory class');
+  if (process.platform !== 'win32' && Number(entry.mode & 0o777n) !== expectedMode) {
+    fail('toolchain file mode does not match its inventory class');
+  }
   return { path, bytes: Number(entry.size), modeClass, sha256: sha256File(absolute) };
 }
 

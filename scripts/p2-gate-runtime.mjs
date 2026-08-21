@@ -3,6 +3,7 @@ import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { prependExecutableDirectory } from './process-platform-contract.mjs';
 
 function fail(code, message) {
   throw new Error(`${code}: ${message}`);
@@ -29,7 +30,7 @@ export function createP2GateRuntime(input) {
       cwd: input.repositoryRoot,
       env: {
         ...process.env,
-        PATH: `${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`,
+        PATH: prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? ''),
         npm_config_offline: 'true',
         npm_config_prefer_offline: 'true',
         npm_config_update_notifier: 'false',

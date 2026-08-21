@@ -41,11 +41,14 @@ describe('P2-06 platform-service ownership boundary', () => {
       'node scripts/p2-restore-gate.mjs performance',
     );
     expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
-      'pnpm test:performance:p2-lifecycle',
+      'pnpm test:performance:p2-platform-reliability',
     );
-    expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
-      'pnpm test:performance:p2-restore',
+    const platformPerformance = readFileSync(
+      new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url),
+      'utf8',
     );
+    expect(platformPerformance).toContain("'p2-lifecycle-gate.mjs'");
+    expect(platformPerformance).toContain("'p2-restore-gate.mjs'");
     for (const owner of [gate, portableGate, restoreGate]) {
       expect(owner).toContain('createP2GateRuntime({');
     }

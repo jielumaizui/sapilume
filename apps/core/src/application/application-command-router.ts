@@ -43,6 +43,10 @@ export interface ConnectorCognitionCommandInput {
   readonly targetHint: CognitionTargetHint | null;
 }
 
+export interface ForegroundWorkScheduler {
+  withForegroundPriority<T>(operation: () => Promise<T>): Promise<T>;
+}
+
 /** The fixed next-action guidance of the non-success finals (bilingual). */
 const FINAL_RESULT_USER_ACTIONS: Partial<
   Record<ExplicitCommandResult, { readonly zh: string; readonly en: string }>
@@ -75,6 +79,7 @@ export class ApplicationCommandRouter {
   constructor(
     private readonly dependencies: {
       cognition: Cognition;
+      foregroundWork: ForegroundWorkScheduler;
       /** The bounded interactive wait of one submit (not a tunable owner key). */
       interactiveBudgetMs: number;
     },
@@ -89,15 +94,17 @@ export class ApplicationCommandRouter {
 
   /** Browser entry into the one UserCognitionSpace. */
   async submitBrowserCommand(input: BrowserCognitionCommandInput): Promise<CognitionCommandOutcome> {
-    const receipt = await this.admit(() => this.dependencies.cognition.submit({
-      kind: input.kind,
-      channel: 'BROWSER',
-      commandText: input.commandText,
-      callerIdempotencyKey: input.callerIdempotencyKey,
-      agentRegistrationId: null,
-      targetHint: input.targetHint,
-    }));
-    return this.driveAndProject(receipt.operationId);
+    return this.dependencies.foregroundWork.withForegroundPriority(async () => {
+      const receipt = await this.admit(() => this.dependencies.cognition.submit({
+        kind: input.kind,
+        channel: 'BROWSER',
+        commandText: input.commandText,
+        callerIdempotencyKey: input.callerIdempotencyKey,
+        agentRegistrationId: null,
+        targetHint: input.targetHint,
+      }));
+      return this.driveAndProject(receipt.operationId);
+    });
   }
 
   /**
@@ -107,15 +114,17 @@ export class ApplicationCommandRouter {
   async submitConnectorCommand(
     input: ConnectorCognitionCommandInput,
   ): Promise<CognitionCommandOutcome> {
-    const receipt = await this.admit(() => this.dependencies.cognition.submit({
-      kind: input.kind,
-      channel: 'MCP',
-      commandText: input.commandText,
-      callerIdempotencyKey: input.callerIdempotencyKey,
-      agentRegistrationId: input.agentRegistrationId,
-      targetHint: input.targetHint,
-    }));
-    return this.driveAndProject(receipt.operationId);
+    return this.dependencies.foregroundWork.withForegroundPriority(async () => {
+      const receipt = await this.admit(() => this.dependencies.cognition.submit({
+        kind: input.kind,
+        channel: 'MCP',
+        commandText: input.commandText,
+        callerIdempotencyKey: input.callerIdempotencyKey,
+        agentRegistrationId: input.agentRegistrationId,
+        targetHint: input.targetHint,
+      }));
+      return this.driveAndProject(receipt.operationId);
+    });
   }
 
   /**
@@ -158,11 +167,10 @@ export class ApplicationCommandRouter {
   }
 
   private async driveAndProject(operationId: string): Promise<CognitionCommandOutcome> {
-    await this.dependencies.cognition.driveInteractive(
+    const view = await this.dependencies.cognition.driveInteractive(
       operationId,
       Date.now() + this.dependencies.interactiveBudgetMs,
     );
-    const view = this.dependencies.cognition.commandView(operationId);
     if (view === null) {
       throw new CognitionCommandInvalid('the submitted operation has no command record');
     }

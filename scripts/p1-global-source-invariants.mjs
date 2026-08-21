@@ -125,8 +125,13 @@ export function analyzeSourceContract(files, isProductionPath) {
   const lifecycleContract = files['apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts'] ?? '';
   const gardenSummary = files['apps/core/src/support/read-models/garden-summary-read-model.ts'] ?? '';
   const sourceFacade = files['apps/core/src/modules/source-evidence/source-evidence.ts'] ?? '';
+  const commandRouter = files['apps/core/src/application/application-command-router.ts'] ?? '';
+  const durableWorkRunner = files[
+    'apps/core/src/support/durable-work/durable-work-runner.ts'
+  ] ?? '';
   const dataLifecycleOwner = files['apps/core/src/modules/data-lifecycle/data-lifecycle.ts'] ?? '';
   const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
+  const coreStackLifecycle = files['apps/core/src/composition/core-stack-lifecycle.ts'] ?? '';
   const historyComposition = files[
     'apps/core/src/composition/source-conversation-history-stack.ts'
   ] ?? '';
@@ -176,7 +181,24 @@ export function analyzeSourceContract(files, isProductionPath) {
       exactQuoteOwner:
         !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction) &&
         /SMALL_BATCH_RECEIPTS = 128/.test(sourceProduction) &&
-        /SMALL_BATCH_PAYLOAD_BYTES = 192 \* 1024/.test(sourceProduction),
+        /SMALL_BATCH_PAYLOAD_BYTES = 192 \* 1024/.test(sourceProduction) &&
+        /EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8/.test(sourceFacade) &&
+        /if \(nowMs >= this\.exactQuoteTimerTurnDeadlineMs\) \{[\s\S]{0,240}await scheduler\.wait\(0\)[\s\S]{0,240}performance\.now\(\) \+ EXACT_QUOTE_TIMER_TURN_BUDGET_MS/.test(
+          sourceFacade,
+        ) &&
+        !/scheduler\.yield\(\)/.test(sourceFacade),
+      foregroundScheduling:
+        /async withForegroundPriority<T>\(operation: \(\) => Promise<T>\)/.test(durableWorkRunner) &&
+        /lane === 'MAINTENANCE' && this\.foregroundPriorityHolders > 0/.test(durableWorkRunner) &&
+        /this\.foregroundPriorityHolders === 0/.test(durableWorkRunner) &&
+        /this\.startTick\('MAINTENANCE', controller\)/.test(durableWorkRunner) &&
+        (commandRouter.match(/this\.dependencies\.foregroundWork\.withForegroundPriority/g)?.length ?? 0) === 2 &&
+        /foregroundWork:\s*durableWorkRunner/.test(coreStack),
+      startupScheduling:
+        /start\(intervalMs: number, options: StartOwnerWorkOptions = \{\}\)/.test(durableWorkRunner) &&
+        /if \(options\.initialPass !== false\)/.test(durableWorkRunner) &&
+        /durableWorkRunner\.start\(intervalMs, \{ initialPass: false \}\)/.test(coreStackLifecycle) &&
+        /lanes:\s*\['CAPTURE'\]/.test(rootComposition),
       officeWorker: {
         parseLibrariesOnlyInWorker:
           parseLibraryOutsideWorker.length === 0 &&

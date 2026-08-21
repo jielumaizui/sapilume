@@ -538,6 +538,12 @@ export function validateAnalysis(analysis) {
     if (!source.cascadeConfirmGate) failures.push('performance: 10k cascade confirm gate is missing or widened');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
+    if (!source.foregroundScheduling) {
+      failures.push('performance: interactive Source work no longer yields MAINTENANCE fairly at the canonical runner');
+    }
+    if (!source.startupScheduling) {
+      failures.push('runtime: synchronous MAINTENANCE catch-up can delay the bound Core surface');
+    }
   }
   if (global && entries.some((entry) => entry.version >= 8)) {
     const scope = analysis.performance.sourceContract.scopeV2Contract;

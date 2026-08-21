@@ -30,7 +30,6 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
   const locale = session.userControl.locale ?? 'en';
   const runChecks = async () => {
     setChecking(true);
-    setCheckReceipt(null);
     setCheckRequestFailed(false);
     try {
       const receipt = await diagnosticsClient.recheck();

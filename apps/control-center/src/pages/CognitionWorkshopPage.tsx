@@ -21,6 +21,7 @@ import {
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 import { globalReadState } from '../display-cache/global-read-state';
+import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
 
 const WORKSHOP_STATE_KEYS = {
   received: 'workshopStateReceived',
@@ -52,9 +53,12 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'workshop');
+  const convergenceRevision = useReadModelConvergenceRevision(data?.readModel.readiness ?? null);
+  const queryKey = state || 'all';
+  const resetKey = `${cacheRevision}:${queryKey}`;
+  const lastResetKey = useRef<string | null>(null);
   const loadInitial = async (signal?: AbortSignal) => {
     const epoch = requestEpoch.current;
-    const queryKey = state || 'all';
     setBusy(true);
     setError(null);
     try {
@@ -104,11 +108,14 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   };
   useEffect(() => {
     requestEpoch.current += 1;
-    setData(null);
+    if (lastResetKey.current !== resetKey) {
+      lastResetKey.current = resetKey;
+      setData(null);
+    }
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [state, cacheRevision]);
+  }, [resetKey, convergenceRevision]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readState = globalReadState({ data, queryError: error, rowCount: rows.length });
   const readModel = data?.readModel ?? null;

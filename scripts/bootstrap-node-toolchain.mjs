@@ -157,6 +157,18 @@ function writeRegular(path, bytes, mode) {
   }
 }
 
+function fsyncDirectory(path) {
+  // Windows does not expose directory handles compatible with fs.fsyncSync.
+  // File fsync + same-volume rename remains the strongest Node filesystem seam.
+  if (process.platform === 'win32') return;
+  const descriptor = openSync(path, constants.O_RDONLY);
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 function main() {
   const { nodeArchive: requestedNodeArchive, pnpmArchive: requestedPnpmArchive } = parseArguments(process.argv.slice(2));
   const artifact = nodeArtifactFor(process.platform, process.arch);
@@ -203,19 +215,9 @@ function main() {
   if (version !== `v${NODE_VERSION}`) fail('published Node executable version does not match the approved contract');
   const inventory = { platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles };
   writeRegular(join(staging, 'inventory.scj1'), toolchainInventoryBytes(inventory), 0o600);
-  const stagingDescriptor = openSync(staging, constants.O_RDONLY);
-  try {
-    fsyncSync(stagingDescriptor);
-  } finally {
-    closeSync(stagingDescriptor);
-  }
+  fsyncDirectory(staging);
   renameSync(staging, target);
-  const rootDescriptor = openSync(root, constants.O_RDONLY);
-  try {
-    fsyncSync(rootDescriptor);
-  } finally {
-    closeSync(rootDescriptor);
-  }
+  fsyncDirectory(root);
   process.stdout.write(`${JSON.stringify({ status: 'BOOTSTRAPPED', toolchainRoot: target, nodeVersion: NODE_VERSION, pnpmVersion: PNPM_VERSION })}\n`);
   } catch (error) {
     if (existsSync(staging)) {

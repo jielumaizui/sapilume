@@ -274,7 +274,66 @@ function activationReceipt(value: ReturnType<typeof fixture>, observedAtMs: numb
   };
 }
 
+function migrateFixtureToV3(value: ReturnType<typeof fixture>): void {
+  const migrated = value.store.migrateV2ToV3(0, value.baton);
+  const operation = value.operations.read();
+  const next = {
+    ...operation,
+    expectedStoreRevision: migrated.launcherControl.storeRevision,
+  };
+  value.operations.replace({
+    ...next,
+    handoffDigest: portableRestoreHandoffDigest({
+      operation: next,
+      previousPair: value.previousPair,
+      targetPair: value.targetPair,
+      stagingValidationReceipt: value.stagingValidationReceipt,
+    }),
+  });
+}
+
 describe('portable restore lifecycle activation owner', () => {
+  it('preserves the package truth fields while activating a restore from the current v3 store', async () => {
+    const value = fixture();
+    migrateFixtureToV3(value);
+    await accept(value);
+    const prepared = value.store.read();
+    expect(prepared).toMatchObject({
+      storeVersion: 3,
+      coordinatorPayload: {
+        schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V3',
+        activePackageIdentity: null,
+        packageHighwaters: [],
+        trustHighwater: null,
+        currentOperation: { kind: 'PORTABLE_RESTORE_ACTIVATION' },
+      },
+    });
+    transition(value, 'ADVANCE_PREPARED');
+    transition(value, 'ACTIVATE_TARGET');
+    const attemptId = randomUUID();
+    transition(value, 'WRITE_TARGET_INTENT', attemptId);
+    await expect(attestStableCoreActivation({
+      storePath: value.storePath,
+      generationsRoot: value.generationsRoot,
+      baton: value.baton,
+      pair: value.targetPair,
+      launchAttemptToken: attemptId,
+      uiRoot: value.uiRoot,
+      nowMs: 30,
+      service: value.service,
+      serviceDescriptor: value.serviceDescriptor,
+    })).resolves.toBe(true);
+    expect(value.store.read()).toMatchObject({
+      storeVersion: 3,
+      coordinatorPayload: {
+        activePackageIdentity: null,
+        packageHighwaters: [],
+        trustHighwater: null,
+        currentOperation: null,
+      },
+    });
+  });
+
   it('accepts one exact handoff, activates the target, and treats the terminal receipt as inert', async () => {
     const value = fixture();
     ensurePortableScratchRoot(value.previousPair.dataDir, Error);

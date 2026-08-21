@@ -729,14 +729,12 @@ const inlineMutations = [
     suite: 'src/session/SessionProvider.test.tsx',
   },
   {
-    name: 'diagnostics command invalidates older refresh',
-    target: 'apps/control-center/src/session/SessionProvider.tsx',
-    search: `  const runDiagnosticsChecks = useCallback(async () => {
-    const epoch = ++sessionEpoch.current;`,
-    replacement: `  const runDiagnosticsChecks = useCallback(async () => {
-    const epoch = sessionEpoch.current;`,
+    name: 'failed diagnostics recheck preserves the last confirmed receipt',
+    target: 'apps/control-center/src/pages/SystemPage.tsx',
+    search: '      setCheckReceipt(receipt);',
+    replacement: '      setCheckReceipt(null);',
     package: '@sapilume/control-center',
-    suite: 'src/session/SessionProvider.test.tsx',
+    suite: 'src/pages/SystemPage.test.tsx',
   },
   {
     name: 'canonical JSON code-unit key order',

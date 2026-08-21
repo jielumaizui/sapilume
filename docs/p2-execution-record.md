@@ -2,7 +2,62 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06G_DIAGNOSTICS_LOCAL_VERIFIED / P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED / P2_06I_WINDOWS_VALIDATION_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## P2-06H：Local full audit and closure
+
+standing：`LOCAL_VERIFIED`。完整本地分母先冻结为稳定 finding ledger，再按共同根因批量修复；第二轮逆向审核与唯一总门已完成。H 不把 remote/physical Windows pending、macOS-real 或 release 边界伪装成本地闭合证据，下一切片为 I Windows validation。
+
+### 审计起点与不可漂移分母
+
+- 产品：`54dae55e48c9cdb5e07e33cb10d52d1494ab1a17`，branch `main`，clean；蓝图：`ea0ed073a2603dbd31b05bba00a65ecff4bbe0f9`，branch `main`，clean。
+- 正式工具链 receipt：Node `24.19.0` / pnpm `10.30.3`，darwin/arm64；Node artifact `node-v24.19.0-darwin-arm64.tar.xz`，SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；toolchain inventory digest `98654a43efcb4189499a68738202487ead0837f7e3ec99d24e6e49fb88398fb7`。
+- schema/connector：`sapilume-global-v1` migrations `0001`—`0031`，Connector v14。format owners：SAPPA01 v1、SAPKG01 v1、SAPBK02、InstallationLifecycleStore v3、stable launcher projection/build receipt v1、diagnostic SQLite request/response v1、support bundle v1。
+- slice matrix：A=`CLOSED`；B=`LOCAL_VERIFIED`且 Windows remote/real pending；C/E/D/F/G/H=`LOCAL_VERIFIED`；I=`NOT_STARTED`。production trust/signing、真实内容/Agent effect、真实远程模型内容、macOS/Windows-real、视觉签收、actual reset、当前用户环境、cutover、release与push均不在H执行范围。
+- 7个现有Windows workflows：Claude Code、Cline、Codex、Core lifecycle、Hermes、OpenClaw、OpenCode；每个当前矩阵为`windows-2022`与`windows-11-arm`、`fail-fast:false`、workflow-level `contents: read`。H必须审计完整SHA pin、正式锁定toolchain bootstrap、临时roots、same-commit、path denominator、artifact retention与无真实profile/secret。
+- 当前root gates：build、typecheck、test、coverage、E2E、完整performance、`test:p2-portable`、`test:p2-lifecycle`、`test:p2-restore`、`test:p2-package`、`test:p2-diagnostics`、standing、global invariants/adverse mutations。H计划要求的`test:performance:p2-platform-reliability`、`check:p2-platform-reliability`与唯一`check:p2-06-local`也进入发现分母，不能靠手工命令替代。
+- C—G deletion denominator：portable placeholder/live merge/第二operation owner；legacy installer/service/runtime discovery/credential fallback；temporary restore swap/dual-read；package self-trust/downloader/第二package state；doctor默认Agent profile/双diagnostics route/schema/任意SQL/path/auto-fix/upload/第二supervisor。所有现有、新增field/status/receipt/sidecar/wrapper/compat/subtree必须逐项绑定首个真实consumer与不可合并的crash/security边界，否则删除。
+
+### Findings 与共同根修复
+
+完整审计冻结为以下 14 项。每项都已修到 canonical owner，并由正常、adverse、mutation 或正式性能门反证；没有通过删测试、缩分母、放宽阈值或增加兼容旁路换绿。
+
+- `P2-06H-001` / high / toolchain owner：Windows 正式链混入 POSIX PATH、shell shim、tar-only headers 与 mode 假设。根修为跨平台 path/shim/archive owner；x64/ARM64 继续消费同一 Node/pnpm receipt，无 PATH/cache/network fallback。状态：`VERIFIED_FIXED`。
+- `P2-06H-002` / high / workflow supply chain：7 个 workflow 使用 mutable actions 与 major-only Node。根修为 SHA-pinned checkout/upload、仓库内 exact artifact contract 与唯一 reusable workflow；setup-node/pnpm action 归零。状态：`VERIFIED_FIXED`。
+- `P2-06H-003` / high / workflow denominator：workflow/test command 引用了 E 已删除的 installer、service 与 per-Agent lifecycle 路径。触发器和 suite 已收敛到当前 owner，静态门会拒绝任一 deleted path 复活。状态：`VERIFIED_FIXED`。
+- `P2-06H-004` / high / workflow isolation/evidence：global prefix、profile root 与 remote receipt 规则分散。所有 data/profile/install/service root 统一位于 `runner.temp`，无 secret/ambient token；14 个 cell 已配置为各自产出 same-commit content-free typed receipt，artifact retention 1 天，实际远端 receipts 仍明确 pending I。状态：`VERIFIED_FIXED`。
+- `P2-06H-005` / high / gate owner：H aggregate 与唯一总门缺失。新增一个 C–G 性能聚合 owner、一个 H static/mutation owner 和固定顺序 `check:p2-06-local`；root performance 不再重复直连五个 child。状态：`VERIFIED_FIXED`。
+- `P2-06H-006` / medium / diagnostics UI/adverse owner：System 页面在失败 refresh 后丢失最后确认 receipt，旧 mutation 又指向已删除 Session owner。状态保留在真实页面 consumer，mutation 精确反证过期/失败响应不能覆盖最后确认值。状态：`VERIFIED_FIXED`。
+- `P2-06H-007` / high / restore lifecycle：portable restore activation 会把 v3 lifecycle payload 降回 v2，破坏 F package truth。修复在 activation/store owner，保持 v3 package transition，并增加 executable adverse 覆盖。状态：`VERIFIED_FIXED`。
+- `P2-06H-008` / high / Cognition interaction：direct action 后 UI reload 与重复 terminal read 会让前台路径被后台维护饥饿。`Cognition.driveInteractive` 直接返回 terminal view，router 消费该值，不再追加第二读。状态：`VERIFIED_FIXED`。
+- `P2-06H-009` / high / exact quote 与性能证据：SourceEvidence 在每次 quote 候选上重复全读，性能 runner 的 event-loop delay/alias/aggregate owner 又会漏计或重复。ordered tail read 与 8 ms bounded turn 收敛在 SourceEvidence；测量按 Node `monitorEventLoopDelay` 的真实纳秒 histogram 基线统一，正式 source alias 与 aggregate 恢复。状态：`VERIFIED_FIXED`。
+- `P2-06H-010` / high / scheduling：首轮 500k 维护 backlog 会在 live surface 前同步启动，并与 browser/connector 前台命令争用唯一 writer。`DurableWorkRunner` 新增无第二状态的 foreground holder 与 `initialPass` admission；CAPTURE 仍立即，MODEL/MAINTENANCE 在 live 后启动，新 MAINTENANCE claim 在有界前台段期间暂停，已承认 claim 正常完成。状态：`VERIFIED_FIXED`。
+- `P2-06H-011` / high / SQLite native memory：repository 重复 prepare 同一 SQL，500,001 Cognition 重放时 native statement wrapper 累积到 GB 级并拖慢启动。唯一 SQLite adapter 持有 512-entry LRU prepared-statement cache；`exec`/`close` 清空，iterator 保持 caller-local。状态：`VERIFIED_FIXED`。
+- `P2-06H-012` / medium / performance fixture：Context 正式 fixture 仍按 0030 列集合写 0031 schema，导致性能门在产品行为通过后假失败。fixture 改为 0031 explicit columns，不修改 schema 或生产容错。状态：`VERIFIED_FIXED`。
+- `P2-06H-013` / high / browser convergence：live surface 提前后，四个真实读面可能停留在第一次 `UPDATING` 快照。一个仅在 canonical readiness=`UPDATING` 时工作的 250 ms convergence hook 被 Sources/Workshop/Hive/Garden 共用；CURRENT/DEGRADED/FAILED 停止，刷新保留最后快照且不做 GET repair。状态：`VERIFIED_FIXED`。
+- `P2-06H-014` / medium / lifecycle mutation denominator：stale-CAS mutant 仍匹配旧签名，无法命中当前 generic CAS owner。mutation target 更新到当前 owner 并被真实 store test 杀死，没有删除 mutant 或弱化断言。状态：`VERIFIED_FIXED`。
+
+第二轮反向审核确认：C–H 活动 import graph 无 orphan runtime dependency；生产文件未突破 ratchet；被替代的 workflow 片段、旧 diagnostics owner、重复 read、旧 fixture 与失效 mutation target 均归零。legacy adopter 只由 E 的一次性 baseline/recovery crash boundary 持有，不是第二运行时 owner。
+
+### 复杂度 ledger
+
+- 512-entry statement LRU 的首个真实 consumer 是单 writer 下重复 repository SQL；它属于唯一 SQLite adapter，迭代器不共享，schema batch/close 明确失效，不能下沉成每 repository 的多份 cache。
+- foreground holder 与 `initialPass` 的首个真实 consumer 是 browser/connector 对 500k MAINTENANCE backlog 的前台可用性；它只控制 admission，不持久化、不创建第二 job/lane/state owner。
+- read-model convergence hook 的首个真实 consumer 是 live 后异步收敛的四个读面；它只消费 readiness 投影，不拥有 revision/cursor，也不产生 repair write。
+- reusable Windows workflow 的首个真实 consumer 是 7 suite × 2 architecture；suite caller 只传稳定 ID，不复制 toolchain/profile/receipt truth。
+- cross-platform process/toolchain contracts 的首个真实 consumer 是同一 published Node/pnpm 在 darwin 与 Windows x64/ARM64 的正式门；不支持的平台直接拒绝，没有 generic fallback。
+
+### 最终门禁（同一产品工作树）
+
+- 唯一总门：锁定 Node `24.19.0` / pnpm `10.30.3`，官方 archive SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；`check:p2-06-local` 从 offline frozen install 到 H platform mutations 完整退出 `0`。
+- build/typecheck/coverage 全过；root test：Core 249 files / 1261 passed，Control Center 42 files / 164 passed，六个 connectors/bridge 全绿；real/Windows-only skips 保持显式。Chromium E2E `68/68`，bundle entry raw `459,028`、gzip `142,714` bytes。
+- 正式 Web：cold startup p95 `890.502 ms`；Garden/Sources/Workshop/Hive cold p95 分别 `860.434/858.779/858.820/866.764 ms`，hot p95 `827.899/833.372/829.625/832.212 ms`；Hive pan p95 `135.041 ms`，1000-item accessible DOM gate 通过。
+- scale：SAPBK02 2 GiB 五样本与 8 GiB smoke 通过；300k exact-index p95 `6302.110 ms`、Sources CURRENT p95 `22930.524 ms`、32 并发 exact quote p95 `37.933 ms`；200k Hive cold p95 `4954.109 ms`；10k cascade confirm p95 `981.715 ms`。
+- slice gates：portable 31 files/172 Core tests + 10 CC + 5 E2E、lifecycle 8 files/39、restore 17 files/89 + 13 CC + 1 E2E、package 18 files/68、diagnostics 9 files/30 + 5 CC；portable/restore/package/diagnostics mutations 分别 `6/6`、`11/11`、`18/18`、`27/27` 全杀死，lifecycle 的当前 store/CAS adverse path 由 39 项 slice tests 与 global mutations 共同反证。
+- 全局/H 反证：23 static invariants、130 executable adverse files、236/236 global mutations、20/20 platform contract tests、16/16 platform mutations 全过；最终结果 Project/SCC/GET repair/live legacy/large-file/focused-dist denominator 全为零。
+- 500,001 Cognition 根因复现：seed `57.23 s`、峰值/结束 RSS 约 `278 MiB`；修复后隔离 child Core ready `382.9 ms`（显式 GC 后 `399.3 ms`），未通过缩 corpus 或跳过维护取得。
+
+全部 H 验证使用合成内容、隔离临时 data/profile/service/credential roots 与 test trust policy。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未运行 actual reset、macOS-real、Windows remote/physical、production trust/signing、cutover、release 或 push。
 
 ## P2-06G：Diagnostics and redacted support bundle
 

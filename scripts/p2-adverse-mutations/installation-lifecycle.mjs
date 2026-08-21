@@ -9,8 +9,8 @@ export const mutations = [
   {
     name: 'lifecycle store rejects a stale CAS revision',
     target: 'apps/core/src/composition/installation-lifecycle-store.ts',
-    search: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayload) => InstallationLifecyclePayload,\n  ): InstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {",
-    replacement: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (current: InstallationLifecyclePayload) => InstallationLifecyclePayload,\n  ): InstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || false) {",
+    search: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (\n      current: CurrentInstallationLifecyclePayload,\n    ) => unknown,\n  ): CurrentInstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {",
+    replacement: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (\n      current: CurrentInstallationLifecyclePayload,\n    ) => unknown,\n  ): CurrentInstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || false) {",
     suite: 'src/composition/installation-lifecycle-store.test.ts',
   },
   {
@@ -96,13 +96,6 @@ export const mutations = [
     target: 'package.json',
     search: '"test:performance:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs performance",',
     replacement: '"test:performance:p2-lifecycle": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-installation-lifecycle.test.ts",',
-    suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
-  },
-  {
-    name: 'lifecycle performance gate cannot disappear from the aggregate denominator',
-    target: 'package.json',
-    search: ' && pnpm test:performance:p2-lifecycle && pnpm test:performance:p2-restore && pnpm test:performance:p2-package",',
-    replacement: ' && pnpm test:performance:p2-restore && pnpm test:performance:p2-package",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
   {

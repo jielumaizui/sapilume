@@ -95,6 +95,23 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
       .replace('SMALL_BATCH_RECEIPTS = 128', 'SMALL_BATCH_RECEIPTS = 384');
   assert.match(failures(widenedOwnerQuantum).join('\n'), /exact-quote scan path/);
 
+  const perReadYield = p1r05Fixture();
+  perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'] = perReadYield[
+    'apps/core/src/modules/source-evidence/source-evidence.ts'
+  ].replace('if (nowMs >= this.exactQuoteTimerTurnDeadlineMs)', 'if (nowMs < this.exactQuoteTimerTurnDeadlineMs)');
+  assert.match(failures(perReadYield).join('\n'), /exact-quote scan path/);
+
+  const maintenanceCompetition = p1r05Fixture();
+  maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts'] =
+    maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts']
+      .replace("if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;", '');
+  assert.match(failures(maintenanceCompetition).join('\n'), /MAINTENANCE fairly/);
+
+  const synchronousStartup = p1r05Fixture();
+  synchronousStartup['apps/core/src/composition/core-stack-lifecycle.ts'] =
+    'durableWorkRunner.start(intervalMs);\n';
+  assert.match(failures(synchronousStartup).join('\n'), /delay the bound Core surface/);
+
   const observationOnly = p1r05Fixture();
   observationOnly['apps/core/performance/p1-global-source.test.ts'] = observationOnly[
     'apps/core/performance/p1-global-source.test.ts'

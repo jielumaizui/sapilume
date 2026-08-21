@@ -5,56 +5,26 @@ on:
   push:
     paths:
       - '.github/workflows/p2-opencode-windows.yml'
+      - '.github/workflows/p2-windows-reusable.yml'
       - 'apps/opencode-connector/**'
       - 'apps/core/src/adapters/opencode/**'
       - 'apps/core/src/adapters/agent-connector/**'
       - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
-      - 'apps/core/src/composition/agent-adapter-stack.ts'
-      - 'apps/core/src/composition/core-stack.ts'
-      - 'apps/core/src/composition/external-change-inventory.ts'
-      - 'apps/core/src/composition/install-layout.ts'
-      - 'apps/core/src/composition/installer.ts'
-      - 'apps/core/src/composition/installer-opencode-plugin.test.ts'
-      - 'apps/core/src/composition/opencode-plugin-lifecycle.ts'
-      - 'apps/core/src/composition/paths.ts'
-      - 'apps/core/src/composition/root.ts'
-      - 'apps/core/src/composition/source-conversation-history-stack.ts'
-      - 'apps/core/src/main.ts'
-      - 'apps/core/src/modules/user-control/agent-catalog.ts'
+      - 'apps/core/src/composition/**'
       - 'packages/agent-connector-bridge/**'
       - 'packages/contracts/**'
+      - 'scripts/**'
+      - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
-      - 'vitest.workspace-source-aliases.ts'
 
 permissions:
   contents: read
 
 jobs:
-  opencode-windows:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - windows-2022
-          - windows-11-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    env:
-      SAPILUME_ALLOW_WINDOWS_CI: '1'
-      OPENCODE_CONFIG_DIR: ${{ runner.temp }}/sapilume-opencode-config
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.30.3
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: npm install --global opencode-ai@1.18.18
-      - run: pnpm build
-      - run: pnpm typecheck
-      - run: pnpm --filter @sapilume/opencode-connector test:coverage
-      - run: pnpm --filter @sapilume/core test:coverage
+  windows:
+    uses: ./.github/workflows/p2-windows-reusable.yml
+    with:
+      suite: opencode
+    permissions:
+      contents: read

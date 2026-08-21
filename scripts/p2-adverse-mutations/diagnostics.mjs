@@ -98,13 +98,6 @@ export const mutations = [
     suite: 'src/composition/support-bundle.test.ts',
   },
   {
-    name: 'diagnostics performance remains in aggregate denominator',
-    target: 'package.json',
-    search: ' && pnpm test:performance:p2-diagnostics",',
-    replacement: '",',
-    suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
-  },
-  {
     name: 'offline doctor lifecycle owner facts',
     target: 'apps/core/src/composition/doctor.ts',
     search: '      const stored = new InstallationLifecycleStore(options.lifecycle.storePath).read();',

@@ -64,3 +64,15 @@ test('prevents node-gyp Python imports from mutating the published pnpm inventor
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '1');
 });
+
+test('does not let the Windows fetch exception weaken or add behavior to the frozen install', () => {
+  for (const extra of ['--no-frozen-lockfile', '--force', '--lockfile-only']) {
+    const result = spawnSync(
+      process.execPath,
+      [runner, '--allow-frozen-lockfile-fetch', '--', 'install', '--frozen-lockfile', extra],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stderr}${result.stdout}`, /exact frozen-lockfile install/u);
+  }
+});

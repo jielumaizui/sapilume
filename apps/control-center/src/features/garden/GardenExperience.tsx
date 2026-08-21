@@ -8,6 +8,7 @@ import { deriveSystemHealth, SYSTEM_HEALTH_LABELS, SYSTEM_HEALTH_TONES } from '.
 import { discoveryClient } from '../../api/discovery-client';
 import { commandErrorText } from '../../api/command-error';
 import { globalReadState } from '../../display-cache/global-read-state';
+import { useReadModelConvergenceRevision } from '../../display-cache/use-read-model-convergence';
 import { GardenEcosystem, GardenHero, GardenLowerPanels } from './GardenExperienceSections';
 import { gardenGrowthDetails, gardenNodes, type GardenGrowthKey } from './garden-growth';
 import styles from './garden.module.css';
@@ -22,6 +23,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   });
   const [summary, setSummary] = useState<GardenSummaryResponse | null>(null);
   const [summaryError, setSummaryError] = useState<unknown | null>(null);
+  const convergenceRevision = useReadModelConvergenceRevision(summary?.readModel.readiness ?? null);
   const locale = session?.userControl.locale ?? 'en';
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       (failure) => !controller.signal.aborted && setSummaryError(failure),
     );
     return () => controller.abort();
-  }, []);
+  }, [convergenceRevision]);
   useEffect(() => {
     try { window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0'); }
     catch { /* Manual pause remains active for this page lifetime. */ }

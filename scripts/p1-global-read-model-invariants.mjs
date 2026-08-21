@@ -1,9 +1,12 @@
-function completePerformanceChain(runner, scripts) {
+function completePerformanceChain(runner, scripts, nestedChildren = []) {
   const commands = runner.split(' && ').map((command) => command.trim()).filter(Boolean);
   const names = commands.map((command) => /^pnpm (test:performance:[a-z0-9:-]+)$/u.exec(command)?.[1]);
+  const nested = new Set(nestedChildren);
   const required = [
     'test:performance:p1-global',
-    ...Object.keys(scripts).filter((name) => /^test:performance:p2-[a-z0-9:-]+$/u.test(name)),
+    ...Object.keys(scripts).filter(
+      (name) => /^test:performance:p2-[a-z0-9:-]+$/u.test(name) && !nested.has(name),
+    ),
   ];
   return names.every((name) => name !== undefined && typeof scripts[name] === 'string') &&
     new Set(names).size === names.length &&
@@ -43,6 +46,15 @@ export function analyzeReadModelContracts(files) {
   const performanceRuntime = files[
     'apps/core/performance/read-model-performance-runtime.ts'
   ] ?? '';
+  const sourceCoreProcess = files['apps/core/performance/source-core-process.mjs'] ?? '';
+  const platformPerformanceOwner = files['scripts/p2-platform-reliability-gate.mjs'] ?? '';
+  const platformChildren = ['portable', 'lifecycle', 'restore', 'package', 'diagnostics'];
+  const nestedPerformanceChildren =
+    definition.scripts?.['test:performance:p2-platform-reliability'] ===
+      'node scripts/p2-platform-reliability-gate.mjs performance' &&
+    platformChildren.every((child) => platformPerformanceOwner.includes(`p2-${child}-gate.mjs`))
+      ? platformChildren.map((child) => `test:performance:p2-${child}`)
+      : [];
   const browserTransport = files['apps/control-center/src/api/transport.ts'] ?? '';
   const globalReadState = files[
     'apps/control-center/src/display-cache/global-read-state.ts'
@@ -211,6 +223,13 @@ export function analyzeReadModelContracts(files) {
         /hostname: '127\.0\.0\.1'/.test(performanceRuntime) &&
         /host: canonicalHost/.test(performanceRuntime) &&
         /catch \(error\) \{[\s\S]{0,120}terminateFailedStartup\(child\)/.test(performanceRuntime) &&
+        /EVENT_LOOP_DELAY_RESOLUTION_MS = 10/.test(sourceCoreProcess) &&
+        /monitorEventLoopDelay\(\{ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS \}\)/.test(
+          sourceCoreProcess,
+        ) &&
+        /percentile\(99\) \/ 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS/.test(
+          sourceCoreProcess,
+        ) &&
         !/fetch\(`\$\{origin\}/.test(performanceRuntime),
       production:
         /commandTails = new Map<string, Promise<void>>/.test(browserTransport) &&
@@ -253,7 +272,11 @@ export function analyzeReadModelContracts(files) {
     },
     p1r09Contract: {
       aggregateRunner:
-        completePerformanceChain(defaultPerformanceRunner, definition.scripts ?? {}) &&
+        completePerformanceChain(
+          defaultPerformanceRunner,
+          definition.scripts ?? {},
+          nestedPerformanceChildren,
+        ) &&
         aggregateRunner === [
           'pnpm test:performance:p1-global:backup-large',
           'pnpm test:performance:p1-global:source',

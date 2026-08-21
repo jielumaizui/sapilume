@@ -129,6 +129,10 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
       'apps/core/src/adapters/loopback-http/contracts/system.ts',
     ],
     [
+      '@sapilume/core/control-center/diagnostics-contract',
+      'apps/core/src/adapters/loopback-http/contracts/diagnostics.ts',
+    ],
+    [
       '@sapilume/core/control-center/exports-contract',
       'apps/core/src/adapters/loopback-http/contracts/exports.ts',
     ],

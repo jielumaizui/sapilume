@@ -40,12 +40,29 @@ describe('application command admission', () => {
       },
       driveInteractive: async (operationId: string) => {
         events.push(`drive-${operationId}`);
+        return views.get(operationId) ?? null;
       },
-      commandView: (operationId: string) => views.get(operationId) ?? null,
+      commandView: () => {
+        throw new Error('router repeated the interactive driver terminal read');
+      },
       markNotificationDelivered: () => undefined,
       commandAgentRegistrationId: () => null,
     } as unknown as Cognition;
-    const router = new ApplicationCommandRouter({ cognition, interactiveBudgetMs: 1_000 });
+    let foregroundHolders = 0;
+    const router = new ApplicationCommandRouter({
+      cognition,
+      foregroundWork: {
+        withForegroundPriority: async (operation) => {
+          foregroundHolders += 1;
+          try {
+            return await operation();
+          } finally {
+            foregroundHolders -= 1;
+          }
+        },
+      },
+      interactiveBudgetMs: 1_000,
+    });
 
     await Promise.all([
       router.submitBrowserCommand(commandInput('request-1')),
@@ -59,5 +76,6 @@ describe('application command admission', () => {
       'submit-2',
       'drive-operation-2',
     ]);
+    expect(foregroundHolders).toBe(0);
   });
 });

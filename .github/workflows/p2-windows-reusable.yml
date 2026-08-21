@@ -1,0 +1,114 @@
+name: P2 Windows verified suite
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verified-windows-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-2022
+          - windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      SAPILUME_ALLOW_WINDOWS_CI: '1'
+      SAPILUME_DATA_DIR: ${{ runner.temp }}/sapilume-data
+      CODEX_HOME: ${{ runner.temp }}/sapilume-codex
+      CLAUDE_CONFIG_DIR: ${{ runner.temp }}/sapilume-claude
+      OPENCODE_CONFIG_DIR: ${{ runner.temp }}/sapilume-opencode
+      HERMES_HOME: ${{ runner.temp }}/sapilume-hermes
+      CLINE_HOME: ${{ runner.temp }}/sapilume-cline
+      OPENCLAW_STATE_DIR: ${{ runner.temp }}/sapilume-openclaw
+      OPENCLAW_CONFIG_PATH: ${{ runner.temp }}/sapilume-openclaw/openclaw.json
+      USERPROFILE: ${{ runner.temp }}/sapilume-user-profile
+      APPDATA: ${{ runner.temp }}/sapilume-user-profile/AppData/Roaming
+      LOCALAPPDATA: ${{ runner.temp }}/sapilume-user-profile/AppData/Local
+      NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/sapilume-user-profile/npmrc
+    steps:
+      - name: Create isolated runner roots
+        shell: pwsh
+        run: |
+          @(
+            $env:SAPILUME_DATA_DIR, $env:CODEX_HOME, $env:CLAUDE_CONFIG_DIR,
+            $env:OPENCODE_CONFIG_DIR, $env:HERMES_HOME, $env:CLINE_HOME,
+            $env:OPENCLAW_STATE_DIR, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA
+          ) | ForEach-Object { New-Item -ItemType Directory -Path $_ -Force | Out-Null }
+      - name: Checkout exact event commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # releases/v4
+        with:
+          persist-credentials: false
+      - name: Bootstrap exact published Node and pnpm artifacts
+        id: toolchain
+        shell: pwsh
+        run: |
+          $arch = switch ($env:RUNNER_ARCH) {
+            'X64' { 'x64' }
+            'ARM64' { 'arm64' }
+            default { throw "Unsupported runner architecture: $env:RUNNER_ARCH" }
+          }
+          $bootstrapArch = (& node -p 'process.arch').Trim()
+          if ($bootstrapArch -ne $arch) { throw "Bootstrap Node architecture $bootstrapArch does not match runner $arch" }
+          $contract = (& node scripts/print-node-toolchain-download-contract.mjs --platform win32 --arch $arch) | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Toolchain download contract failed' }
+          $artifacts = Join-Path $env:RUNNER_TEMP 'sapilume-toolchain-artifacts'
+          New-Item -ItemType Directory -Path $artifacts | Out-Null
+          $nodeArchive = Join-Path $artifacts $contract.node.name
+          $pnpmArchive = Join-Path $artifacts $contract.pnpm.name
+          Invoke-WebRequest -Uri $contract.node.url -OutFile $nodeArchive
+          Invoke-WebRequest -Uri $contract.pnpm.url -OutFile $pnpmArchive
+          & node scripts/bootstrap-node-toolchain.mjs --archive $nodeArchive --pnpm-archive $pnpmArchive
+          if ($LASTEXITCODE -ne 0) { throw 'Exact toolchain bootstrap failed' }
+          $nodeExecutable = Join-Path $PWD ".sapilume-toolchains\$($contract.toolchainDirectory)\runtime\node.exe"
+          $receiptPath = Join-Path $env:RUNNER_TEMP 'sapilume-node-toolchain-receipt.json'
+          $receipt = & $nodeExecutable scripts/check-node-runtime-version.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Published toolchain self-check failed' }
+          [IO.File]::WriteAllText($receiptPath, "$receipt`n", [Text.UTF8Encoding]::new($false))
+          "node_archive=$nodeArchive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "node_executable=$nodeExecutable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "toolchain_receipt=$receiptPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Install frozen workspace dependencies with the published resolver
+        shell: pwsh
+        run: |
+          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
+            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
+            --allow-frozen-lockfile-fetch -- install --frozen-lockfile `
+            --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
+      - name: Install pinned synthetic Agent CLI
+        shell: pwsh
+        run: ./scripts/install-p2-windows-agent.ps1 -Suite '${{ inputs.suite }}'
+      - name: Run current canonical suite
+        shell: pwsh
+        run: |
+          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
+            --node-archive '${{ steps.toolchain.outputs.node_archive }}' -- `
+            run check:p2-windows-ci -- '${{ inputs.suite }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows suite failed' }
+      - name: Write same-commit content-free receipt
+        id: receipt
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'sapilume-windows-ci-receipt.json'
+          & '${{ steps.toolchain.outputs.node_executable }}' scripts/p2-windows-ci-receipt.mjs `
+            --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
+            --runner '${{ matrix.runner }}' `
+            --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' --output $output
+          if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
+          "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Upload immutable short-lived receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}
+          path: ${{ steps.receipt.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1

@@ -23,7 +23,7 @@ export function createCoreStackLifecycle(input: {
 }): CoreStackLifecycle {
   return {
     startBackgroundWork: (intervalMs) => {
-      input.durableWorkRunner.start(intervalMs);
+      input.durableWorkRunner.start(intervalMs, { initialPass: false });
       input.portableArchive.startMaintenance(intervalMs);
     },
     stopBackgroundWork: () => Promise.all([

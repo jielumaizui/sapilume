@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { nodeGypShim, prependExecutableDirectory } from './process-platform-contract.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -19,28 +20,50 @@ function fail(message) {
   throw new Error(`LOCKED_PNPM_FAILED: ${message}`);
 }
 
-function shellQuote(value) {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
-}
-
 function regularFile(path) {
   const metadata = lstatSync(path, { bigint: true });
   if (!metadata.isFile() || metadata.isSymbolicLink()) fail('published build helper is not a regular file');
 }
 
+function exactFrozenInstall(args) {
+  if (args[0] !== 'install') return false;
+  let frozen = false;
+  for (let index = 1; index < args.length; index += 1) {
+    if (args[index] === '--frozen-lockfile' && !frozen) {
+      frozen = true;
+      continue;
+    }
+    if (args[index] === '--store-dir' && index + 1 < args.length) {
+      index += 1;
+      continue;
+    }
+    return false;
+  }
+  return frozen;
+}
+
 function parseArguments(argv) {
   const args = [...argv];
   let nodeArchive = null;
+  let allowFrozenLockfileFetch = false;
   if (args[0] === '--node-archive') {
     nodeArchive = args[1] ?? null;
     args.splice(0, 2);
+    if (args[0] === '--') args.shift();
+  }
+  if (args[0] === '--allow-frozen-lockfile-fetch') {
+    allowFrozenLockfileFetch = true;
+    args.shift();
     if (args[0] === '--') args.shift();
   }
   if (nodeArchive === null && process.argv.slice(2)[0] === '--node-archive') {
     fail('requires an explicit verified Node runtime archive after --node-archive');
   }
   if (args.length === 0) fail('requires pnpm arguments');
-  return { nodeArchive, pnpmArgs: args };
+  if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
+    fail('network fetch is allowed only for an exact frozen-lockfile install');
+  }
+  return { allowFrozenLockfileFetch, nodeArchive, pnpmArgs: args };
 }
 
 function prepareHeaders(nodeExecutable, archive, destination) {
@@ -82,7 +105,7 @@ function mayBuildNativeAddons(pnpmArgs) {
 }
 
 function main() {
-  const { nodeArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
+  const { allowFrozenLockfileFetch, nodeArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
@@ -94,26 +117,26 @@ function main() {
   const buildRoot = mkdtempSync(join(tmpdir(), 'sapilume-locked-node-gyp-'));
   const shimDirectory = join(buildRoot, 'bin');
   mkdirSync(shimDirectory, { mode: 0o700 });
-  const nodeGypShim = join(shimDirectory, 'node-gyp');
+  const shim = nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint);
+  const nodeGypShimPath = join(shimDirectory, shim.filename);
   try {
-    writeFileSync(
-      nodeGypShim,
-      `#!/bin/sh\nexec ${shellQuote(nodeExecutable)} ${shellQuote(nodeGypEntrypoint)} "$@"\n`,
-      { encoding: 'utf8', mode: 0o700, flag: 'wx' },
-    );
-    chmodSync(nodeGypShim, 0o700);
+    writeFileSync(nodeGypShimPath, shim.bytes, { mode: 0o700, flag: 'wx' });
+    chmodSync(nodeGypShimPath, 0o700);
     const headersRoot = prepareHeaders(nodeExecutable, nodeArchive, join(buildRoot, 'node-headers'));
     const result = spawnSync(nodeExecutable, [pnpmEntrypoint, ...pnpmArgs], {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        PATH: `${shimDirectory}:${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`,
-        npm_config_node_gyp: nodeGypShim,
+        PATH: prependExecutableDirectory(
+          shimDirectory,
+          prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? ''),
+        ),
+        npm_config_node_gyp: nodeGypShimPath,
         npm_config_nodedir: headersRoot,
         npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),
         npm_config_build_from_source: 'true',
-        npm_config_offline: 'true',
-        npm_config_prefer_offline: 'true',
+        npm_config_offline: allowFrozenLockfileFetch ? 'false' : 'true',
+        npm_config_prefer_offline: allowFrozenLockfileFetch ? 'false' : 'true',
         npm_config_update_notifier: 'false',
         npm_config_audit: 'false',
         npm_config_fund: 'false',

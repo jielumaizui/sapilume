@@ -101,6 +101,35 @@ export function p1r05Fixture() {
     'const SMALL_BATCH_RECEIPTS = 128;',
     'const SMALL_BATCH_PAYLOAD_BYTES = 192 * 1024;',
   ].join('\n');
+  files['apps/core/src/modules/source-evidence/source-evidence.ts'] = [
+    'const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;',
+    'if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {',
+    '  await scheduler.wait(0);',
+    '  this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;',
+    '}',
+  ].join('\n');
+  files['apps/core/src/support/durable-work/durable-work-runner.ts'] = [
+    'start(intervalMs: number, options: StartOwnerWorkOptions = {}) {',
+    '  if (options.initialPass !== false) this.startTick(lane, controller);',
+    '}',
+    'async withForegroundPriority<T>(operation: () => Promise<T>) {',
+    '  this.foregroundPriorityHolders += 1;',
+    '  try { return await operation(); } finally {',
+    '    this.foregroundPriorityHolders -= 1;',
+    "    if (this.foregroundPriorityHolders === 0) this.startTick('MAINTENANCE', controller);",
+    '  }',
+    '}',
+    "if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;",
+  ].join('\n');
+  files['apps/core/src/application/application-command-router.ts'] = [
+    'return this.dependencies.foregroundWork.withForegroundPriority(() => browser());',
+    'return this.dependencies.foregroundWork.withForegroundPriority(() => connector());',
+  ].join('\n');
+  files['apps/core/src/composition/core-stack.ts'] = 'const router = { foregroundWork: durableWorkRunner };\n';
+  files['apps/core/src/composition/core-stack-lifecycle.ts'] =
+    'durableWorkRunner.start(intervalMs, { initialPass: false });\n';
+  files['apps/core/src/composition/root.ts'] =
+    "durableWorkRunner.start(intervalMs, { lanes: ['CAPTURE'] });\n";
   return files;
 }
 
@@ -198,7 +227,7 @@ export function p1r06Fixture() {
     "  'PREPARED', 'EMPTY', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED',",
     ']);',
   ].join('\n');
-  files['apps/core/src/composition/core-stack.ts'] =
+  files['apps/core/src/composition/core-stack.ts'] +=
     'const selector = buildRetrievalStack();\n';
   files['apps/core/src/composition/retrieval-stack.ts'] =
     'const selector = new ContextWorkerPool({ databasePath: input.databasePath });\n';
@@ -285,6 +314,10 @@ export function p1r08Fixture() {
     "httpRequest({ hostname: '127.0.0.1', host: canonicalHost });",
     'try { await start(); } catch (error) { await terminateFailedStartup(child); }',
   ].join('\n');
+  files['apps/core/performance/source-core-process.mjs'] =
+    'const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;\n' +
+    'const lag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });\n' +
+    'lag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS;\n';
   files['tests/performance/p1-global-web.spec.ts'] = [
     'const CORPUS_SIZE = 1_000;',
     'const WARMUPS = 3;',
@@ -336,7 +369,7 @@ export function p1r08Fixture() {
   ].join('\n');
   files['apps/core/src/adapters/loopback-http/workshop-routes.ts'] =
     "app.get('/api/v1/cognition-command-receipts/:idempotencyKey', browserCommandReceipt);\n";
-  files['apps/core/src/application/application-command-router.ts'] =
+  files['apps/core/src/application/application-command-router.ts'] +=
     'browserCommandReceipt(callerIdempotencyKey) {}\n';
   files['apps/control-center/src/app/AppShell.tsx'] =
     'writeInspectorDescriptor(search, descriptor); discoveryClient.search(query);\n';

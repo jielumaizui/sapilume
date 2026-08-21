@@ -339,7 +339,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     await live.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     // Keep capture recovery observable while a catalog probe is awaiting I/O;
     // the other two lanes begin only after the HTTP surface is bound below.
-    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, ['CAPTURE']);
+    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, {
+      lanes: ['CAPTURE'],
+    });
     // Materialize any bridge GapMarkers recorded while the core was down.
     materializeAgentConnectorGapMarkers(
       dataDir,
