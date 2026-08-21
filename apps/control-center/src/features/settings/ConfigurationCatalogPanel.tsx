@@ -1,20 +1,12 @@
-import { useEffect, useState } from 'react';
-import type {
-  ConfigurationEntryView,
-  ConfigurationRevisionView,
-  F1ConfigurationKey,
-} from '@sapilume/core/control-center/user-control-contract';
+import { useCallback, useEffect, useState } from 'react';
+import type { ConfigurationEntryView, ConfigurationRevisionView, F1ConfigurationKey } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { ApiCommandError } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
 import styles from './settings.module.css';
-import {
-  assertConfigurationCatalogComplete,
-  CONFIGURATION_PRESENTATIONS,
-  type ConfigurationGroup,
-} from './configuration-presentations';
+import { assertConfigurationCatalogComplete, CONFIGURATION_PRESENTATIONS, type ConfigurationGroup } from './configuration-presentations';
 
 const GROUPS: readonly ConfigurationGroup[] = ['source', 'cognition', 'distillation', 'context'];
 
@@ -42,21 +34,21 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   const [error, setError] = useState<unknown | null>(null);
   const [conflictKey, setConflictKey] = useState<string | null>(null);
 
-  const applyCatalog = (next: readonly ConfigurationEntryView[]) => {
+  const applyCatalog = useCallback((next: readonly ConfigurationEntryView[]) => {
     assertConfigurationCatalogComplete(next);
     setEntries(next);
     setDrafts(Object.fromEntries(next.map((entry) => [entry.key, draftOf(entry)])));
     setConflictKey(null);
-  };
+  }, []);
 
-  const reload = async () => {
+  const reload = useCallback(async () => {
     setError(null);
     applyCatalog(await userControlClient.configurationCatalog());
-  };
+  }, [applyCatalog]);
 
   useEffect(() => {
     void reload().catch((failure) => setError(() => failure));
-  }, []);
+  }, [reload]);
 
   const refreshHistory = async (key: string) => {
     const revisions = await userControlClient.configurationHistory(key);
@@ -69,13 +61,16 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     setError(null);
     setConflictKey(null);
     try {
-      const next = raw === ''
-        ? await userControlClient.resetConfiguration(entry.key, entry.revision)
-        : await userControlClient.changeConfiguration([{
-            key: entry.key,
-            value: Number(raw),
-            expectedRevision: entry.revision,
-          }]);
+      const next =
+        raw === ''
+          ? await userControlClient.resetConfiguration(entry.key, entry.revision)
+          : await userControlClient.changeConfiguration([
+              {
+                key: entry.key,
+                value: Number(raw),
+                expectedRevision: entry.revision,
+              },
+            ]);
       applyCatalog(next);
       if (historyKey === entry.key) await refreshHistory(entry.key);
     } catch (failure) {
@@ -128,9 +123,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     <section className={styles.catalogCard} aria-labelledby="configuration-catalog-heading">
       <div>
         <p className={styles.catalogEyebrow}>F1 CONFIGURATION CATALOG</p>
-        <h2 id="configuration-catalog-heading">
-          {locale === 'zh' ? '运行参数与变更历史' : 'Runtime parameters & change history'}
-        </h2>
+        <h2 id="configuration-catalog-heading">{locale === 'zh' ? '运行参数与变更历史' : 'Runtime parameters & change history'}</h2>
         <p>
           {locale === 'zh'
             ? '全部 16 项配置由真实 owner 提供 saved、effective、默认值、边界、应用时机与 CAS 历史。'
@@ -138,80 +131,103 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
         </p>
       </div>
       {entries === null && error === null ? <p>{t('loading', locale)}</p> : null}
-      {entries === null ? null : GROUPS.map((group) => (
-        <section key={group} className={styles.catalogGroup} aria-labelledby={`configuration-${group}`}>
-          <h3 id={`configuration-${group}`}>{GROUP_LABELS[group][locale]}</h3>
-          <div className={styles.catalogGrid}>
-            {entries
-              .filter((entry) => CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey].group === group)
-              .map((entry) => {
-                const presentation = CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey];
-                const revisions = history[entry.key] ?? [];
-                return (
-                  <article key={entry.key} className={styles.catalogItem} data-configuration-key={entry.key}>
-                    <label>
-                      <span>{presentation.label[locale]} ({entry.unit})</span>
-                      <small>{presentation.description[locale]}</small>
-                      <input
-                        aria-label={presentation.label[locale]}
-                        type="number"
-                        min={entry.hardMinimum}
-                        max={entry.hardMaximum}
-                        step={1}
-                        placeholder={`${entry.defaultMode === 'AUTO' ? 'Auto' : 'Default'} · ${entry.effectiveValue ?? '—'}`}
-                        value={drafts[entry.key] ?? ''}
-                        onChange={(event) => setDrafts((current) => ({
-                          ...current,
-                          [entry.key]: event.target.value,
-                        }))}
-                      />
-                    </label>
-                    <dl className={styles.catalogFacts}>
-                      <dt>Saved</dt><dd>{valueText(entry.savedValue, locale)}</dd>
-                      <dt>Effective</dt><dd>{valueText(entry.effectiveValue, locale)}</dd>
-                      <dt>Default</dt><dd>{entry.defaultMode === 'AUTO' ? 'Auto' : entry.defaultValue}</dd>
-                      <dt>Range</dt><dd>{entry.hardMinimum}–{entry.hardMaximum} {entry.unit}</dd>
-                      <dt>Owner</dt><dd>{entry.owner}</dd>
-                      <dt>Apply</dt><dd>{entry.applyMode}</dd>
-                      <dt>Revision</dt><dd>{entry.revision}</dd>
-                    </dl>
-                    <div className={styles.catalogActions}>
-                      <button type="button" disabled={busyKey === entry.key} onClick={() => void save(entry)}>
-                        {t('settingsConfigSave', locale)}
-                      </button>
-                      <button type="button" disabled={busyKey === entry.key} onClick={() => void reset(entry)}>
-                        {t('settingsConfigReset', locale)}
-                      </button>
-                      <button type="button" disabled={busyKey === entry.key} onClick={() => void toggleHistory(entry.key)}>
-                        {historyKey === entry.key
-                          ? (locale === 'zh' ? '收起历史' : 'Hide history')
-                          : (locale === 'zh' ? '查看历史' : 'Show history')}
-                      </button>
-                    </div>
-                    {historyKey === entry.key ? (
-                      <ol className={styles.configurationHistory} aria-label={`${presentation.label[locale]} history`}>
-                        {revisions.length === 0 ? <li>{locale === 'zh' ? '尚无变更' : 'No changes yet'}</li> : null}
-                        {[...revisions].reverse().map((revision) => (
-                          <li key={revision.revisionId}>
-                            <strong>{revision.result === 'applied' ? (locale === 'zh' ? '已接受' : 'Accepted') : (locale === 'zh' ? '已拒绝' : 'Rejected')}</strong>
-                            {' · '}{valueText(revision.previousValue, locale)} → {valueText(revision.value, locale)}
-                            {' · '}{revision.reasonCode}
-                            {' · '}{new Date(revision.createdAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
-                          </li>
-                        ))}
-                      </ol>
-                    ) : null}
-                  </article>
-                );
-              })}
-          </div>
-        </section>
-      ))}
+      {entries === null
+        ? null
+        : GROUPS.map((group) => (
+            <section key={group} className={styles.catalogGroup} aria-labelledby={`configuration-${group}`}>
+              <h3 id={`configuration-${group}`}>{GROUP_LABELS[group][locale]}</h3>
+              <div className={styles.catalogGrid}>
+                {entries
+                  .filter((entry) => CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey].group === group)
+                  .map((entry) => {
+                    const presentation = CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey];
+                    const revisions = history[entry.key] ?? [];
+                    return (
+                      <article key={entry.key} className={styles.catalogItem} data-configuration-key={entry.key}>
+                        <label>
+                          <span>
+                            {presentation.label[locale]} ({entry.unit})
+                          </span>
+                          <small>{presentation.description[locale]}</small>
+                          <input
+                            aria-label={presentation.label[locale]}
+                            type="number"
+                            min={entry.hardMinimum}
+                            max={entry.hardMaximum}
+                            step={1}
+                            placeholder={`${entry.defaultMode === 'AUTO' ? 'Auto' : 'Default'} · ${entry.effectiveValue ?? '—'}`}
+                            value={drafts[entry.key] ?? ''}
+                            onChange={(event) =>
+                              setDrafts((current) => ({
+                                ...current,
+                                [entry.key]: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <dl className={styles.catalogFacts}>
+                          <dt>Saved</dt>
+                          <dd>{valueText(entry.savedValue, locale)}</dd>
+                          <dt>Effective</dt>
+                          <dd>{valueText(entry.effectiveValue, locale)}</dd>
+                          <dt>Default</dt>
+                          <dd>{entry.defaultMode === 'AUTO' ? 'Auto' : entry.defaultValue}</dd>
+                          <dt>Range</dt>
+                          <dd>
+                            {entry.hardMinimum}–{entry.hardMaximum} {entry.unit}
+                          </dd>
+                          <dt>Owner</dt>
+                          <dd>{entry.owner}</dd>
+                          <dt>Apply</dt>
+                          <dd>{entry.applyMode}</dd>
+                          <dt>Revision</dt>
+                          <dd>{entry.revision}</dd>
+                        </dl>
+                        <div className={styles.catalogActions}>
+                          <button type="button" disabled={busyKey === entry.key} onClick={() => void save(entry)}>
+                            {t('settingsConfigSave', locale)}
+                          </button>
+                          <button type="button" disabled={busyKey === entry.key} onClick={() => void reset(entry)}>
+                            {t('settingsConfigReset', locale)}
+                          </button>
+                          <button type="button" disabled={busyKey === entry.key} onClick={() => void toggleHistory(entry.key)}>
+                            {historyKey === entry.key ? (locale === 'zh' ? '收起历史' : 'Hide history') : locale === 'zh' ? '查看历史' : 'Show history'}
+                          </button>
+                        </div>
+                        {historyKey === entry.key ? (
+                          <ol className={styles.configurationHistory} aria-label={`${presentation.label[locale]} history`}>
+                            {revisions.length === 0 ? <li>{locale === 'zh' ? '尚无变更' : 'No changes yet'}</li> : null}
+                            {[...revisions].reverse().map((revision) => (
+                              <li key={revision.revisionId}>
+                                <strong>
+                                  {revision.result === 'applied' ? (locale === 'zh' ? '已接受' : 'Accepted') : locale === 'zh' ? '已拒绝' : 'Rejected'}
+                                </strong>
+                                {' · '}
+                                {valueText(revision.previousValue, locale)} → {valueText(revision.value, locale)}
+                                {' · '}
+                                {revision.reasonCode}
+                                {' · '}
+                                {new Date(revision.createdAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
+                              </li>
+                            ))}
+                          </ol>
+                        ) : null}
+                      </article>
+                    );
+                  })}
+              </div>
+            </section>
+          ))}
       {error === null ? null : (
         <p role="alert" data-testid="configuration-catalog-error">
           {commandErrorText(error, locale)}
           {conflictKey === null ? null : (
-            <> <button type="button" onClick={() => void reload()}>{t('settingsConfigReload', locale)}</button></>
+            <>
+              {' '}
+              <button type="button" onClick={() => void reload()}>
+                {t('settingsConfigReload', locale)}
+              </button>
+            </>
           )}
         </p>
       )}

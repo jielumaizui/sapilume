@@ -1,11 +1,7 @@
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from './core-service.js';
-import {
-  windowsDesktopNative,
-  type WindowsCoreTaskRecord,
-  type WindowsDesktopNative,
-} from './windows-desktop.js';
+import { windowsDesktopNative, type WindowsCoreTaskRecord, type WindowsDesktopNative } from './windows-desktop.js';
 
 export interface WindowsCoreServiceLocation {
   readonly definitionRef: string;
@@ -108,10 +104,7 @@ function quoteWindowsArgument(argument: string): string {
   return `${quoted}${'\\'.repeat(slashes * 2)}"`;
 }
 
-function taskDefinition(
-  serviceId: string,
-  descriptor: CoreServiceDescriptor,
-): WindowsTaskDefinition {
+function taskDefinition(serviceId: string, descriptor: CoreServiceDescriptor): WindowsTaskDefinition {
   const [program, ...argumentsList] = descriptor.programArguments;
   if (program === undefined || !win32.isAbsolute(program)) {
     throw new Error('WINDOWS_CORE_SERVICE_PROGRAM_REQUIRED');
@@ -195,7 +188,8 @@ function hasOwnedTaskMetadata(serviceId: string, record: WindowsCoreTaskRecord):
       stdoutPath: metadata.stdoutPath,
       stderrPath: metadata.stderrPath,
     };
-    return metadata.version === 1 &&
+    return (
+      metadata.version === 1 &&
       metadata.serviceId === serviceId &&
       metadata.program === record.program &&
       metadata.arguments === record.arguments &&
@@ -203,28 +197,24 @@ function hasOwnedTaskMetadata(serviceId: string, record: WindowsCoreTaskRecord):
       typeof metadata.stdoutPath === 'string' &&
       typeof metadata.stderrPath === 'string' &&
       record.principalCurrentUser &&
-      metadata.definitionFingerprint === createHash('sha256')
-        .update(JSON.stringify(metadataFields))
-        .digest('hex');
+      metadata.definitionFingerprint === createHash('sha256').update(JSON.stringify(metadataFields)).digest('hex')
+    );
   } catch {
     return false;
   }
 }
 
 function hasExactTaskPolicy(record: WindowsCoreTaskRecord): boolean {
-  return Object.entries(WINDOWS_CORE_TASK_POLICY).every(
-    ([field, expected]) => record[field as keyof WindowsTaskPolicy] === expected,
-  );
+  return Object.entries(WINDOWS_CORE_TASK_POLICY).every(([field, expected]) => record[field as keyof WindowsTaskPolicy] === expected);
 }
 
 function sameTaskDefinition(
   left: Pick<WindowsCoreTaskRecord, 'program' | 'arguments' | 'workingDirectory' | 'metadata'>,
   right: Pick<WindowsCoreTaskRecord, 'program' | 'arguments' | 'workingDirectory' | 'metadata'>,
 ): boolean {
-  return left.program === right.program &&
-    left.arguments === right.arguments &&
-    left.workingDirectory === right.workingDirectory &&
-    left.metadata === right.metadata;
+  return (
+    left.program === right.program && left.arguments === right.arguments && left.workingDirectory === right.workingDirectory && left.metadata === right.metadata
+  );
 }
 
 function sleep(milliseconds: number): Promise<void> {
@@ -243,7 +233,8 @@ export class WindowsCoreService implements CoreServiceController {
 
   constructor(
     location: WindowsCoreServiceLocation = defaultWindowsCoreServiceLocation(),
-    private readonly native: Pick<WindowsDesktopNative,
+    private readonly native: Pick<
+      WindowsDesktopNative,
       | 'describeWindowsCoreTask'
       | 'installWindowsCoreTask'
       | 'replaceWindowsCoreTaskIfExact'
@@ -298,23 +289,11 @@ export class WindowsCoreService implements CoreServiceController {
   }
 
   private runTask(task: WindowsCoreTaskRecord): void {
-    this.native.runWindowsCoreTask(
-      this.definitionPath,
-      task.program,
-      task.arguments,
-      task.workingDirectory,
-      task.metadata,
-    );
+    this.native.runWindowsCoreTask(this.definitionPath, task.program, task.arguments, task.workingDirectory, task.metadata);
   }
 
   private stopTask(task: WindowsCoreTaskRecord): void {
-    this.native.stopWindowsCoreTask(
-      this.definitionPath,
-      task.program,
-      task.arguments,
-      task.workingDirectory,
-      task.metadata,
-    );
+    this.native.stopWindowsCoreTask(this.definitionPath, task.program, task.arguments, task.workingDirectory, task.metadata);
   }
 
   private async waitUntilTaskStopped(expected: WindowsCoreTaskRecord): Promise<WindowsCoreTaskRecord> {
@@ -345,13 +324,7 @@ export class WindowsCoreService implements CoreServiceController {
     const definition = taskDefinition(this.serviceId, descriptor);
     const previous = this.installedMetadataOwnedTask();
     if (previous === null) {
-      this.native.installWindowsCoreTask(
-        this.definitionPath,
-        definition.program,
-        definition.arguments,
-        definition.workingDirectory,
-        definition.metadata,
-      );
+      this.native.installWindowsCoreTask(this.definitionPath, definition.program, definition.arguments, definition.workingDirectory, definition.metadata);
     } else {
       this.native.replaceWindowsCoreTaskIfExact(
         this.definitionPath,
@@ -390,13 +363,7 @@ export class WindowsCoreService implements CoreServiceController {
 
   removeDefinition(descriptor: CoreServiceDescriptor): void {
     const definition = taskDefinition(this.serviceId, descriptor);
-    this.native.removeWindowsCoreTaskIfExact(
-      this.definitionPath,
-      definition.program,
-      definition.arguments,
-      definition.workingDirectory,
-      definition.metadata,
-    );
+    this.native.removeWindowsCoreTaskIfExact(this.definitionPath, definition.program, definition.arguments, definition.workingDirectory, definition.metadata);
   }
 
   async uninstall(descriptor: CoreServiceDescriptor): Promise<void> {

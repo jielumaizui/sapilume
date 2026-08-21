@@ -1,14 +1,6 @@
-import {
-  OWNER_WORK_LANES,
-  type OwnerWorkClaim,
-  type OwnerWorkLane,
-  type OwnerWorkParticipant,
-} from './owner-work-contract.js';
+import { OWNER_WORK_LANES, type OwnerWorkClaim, type OwnerWorkLane, type OwnerWorkParticipant } from './owner-work-contract.js';
 import type { OwnerWorkRegistry } from './owner-work-registry.js';
-import type {
-  ApplicationAdmissionGate,
-  ApplicationExclusiveAdmission,
-} from '../request-quiescence.js';
+import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../request-quiescence.js';
 
 export interface OwnerWorkLaneConfig {
   /** Max claims per participant per pass; MAINTENANCE claims them one at a time. */
@@ -156,11 +148,7 @@ export class DurableWorkRunner {
     const lanes = options.lanes ?? OWNER_WORK_LANES;
     for (const lane of lanes) {
       if (this.claimAdmissionSuspended) break;
-      attempted += await this.runLanePass(
-        lane,
-        new AbortController().signal,
-        options.inheritedExclusive,
-      );
+      attempted += await this.runLanePass(lane, new AbortController().signal, options.inheritedExclusive);
     }
     return attempted;
   }
@@ -208,11 +196,7 @@ export class DurableWorkRunner {
   }
 
   private startTick(lane: OwnerWorkLane, controller: AbortController): void {
-    if (
-      this.claimAdmissionSuspended ||
-      controller.signal.aborted ||
-      this.controllers.get(lane) !== controller
-    ) {
+    if (this.claimAdmissionSuspended || controller.signal.aborted || this.controllers.get(lane) !== controller) {
       return;
     }
     const tick = this.tick(lane, controller.signal);
@@ -251,11 +235,7 @@ export class DurableWorkRunner {
     }
   }
 
-  private async runLanePass(
-    lane: OwnerWorkLane,
-    signal: AbortSignal,
-    inheritedExclusive?: ApplicationExclusiveAdmission,
-  ): Promise<number> {
+  private async runLanePass(lane: OwnerWorkLane, signal: AbortSignal, inheritedExclusive?: ApplicationExclusiveAdmission): Promise<number> {
     if (this.claimAdmissionSuspended) return 0;
     if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;
     const config = this.dependencies.lanes[lane];
@@ -266,20 +246,10 @@ export class DurableWorkRunner {
         break;
       }
       try {
-        attempted += lane === 'MAINTENANCE'
-          ? await this.runMaintenanceQuantum(
-              participant,
-              signal,
-              config.claimLimit,
-              inheritedExclusive,
-            )
-          : await this.executeClaims(
-              participant,
-              this.claimDue(participant, Date.now(), config.claimLimit),
-              signal,
-              config.concurrency,
-              inheritedExclusive,
-            );
+        attempted +=
+          lane === 'MAINTENANCE'
+            ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit, inheritedExclusive)
+            : await this.executeClaims(participant, this.claimDue(participant, Date.now(), config.claimLimit), signal, config.concurrency, inheritedExclusive);
       } catch (error) {
         // A structurally broken participant is contained to its own claim
         // batch: the lane reports it once per streak and the other
@@ -307,12 +277,7 @@ export class DurableWorkRunner {
     inheritedExclusive?: ApplicationExclusiveAdmission,
   ): Promise<number> {
     let attempted = 0;
-    while (
-      attempted < quantum &&
-      !signal.aborted &&
-      !this.claimAdmissionSuspended &&
-      this.foregroundPriorityHolders === 0
-    ) {
+    while (attempted < quantum && !signal.aborted && !this.claimAdmissionSuspended && this.foregroundPriorityHolders === 0) {
       const claims = this.claimDue(participant, Date.now(), 1);
       if (claims.length > 1) {
         throw new Error('MAINTENANCE_PARTICIPANT_PRECLAIMED_WORK');
@@ -338,54 +303,42 @@ export class DurableWorkRunner {
   ): Promise<number> {
     let attempted = 0;
     let index = 0;
-    const workers = Array.from(
-      { length: Math.min(concurrency, claims.length) },
-      async () => {
-        while (index < claims.length && !signal.aborted) {
-          const claim = claims[index] as OwnerWorkClaim;
-          index += 1;
-          attempted += 1;
-          const leaseId = `durable-work:${participant.participantId}:${claim.claimToken}`;
-          let admitted = false;
-          try {
-            await this.dependencies.admissionGate.enter(
-              leaseId,
-              'MUTATION',
-              signal,
-              inheritedExclusive,
-            );
-            admitted = true;
-            await participant.executeClaim(claim, signal);
-            // Owner maintenance is synchronous SQLite work today. Yielding
-            // between claims preserves its owner-local state machine while
-            // letting the loopback server accept health and user requests
-            // during a large Support backlog.
-            if (participant.lane === 'MAINTENANCE' && index < claims.length && !signal.aborted) {
-              await new Promise<void>((resolveYield) => setImmediate(resolveYield));
-            }
-          } catch (error) {
-            // The owner gets the original claim token back; the runner never
-            // writes owner tables itself.
-            try {
-              participant.failClaim(claim, { errorCode: this.errorCode(error) });
-            } catch (failureError) {
-              this.reportFailure(participant.lane, this.errorCode(failureError));
-            }
-          } finally {
-            if (admitted) this.dependencies.admissionGate.leave(leaseId);
+    const workers = Array.from({ length: Math.min(concurrency, claims.length) }, async () => {
+      while (index < claims.length && !signal.aborted) {
+        const claim = claims[index] as OwnerWorkClaim;
+        index += 1;
+        attempted += 1;
+        const leaseId = `durable-work:${participant.participantId}:${claim.claimToken}`;
+        let admitted = false;
+        try {
+          await this.dependencies.admissionGate.enter(leaseId, 'MUTATION', signal, inheritedExclusive);
+          admitted = true;
+          await participant.executeClaim(claim, signal);
+          // Owner maintenance is synchronous SQLite work today. Yielding
+          // between claims preserves its owner-local state machine while
+          // letting the loopback server accept health and user requests
+          // during a large Support backlog.
+          if (participant.lane === 'MAINTENANCE' && index < claims.length && !signal.aborted) {
+            await new Promise<void>((resolveYield) => setImmediate(resolveYield));
           }
+        } catch (error) {
+          // The owner gets the original claim token back; the runner never
+          // writes owner tables itself.
+          try {
+            participant.failClaim(claim, { errorCode: this.errorCode(error) });
+          } catch (failureError) {
+            this.reportFailure(participant.lane, this.errorCode(failureError));
+          }
+        } finally {
+          if (admitted) this.dependencies.admissionGate.leave(leaseId);
         }
-      },
-    );
+      }
+    });
     await Promise.all(workers);
     return attempted;
   }
 
-  private claimDue(
-    participant: OwnerWorkParticipant,
-    nowMs: number,
-    limit: number,
-  ): readonly OwnerWorkClaim[] {
+  private claimDue(participant: OwnerWorkParticipant, nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     const claims = participant.claimDue(nowMs, limit);
     for (const claim of claims) {
       if (
@@ -405,19 +358,12 @@ export class DurableWorkRunner {
     try {
       this.dependencies.onUnexpectedFailure(lane, errorCode);
     } catch (error) {
-      process.stderr.write(
-        `[sapilume] owner work failure reporting failed (${this.errorCode(error)})\n`,
-      );
+      process.stderr.write(`[sapilume] owner work failure reporting failed (${this.errorCode(error)})\n`);
     }
   }
 
   private errorCode(error: unknown): string {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      typeof error.code === 'string'
-    ) {
+    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') {
       return error.code;
     }
     return error instanceof Error ? error.name : 'DURABLE_WORK_FAILED';

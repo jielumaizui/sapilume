@@ -2,17 +2,11 @@ import { useEffect, useState } from 'react';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import {
-  hasAgentProvider,
-  type ProviderAgentListEntry,
-} from '@sapilume/core/agent-connection-contract';
+import { hasAgentProvider, type ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
-import {
-  bindingRootPathById,
-  formatScopeBinding,
-} from '../directory-sync/directory-sync-model';
+import { bindingRootPathById, formatScopeBinding } from '../directory-sync/directory-sync-model';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -72,16 +66,11 @@ const SCOPE_DIMENSIONS = [
 ] as const;
 
 function userWideGrant(overview: DataUseOverview) {
-  return overview.grants.find((grant) =>
-    SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY'),
-  );
+  return overview.grants.find((grant) => SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY'));
 }
 
 function isActive(overview: DataUseOverview): boolean {
-  return overview.grants.some((grant) =>
-    grant.state === 'granted'
-    && (overview.useKind !== 'CONTEXT_DELIVERY' || grant.scope.agent.mode === 'EXACT'),
-  );
+  return overview.grants.some((grant) => grant.state === 'granted' && (overview.useKind !== 'CONTEXT_DELIVERY' || grant.scope.agent.mode === 'EXACT'));
 }
 
 function grantScope(
@@ -94,27 +83,21 @@ function grantScope(
   if (SCOPE_DIMENSIONS.every((dimension) => grant.scope[dimension].mode === 'ANY')) {
     return `${t('dataUseGrantAllScope', locale)} · ${overview.useKind}`;
   }
-  const dimensionText = <V,>(
-    labelKey: Parameters<typeof t>[0],
-    dimension: ScopeDimension<V>,
-    format: (value: V) => string = String,
-  ): string =>
+  const dimensionText = <V,>(labelKey: Parameters<typeof t>[0], dimension: ScopeDimension<V>, format: (value: V) => string = String): string =>
     `${t(labelKey, locale)} ${dimension.mode === 'EXACT' ? format(dimension.value) : t('dataUseScopeAny', locale)}`;
   const agent = grant.scope.agent;
   return [
-    dimensionText('dataUseGrantAgent', agent, (agentRegistrationId) =>
-      agents.find((candidate) => candidate.provider.agentRegistrationId === agentRegistrationId)?.displayName
-      ?? agentRegistrationId),
+    dimensionText(
+      'dataUseGrantAgent',
+      agent,
+      (agentRegistrationId) => agents.find((candidate) => candidate.provider.agentRegistrationId === agentRegistrationId)?.displayName ?? agentRegistrationId,
+    ),
     dimensionText('dataUseGrantSource', grant.scope.source),
     dimensionText('dataUseGrantOperation', grant.scope.operation),
     dimensionText('dataUseGrantLocation', grant.scope.processingLocation),
     dimensionText('dataUseGrantProvider', grant.scope.provider),
     dimensionText('dataUseGrantProfile', grant.scope.profileGeneration),
-    `${t('dataUseGrantBinding', locale)} ${formatScopeBinding(
-      grant.scope.binding,
-      bindingRootPaths,
-      t('dataUseScopeAny', locale),
-    )}`,
+    `${t('dataUseGrantBinding', locale)} ${formatScopeBinding(grant.scope.binding, bindingRootPaths, t('dataUseScopeAny', locale))}`,
     dimensionText('dataUseGrantModelRole', grant.scope.modelRole),
     dimensionText('dataUseGrantModelPurpose', grant.scope.modelPurpose),
     dimensionText('dataUseGrantDestination', grant.scope.destinationFingerprint),
@@ -128,13 +111,7 @@ function formattedGrantUpdate(updatedAtMs: number, locale: Locale): string {
   }).format(new Date(updatedAtMs));
 }
 
-export function DataUsePanel({
-  dataUses,
-  locale,
-}: {
-  dataUses: ControlCenterSession['dataUses'];
-  locale: Locale;
-}) {
+export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSession['dataUses']; locale: Locale }) {
   const { refresh, replaceDataUses, session } = useSession();
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
@@ -168,18 +145,14 @@ export function DataUsePanel({
     };
   }, []);
 
-  const run = async (
-    operation: () => Promise<readonly DataUseOverview[]>,
-    useKind: string,
-  ) => {
+  const run = async (operation: () => Promise<readonly DataUseOverview[]>, useKind: string) => {
     setBusyKind(useKind);
     setError(null);
     try {
       const next = await operation();
       if (session !== null) {
         try {
-          await Promise.all((['sources', 'workshop', 'hive'] as const)
-            .map((space) => purgeSessionCacheSpace(session, space)));
+          await Promise.all((['sources', 'workshop', 'hive'] as const).map((space) => purgeSessionCacheSpace(session, space)));
           setCacheError(null);
         } catch (failure) {
           setCacheError(failure);
@@ -196,10 +169,7 @@ export function DataUsePanel({
 
   return (
     <>
-      <section
-        className={`${management.card} ${styles.permissionSection}`}
-        aria-labelledby="data-uses-heading"
-      >
+      <section className={`${management.card} ${styles.permissionSection}`} aria-labelledby="data-uses-heading">
         {cacheError === null ? null : <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>}
         <div className={styles.sectionHeading}>
           <div>
@@ -214,86 +184,84 @@ export function DataUsePanel({
             const wide = overview.useKind === 'CONTEXT_DELIVERY' ? undefined : userWideGrant(overview);
             const active = isActive(overview);
             const wideActive = wide?.state === 'granted';
-            const toggleLabel = wideActive
-              ? t('dataUseTurnOff', locale)
-              : active
-                ? t('dataUseEnableEverywhere', locale)
-                : t('dataUseTurnOn', locale);
+            const toggleLabel = wideActive ? t('dataUseTurnOff', locale) : active ? t('dataUseEnableEverywhere', locale) : t('dataUseTurnOn', locale);
             const scopedCount = overview.grants.filter(
-              (grant) =>
-                grant.state === 'granted' &&
-                SCOPE_DIMENSIONS.some((dimension) => grant.scope[dimension].mode === 'EXACT'),
+              (grant) => grant.state === 'granted' && SCOPE_DIMENSIONS.some((dimension) => grant.scope[dimension].mode === 'EXACT'),
             ).length;
             return (
               <li key={overview.useKind}>
                 <div className={styles.permissionTitle}>
                   <h3>{t(presentation.label, locale)}</h3>
-                  <StatusBadge tone={active ? 'healthy' : 'neutral'}>
-                    {active ? t('dataUseOn', locale) : t('dataUseOff', locale)}
-                  </StatusBadge>
+                  <StatusBadge tone={active ? 'healthy' : 'neutral'}>{active ? t('dataUseOn', locale) : t('dataUseOff', locale)}</StatusBadge>
                 </div>
                 <p>{t(presentation.description, locale)}</p>
                 <div className={styles.grantSummary}>
                   <h4>{t('dataUseGrantList', locale)}</h4>
-                  {overview.grants.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> : (
+                  {overview.grants.length === 0 ? (
+                    <p>{t('dataUseNoGrants', locale)}</p>
+                  ) : (
                     <ul>
                       {overview.grants.map((grant) => (
                         <li key={grant.permissionId}>
                           <div>
-                            <strong>{t(
-                              grant.state === 'granted' ? 'dataUseGrantActive' : 'dataUseGrantRevoked',
-                              locale,
-                            )}</strong>
+                            <strong>{t(grant.state === 'granted' ? 'dataUseGrantActive' : 'dataUseGrantRevoked', locale)}</strong>
                             <span>{grantScope(overview, grant, locale, agents, bindingRootPaths)}</span>
-                            <small>{t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}</small>
+                            <small>
+                              {t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}
+                            </small>
                           </div>
                           {grant.state !== 'granted' ? null : (
                             <button
                               type="button"
                               disabled={busyKind !== null}
-                              onClick={() => void run(
-                                () => dataLifecycleClient.revokeDataUse(grant.permissionId),
-                                grant.permissionId,
-                              )}
-                            >{t('dataUseRevokeGrant', locale)}</button>
+                              onClick={() => void run(() => dataLifecycleClient.revokeDataUse(grant.permissionId), grant.permissionId)}
+                            >
+                              {t('dataUseRevokeGrant', locale)}
+                            </button>
                           )}
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
-                {overview.useKind === 'CONTEXT_DELIVERY' ||
-                overview.useKind === 'CONVERSATION_HISTORY_READ' ? (
+                {overview.useKind === 'CONTEXT_DELIVERY' || overview.useKind === 'CONVERSATION_HISTORY_READ' ? (
                   <div className={styles.grantSummary}>
-                    {agents.length === 0 ? <p>{t('dataUseNoGrants', locale)}</p> :
-                    agents.map((agent) => {
-                      const grant = overview.grants.find((candidate) =>
-                        candidate.state === 'granted'
-                        && candidate.scope.agent.mode === 'EXACT'
-                        && candidate.scope.agent.value === agent.provider.agentRegistrationId,
-                      );
-                      return (
-                        <button
-                          type="button"
-                          key={agent.provider.agentRegistrationId}
-                          disabled={busyKind !== null}
-                          onClick={() => void run(
-                            () => grant === undefined
-                              ? overview.useKind === 'CONVERSATION_HISTORY_READ'
-                                ? dataLifecycleClient.grantDataUse('CONVERSATION_HISTORY_READ', {
-                                    agentRegistrationId: agent.provider.agentRegistrationId,
-                                  })
-                                : dataLifecycleClient.grantDataUse('CONTEXT_DELIVERY', {
-                                    agentRegistrationId: agent.provider.agentRegistrationId,
-                                  })
-                              : dataLifecycleClient.revokeDataUse(grant.permissionId),
-                            agent.provider.agentRegistrationId,
-                          )}
-                        >
-                          {agent.displayName} · {t(grant === undefined ? 'dataUseTurnOn' : 'dataUseTurnOff', locale)}
-                        </button>
-                      );
-                    })}
+                    {agents.length === 0 ? (
+                      <p>{t('dataUseNoGrants', locale)}</p>
+                    ) : (
+                      agents.map((agent) => {
+                        const grant = overview.grants.find(
+                          (candidate) =>
+                            candidate.state === 'granted' &&
+                            candidate.scope.agent.mode === 'EXACT' &&
+                            candidate.scope.agent.value === agent.provider.agentRegistrationId,
+                        );
+                        return (
+                          <button
+                            type="button"
+                            key={agent.provider.agentRegistrationId}
+                            disabled={busyKind !== null}
+                            onClick={() =>
+                              void run(
+                                () =>
+                                  grant === undefined
+                                    ? overview.useKind === 'CONVERSATION_HISTORY_READ'
+                                      ? dataLifecycleClient.grantDataUse('CONVERSATION_HISTORY_READ', {
+                                          agentRegistrationId: agent.provider.agentRegistrationId,
+                                        })
+                                      : dataLifecycleClient.grantDataUse('CONTEXT_DELIVERY', {
+                                          agentRegistrationId: agent.provider.agentRegistrationId,
+                                        })
+                                    : dataLifecycleClient.revokeDataUse(grant.permissionId),
+                                agent.provider.agentRegistrationId,
+                              )
+                            }
+                          >
+                            {agent.displayName} · {t(grant === undefined ? 'dataUseTurnOn' : 'dataUseTurnOff', locale)}
+                          </button>
+                        );
+                      })
+                    )}
                     {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
                   </div>
                 ) : overview.useKind === 'NEW_CONVERSATION_CAPTURE' ? (
@@ -313,9 +281,7 @@ export function DataUsePanel({
                     >
                       {toggleLabel}
                     </button>
-                    {error !== null && busyKind === null ? (
-                      <p role="alert">{commandErrorText(error, locale)}</p>
-                    ) : null}
+                    {error !== null && busyKind === null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
                   </div>
                 ) : (
                   <p className={styles.permissionHint}>
@@ -330,9 +296,7 @@ export function DataUsePanel({
                   <summary>{t('technicalDetailsTitle', locale)}</summary>
                   <p>
                     {t('dataUseGenerationLabel', locale)} {overview.generation}
-                    {scopedCount > 0
-                      ? ` · ${t('dataUseScopedGrantsLabel', locale)} ${scopedCount}`
-                      : ''}
+                    {scopedCount > 0 ? ` · ${t('dataUseScopedGrantsLabel', locale)} ${scopedCount}` : ''}
                   </p>
                 </details>
               </li>
@@ -342,10 +306,7 @@ export function DataUsePanel({
         <p className={styles.permissionHint}>{t('dataUseHint', locale)}</p>
       </section>
 
-      <section
-        className={`${management.card} ${styles.permissionSection}`}
-        aria-labelledby="run-stop-heading"
-      >
+      <section className={`${management.card} ${styles.permissionSection}`} aria-labelledby="run-stop-heading">
         <div className={styles.sectionHeading}>
           <div>
             <p className={primitives.eyebrow}>F1</p>
@@ -359,23 +320,27 @@ export function DataUsePanel({
           <ul className={styles.technicalDetails}>
             {runs.map((run) => (
               <li key={run.runId}>
-                <p>{run.agentRegistrationId} · {run.runId}</p>
+                <p>
+                  {run.agentRegistrationId} · {run.runId}
+                </p>
                 <button
                   type="button"
                   disabled={stoppingRunId !== null}
                   onClick={() => {
                     setStoppingRunId(run.runId);
                     setRunError(null);
-                    void dataLifecycleClient.stopAgentRun(run.runId).then(
-                      (result) => setRuns((current) => current.map((entry) =>
-                        entry.runId === run.runId
-                          ? { ...entry, runStopResult: result.outcome }
-                          : entry,
-                      )),
-                      (failure) => setRunError(failure),
-                    ).finally(() => setStoppingRunId(null));
+                    void dataLifecycleClient
+                      .stopAgentRun(run.runId)
+                      .then(
+                        (result) =>
+                          setRuns((current) => current.map((entry) => (entry.runId === run.runId ? { ...entry, runStopResult: result.outcome } : entry))),
+                        (failure) => setRunError(failure),
+                      )
+                      .finally(() => setStoppingRunId(null));
                   }}
-                >{stoppingRunId === run.runId ? t('runStopRequesting', locale) : t('runStopRequest', locale)}</button>
+                >
+                  {stoppingRunId === run.runId ? t('runStopRequesting', locale) : t('runStopRequest', locale)}
+                </button>
                 {run.runStopResult === null ? null : <p className={styles.permissionHint}>{t('runStopUnsupported', locale)}</p>}
               </li>
             ))}
@@ -384,10 +349,7 @@ export function DataUsePanel({
         {runError === null ? null : <p role="alert">{commandErrorText(runError, locale)}</p>}
       </section>
 
-      <section
-        className={`${management.card} ${styles.boundarySection}`}
-        aria-labelledby="boundaries-heading"
-      >
+      <section className={`${management.card} ${styles.boundarySection}`} aria-labelledby="boundaries-heading">
         <h2 id="boundaries-heading">{t('dataBoundariesTitle', locale)}</h2>
         <div>
           {BOUNDARIES.map(([title, body], index) => (

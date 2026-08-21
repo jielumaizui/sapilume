@@ -54,58 +54,120 @@ export function publishBaselineOperationArtifact(input: {
   const executable = lifecycleArtifactEntry('executable-inventory.scj1', 'SAPILUME_EXECUTABLE_GENERATION_V1', input.executableInventoryBytes);
   const runtime = lifecycleArtifactEntry('runtime-inventory.scj1', 'SAPILUME_RUNTIME_INVENTORY_V1', input.runtimeInventoryBytes);
   const legacyAssetRoot = join(input.snapshot.root, 'codex-marketplace');
-  const oldExternalAssets = existsSync(legacyAssetRoot) ? (() => {
-    const files = walkArtifactFilesV1({ root: legacyAssetRoot, invalid });
-    return { root: legacyAssetRoot, files, inventoryDigest: createHash('sha256').update(scj1(files)).digest('hex') };
-  })() : null;
+  const oldExternalAssets = existsSync(legacyAssetRoot)
+    ? (() => {
+        const files = walkArtifactFilesV1({ root: legacyAssetRoot, invalid });
+        return {
+          root: legacyAssetRoot,
+          files,
+          inventoryDigest: createHash('sha256').update(scj1(files)).digest('hex'),
+        };
+      })()
+    : null;
   const rollback = buildLifecycleActionPlan('rollback-actions.scj1', [
-    { ownerKind: 'SERVICE', actionKind: 'REPLACE', objectRef: input.layout.coreServiceId,
-      before: lifecycleStateBytes(input.oldServiceDefinition), after: lifecycleStateBytes(input.newServiceDefinition) },
-    { ownerKind: 'IDENTITY', actionKind: 'DELETE', objectRef: join(input.snapshot.root, 'installation.identity.json'),
-      before: lifecycleStateBytes(input.legacyIdentityBytes) },
-    { ownerKind: 'IDENTITY', actionKind: 'DELETE', objectRef: join(input.snapshot.root, 'external-change-inventory.json'),
-      before: lifecycleStateBytes(input.legacyInventoryBytes) },
+    {
+      ownerKind: 'SERVICE',
+      actionKind: 'REPLACE',
+      objectRef: input.layout.coreServiceId,
+      before: lifecycleStateBytes(input.oldServiceDefinition),
+      after: lifecycleStateBytes(input.newServiceDefinition),
+    },
+    {
+      ownerKind: 'IDENTITY',
+      actionKind: 'DELETE',
+      objectRef: join(input.snapshot.root, 'installation.identity.json'),
+      before: lifecycleStateBytes(input.legacyIdentityBytes),
+    },
+    {
+      ownerKind: 'IDENTITY',
+      actionKind: 'DELETE',
+      objectRef: join(input.snapshot.root, 'external-change-inventory.json'),
+      before: lifecycleStateBytes(input.legacyInventoryBytes),
+    },
     ...input.oldExternalEffects.map((effect) => ({
-      ownerKind: 'EXTERNAL_EFFECT' as const, actionKind: 'UNREGISTER' as const, objectRef: effect.objectRef,
+      ownerKind: 'EXTERNAL_EFFECT' as const,
+      actionKind: 'UNREGISTER' as const,
+      objectRef: effect.objectRef,
       before: lifecycleStateBytes(scj1(effect)),
     })),
     ...input.newExternalEffects.map((effect) => ({
-      ownerKind: 'EXTERNAL_EFFECT' as const, actionKind: 'REGISTER' as const, objectRef: effect.objectRef,
+      ownerKind: 'EXTERNAL_EFFECT' as const,
+      actionKind: 'REGISTER' as const,
+      objectRef: effect.objectRef,
       after: lifecycleStateBytes(scj1(effect)),
     })),
-    { ownerKind: 'EXTERNAL_ASSET', actionKind: 'CREATE', objectRef: input.newExternalAssets.root,
-      after: lifecycleStateBytes(scj1(input.newExternalAssets)) },
-    { ownerKind: 'DATA', actionKind: 'CREATE', objectRef: input.targetPair.dataDir,
-      after: lifecycleStateBytes(scj1({ rootIdentity: input.targetPair.dataDirIdentity,
-        dataGenerationId: input.targetPair.dataGenerationId, activePairBindingId: input.targetPair.activePairBindingId })) },
-    { ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.targetPair.executableRoot,
-      after: lifecycleStateBytes(input.executableInventoryBytes) },
-    { ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.targetPair.executableRoot === input.layout.stableRuntimeRoot
-      ? `${input.layout.stableRuntimeRoot}#stable-runtime` : input.layout.stableRuntimeRoot,
-      after: lifecycleStateBytes(input.runtimeInventoryBytes) },
-    { ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.layout.stableLauncherPath,
-      after: lifecycleStateBytes(launcherBytes) },
-    { ownerKind: 'MANAGED_OUTPUT', actionKind: 'CREATE', objectRef: input.layout.managedOutputRoot,
-      after: lifecycleStateBytes(scj1(input.managedInventory)) },
-    { ownerKind: 'IDENTITY', actionKind: 'CREATE', objectRef: join(input.snapshot.root, LEGACY_ADOPTION_FENCE_FILENAME),
-      after: lifecycleStateBytes(scj1(input.fence)) },
+    {
+      ownerKind: 'EXTERNAL_ASSET',
+      actionKind: 'CREATE',
+      objectRef: input.newExternalAssets.root,
+      after: lifecycleStateBytes(scj1(input.newExternalAssets)),
+    },
+    {
+      ownerKind: 'DATA',
+      actionKind: 'CREATE',
+      objectRef: input.targetPair.dataDir,
+      after: lifecycleStateBytes(
+        scj1({
+          rootIdentity: input.targetPair.dataDirIdentity,
+          dataGenerationId: input.targetPair.dataGenerationId,
+          activePairBindingId: input.targetPair.activePairBindingId,
+        }),
+      ),
+    },
+    {
+      ownerKind: 'EXECUTABLE',
+      actionKind: 'CREATE',
+      objectRef: input.targetPair.executableRoot,
+      after: lifecycleStateBytes(input.executableInventoryBytes),
+    },
+    {
+      ownerKind: 'EXECUTABLE',
+      actionKind: 'CREATE',
+      objectRef:
+        input.targetPair.executableRoot === input.layout.stableRuntimeRoot
+          ? `${input.layout.stableRuntimeRoot}#stable-runtime`
+          : input.layout.stableRuntimeRoot,
+      after: lifecycleStateBytes(input.runtimeInventoryBytes),
+    },
+    {
+      ownerKind: 'EXECUTABLE',
+      actionKind: 'CREATE',
+      objectRef: input.layout.stableLauncherPath,
+      after: lifecycleStateBytes(launcherBytes),
+    },
+    {
+      ownerKind: 'MANAGED_OUTPUT',
+      actionKind: 'CREATE',
+      objectRef: input.layout.managedOutputRoot,
+      after: lifecycleStateBytes(scj1(input.managedInventory)),
+    },
+    {
+      ownerKind: 'IDENTITY',
+      actionKind: 'CREATE',
+      objectRef: join(input.snapshot.root, LEGACY_ADOPTION_FENCE_FILENAME),
+      after: lifecycleStateBytes(scj1(input.fence)),
+    },
   ]);
-  const facts = lifecycleArtifactEntry('facts.scj1', 'BASELINE_ADOPT_FACTS_V1', scj1({
-    schema: 'BASELINE_ADOPT_FACTS_V1',
-    operationId: input.operationId,
-    legacyDataRootIdentity: input.snapshot.rootIdentity,
-    legacyDatabaseSha256: input.snapshot.database.sha256,
-    legacyInstallationIdentityRef: lifecycleArtifactEntryRef(legacyIdentity),
-    oldServiceDefinitionRef: lifecycleArtifactEntryRef(oldService),
-    oldCredentialRefs: input.oldCredentialRefs,
-    oldExternalAssets,
-    oldExternalEffects: input.oldExternalEffects,
-    targetPair: input.targetPair,
-    managedInventoryRef: lifecycleArtifactEntryRef(managed),
-    externalAssetInventoryRef: lifecycleArtifactEntryRef(externalAssets),
-    fence: input.fence,
-    rollbackActionsRef: lifecycleArtifactEntryRef(rollback.plan),
-  }));
+  const facts = lifecycleArtifactEntry(
+    'facts.scj1',
+    'BASELINE_ADOPT_FACTS_V1',
+    scj1({
+      schema: 'BASELINE_ADOPT_FACTS_V1',
+      operationId: input.operationId,
+      legacyDataRootIdentity: input.snapshot.rootIdentity,
+      legacyDatabaseSha256: input.snapshot.database.sha256,
+      legacyInstallationIdentityRef: lifecycleArtifactEntryRef(legacyIdentity),
+      oldServiceDefinitionRef: lifecycleArtifactEntryRef(oldService),
+      oldCredentialRefs: input.oldCredentialRefs,
+      oldExternalAssets,
+      oldExternalEffects: input.oldExternalEffects,
+      targetPair: input.targetPair,
+      managedInventoryRef: lifecycleArtifactEntryRef(managed),
+      externalAssetInventoryRef: lifecycleArtifactEntryRef(externalAssets),
+      fence: input.fence,
+      rollbackActionsRef: lifecycleArtifactEntryRef(rollback.plan),
+    }),
+  );
   return publishLifecycleOperationArtifact({
     operationId: input.operationId,
     kind: 'BASELINE_ADOPT',

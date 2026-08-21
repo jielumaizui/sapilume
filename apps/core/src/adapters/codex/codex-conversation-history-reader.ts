@@ -24,11 +24,7 @@ export interface CodexHistorySession extends NormalizedConversationHistorySessio
   readonly archived: boolean;
 }
 
-export interface CodexHistorySource extends NormalizedConversationHistorySource<
-  CodexHistorySession,
-  CodexHistoryTurn,
-  CodexHistorySnapshot
-> {}
+export interface CodexHistorySource extends NormalizedConversationHistorySource<CodexHistorySession, CodexHistoryTurn, CodexHistorySnapshot> {}
 
 function events(turn: CodexHistoryTurn): readonly ConversationHistoryEvent[] {
   const result: ConversationHistoryEvent[] = [];
@@ -54,11 +50,7 @@ function events(turn: CodexHistoryTurn): readonly ConversationHistoryEvent[] {
 }
 
 /** Bounded reader for public Codex thread reads and rollout JSONL. */
-export class CodexConversationHistoryReader extends NormalizedConversationHistoryReader<
-  CodexHistorySession,
-  CodexHistoryTurn,
-  CodexHistorySnapshot
-> {
+export class CodexConversationHistoryReader extends NormalizedConversationHistoryReader<CodexHistorySession, CodexHistoryTurn, CodexHistorySnapshot> {
   constructor(source: CodexHistorySource) {
     super(source, {
       readerId: CODEX_HISTORY_READER_ID,

@@ -21,10 +21,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
   const [commandError, setCommandError] = useState<unknown | null>(null);
   const { locale } = props;
 
-  const runCommand = async (
-    command: () => ReturnType<typeof userControlClient.acknowledgeBookmark>,
-    refreshSession = false,
-  ) => {
+  const runCommand = async (command: () => ReturnType<typeof userControlClient.acknowledgeBookmark>, refreshSession = false) => {
     setBusy(true);
     setCommandError(null);
     try {
@@ -38,8 +35,7 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
     }
   };
 
-  const error =
-    commandError === null ? null : <p role="alert">{commandErrorText(commandError, locale)}</p>;
+  const error = commandError === null ? null : <p role="alert">{commandErrorText(commandError, locale)}</p>;
 
   if (props.step === 'bookmark') {
     return (
@@ -47,29 +43,22 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
         <div className={styles.ambient} aria-hidden="true" />
         <main className={styles.card} data-onboarding-step="bookmark">
           <div className={styles.brand}>
-            <span className={styles.brandMark} aria-hidden="true">S</span>
+            <span className={styles.brandMark} aria-hidden="true">
+              S
+            </span>
             <span>Sapilume</span>
           </div>
           <p className={styles.progress}>01 / 02</p>
           <header className={styles.header}>
             <h1>{t('onboardingWelcomeTitle', locale)}</h1>
-            <LanguageSwitch
-              locale={locale}
-              disabled={busy}
-              onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))}
-            />
+            <LanguageSwitch locale={locale} disabled={busy} onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))} />
           </header>
           <div className={styles.suggestions}>
             <p>{STRINGS.bookmarkSuggestionZh.zh}</p>
             <p>{STRINGS.bookmarkSuggestionEn.en}</p>
           </div>
           {error}
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={() => void runCommand(() => userControlClient.acknowledgeBookmark())}
-          >
+          <button type="button" className="primary" disabled={busy} onClick={() => void runCommand(() => userControlClient.acknowledgeBookmark())}>
             {STRINGS.bookmarkContinue.zh} / {STRINGS.bookmarkContinue.en}
           </button>
           <div className={styles.restoreEntry}>
@@ -87,29 +76,19 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
       <div className={styles.ambient} aria-hidden="true" />
       <main className={styles.card} data-onboarding-step="language">
         <div className={styles.brand}>
-          <span className={styles.brandMark} aria-hidden="true">S</span>
+          <span className={styles.brandMark} aria-hidden="true">
+            S
+          </span>
           <span>Sapilume</span>
         </div>
         <p className={styles.progress}>02 / 02</p>
         <div className={styles.languageBody}>
           <h1>{t('chooseLanguageTitle', locale)}</h1>
-          <LanguageSwitch
-            locale={locale}
-            disabled={busy}
-            onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))}
-          />
+          <LanguageSwitch locale={locale} disabled={busy} onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))} />
           <p className={primitives.hint}>{t('chooseLanguageHint', locale)}</p>
           {error}
           <div>
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={() => void runCommand(
-                () => userControlClient.completeOnboarding(locale),
-                true,
-              )}
-            >
+            <button type="button" className="primary" disabled={busy} onClick={() => void runCommand(() => userControlClient.completeOnboarding(locale), true)}>
               {t('finishOnboarding', locale)}
             </button>
           </div>

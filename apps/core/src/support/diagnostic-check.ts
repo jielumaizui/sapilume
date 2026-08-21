@@ -3,26 +3,27 @@ import { z } from 'zod';
 export const DIAGNOSTIC_REGISTRY_VERSION = 'P2_06G_DIAGNOSTIC_REGISTRY_V1';
 export const DIAGNOSTIC_MODES = ['OFFLINE', 'ONLINE'] as const;
 export const DIAGNOSTIC_COSTS = ['SUMMARY', 'FULL'] as const;
-export const DIAGNOSTIC_EXECUTION_KINDS = [
-  'SYNC_BOUNDED',
-  'ASYNC_ABORTABLE',
-  'ASYNC_OWNER_BOUNDED',
-  'SQLITE_CHILD',
-] as const;
+export const DIAGNOSTIC_EXECUTION_KINDS = ['SYNC_BOUNDED', 'ASYNC_ABORTABLE', 'ASYNC_OWNER_BOUNDED', 'SQLITE_CHILD'] as const;
 
-export type DiagnosticMode = typeof DIAGNOSTIC_MODES[number];
-export type DiagnosticCost = typeof DIAGNOSTIC_COSTS[number];
-export type DiagnosticExecutionKind = typeof DIAGNOSTIC_EXECUTION_KINDS[number];
+export type DiagnosticMode = (typeof DIAGNOSTIC_MODES)[number];
+export type DiagnosticCost = (typeof DIAGNOSTIC_COSTS)[number];
+export type DiagnosticExecutionKind = (typeof DIAGNOSTIC_EXECUTION_KINDS)[number];
 
 export const DiagnosticStatusSchema = z.enum(['PASS', 'WARN', 'FAIL', 'SKIPPED']);
 export type DiagnosticStatus = z.infer<typeof DiagnosticStatusSchema>;
 
-const reasonCode = z.string().min(1).max(128).regex(/^[A-Z0-9_]+$/u);
-export const DiagnosticResultBaseSchema = z.object({
-  status: DiagnosticStatusSchema,
-  reasonCode,
-  recoveryAction: z.enum(['NONE', 'RETRY', 'OPEN_SYSTEM_DIAGNOSTICS', 'CONTACT_SUPPORT']),
-}).strict();
+const reasonCode = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Z0-9_]+$/u);
+export const DiagnosticResultBaseSchema = z
+  .object({
+    status: DiagnosticStatusSchema,
+    reasonCode,
+    recoveryAction: z.enum(['NONE', 'RETRY', 'OPEN_SYSTEM_DIAGNOSTICS', 'CONTACT_SUPPORT']),
+  })
+  .strict();
 
 export interface DiagnosticCheckResult<Facts extends Record<string, unknown> = Record<string, unknown>> {
   readonly status: DiagnosticStatus;
@@ -70,8 +71,10 @@ export interface DiagnosticRunReceipt {
 }
 
 export function diagnosticResultSchema<Facts extends z.ZodType<Record<string, unknown>>>(facts: Facts) {
-  return z.object({
-    ...DiagnosticResultBaseSchema.shape,
-    facts,
-  }).strict();
+  return z
+    .object({
+      ...DiagnosticResultBaseSchema.shape,
+      facts,
+    })
+    .strict();
 }

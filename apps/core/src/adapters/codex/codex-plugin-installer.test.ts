@@ -4,20 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  codexPluginTemplatesDir,
-  defaultCodexBridgeMainPath,
-} from '../../composition/paths.js';
+import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from '../../composition/paths.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
-import {
-  CodexPluginInstaller,
-  marketplaceRenderArtifactPaths,
-  type CodexPluginLayout,
-} from './codex-plugin-installer.js';
-import {
-  ProcessCodexCliRunner,
-  type CodexCliRunner,
-} from './codex-cli-process.js';
+import { CodexPluginInstaller, marketplaceRenderArtifactPaths, type CodexPluginLayout } from './codex-plugin-installer.js';
+import { ProcessCodexCliRunner, type CodexCliRunner } from './codex-cli-process.js';
 import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
 
 const describeMacosRealCodex = process.platform === 'darwin' ? describe : describe.skip;
@@ -85,19 +75,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
     expect(after.definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
 
     // The rendered hook commands point at the absolute bridge entry.
-    const cachedHooks = readFileSync(
-      join(
-        codexHome,
-        'plugins',
-        'cache',
-        'sapilume-local',
-        'sapilume',
-        '0.1.0',
-        'hooks',
-        'hooks.json',
-      ),
-      'utf8',
-    );
+    const cachedHooks = readFileSync(join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume', '0.1.0', 'hooks', 'hooks.json'), 'utf8');
     expect(cachedHooks).toContain(defaultCodexBridgeMainPath);
     expect(cachedHooks).toContain(process.execPath);
   });
@@ -105,10 +83,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
   it('keeps the previous marketplace tree when rendering the replacement fails', () => {
     mkdirSync(marketplaceDir, { recursive: true });
     writeFileSync(join(marketplaceDir, 'keep.txt'), 'previous-tree');
-    const broken = new CodexPluginInstaller(
-      { ...layout, templatesDir: join(scratch, 'missing-templates') },
-      new ProcessCodexCliRunner(30_000),
-    );
+    const broken = new CodexPluginInstaller({ ...layout, templatesDir: join(scratch, 'missing-templates') }, new ProcessCodexCliRunner(30_000));
 
     expect(() => broken.renderMarketplace(marketplaceDir)).toThrow();
     expect(readFileSync(join(marketplaceDir, 'keep.txt'), 'utf8')).toBe('previous-tree');
@@ -116,10 +91,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
   });
 
   it('recovers the current interrupted render state before a retry', () => {
-    const broken = new CodexPluginInstaller(
-      { ...layout, templatesDir: join(scratch, 'missing-templates') },
-      new ProcessCodexCliRunner(30_000),
-    );
+    const broken = new CodexPluginInstaller({ ...layout, templatesDir: join(scratch, 'missing-templates') }, new ProcessCodexCliRunner(30_000));
     const fixedPrevious = `${marketplaceDir}.previous`;
     mkdirSync(fixedPrevious, { recursive: true });
     writeFileSync(join(fixedPrevious, 'keep.txt'), 'fixed-previous');
@@ -132,7 +104,6 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
         .filter((artifact) => artifact !== marketplaceDir)
         .some((artifact) => existsSync(artifact)),
     ).toBe(false);
-
   });
 
   it('is idempotent across repeated installs', { timeout: 90_000 }, async () => {
@@ -164,14 +135,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
     const wrongMarketplaceDir = join(scratch, 'wrong-marketplace');
     installer.renderMarketplace(wrongMarketplaceDir);
     writeRegisteredConfig(wrongMarketplaceDir);
-    const cacheDir = join(
-      codexHome,
-      'plugins',
-      'cache',
-      'sapilume-local',
-      'sapilume',
-      '0.1.0',
-    );
+    const cacheDir = join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume', '0.1.0');
     mkdirSync(cacheDir, { recursive: true });
     cpSync(join(wrongMarketplaceDir, 'plugins', 'sapilume'), cacheDir, {
       recursive: true,
@@ -184,9 +148,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
       },
     };
 
-    await expect(
-      new CodexPluginInstaller(layout, lyingRunner).install(codexHome, marketplaceDir),
-    ).rejects.toThrow(/marketplace source mismatch/);
+    await expect(new CodexPluginInstaller(layout, lyingRunner).install(codexHome, marketplaceDir)).rejects.toThrow(/marketplace source mismatch/);
     expect(calls).toEqual([
       ['plugin', 'remove', 'sapilume@sapilume-local'],
       ['plugin', 'marketplace', 'remove', 'sapilume-local'],
@@ -197,10 +159,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
 
   it('repairs a damaged cache copy by reinstalling', { timeout: 90_000 }, async () => {
     await installer.install(codexHome, marketplaceDir);
-    rmSync(
-      join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'),
-      { recursive: true, force: true },
-    );
+    rmSync(join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'), { recursive: true, force: true });
     expect((await status()).pluginInstalled).toBe(false);
 
     const repaired = await installer.install(codexHome, marketplaceDir);
@@ -210,10 +169,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
   it('upgrades the plugin to a newly rendered version', { timeout: 90_000 }, async () => {
     await installer.install(codexHome, marketplaceDir);
 
-    const upgraded = new CodexPluginInstaller(
-      { ...layout, pluginVersion: '0.2.0' },
-      new ProcessCodexCliRunner(30_000),
-    );
+    const upgraded = new CodexPluginInstaller({ ...layout, pluginVersion: '0.2.0' }, new ProcessCodexCliRunner(30_000));
     const after = await upgraded.install(codexHome, marketplaceDir);
     expect(after.installedVersion).toBe('0.2.0');
   });
@@ -238,9 +194,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
     };
     const failing = new CodexPluginInstaller(layout, runner);
 
-    await expect(failing.install(codexHome, marketplaceDir)).rejects.toThrow(
-      'official remove failed',
-    );
+    await expect(failing.install(codexHome, marketplaceDir)).rejects.toThrow('official remove failed');
     expect(calls).toEqual([['plugin', 'remove', 'sapilume@sapilume-local']]);
   });
 
@@ -270,17 +224,12 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
       },
     });
 
-    await expect(failing.uninstall(codexHome)).rejects.toThrow(
-      /cannot prove the pre-uninstall plugin state/,
-    );
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(/cannot prove the pre-uninstall plugin state/);
     expect(calls).toEqual([]);
   });
 
   it('fails uninstall when a malformed cache directory remains', async () => {
-    mkdirSync(
-      join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'),
-      { recursive: true },
-    );
+    mkdirSync(join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'), { recursive: true });
     const calls: string[][] = [];
     const failing = new CodexPluginInstaller(layout, {
       run: (args) => {
@@ -289,9 +238,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
       },
     });
 
-    await expect(failing.uninstall(codexHome)).rejects.toThrow(
-      /cache or marketplace still present/,
-    );
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(/cache or marketplace still present/);
     expect(calls).toEqual([]);
   });
 
@@ -309,9 +256,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
       },
     });
 
-    await expect(failing.uninstall(codexHome)).rejects.toThrow(
-      /cannot verify plugin removal/,
-    );
+    await expect(failing.uninstall(codexHome)).rejects.toThrow(/cannot verify plugin removal/);
     expect(calls).toEqual([
       ['plugin', 'remove', 'sapilume@sapilume-local'],
       ['plugin', 'marketplace', 'remove', 'sapilume-local'],
@@ -335,10 +280,8 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
     const bridgeDataDir = join(scratch, 'bridge-data');
     resources.trackRuntime(bridgeDataDir);
     const evidence = await new Promise<{ completed: boolean; log: string }>((resolveRun, rejectRun) => {
-      const child = resources.trackChild(spawn(
-        'codex',
-        ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', 'hi'],
-        {
+      const child = resources.trackChild(
+        spawn('codex', ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', 'hi'], {
           env: {
             ...process.env,
             HOME: scratch,
@@ -348,8 +291,9 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
           cwd: workDir,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-        },
-      ), true);
+        }),
+        true,
+      );
       const output: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => output.push(chunk));
       child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
@@ -370,9 +314,7 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
         }
       }, 250);
       child.once('close', () => {
-        void finish(
-          Buffer.concat(output).toString('utf8').includes('hook: SessionStart Completed'),
-        ).catch(rejectRun);
+        void finish(Buffer.concat(output).toString('utf8').includes('hook: SessionStart Completed')).catch(rejectRun);
       });
     });
 
@@ -459,16 +401,15 @@ describeMacosRealCodex('Codex hook trust gate (macOS real Codex CLI, isolated CO
     return new Promise((resolveRun, rejectRun) => {
       const workDir = join(scratch, 'work');
       mkdirSync(workDir, { recursive: true });
-      const child = resources.trackChild(spawn(
-        'codex',
-        ['exec', '--skip-git-repo-check', ...extraArgs, 'hi'],
-        {
+      const child = resources.trackChild(
+        spawn('codex', ['exec', '--skip-git-repo-check', ...extraArgs, 'hi'], {
           env: { ...process.env, CODEX_HOME: codexHome },
           cwd: workDir,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-        },
-      ), true);
+        }),
+        true,
+      );
       const stderr: Buffer[] = [];
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
       const startedAt = Date.now();

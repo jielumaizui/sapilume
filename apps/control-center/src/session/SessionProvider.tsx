@@ -1,31 +1,11 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
-import type {
-  AgentsCommandResponse,
-  ControlCenterSession,
-} from '@sapilume/core/control-center/system-contract';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { UserControlState } from '@sapilume/core/user-control-contract';
-import {
-  ApiCommandError,
-  classifySessionLoadFailure,
-  type SessionLoadFailure,
-} from '../api/transport';
+import { ApiCommandError, classifySessionLoadFailure, type SessionLoadFailure } from '../api/transport';
 import { systemClient } from '../api/system-client';
 import { reconcileSessionCache } from '../display-cache/read-model-cache';
-import {
-  replaceAgents as withAgents,
-  replaceDataUses as withDataUses,
-  replaceUserControl as withUserControl,
-} from './session-state';
+import { replaceAgents as withAgents, replaceDataUses as withDataUses, replaceUserControl as withUserControl } from './session-state';
 
 type SessionLoadState = 'loading' | 'ready' | 'failed';
 const SESSION_REVALIDATE_MS = 15_000;
@@ -109,7 +89,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const revalidate = () => {
       if (disposed || document.visibilityState !== 'visible') return;
       clearTimer();
-      void refresh().catch(() => undefined).finally(schedule);
+      void refresh()
+        .catch(() => undefined)
+        .finally(schedule);
     };
     const visibilityChanged = () => {
       if (document.visibilityState === 'visible') revalidate();
@@ -145,16 +127,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const epoch = sessionEpoch.current;
     const request = systemClient.needsAttention(cursor).then((page) => {
       setSession((current) => {
-        if (sessionEpoch.current !== epoch || current === null
-          || current.needsAttention.nextCursor !== cursor) return current;
+        if (sessionEpoch.current !== epoch || current === null || current.needsAttention.nextCursor !== cursor) return current;
         const seen = new Set(current.needsAttention.issues.map((issue) => issue.issueId));
         return {
           ...current,
           needsAttention: {
-            issues: [
-              ...current.needsAttention.issues,
-              ...page.issues.filter((issue) => !seen.has(issue.issueId)),
-            ],
+            issues: [...current.needsAttention.issues, ...page.issues.filter((issue) => !seen.has(issue.issueId))],
             totalCount: page.totalCount,
             nextCursor: page.nextCursor,
           },

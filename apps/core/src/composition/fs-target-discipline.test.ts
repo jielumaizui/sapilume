@@ -79,8 +79,18 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     writeFileSync(join(artifactRoot, 'node'), 'node', { mode: 0o700 });
 
     expect(walkArtifactFilesV1({ root: artifactRoot, invalid })).toEqual([
-      { path: 'core/main.mjs', bytes: 4, sha256: '0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605', modeClass: 'REGULAR_0644' },
-      { path: 'node', bytes: 4, sha256: '545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446', modeClass: 'EXECUTABLE_0755' },
+      {
+        path: 'core/main.mjs',
+        bytes: 4,
+        sha256: '0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605',
+        modeClass: 'REGULAR_0644',
+      },
+      {
+        path: 'node',
+        bytes: 4,
+        sha256: '545ea538461003efdc8c81c244531b003f6f26cfccf6c0073b3239fdedf49446',
+        modeClass: 'EXECUTABLE_0755',
+      },
     ]);
     symlinkSync(join(artifactRoot, 'node'), join(artifactRoot, 'linked-node'));
     expect(() => walkArtifactFilesV1({ root: artifactRoot, invalid })).toThrow('link or reparse');
@@ -97,9 +107,14 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     expect(publishOwnerOnlyDirectory({ staging, destinationPath, parent: parentIdentity, invalid }).path).toBe(destinationPath);
     const secondStagingPath = join(parent, 'second.staging');
     mkdirSync(secondStagingPath, { mode: 0o700 });
-    expect(() => publishOwnerOnlyDirectory({
-      staging: directoryIdentity(secondStagingPath, invalid), destinationPath, parent: parentIdentity, invalid,
-    })).toThrow('invalid:');
+    expect(() =>
+      publishOwnerOnlyDirectory({
+        staging: directoryIdentity(secondStagingPath, invalid),
+        destinationPath,
+        parent: parentIdentity,
+        invalid,
+      }),
+    ).toThrow('invalid:');
     expect(existsSync(secondStagingPath)).toBe(true);
   });
 
@@ -140,22 +155,31 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
 
   it('validates every scratch sidecar before a plaintext snapshot is consumed or removed', () => {
     const leaf = createPortableScratchLeaf(root(), randomUUID(), invalid);
-    const writer = createOwnerOnlyRegularFileWriter({ parent: leaf.identity, leafName: 'snapshot.sqlite', scratch: true, invalid });
+    const writer = createOwnerOnlyRegularFileWriter({
+      parent: leaf.identity,
+      leafName: 'snapshot.sqlite',
+      scratch: true,
+      invalid,
+    });
     const snapshot = writer.finish();
 
-    expect(verifyPortableScratchFiles({
-      leaf,
-      ownedLeafNames: ['snapshot.sqlite', 'snapshot.sqlite-wal'],
-      requiredLeafNames: ['snapshot.sqlite'],
-      invalid,
-    }).get('snapshot.sqlite')).toMatchObject(snapshot);
+    expect(
+      verifyPortableScratchFiles({
+        leaf,
+        ownedLeafNames: ['snapshot.sqlite', 'snapshot.sqlite-wal'],
+        requiredLeafNames: ['snapshot.sqlite'],
+        invalid,
+      }).get('snapshot.sqlite'),
+    ).toMatchObject(snapshot);
     writeFileSync(join(leaf.path, 'foreign'), 'not an operation artifact');
-    expect(() => verifyPortableScratchFiles({
-      leaf,
-      ownedLeafNames: ['snapshot.sqlite', 'snapshot.sqlite-wal'],
-      requiredLeafNames: ['snapshot.sqlite'],
-      invalid,
-    })).toThrow('unowned entry');
+    expect(() =>
+      verifyPortableScratchFiles({
+        leaf,
+        ownedLeafNames: ['snapshot.sqlite', 'snapshot.sqlite-wal'],
+        requiredLeafNames: ['snapshot.sqlite'],
+        invalid,
+      }),
+    ).toThrow('unowned entry');
   });
 
   it('publishes only the exact staged regular file into a verified absent target', async () => {
@@ -196,26 +220,30 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const outputRoot = root();
     chmodSync(outputRoot, 0o777);
 
-    expect(() => createManagedDestination({
-      dataDir,
-      requested: join(outputRoot, 'portable.sappa'),
-      defaultPath: () => join(outputRoot, 'unused.sappa'),
-      invalid,
-      requiredExtension: '.sappa',
-    })).toThrow('publication directory is not safe');
+    expect(() =>
+      createManagedDestination({
+        dataDir,
+        requested: join(outputRoot, 'portable.sappa'),
+        defaultPath: () => join(outputRoot, 'unused.sappa'),
+        invalid,
+        requiredExtension: '.sappa',
+      }),
+    ).toThrow('publication directory is not safe');
   });
 
   it('rejects every non-canonical portable target leaf before native target probing', () => {
     const dataDir = root();
     const outputRoot = root();
     for (const leafName of ['CON.sappa', 'portable:alternate.sappa', 'portable.sappa.', 'portable.sappa ']) {
-      expect(() => createManagedDestination({
-        dataDir,
-        requested: join(outputRoot, leafName),
-        defaultPath: () => join(outputRoot, 'unused.sappa'),
-        invalid,
-        requiredExtension: '.sappa',
-      })).toThrow('invalid:');
+      expect(() =>
+        createManagedDestination({
+          dataDir,
+          requested: join(outputRoot, leafName),
+          defaultPath: () => join(outputRoot, 'unused.sappa'),
+          invalid,
+          requiredExtension: '.sappa',
+        }),
+      ).toThrow('invalid:');
     }
   });
 
@@ -267,10 +295,12 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const reopened = reopenPortableTarget({ binding, invalid });
 
     expect(reopened).toMatchObject({ path: destination.path, parent: destination.parent, managed: false });
-    expect(() => reopenPortableTarget({
-      binding: { ...binding, pathToken: `${binding.pathToken}x` },
-      invalid,
-    })).toThrow('invalid:');
+    expect(() =>
+      reopenPortableTarget({
+        binding: { ...binding, pathToken: `${binding.pathToken}x` },
+        invalid,
+      }),
+    ).toThrow('invalid:');
   });
 
   it('seals the portable root, leaf and every owned sidecar despite a 0755 data directory and umask 022', async () => {

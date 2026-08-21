@@ -34,22 +34,25 @@ export class SourceConnectorCapture {
     const payload = Buffer.from(input.payload, 'utf8');
     if (`sha256:${sourceDigest(payload)}` !== input.payloadSha256) throw new SourceEvidenceEventConflict();
     if (
-      !Number.isSafeInteger(input.agentSessionGeneration) || input.agentSessionGeneration < 1 ||
-      !Number.isSafeInteger(input.permissionGeneration) || input.permissionGeneration < 0 ||
-      !Number.isSafeInteger(input.deletionGenerationObserved) || input.deletionGenerationObserved < 0 ||
-      !Number.isSafeInteger(input.capturedAtMs) || input.capturedAtMs < 0 ||
+      !Number.isSafeInteger(input.agentSessionGeneration) ||
+      input.agentSessionGeneration < 1 ||
+      !Number.isSafeInteger(input.permissionGeneration) ||
+      input.permissionGeneration < 0 ||
+      !Number.isSafeInteger(input.deletionGenerationObserved) ||
+      input.deletionGenerationObserved < 0 ||
+      !Number.isSafeInteger(input.capturedAtMs) ||
+      input.capturedAtMs < 0 ||
       (input.eventKind === 'USER_PROMPT_SUBMITTED'
         ? input.stopCycle !== null || input.stopHookActive !== null
         : input.stopCycle === null || input.stopCycle < 1 || input.stopHookActive === null) ||
       (nativeCursor !== null && continuityGap !== null) ||
       (nativeCursor !== null && (nativeCursor.length === 0 || nativeCursor.length > 4_096)) ||
-      (continuityGap !== null && (
-        continuityGap.code.length === 0 || continuityGap.code.length > 4_096 ||
-        (continuityGap.afterCursor !== null && (
-          continuityGap.afterCursor.length === 0 || continuityGap.afterCursor.length > 4_096
-        ))
-      ))
-    ) throw new SourceEvidenceStateCorrupt();
+      (continuityGap !== null &&
+        (continuityGap.code.length === 0 ||
+          continuityGap.code.length > 4_096 ||
+          (continuityGap.afterCursor !== null && (continuityGap.afterCursor.length === 0 || continuityGap.afterCursor.length > 4_096))))
+    )
+      throw new SourceEvidenceStateCorrupt();
     return this.repository.transact(() => {
       const existing = this.repository.findConnectorTurnByIdentity(input);
       if (existing !== null) {
@@ -58,7 +61,8 @@ export class SourceConnectorCapture {
           existing.nativeCursor !== nativeCursor ||
           existing.continuityGap?.code !== continuityGap?.code ||
           existing.continuityGap?.afterCursor !== continuityGap?.afterCursor
-        ) throw new SourceEvidenceEventConflict();
+        )
+          throw new SourceEvidenceEventConflict();
         return {
           outcome: 'NO_CHANGE_IDEMPOTENT',
           inboxId: existing.inboxId,
@@ -67,10 +71,8 @@ export class SourceConnectorCapture {
         };
       }
       const volume = this.repository.connectorInboxPendingVolume();
-      if (
-        volume.rows >= limits.maxPendingEvents ||
-        volume.payloadBytes + payload.byteLength > limits.maxPendingPayloadBytes
-      ) throw new SourceEvidenceCaptureBackpressure();
+      if (volume.rows >= limits.maxPendingEvents || volume.payloadBytes + payload.byteLength > limits.maxPendingPayloadBytes)
+        throw new SourceEvidenceCaptureBackpressure();
       const accepted = this.repository.insertConnectorAcceptance(input);
       return {
         outcome: 'ACCEPTED',
@@ -137,21 +139,14 @@ export class SourceConnectorCapture {
     return this.repository.connectorInboxFailureSummary();
   }
 
-  findConversationSourceId(input: {
-    userId: string;
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-  }): string | null {
-    return this.repository.findSourceByStableOrigin({
-      userId: input.userId,
-      sourceKind: 'AGENT_CONVERSATION',
-      stableOriginKey: stableOriginKey('AGENT_CONVERSATION', [
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-      ]),
-    })?.sourceId ?? null;
+  findConversationSourceId(input: { userId: string; agentRegistrationId: string; connectorInstallationId: string; nativeSessionId: string }): string | null {
+    return (
+      this.repository.findSourceByStableOrigin({
+        userId: input.userId,
+        sourceKind: 'AGENT_CONVERSATION',
+        stableOriginKey: stableOriginKey('AGENT_CONVERSATION', [input.agentRegistrationId, input.connectorInstallationId, input.nativeSessionId]),
+      })?.sourceId ?? null
+    );
   }
 
   capture(rawCommand: CaptureConversationCommand): SourceCommitResult {
@@ -162,27 +157,25 @@ export class SourceConnectorCapture {
       const turn = this.repository.findConnectorTurn(input.connectorTurnId);
       if (turn === null) throw new SourceEvidenceSequenceInvalid('unknown connector turn');
       if (turn.sourceRevisionId !== null) return this.replay(turn.sourceRevisionId, input.payloadSha256);
-      const origin = stableOriginKey('AGENT_CONVERSATION', [
-        input.agentRegistrationId,
-        input.connectorInstallationId,
-        input.nativeSessionId,
-      ]);
-      const source = this.repository.findSourceByStableOrigin({
-        userId: input.userId,
-        sourceKind: 'AGENT_CONVERSATION',
-        stableOriginKey: origin,
-      }) ?? this.repository.insertSource({
-        userId: input.userId,
-        sourceKind: 'AGENT_CONVERSATION',
-        stableOriginKey: origin,
-        originAgentId: input.agentRegistrationId,
-        connectorInstallationId: input.connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-        organization: {
-          displayName: null,
-          observedPathHint: null,
-        },
-      });
+      const origin = stableOriginKey('AGENT_CONVERSATION', [input.agentRegistrationId, input.connectorInstallationId, input.nativeSessionId]);
+      const source =
+        this.repository.findSourceByStableOrigin({
+          userId: input.userId,
+          sourceKind: 'AGENT_CONVERSATION',
+          stableOriginKey: origin,
+        }) ??
+        this.repository.insertSource({
+          userId: input.userId,
+          sourceKind: 'AGENT_CONVERSATION',
+          stableOriginKey: origin,
+          originAgentId: input.agentRegistrationId,
+          connectorInstallationId: input.connectorInstallationId,
+          nativeSessionId: input.nativeSessionId,
+          organization: {
+            displayName: null,
+            observedPathHint: null,
+          },
+        });
       if (source.lifecycleState !== 'ACTIVE') throw new SourceEvidenceTurnDeleted();
       const latest = this.repository.findLatestRevision(source.sourceId);
       const contentId = this.repository.insertContentObject(input.payloadSha256, payload);
@@ -215,15 +208,17 @@ export class SourceConnectorCapture {
         sourceRevisionId: revision.sourceRevisionId,
         createdAtMs: committedAtMs,
       });
-      const span = this.repository.insertEvidenceSpans([{
-        evidenceId: evidence.evidenceId,
-        startUtf8Byte: 0,
-        endUtf8Byte: payload.byteLength,
-        quoteSha256: sourceDigest(payload),
-        lineStart: 1,
-        lineEnd: input.payload.split('\n').length,
-        createdAtMs: committedAtMs,
-      }])[0]!;
+      const span = this.repository.insertEvidenceSpans([
+        {
+          evidenceId: evidence.evidenceId,
+          startUtf8Byte: 0,
+          endUtf8Byte: payload.byteLength,
+          quoteSha256: sourceDigest(payload),
+          lineStart: 1,
+          lineEnd: input.payload.split('\n').length,
+          createdAtMs: committedAtMs,
+        },
+      ])[0]!;
       if (!this.repository.bindConnectorTurnRevision(input.connectorTurnId, revision.sourceRevisionId, committedAtMs)) {
         throw new SourceEvidenceEventConflict();
       }
@@ -240,15 +235,11 @@ export class SourceConnectorCapture {
   private replay(sourceRevisionId: string, payloadSha256: string): SourceCommitResult {
     const revision = this.repository.findRevisionById(sourceRevisionId);
     const evidence = revision === null ? null : this.repository.findEvidenceByRevision(sourceRevisionId);
-    const span = evidence === null ? null : this.repository.findSpansByEvidence(evidence.evidenceId)[0] ?? null;
+    const span = evidence === null ? null : (this.repository.findSpansByEvidence(evidence.evidenceId)[0] ?? null);
     const source = revision === null ? null : this.repository.findSourceById(revision.sourceId);
-    const content = revision?.contentId === null || revision?.contentId === undefined
-      ? null
-      : this.repository.readContentObject(revision.contentId);
-    if (
-      revision === null || evidence === null || span === null || source === null || content === null ||
-      `sha256:${content.sha256}` !== payloadSha256
-    ) throw new SourceEvidenceEventConflict();
+    const content = revision?.contentId === null || revision?.contentId === undefined ? null : this.repository.readContentObject(revision.contentId);
+    if (revision === null || evidence === null || span === null || source === null || content === null || `sha256:${content.sha256}` !== payloadSha256)
+      throw new SourceEvidenceEventConflict();
     return {
       outcome: 'REPLAYED',
       sourceRevisionId,

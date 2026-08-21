@@ -28,21 +28,13 @@ let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [
-      commandWorkerScript,
-      'core',
-      installationRoot,
-      credentialSocketPath,
-      ...(explicitPort === undefined ? [] : [String(explicitPort)]),
-    ],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, ...(explicitPort === undefined ? [] : [String(explicitPort)])],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -71,60 +63,51 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -178,11 +161,7 @@ test.afterEach(async () => {
   ]);
 });
 
-test('a real markdown file imports through Data & privacy with honest facts', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a real markdown file imports through Data & privacy with honest facts', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -204,9 +183,7 @@ test('a real markdown file imports through Data & privacy with honest facts', as
   await expect(result.getByText('Original size', { exact: true })).toBeVisible();
 
   // The operation-scoped authorization shows up as a scoped grant, not a toggle.
-  const manualCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
+  const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
   await manualCard.locator('summary', { hasText: 'Technical details' }).click();
   await expect(manualCard.getByText(/Scoped grants 1/)).toBeVisible();
   await context.close();
@@ -271,26 +248,20 @@ function storedZip(entries: ReadonlyArray<readonly [string, Buffer]>): Buffer {
 }
 
 function minimalDocx(paragraphs: readonly string[]): Buffer {
-  const body = paragraphs
-    .map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`)
-    .join('');
+  const body = paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('');
   return storedZip([
-    ['[Content_Types].xml', Buffer.from(
-      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-      'utf8',
-    )],
-    ['word/document.xml', Buffer.from(
-      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
-      'utf8',
-    )],
+    ['[Content_Types].xml', Buffer.from('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>', 'utf8')],
+    [
+      'word/document.xml',
+      Buffer.from(
+        `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+        'utf8',
+      ),
+    ],
   ]);
 }
 
-test('a real docx file imports through the bounded office worker with parsed facts', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a real docx file imports through the bounded office worker with parsed facts', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -317,34 +288,18 @@ test('a real docx file imports through the bounded office worker with parsed fac
   await context.close();
 });
 
-test('the six data uses stay independent and grant/revoke persists across reload', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the six data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/data-privacy');
 
-  const captureCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'New conversation capture', exact: true }) });
-  const contextCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
-  const historyCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Conversation history read', exact: true }) });
-  const manualCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
-  const modelCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
-  const directoryCard = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
+  const captureCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'New conversation capture', exact: true }) });
+  const contextCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
+  const historyCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Conversation history read', exact: true }) });
+  const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
+  const modelCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
+  const directoryCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
 
   await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
   // Capture has one standing toggle; Context and history are Agent-scoped.
@@ -389,11 +344,7 @@ test('the six data uses stay independent and grant/revoke persists across reload
   await context.close();
 });
 
-test('Settings saves the file limit and surfaces a CAS conflict at the field', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('Settings saves the file limit and surfaces a CAS conflict at the field', async ({ browser }: { browser: Browser }) => {
   const contextA = await browser.newContext({ locale: 'en-US' });
   const pageA = await contextA.newPage();
   await openReadyControlCenter(pageA);
@@ -456,28 +407,18 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
   await contextB.close();
 });
 
-test('Settings saves the LLM candidate and never echoes the secret', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('Settings saves the LLM candidate and never echoes the secret', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/settings');
   const card = page.getByTestId('model-profile-llm');
 
-  await card
-    .getByRole('textbox', { name: 'Endpoint URL', exact: true })
-    .fill('https://models.example.com/v1/chat/completions');
+  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill('https://models.example.com/v1/chat/completions');
   await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await card
-    .getByRole('combobox', { name: 'Credential action', exact: true })
-    .selectOption('set');
+  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('set');
   const secret = 'sk-e2e-synthetic-secret-9f8e7d6c';
-  await card
-    .getByRole('textbox', { name: 'New credential (stored in Keychain only)', exact: true })
-    .fill(secret);
+  await card.getByRole('textbox', { name: 'New credential (stored in Keychain only)', exact: true }).fill(secret);
   await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
   await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
@@ -489,9 +430,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({
   await expect(card.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
 
   await page.reload();
-  await expect(
-    page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/),
-  ).toBeVisible();
+  await expect(page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/)).toBeVisible();
   await expect(page.getByText(secret)).toHaveCount(0);
   await context.close();
 });

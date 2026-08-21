@@ -4,10 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  historyEventContentCut,
-  type ConversationHistoryEvent,
-} from '../../apps/core/src/modules/source-evidence/source-conversation-history-contract.js';
+import { historyEventContentCut, type ConversationHistoryEvent } from '../../apps/core/src/modules/source-evidence/source-conversation-history-contract.js';
 import {
   freePort,
   runE2ECleanup,
@@ -34,9 +31,7 @@ let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 const HISTORY_EVENTS = {
@@ -121,18 +116,14 @@ const HISTORY_FIXTURE = {
 };
 
 async function startCoreInstance(historyFixturePath: string): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, String(await freePort())],
-    {
-      env: {
-        ...process.env,
-        SAPILUME_NO_AUTO_OPEN: '1',
-        SAPILUME_E2E_HISTORY_FIXTURE: historyFixturePath,
-      },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'core', installationRoot, credentialSocketPath, String(await freePort())], {
+    env: {
+      ...process.env,
+      SAPILUME_NO_AUTO_OPEN: '1',
+      SAPILUME_E2E_HISTORY_FIXTURE: historyFixturePath,
     },
-  );
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
   if (result.canonicalUrl === undefined || result.dataDir === undefined) {
     throw new Error('Core command process did not return its canonical URL and active data directory');
@@ -153,60 +144,51 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -222,9 +204,7 @@ async function openReadyControlCenter(page: Page): Promise<void> {
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await bookmarkContinue.click();
-  await page
-    .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Finish and open the Control Center', exact: true }).click();
   await expect(readyHeading).toBeVisible();
 }
 
@@ -257,11 +237,7 @@ test.afterEach(async () => {
   ]);
 });
 
-test('conversation history fidelity and the compressed gate are honest in the browser', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('conversation history fidelity and the compressed gate are honest in the browser', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
@@ -273,7 +249,8 @@ test('conversation history fidelity and the compressed gate are honest in the br
   // The catalog now exposes both real adapters. This fixture seeds a Codex
   // stream, so select that actual stream owner instead of relying on catalog
   // order to choose an unrelated Claude Code surface.
-  await page.getByRole('region', { name: 'Conversation history', exact: true })
+  await page
+    .getByRole('region', { name: 'Conversation history', exact: true })
     .getByRole('combobox', { name: 'Agent', exact: true })
     .selectOption({ label: 'Codex' });
 
@@ -301,8 +278,7 @@ test('conversation history fidelity and the compressed gate are honest in the br
   // COMPRESSED ranges only import through the preview → confirm gate; the
   // dialog shows every display fact and the honest no-content-before-confirm
   // copy.
-  await compressedRange.getByRole('button', { name: 'Review compressed import', exact: true })
-    .click();
+  await compressedRange.getByRole('button', { name: 'Review compressed import', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Confirm compressed history import', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('reads and shows no range content before you confirm');

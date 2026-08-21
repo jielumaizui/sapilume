@@ -15,15 +15,17 @@ export async function cognitionRemotePermissionStillValid(
   const [model, eligibility] = await Promise.all([
     dependencies.modelResolver(snapshot),
     dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING', userId: dependencies.userId(), scope: snapshot.permissionScope,
+      useKind: 'MODEL_PROCESSING',
+      userId: dependencies.userId(),
+      scope: snapshot.permissionScope,
     }),
   ]);
   const grant = exactEligibleDataUseGrant(eligibility);
-  if (model !== null && grant?.permissionId === snapshot.permissionId &&
-    grant.generation === snapshot.permissionGeneration) return true;
+  if (model !== null && grant?.permissionId === snapshot.permissionId && grant.generation === snapshot.permissionGeneration) return true;
   if (operation.claimToken !== null) {
     admission.terminate(operation, operation.claimToken, {
-      state: 'failed', finalResult: 'FAILED',
+      state: 'failed',
+      finalResult: 'FAILED',
       detailCode: model === null ? 'MODEL_PROFILE_SNAPSHOT_STALE' : 'MODEL_PERMISSION_SNAPSHOT_STALE',
     });
   }

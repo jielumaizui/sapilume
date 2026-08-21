@@ -1,0 +1,67 @@
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
+
+interface HistorySessionReader {
+  listSessions(input: {
+    readonly agentRegistrationId: string;
+    readonly signal: AbortSignal;
+    readonly deadlineAtMs: number;
+  }): Promise<readonly { readonly nativeSessionId: string }[]>;
+}
+
+/** Shared registration mechanics; each adapter still owns its native reader, identity and surface. */
+export function createNativeHistoryIntegration<Reader extends HistorySessionReader>(input: {
+  readonly agentType: string;
+  readonly surfaceId: string;
+  readonly readerId: string;
+  readonly readerVersion: number;
+  readonly reader: Reader;
+  readonly history: SourceEvidence['conversationHistory'];
+  readonly userId: () => string;
+  readonly registration: (agentRegistrationId: string) => {
+    readonly agentType: string;
+    readonly connectorInstallationId: string | null;
+  } | null;
+}) {
+  const register = (
+    identity: {
+      readonly agentRegistrationId: string;
+      readonly connectorInstallationId: string;
+      readonly nativeSessionId: string;
+    },
+    userId = input.userId(),
+  ): void => {
+    input.history.registerHistoryStream({
+      userId,
+      ...identity,
+      surfaceId: input.surfaceId,
+      readerId: input.readerId,
+      readerVersion: input.readerVersion,
+    });
+  };
+  return {
+    agentType: input.agentType,
+    reader: input.reader,
+    async discoverSessions(discovery: { readonly agentRegistrationId: string; readonly signal: AbortSignal; readonly deadlineAtMs: number }) {
+      const registration = input.registration(discovery.agentRegistrationId);
+      if (registration?.agentType !== input.agentType || registration.connectorInstallationId === null) {
+        throw new ConversationHistoryRegistrationInvalid();
+      }
+      const userId = input.userId();
+      input.history.assertHistoryReadAuthorized({ userId, agentRegistrationId: discovery.agentRegistrationId });
+      const sessions = await input.reader.listSessions(discovery);
+      for (const session of sessions) {
+        register(
+          {
+            agentRegistrationId: discovery.agentRegistrationId,
+            connectorInstallationId: registration.connectorInstallationId,
+            nativeSessionId: session.nativeSessionId,
+          },
+          userId,
+        );
+      }
+      return { discoveredSessionCount: sessions.length };
+    },
+    observeSession: register,
+  };
+}

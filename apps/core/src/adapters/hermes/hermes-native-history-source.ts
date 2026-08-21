@@ -78,8 +78,9 @@ export class HermesNativeHistorySource implements HermesHistorySource {
       ids.add(nativeSessionId);
       return { nativeSessionId, updatedAtMs: updatedAtMs(record) };
     });
-    return sessions.sort((left, right) =>
-      (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
+    return sessions.sort(
+      (left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'),
+    );
   }
 
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<HermesHistorySnapshot> {

@@ -38,26 +38,32 @@ export abstract class SqliteDataUseGrantRepository {
   }
 
   getUseGeneration(useKind: DataUseKind): number | null {
-    return this.db.get<{ current_generation: number }>(
-      'SELECT current_generation FROM dl_data_use_generations WHERE use_kind = ?',
-      useKind,
-    )?.current_generation ?? null;
+    return (
+      this.db.get<{ current_generation: number }>('SELECT current_generation FROM dl_data_use_generations WHERE use_kind = ?', useKind)?.current_generation ??
+      null
+    );
   }
 
   bumpUseGeneration(useKind: DataUseKind, nowMs: number): number {
-    if (this.db.run(
-      `UPDATE dl_data_use_generations
+    if (
+      this.db.run(
+        `UPDATE dl_data_use_generations
        SET current_generation = current_generation + 1, updated_at_ms = ?
        WHERE use_kind = ?`,
-      nowMs,
-      useKind,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
-    if (this.db.run(
-      `UPDATE dl_owner_generation_watermarks
+        nowMs,
+        useKind,
+      ).changes !== 1
+    )
+      throw new DataLifecycleStateCorrupt();
+    if (
+      this.db.run(
+        `UPDATE dl_owner_generation_watermarks
        SET permission_generation = permission_generation + 1, updated_at_ms = ?
        WHERE metadata_id = 1`,
-      nowMs,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
+        nowMs,
+      ).changes !== 1
+    )
+      throw new DataLifecycleStateCorrupt();
     const generation = this.getUseGeneration(useKind);
     if (generation === null || generation < 1) throw new DataLifecycleStateCorrupt();
     if (useKind === 'CONTEXT_DELIVERY') {
@@ -94,63 +100,67 @@ export abstract class SqliteDataUseGrantRepository {
   }
 
   listGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[] {
-    return this.db.all<GrantRow>(
-      `${GRANT_SELECT}
+    return this.db
+      .all<GrantRow>(
+        `${GRANT_SELECT}
        WHERE use_kind = ? AND user_id = ? AND state = 'granted'
        ORDER BY created_at_ms, permission_id`,
-      useKind,
-      userId,
-    ).map(toGrant);
+        useKind,
+        userId,
+      )
+      .map(toGrant);
   }
 
   insertGrant(grant: DataUseGrant): void {
-    if (this.db.run(
-      `INSERT INTO dl_data_use_grants (
+    if (
+      this.db.run(
+        `INSERT INTO dl_data_use_grants (
          permission_id, use_kind, user_id, scope_json,
          state, generation, retention_policy, created_at_ms, updated_at_ms
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      grant.permissionId,
-      grant.useKind,
-      grant.userId,
-      canonicalDataUseScopeJson(grant.scope),
-      grant.state,
-      grant.generation,
-      grant.retentionPolicy,
-      grant.createdAtMs,
-      grant.updatedAtMs,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
+        grant.permissionId,
+        grant.useKind,
+        grant.userId,
+        canonicalDataUseScopeJson(grant.scope),
+        grant.state,
+        grant.generation,
+        grant.retentionPolicy,
+        grant.createdAtMs,
+        grant.updatedAtMs,
+      ).changes !== 1
+    )
+      throw new DataLifecycleStateCorrupt();
   }
 
   revokeGrant(permissionId: string, generation: number, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE dl_data_use_grants
+    return (
+      this.db.run(
+        `UPDATE dl_data_use_grants
        SET state = 'revoked', generation = ?, updated_at_ms = ?
        WHERE permission_id = ? AND state = 'granted'`,
-      generation,
-      nowMs,
-      permissionId,
-    ).changes === 1;
+        generation,
+        nowMs,
+        permissionId,
+      ).changes === 1
+    );
   }
 
-  createCompletedRevocation(input: {
-    operationId: string;
-    targetKey: string;
-    useKind: DataUseKind;
-    permissionGeneration: number;
-    nowMs: number;
-  }): void {
-    if (this.db.run(
-      `INSERT INTO dl_lifecycle_operations (
+  createCompletedRevocation(input: { operationId: string; targetKey: string; useKind: DataUseKind; permissionGeneration: number; nowMs: number }): void {
+    if (
+      this.db.run(
+        `INSERT INTO dl_lifecycle_operations (
          operation_id, operation_kind, target_type, target_key, data_use_kind,
          permission_generation, status, created_at_ms, completed_at_ms
        ) VALUES (?, 'REVOKE_DATA_USE', 'data_use_scope', ?, ?, ?, 'COMPLETED', ?, ?)`,
-      input.operationId,
-      input.targetKey,
-      input.useKind,
-      input.permissionGeneration,
-      input.nowMs,
-      input.nowMs,
-    ).changes !== 1) throw new DataLifecycleStateCorrupt();
+        input.operationId,
+        input.targetKey,
+        input.useKind,
+        input.permissionGeneration,
+        input.nowMs,
+        input.nowMs,
+      ).changes !== 1
+    )
+      throw new DataLifecycleStateCorrupt();
   }
 }
 

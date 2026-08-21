@@ -46,9 +46,8 @@ export async function requireOwnedBootstrapCredential(input: {
   service: string;
   scopedAccount: string;
 }): Promise<string> {
-  if (!input.registry.listCredentialAccounts().some(
-    ({ service, account }) => service === input.service && account === input.scopedAccount,
-  )) throw new Error('BOOTSTRAP_CREDENTIAL_REFERENCE_ABSENT');
+  if (!input.registry.listCredentialAccounts().some(({ service, account }) => service === input.service && account === input.scopedAccount))
+    throw new Error('BOOTSTRAP_CREDENTIAL_REFERENCE_ABSENT');
   const secret = await input.credentials.read(input.service, input.scopedAccount);
   if (secret === null || secret.length < 32) throw new Error('BOOTSTRAP_CREDENTIAL_INVALID');
   return secret;

@@ -1,9 +1,4 @@
-import type {
-  ConversationStreamWindow,
-  ConversationStreamWindowTurn,
-  EvidenceSpanView,
-  StreamWindowRevision,
-} from './source-evidence-contract.js';
+import type { ConversationStreamWindow, ConversationStreamWindowTurn, EvidenceSpanView, StreamWindowRevision } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { SourceEvidenceReadInvalid } from './source-evidence-values.js';
 
@@ -35,9 +30,7 @@ export function conversationStreamWindow(input: {
       sourceId: revision.sourceId,
       revisionKind: revision.revisionKind,
       acceptanceSeq: revision.acceptanceSeq,
-      spans: input.readSpans(input.repository
-        .findSpanJoinsByRevisionIds([revision.sourceRevisionId])
-        .map((span) => span.evidenceSpanId)),
+      spans: input.readSpans(input.repository.findSpanJoinsByRevisionIds([revision.sourceRevisionId]).map((span) => span.evidenceSpanId)),
     };
     const current = groups.get(key);
     groups.set(key, {
@@ -52,12 +45,12 @@ export function conversationStreamWindow(input: {
   const turns = [...groups.values()].map((turn): ConversationStreamWindowTurn => {
     const kinds = turn.revisions.map((revision) => revision.revisionKind);
     const sameSource = new Set(turn.revisions.map((revision) => revision.sourceId)).size === 1;
-    const integrity = sameSource && kinds.length === 2 &&
-      kinds[0] === 'USER_PROMPT_SUBMITTED' && kinds[1] === 'ASSISTANT_STOP_OBSERVED'
-      ? 'COMPLETE'
-      : sameSource && kinds.length === 1 && kinds[0] === 'USER_PROMPT_SUBMITTED'
-        ? 'OPEN_TAIL'
-        : 'INVALID_ORDER';
+    const integrity =
+      sameSource && kinds.length === 2 && kinds[0] === 'USER_PROMPT_SUBMITTED' && kinds[1] === 'ASSISTANT_STOP_OBSERVED'
+        ? 'COMPLETE'
+        : sameSource && kinds.length === 1 && kinds[0] === 'USER_PROMPT_SUBMITTED'
+          ? 'OPEN_TAIL'
+          : 'INVALID_ORDER';
     return { ...turn, complete: integrity === 'COMPLETE', integrity };
   });
   const boundary = revisions[input.limit - 1]?.acceptanceSeq ?? Number.MAX_SAFE_INTEGER;
@@ -67,10 +60,13 @@ export function conversationStreamWindow(input: {
   return {
     turns: visibleTurns,
     pageComplete: latest === null || lastVisible >= latest.acceptanceSeq,
-    latestRevision: latest === null ? null : {
-      sourceRevisionId: latest.sourceRevisionId,
-      acceptanceSeq: latest.acceptanceSeq,
-      kind: latest.revisionKind,
-    },
+    latestRevision:
+      latest === null
+        ? null
+        : {
+            sourceRevisionId: latest.sourceRevisionId,
+            acceptanceSeq: latest.acceptanceSeq,
+            kind: latest.revisionKind,
+          },
   };
 }

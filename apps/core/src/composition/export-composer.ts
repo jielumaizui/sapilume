@@ -1,27 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import type {
-  DataLifecycle,
-  ExportPreview,
-} from '../modules/data-lifecycle/data-lifecycle.js';
-import type {
-  CognitionExportRevisionPage,
-  CognitionHeadIdentity,
-} from '../modules/cognition/cognition-persistence-contract.js';
-import type {
-  ExportEvidenceSpan,
-  ExportEvidenceSpanPage,
-} from '../modules/source-evidence/source-evidence-contract.js';
+import type { DataLifecycle, ExportPreview } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { CognitionExportRevisionPage, CognitionHeadIdentity } from '../modules/cognition/cognition-persistence-contract.js';
+import type { ExportEvidenceSpan, ExportEvidenceSpanPage } from '../modules/source-evidence/source-evidence-contract.js';
 import {
   EXPORT_ENUMERATION_PAGE,
   EXPORT_FORMAT_VERSION,
@@ -49,35 +32,15 @@ import {
   type ExportRunHandle,
   type ExportRunResult,
 } from './export-contract.js';
-import {
-  canonicalJson,
-  renderCognitionMarkdown,
-  renderSourceEvidenceMarkdown,
-  sha256Hex,
-} from './export-render.js';
-import {
-  recordActivityWithAttention,
-  type ActivitySupportProjection,
-} from '../support/activity-log-support.js';
+import { canonicalJson, renderCognitionMarkdown, renderSourceEvidenceMarkdown, sha256Hex } from './export-render.js';
+import { recordActivityWithAttention, type ActivitySupportProjection } from '../support/activity-log-support.js';
 import { supportErrorCode } from '../support/error-code.js';
-import {
-  directoryIdentity,
-  ensureFreeSpace,
-  fsyncDirectory,
-  sameDirectory,
-} from './fs-target-discipline.js';
-import {
-  createExportDestination,
-  fsyncFile,
-  safeStagingRelativePath,
-  writeStagingBytes,
-  type ExportDestination,
-} from './export-target.js';
+import { directoryIdentity, ensureFreeSpace, fsyncDirectory, sameDirectory } from './fs-target-discipline.js';
+import { createExportDestination, fsyncFile, safeStagingRelativePath, writeStagingBytes, type ExportDestination } from './export-target.js';
 
 export { sweepExportStagingDirectories } from './export-target.js';
 
-const exportInvalid = (detail: string): ExportDestinationInvalid =>
-  new ExportDestinationInvalid(detail);
+const exportInvalid = (detail: string): ExportDestinationInvalid => new ExportDestinationInvalid(detail);
 
 const exportDirectoryIdentity = (path: string) => directoryIdentity(path, exportInvalid);
 
@@ -108,20 +71,17 @@ export {
 /** The narrow owner reads the export composer may use. */
 export interface HumanReadableExportCognitionPort {
   cognitionHeadIdentity(): CognitionHeadIdentity;
-  enumerateExportableRevisions(input: {
-    readonly afterRevisionId: string | null;
-    readonly limit: number;
-  }): CognitionExportRevisionPage;
+  enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage;
 }
 
 export interface HumanReadableExportSourcePort {
   sourceMutationWatermark(): number;
-  exportEvidenceSpans(input: {
-    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
-  }): ExportEvidenceSpanPage;
-  measureExportEvidenceSpans(input: {
-    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
-  }): { readonly spanCount: number; readonly quoteBytes: number; readonly omittedCount: number };
+  exportEvidenceSpans(input: { readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] }): ExportEvidenceSpanPage;
+  measureExportEvidenceSpans(input: { readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] }): {
+    readonly spanCount: number;
+    readonly quoteBytes: number;
+    readonly omittedCount: number;
+  };
 }
 
 export interface HumanReadableExportDeps {
@@ -169,10 +129,7 @@ export class HumanReadableExportCoordinator {
     };
   }
 
-  private requireFreshPreview(
-    preview: ExportPreview | null,
-    userId: string,
-  ): asserts preview is ExportPreview {
+  private requireFreshPreview(preview: ExportPreview | null, userId: string): asserts preview is ExportPreview {
     if (preview === null || preview.userId !== userId) throw new ExportPreviewInvalid('NOT_FOUND');
     if (preview.status === 'CONFIRMED') throw new ExportPreviewInvalid('CONSUMED');
     if (preview.status === 'EXPIRED' || preview.expiresAtMs <= Date.now()) {
@@ -206,10 +163,12 @@ export class HumanReadableExportCoordinator {
         if (cognitionCount > EXPORT_PREVIEW_MAX_COGNITIONS) throw new ExportPreviewTooLarge();
         estimatedBytes += Buffer.byteLength(revision.statement, 'utf8') + EXPORT_FILE_OVERHEAD_BYTES;
         if (includeEvidence) {
-          refs.push(...revision.provenanceRefs.map((ref) => ({
-            evidenceSpanId: ref.evidenceSpanId,
-            sourceRevisionId: ref.sourceRevisionId,
-          })));
+          refs.push(
+            ...revision.provenanceRefs.map((ref) => ({
+              evidenceSpanId: ref.evidenceSpanId,
+              sourceRevisionId: ref.sourceRevisionId,
+            })),
+          );
         }
       }
       afterRevisionId = page.nextAfterRevisionId;
@@ -232,11 +191,7 @@ export class HumanReadableExportCoordinator {
   }
 
   /** Idempotent per (user, request); the cut is frozen inside one transaction. */
-  createPreview(input: {
-    readonly requestId: string;
-    readonly userId: string;
-    readonly includeEvidence: boolean;
-  }): ExportPreview {
+  createPreview(input: { readonly requestId: string; readonly userId: string; readonly includeEvidence: boolean }): ExportPreview {
     const replay = this.dependencies.dataLifecycle.exportPreviewByRequest(input.userId, input.requestId);
     if (replay !== null) {
       if (replay.includeEvidence !== input.includeEvidence) {
@@ -303,22 +258,12 @@ export class HumanReadableExportCoordinator {
       const observed = this.dependencies.dataLifecycle.exportPreview(input.previewId);
       this.requireFreshPreview(observed, input.userId);
       destination = createExportDestination(this.dependencies.dataDir, input.destinationPath);
-      ensureExportFreeSpace(
-        this.dependencies.dataDir,
-        Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES,
-      );
-      ensureExportFreeSpace(
-        destination.parent.path,
-        Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES,
-      );
+      ensureExportFreeSpace(this.dependencies.dataDir, Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES);
+      ensureExportFreeSpace(destination.parent.path, Math.max(observed.estimatedBytes, 1) * 2 + EXPORT_FREE_SPACE_MARGIN_BYTES);
       preview = this.dependencies.transact(() => {
         const current = this.dependencies.dataLifecycle.exportPreview(input.previewId);
         this.requireFreshPreview(current, input.userId);
-        if (!this.dependencies.dataLifecycle.confirmExportPreview(
-          input.previewId,
-          operationId,
-          Date.now(),
-        )) {
+        if (!this.dependencies.dataLifecycle.confirmExportPreview(input.previewId, operationId, Date.now())) {
           throw new ExportPreviewInvalid('CONSUMED');
         }
         return current;
@@ -334,8 +279,7 @@ export class HumanReadableExportCoordinator {
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
     this.active = { controller, externalSignal, onExternalAbort };
-    const isAborted = (): boolean =>
-      controller.signal.aborted || externalSignal?.aborted === true;
+    const isAborted = (): boolean => controller.signal.aborted || externalSignal?.aborted === true;
     this.progress = {
       state: 'RUNNING',
       phase: 'ENUMERATE',
@@ -375,12 +319,7 @@ export class HumanReadableExportCoordinator {
     return this.start(input).completion;
   }
 
-  private async execute(
-    preview: ExportPreview,
-    operationId: string,
-    destination: ExportDestination,
-    isAborted: () => boolean,
-  ): Promise<ExportRunResult> {
+  private async execute(preview: ExportPreview, operationId: string, destination: ExportDestination, isAborted: () => boolean): Promise<ExportRunResult> {
     let stagingDir: string | null = null;
     const active = this.active;
     try {
@@ -470,12 +409,7 @@ export class HumanReadableExportCoordinator {
     return { ...current, exportOperationId: operationId, updatedAtMs: Date.now() };
   }
 
-  private async assemble(
-    preview: ExportPreview,
-    operationId: string,
-    stagingDir: string,
-    isAborted: () => boolean,
-  ): Promise<ExportManifest> {
+  private async assemble(preview: ExportPreview, operationId: string, stagingDir: string, isAborted: () => boolean): Promise<ExportManifest> {
     mkdirSync(join(stagingDir, 'cognitions'), { recursive: true, mode: 0o700 });
     const files: ExportManifestFile[] = [];
     const provenanceRefs: { evidenceSpanId: string; sourceRevisionId: string }[] = [];
@@ -492,10 +426,12 @@ export class HumanReadableExportCoordinator {
         const bytes = Buffer.from(renderCognitionMarkdown(revision), 'utf8');
         this.writeStagingFile(stagingDir, relative, bytes, files);
         cognitionCount += 1;
-        provenanceRefs.push(...revision.provenanceRefs.map((ref) => ({
-          evidenceSpanId: ref.evidenceSpanId,
-          sourceRevisionId: ref.sourceRevisionId,
-        })));
+        provenanceRefs.push(
+          ...revision.provenanceRefs.map((ref) => ({
+            evidenceSpanId: ref.evidenceSpanId,
+            sourceRevisionId: ref.sourceRevisionId,
+          })),
+        );
       }
       const running = this.progressAsRunning(operationId);
       this.progress = { ...running, processedFiles: files.length };
@@ -557,12 +493,7 @@ export class HumanReadableExportCoordinator {
     return manifest;
   }
 
-  private writeStagingFile(
-    stagingDir: string,
-    relative: string,
-    bytes: Buffer,
-    files: ExportManifestFile[],
-  ): void {
+  private writeStagingFile(stagingDir: string, relative: string, bytes: Buffer, files: ExportManifestFile[]): void {
     const absolute = join(stagingDir, relative);
     writeStagingBytes(absolute, bytes, { mode: 0o600, flag: 'wx' });
     fsyncFile(absolute);
@@ -570,11 +501,7 @@ export class HumanReadableExportCoordinator {
   }
 
   /** Independent reopen: re-read every byte and reconcile against the manifest. */
-  private async verify(
-    stagingDir: string,
-    manifest: ExportManifest,
-    isAborted: () => boolean,
-  ): Promise<void> {
+  private async verify(stagingDir: string, manifest: ExportManifest, isAborted: () => boolean): Promise<void> {
     const rawManifest = readFileSync(join(stagingDir, 'manifest.json'));
     let parsed: unknown;
     try {
@@ -594,7 +521,8 @@ export class HumanReadableExportCoordinator {
       reopened.exportOperationId !== manifest.exportOperationId ||
       reopened.cognitionCount !== manifest.cognitionCount ||
       reopened.evidenceSpanCount !== manifest.evidenceSpanCount
-    ) throw new ExportIntegrityViolation('manifest facts changed across the reopen');
+    )
+      throw new ExportIntegrityViolation('manifest facts changed across the reopen');
     const onDisk = this.listStagingFiles(stagingDir);
     // The manifest names every content file but never its own bytes; the
     // reopened file set is exactly the manifest list plus manifest.json, and
@@ -608,10 +536,7 @@ export class HumanReadableExportCoordinator {
     if (reopened.files.some((file) => file.path.startsWith(`evidence${sep}`))) {
       expectedDirectories.add('evidence');
     }
-    if (
-      onDisk.directories.length !== expectedDirectories.size ||
-      onDisk.directories.some((name) => !expectedDirectories.has(name))
-    ) {
+    if (onDisk.directories.length !== expectedDirectories.size || onDisk.directories.some((name) => !expectedDirectories.has(name))) {
       throw new ExportIntegrityViolation('staging directory structure and manifest disagree');
     }
     for (const [index, file] of reopened.files.entries()) {
@@ -655,8 +580,7 @@ export class HumanReadableExportCoordinator {
 
   /** The publish fence: the frozen cut must still describe the owners. */
   private assertCutCurrent(preview: ExportPreview): void {
-    const digest = this.dependencies.transact(() =>
-      exportCutDigest(this.cutFacts(preview.includeEvidence)));
+    const digest = this.dependencies.transact(() => exportCutDigest(this.cutFacts(preview.includeEvidence)));
     if (digest !== preview.cutDigest) throw new ExportCutStale();
   }
 
@@ -687,10 +611,7 @@ export class HumanReadableExportCoordinator {
       try {
         renameSync(destination.path, stagingDir);
       } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          'export publication failed and its rollback left the destination in place',
-        );
+        throw new AggregateError([error, rollbackError], 'export publication failed and its rollback left the destination in place');
       }
       throw error;
     }

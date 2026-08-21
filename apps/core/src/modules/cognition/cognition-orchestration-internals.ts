@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  COGNITION_TERMINAL_STATES,
+  type COGNITION_TERMINAL_STATES,
   normalizeStatementText,
   type CognitionCommandKind,
   type CognitionOperationState,
@@ -15,37 +15,21 @@ import {
   type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-domain-contract.js';
-import type {
-  CognitionInterpretationRecord,
-  CognitionProposalRecord,
-  CognitionRevisionHeadRecord,
-} from './cognition-persistence-contract.js';
+import type { CognitionInterpretationRecord, CognitionProposalRecord, CognitionRevisionHeadRecord } from './cognition-persistence-contract.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type {
-  CognitionLexicalProjection,
-  DistillationSubjectRef,
-} from './cognition-contract.js';
+import type { CognitionLexicalProjection, DistillationSubjectRef } from './cognition-contract.js';
 import type { DistillationStateRecord } from './cognition-persistence-contract.js';
 
 /** Narrow callbacks into the sole Cognition owner; orchestration services own no state. */
 export interface CognitionOrchestrationOwnerPort {
   ensureSubject(ref: DistillationSubjectRef): DistillationStateRecord;
-  insertAutomaticOperation(
-    subjectKey: string,
-    priority: number,
-    sourceRevisionId: string | null,
-  ): string;
+  insertAutomaticOperation(subjectKey: string, priority: number, sourceRevisionId: string | null): string;
   scheduleConsolidation(episodeId: string, subjectKey: string, nowMs: number): readonly string[];
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
 }
 
-export const USER_CONFIRMATION_REQUIRED_TYPES = [
-  'UserPreference',
-  'UserDirective',
-  'UserDecision',
-  'UserBelief',
-] as const;
+export const USER_CONFIRMATION_REQUIRED_TYPES = ['UserPreference', 'UserDirective', 'UserDecision', 'UserBelief'] as const;
 
 export interface AdmittedInterpretation {
   readonly interpretation: CognitionInterpretationRecord;
@@ -67,15 +51,11 @@ export class CognitionHeadConflict extends Error {}
 /** The post-call commit lost its claim to a delete sweep; roll back quietly. */
 export class ClaimLostDuringModelCall extends Error {}
 
-export function isDirectCognitionCommand(
-  kind: CognitionCommandKind,
-): kind is 'CORRECT' | 'FORGET' {
+export function isDirectCognitionCommand(kind: CognitionCommandKind): kind is 'CORRECT' | 'FORGET' {
   return kind === 'CORRECT' || kind === 'FORGET';
 }
 
-export function proposalIdentityOf(
-  admitted: AdmittedInterpretation,
-): string {
+export function proposalIdentityOf(admitted: AdmittedInterpretation): string {
   return cognitionProposalIdentity({
     sourceRevisionIds: admitted.citedRevisionIds,
     evidenceSpanIds: admitted.citedSpanIds,
@@ -107,9 +87,7 @@ export function cognitionProposalIdentity(input: {
 }
 
 export function digestOfStatement(statement: string): string {
-  return `sha256:${createHash('sha256')
-    .update(normalizeStatementText(statement), 'utf8')
-    .digest('hex')}`;
+  return `sha256:${createHash('sha256').update(normalizeStatementText(statement), 'utf8').digest('hex')}`;
 }
 
 export interface ProposalDecisionNew {

@@ -31,11 +31,13 @@ try {
   const bytes = readFileSync(temporary);
   if (bytes.length < 1 || bytes.length > 192 * 1024) throw new Error('stable launcher artifact exceeds its fixed byte budget');
   renameSync(temporary, output);
-  process.stdout.write(`${JSON.stringify({
-    schema: 'STABLE_LAUNCHER_BUILD_RECEIPT_V1',
-    bytes: statSync(output).size,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-  })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({
+      schema: 'STABLE_LAUNCHER_BUILD_RECEIPT_V1',
+      bytes: statSync(output).size,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })}\n`,
+  );
 } finally {
   rmSync(temporary, { force: true });
 }

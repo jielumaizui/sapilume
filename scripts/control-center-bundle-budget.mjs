@@ -40,9 +40,7 @@ export function inspectControlCenterBundle(distDir) {
     throw new Error(`expected one Control Center entry, found ${entries.length}`);
   }
   const [entryKey, entry] = entries[0];
-  const recordsByFile = new Map(
-    Object.entries(manifest).map(([key, record]) => [record.file, { key, record }]),
-  );
+  const recordsByFile = new Map(Object.entries(manifest).map(([key, record]) => [record.file, { key, record }]));
   const initialKeys = new Set();
   const visit = (key) => {
     if (initialKeys.has(key)) return;
@@ -69,9 +67,7 @@ export function inspectControlCenterBundle(distDir) {
     ...assetBytes(distDir, asset.file),
   }));
   const entryBytes = assetBytes(distDir, entry.file);
-  const staticallyLoadedDynamicEntries = new Set(
-    [...initialKeys].filter((key) => key !== entryKey && manifest[key]?.isDynamicEntry === true),
-  );
+  const staticallyLoadedDynamicEntries = new Set([...initialKeys].filter((key) => key !== entryKey && manifest[key]?.isDynamicEntry === true));
   for (const file of preloadFiles) {
     const known = recordsByFile.get(file);
     if (known?.record.isDynamicEntry === true) staticallyLoadedDynamicEntries.add(known.key);
@@ -96,9 +92,7 @@ export function assertControlCenterBundle(report, budget = CONTROL_CENTER_BUNDLE
   bounded('initial graph raw', report.initialRawBytes, budget.initialRawBytes);
   bounded('initial graph gzip', report.initialGzipBytes, budget.initialGzipBytes);
   if (report.staticallyLoadedDynamicEntries.length > 0) {
-    failures.push(
-      `dynamic entries became startup dependencies: ${report.staticallyLoadedDynamicEntries.join(', ')}`,
-    );
+    failures.push(`dynamic entries became startup dependencies: ${report.staticallyLoadedDynamicEntries.join(', ')}`);
   }
   if (failures.length > 0) throw new Error(`Control Center bundle budget failed\n${failures.join('\n')}`);
 }

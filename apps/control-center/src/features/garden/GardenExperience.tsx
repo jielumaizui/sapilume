@@ -18,8 +18,11 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const { resolvedTheme, resolvedMotion } = useUiPreferences();
   const [selected, setSelected] = useState<GardenGrowthKey>('source');
   const [manualPause, setManualPause] = useState(() => {
-    try { return window.localStorage.getItem('sapilume.garden.manual-pause.v1') === '1'; }
-    catch { return false; }
+    try {
+      return window.localStorage.getItem('sapilume.garden.manual-pause.v1') === '1';
+    } catch {
+      return false;
+    }
   });
   const [summary, setSummary] = useState<GardenSummaryResponse | null>(null);
   const [summaryError, setSummaryError] = useState<unknown | null>(null);
@@ -27,17 +30,18 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const locale = session?.userControl.locale ?? 'en';
 
   useEffect(() => {
+    void convergenceRevision;
     const controller = new AbortController();
     setSummaryError(null);
-    void discoveryClient.gardenSummary(controller.signal).then(
-      setSummary,
-      (failure) => !controller.signal.aborted && setSummaryError(failure),
-    );
+    void discoveryClient.gardenSummary(controller.signal).then(setSummary, (failure) => !controller.signal.aborted && setSummaryError(failure));
     return () => controller.abort();
   }, [convergenceRevision]);
   useEffect(() => {
-    try { window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0'); }
-    catch { /* Manual pause remains active for this page lifetime. */ }
+    try {
+      window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0');
+    } catch {
+      /* Manual pause remains active for this page lifetime. */
+    }
   }, [manualPause]);
 
   if (session === null) return null;
@@ -50,9 +54,7 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const health = deriveSystemHealth(session);
   const healthLabel = t(SYSTEM_HEALTH_LABELS[health], locale);
   const formingCount = currentSummary.formingOperations;
-  const activeAgents = session.agents.filter(
-    (agent) => hasAgentProvider(agent) && agent.provider.observed.state === 'CONNECTED',
-  ).length;
+  const activeAgents = session.agents.filter((agent) => hasAgentProvider(agent) && agent.provider.observed.state === 'CONNECTED').length;
   const attentionCount = session.needsAttention.totalCount;
   const nodes = gardenNodes(currentSummary, locale);
   const growth = gardenGrowthDetails({
@@ -68,17 +70,20 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   return (
     <div className={styles.heroGrid} data-page-eyebrow={eyebrow} data-read-state={readState.kind}>
       {readState.kind === 'updating' || readState.kind === 'degraded' ? (
-        <p role="status">{locale === 'zh'
-          ? `花园摘要${readState.kind === 'updating' ? '正在更新' : '部分可用'}，当前显示最近完成的数据；待处理 ${currentSummary.readModel.backlogCount} 项。`
-          : `The Garden summary is ${readState.kind === 'updating' ? 'updating' : 'partially available'}; the latest completed data is shown with ${currentSummary.readModel.backlogCount} item(s) pending.`}</p>
+        <p role="status">
+          {locale === 'zh'
+            ? `花园摘要${readState.kind === 'updating' ? '正在更新' : '部分可用'}，当前显示最近完成的数据；待处理 ${currentSummary.readModel.backlogCount} 项。`
+            : [
+                `The Garden summary is ${readState.kind === 'updating' ? 'updating' : 'partially available'};`,
+                `the latest completed data is shown with ${currentSummary.readModel.backlogCount} item(s) pending.`,
+              ].join(' ')}
+        </p>
       ) : null}
       <GardenHero
         locale={locale}
         healthLabel={healthLabel}
         healthTone={SYSTEM_HEALTH_TONES[health]}
-        heroKeys={resolvedTheme === 'moon'
-          ? ['gardenMoonLine1', 'gardenMoonLine2']
-          : ['gardenDawnLine1', 'gardenDawnLine2']}
+        heroKeys={resolvedTheme === 'moon' ? ['gardenMoonLine1', 'gardenMoonLine2'] : ['gardenDawnLine1', 'gardenDawnLine2']}
         spaceName={spaceName}
         formingCount={formingCount}
         activeAgents={activeAgents}

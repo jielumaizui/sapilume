@@ -65,9 +65,7 @@ export function approvedRegularArtifact(path, expected, fail) {
 }
 
 export function archiveTools() {
-  return process.platform === 'win32'
-    ? { tar: 'tar.exe', unzip: 'unzip.exe' }
-    : { tar: '/usr/bin/tar', unzip: '/usr/bin/unzip' };
+  return process.platform === 'win32' ? { tar: 'tar.exe', unzip: 'unzip.exe' } : { tar: '/usr/bin/tar', unzip: '/usr/bin/unzip' };
 }
 
 function command(commandName, args, fail) {
@@ -80,10 +78,12 @@ function command(commandName, args, fail) {
 
 function archivePathIsSafe(name) {
   const normalized = name.endsWith('/') ? name.slice(0, -1) : name;
-  return normalized.length > 0 &&
+  return (
+    normalized.length > 0 &&
     /^[\x21-\x7e]+$/u.test(normalized) &&
     !normalized.startsWith('/') &&
-    !normalized.split('/').some((segment) => segment === '' || segment === '.' || segment === '..');
+    !normalized.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+  );
 }
 
 function assertUniquePaths(names, fail) {
@@ -98,8 +98,12 @@ function assertUniquePaths(names, fail) {
 
 export function tarEntries(path, compressionFlag, fail) {
   const { tar } = archiveTools();
-  const names = command(tar, [`-t${compressionFlag}f`, path], fail).trimEnd().split('\n');
-  const details = command(tar, [`-t${compressionFlag}vf`, path], fail).trimEnd().split('\n');
+  const names = command(tar, [`-t${compressionFlag}f`, path], fail)
+    .trimEnd()
+    .split('\n');
+  const details = command(tar, [`-t${compressionFlag}vf`, path], fail)
+    .trimEnd()
+    .split('\n');
   if (names.length === 0 || names.length !== details.length) fail('archive metadata listing is inconsistent');
   assertUniquePaths(names, fail);
   return names.map((name, index) => {
@@ -145,10 +149,15 @@ function zipDirectoryEnd(bytes, fail) {
     const centralSize = bytes.readUInt32LE(offset + 12);
     const centralOffset = bytes.readUInt32LE(offset + 16);
     if (
-      disk !== 0 || centralDisk !== 0 || diskEntries !== entries
-      || centralSize === ZIP64_SENTINEL || centralOffset === ZIP64_SENTINEL
-      || entries === 0xffff || centralOffset + centralSize > offset
-    ) fail('zip requires unsupported multi-disk or Zip64 metadata');
+      disk !== 0 ||
+      centralDisk !== 0 ||
+      diskEntries !== entries ||
+      centralSize === ZIP64_SENTINEL ||
+      centralOffset === ZIP64_SENTINEL ||
+      entries === 0xffff ||
+      centralOffset + centralSize > offset
+    )
+      fail('zip requires unsupported multi-disk or Zip64 metadata');
     return { entries, centralOffset, centralSize };
   }
   fail('zip has no valid end of central directory');
@@ -182,20 +191,26 @@ function zipEntries(path, fail) {
     const localOffset = bytes.readUInt32LE(offset + 42);
     const next = offset + 46 + nameLength + extraLength + commentLength;
     if (
-      next > end || disk !== 0 || compressedBytes === ZIP64_SENTINEL
-      || uncompressedBytes === ZIP64_SENTINEL || localOffset === ZIP64_SENTINEL
-      || (flags & ZIP_ENCRYPTED_OR_DESCRIPTOR_FLAGS) !== 0 || (flags & ~0x0800) !== 0
-      || (method !== 0 && method !== 8)
-    ) fail('zip entry uses an unsupported encoding');
+      next > end ||
+      disk !== 0 ||
+      compressedBytes === ZIP64_SENTINEL ||
+      uncompressedBytes === ZIP64_SENTINEL ||
+      localOffset === ZIP64_SENTINEL ||
+      (flags & ZIP_ENCRYPTED_OR_DESCRIPTOR_FLAGS) !== 0 ||
+      (flags & ~0x0800) !== 0 ||
+      (method !== 0 && method !== 8)
+    )
+      fail('zip entry uses an unsupported encoding');
     const name = zipEntryPath(bytes.subarray(offset + 46, offset + 46 + nameLength), fail);
     const unixMode = madeBy >>> 8 === 3 ? externalAttributes >>> 16 : 0;
     const type = unixMode & 0xf000;
     const directoryEntry = name.endsWith('/');
     if (
-      (unixMode !== 0 && type !== 0x8000 && type !== 0x4000)
-      || (directoryEntry && unixMode !== 0 && type !== 0x4000)
-      || (!directoryEntry && unixMode !== 0 && type !== 0x8000)
-    ) fail('zip contains a non-regular or link entry');
+      (unixMode !== 0 && type !== 0x8000 && type !== 0x4000) ||
+      (directoryEntry && unixMode !== 0 && type !== 0x4000) ||
+      (!directoryEntry && unixMode !== 0 && type !== 0x8000)
+    )
+      fail('zip contains a non-regular or link entry');
     entries.push({
       name,
       directory: directoryEntry,
@@ -208,7 +223,10 @@ function zipEntries(path, fail) {
     offset = next;
   }
   if (offset !== end) fail('zip central directory has trailing metadata');
-  assertUniquePaths(entries.map((entry) => entry.name), fail);
+  assertUniquePaths(
+    entries.map((entry) => entry.name),
+    fail,
+  );
   return { bytes, entries };
 }
 
@@ -225,10 +243,8 @@ function zipEntryBytes(archive, entry, fail) {
   const name = zipEntryPath(bytes.subarray(offset + 30, offset + 30 + nameLength), fail);
   const start = offset + 30 + nameLength + extraLength;
   const end = start + entry.compressedBytes;
-  if (
-    name !== entry.name || flags !== entry.flags || method !== entry.method
-    || end > bytes.length || entry.directory
-  ) fail('zip local entry does not match central metadata');
+  if (name !== entry.name || flags !== entry.flags || method !== entry.method || end > bytes.length || entry.directory)
+    fail('zip local entry does not match central metadata');
   let output;
   try {
     const compressed = bytes.subarray(start, end);
@@ -299,11 +315,7 @@ export function extractNodeSelection(archivePath, validated, selection, destinat
 export function extractTarSelection(archive, compressionFlag, selection, destination, fail) {
   const { tar } = archiveTools();
   const selectionPath = `${destination}/.selection`;
-  const descriptor = openSync(
-    selectionPath,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
+  const descriptor = openSync(selectionPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
     writeSync(descriptor, `${selection.join('\n')}\n`);
     fsyncSync(descriptor);
@@ -311,7 +323,8 @@ export function extractTarSelection(archive, compressionFlag, selection, destina
     closeSync(descriptor);
   }
   const result = spawnSync(tar, [`-x${compressionFlag}f`, archive, '-C', destination, '-T', selectionPath], {
-    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
   });
   unlinkSync(selectionPath);
   if (result.error !== undefined || result.status !== 0) {

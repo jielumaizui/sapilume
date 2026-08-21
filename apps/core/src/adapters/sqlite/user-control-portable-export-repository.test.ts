@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteUserControlPortableExportRepository } from './user-control-portable-export-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -13,6 +8,16 @@ afterEach(harness.cleanup);
 
 describe('UserControl portable export snapshot port', () => {
   it('exports the user and non-secret profile fields without credential or capability data', () => {
+    const destinationJsonUtf8 = JSON.stringify({
+      basePath: '/v1',
+      host: 'models.example',
+      port: 443,
+      proxy: 'none',
+      redirect: 'deny',
+      scheme: 'https',
+      tls: 'required',
+      transport: 'https-fetch/1',
+    });
     const database = databaseAt(join(temporaryDirectory(), 'portable-user-control.db'));
     runMigrations(database, defaultMigrationsDir);
     database.exec(`
@@ -23,7 +28,7 @@ describe('UserControl portable export snapshot port', () => {
         state, generation, created_at_ms, updated_at_ms
       ) VALUES (
         'profile-1', 'LLM', 'OPENAI_COMPATIBLE', 'https://models.example/v1', 'gpt-test',
-        '{"basePath":"/v1","host":"models.example","port":443,"proxy":"none","redirect":"deny","scheme":"https","tls":"required","transport":"https-fetch/1"}',
+        '${destinationJsonUtf8}',
         'secret-account', 'secret-fingerprint',
         '{"inputBudgetTokens":10,"kind":"LLM","outputBudgetTokens":20,"timeoutMs":1000}',
         'capability-fingerprint', 'active', 4, 3, 4
@@ -32,15 +37,25 @@ describe('UserControl portable export snapshot port', () => {
     const subject = new SqliteUserControlPortableExportRepository(database);
 
     expect(subject.user()).toEqual({
-      userId: 'portable-user', locale: 'en', onboardingStep: 'done', createdAtMs: 1, updatedAtMs: 2,
+      userId: 'portable-user',
+      locale: 'en',
+      onboardingStep: 'done',
+      createdAtMs: 1,
+      updatedAtMs: 2,
     });
-    expect([...subject.modelProfileCandidates()]).toEqual([{
-      profileId: 'profile-1', modelRole: 'LLM', adapterKind: 'OPENAI_COMPATIBLE',
-      endpointUrl: 'https://models.example/v1', modelId: 'gpt-test',
-      destinationJsonUtf8: '{"basePath":"/v1","host":"models.example","port":443,"proxy":"none","redirect":"deny","scheme":"https","tls":"required","transport":"https-fetch/1"}',
-      limitsJsonUtf8: '{"inputBudgetTokens":10,"kind":"LLM","outputBudgetTokens":20,"timeoutMs":1000}',
-      createdAtMs: 3, updatedAtMs: 4,
-    }]);
+    expect([...subject.modelProfileCandidates()]).toEqual([
+      {
+        profileId: 'profile-1',
+        modelRole: 'LLM',
+        adapterKind: 'OPENAI_COMPATIBLE',
+        endpointUrl: 'https://models.example/v1',
+        modelId: 'gpt-test',
+        destinationJsonUtf8,
+        limitsJsonUtf8: '{"inputBudgetTokens":10,"kind":"LLM","outputBudgetTokens":20,"timeoutMs":1000}',
+        createdAtMs: 3,
+        updatedAtMs: 4,
+      },
+    ]);
     expect([...subject.agentRegistrationFacts()]).toEqual([]);
   });
 });

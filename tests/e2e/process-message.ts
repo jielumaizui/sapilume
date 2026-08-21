@@ -26,11 +26,7 @@ export function freePort(): Promise<number> {
   });
 }
 
-export function waitForProcessMessage(
-  child: ChildProcess,
-  expectedType: string,
-  forbiddenTypes: readonly string[] = [],
-): Promise<ProcessMessage> {
+export function waitForProcessMessage(child: ChildProcess, expectedType: string, forbiddenTypes: readonly string[] = []): Promise<ProcessMessage> {
   return new Promise((resolveMessage, rejectMessage) => {
     const cleanup = () => {
       child.off('message', onMessage);
@@ -41,9 +37,7 @@ export function waitForProcessMessage(
       const message = rawMessage as ProcessMessage;
       if (message.type === 'fatal') {
         cleanup();
-        rejectMessage(new Error(
-          `${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-        ));
+        rejectMessage(new Error(`${message.error?.code ?? 'E2E_COMMAND_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
       } else if (forbiddenTypes.includes(message.type)) {
         cleanup();
         rejectMessage(new Error(`unexpected ${message.type} from command process`));
@@ -66,16 +60,15 @@ export function waitForProcessMessage(
   });
 }
 
-export function spawnOwnedE2EProcess(
-  owner: TestProcessResourceOwner,
-  args: readonly string[],
-  options: SpawnOptions,
-): ChildProcess {
+export function spawnOwnedE2EProcess(owner: TestProcessResourceOwner, args: readonly string[], options: SpawnOptions): ChildProcess {
   const ownsProcessGroup = process.platform !== 'win32';
-  return owner.trackChild(spawn(process.execPath, [...args], {
-    ...options,
-    detached: ownsProcessGroup,
-  }), ownsProcessGroup);
+  return owner.trackChild(
+    spawn(process.execPath, [...args], {
+      ...options,
+      detached: ownsProcessGroup,
+    }),
+    ownsProcessGroup,
+  );
 }
 
 export async function shutdownCredentialBroker(child: ChildProcess | null): Promise<void> {
@@ -88,10 +81,7 @@ export async function shutdownCredentialBroker(child: ChildProcess | null): Prom
   await exited;
 }
 
-export async function runE2ECleanup(
-  label: string,
-  cleanups: readonly (() => void | Promise<void>)[],
-): Promise<void> {
+export async function runE2ECleanup(label: string, cleanups: readonly (() => void | Promise<void>)[]): Promise<void> {
   const failures: unknown[] = [];
   for (const cleanup of cleanups) {
     try {

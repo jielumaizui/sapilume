@@ -31,35 +31,21 @@ let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 // P2-02A: model contract servers run over real loopback TLS with the
 // checked-in test-only certificate; the Core trusts it through the injected
 // e2e model transport (see command-worker.mjs).
 const E2E_TLS_IDENTITY = {
-  cert: readFileSync(
-    new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
-    'utf8',
-  ),
-  key: readFileSync(
-    new URL('../../apps/core/test-fixtures/loopback-https/key.pem', import.meta.url),
-    'utf8',
-  ),
+  cert: readFileSync(new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url), 'utf8'),
+  key: readFileSync(new URL('../../apps/core/test-fixtures/loopback-https/key.pem', import.meta.url), 'utf8'),
 };
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [
-      commandWorkerScript,
-      'core',
-      installationRoot,
-      credentialSocketPath,
-      ...(explicitPort === undefined ? [] : [String(explicitPort)]),
-    ],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, ...(explicitPort === undefined ? [] : [String(explicitPort)])],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -87,60 +73,51 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -196,15 +173,17 @@ class ModelContractServer {
             input: string[];
           };
           response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({
-            object: 'list',
-            model: body.model,
-            data: body.input.map((_text, index) => ({
-              object: 'embedding',
-              index,
-              embedding: [1, 0],
-            })),
-          }));
+          response.end(
+            JSON.stringify({
+              object: 'list',
+              model: body.model,
+              data: body.input.map((_text, index) => ({
+                object: 'embedding',
+                index,
+                embedding: [1, 0],
+              })),
+            }),
+          );
           return;
         }
         if (request.url?.endsWith('/v1/rerank')) {
@@ -213,21 +192,23 @@ class ModelContractServer {
             candidates: Array<{ alias: string }>;
           };
           response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({
-            model: body.model,
-            results: body.candidates.map(({ alias }, index) => ({
-              alias,
-              relevance_score: body.candidates.length - index,
-            })),
-          }));
+          response.end(
+            JSON.stringify({
+              model: body.model,
+              results: body.candidates.map(({ alias }, index) => ({
+                alias,
+                relevance_score: body.candidates.length - index,
+              })),
+            }),
+          );
           return;
         }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           messages: Array<{ role: string; content: string }>;
         };
-        const payload = JSON.parse(
-          body.messages.find((message) => message.role === 'user')?.content ?? '{}',
-        ) as { spans: Array<{ spanId: string; sourceRevisionId: string }> };
+        const payload = JSON.parse(body.messages.find((message) => message.role === 'user')?.content ?? '{}') as {
+          spans: Array<{ spanId: string; sourceRevisionId: string }>;
+        };
         const firstSpan = payload.spans[0];
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
@@ -316,27 +297,15 @@ async function saveCandidate(
 ): Promise<void> {
   await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
   await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await card
-    .getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })
-    .fill(limits.input);
-  await card
-    .getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })
-    .fill(limits.output);
-  await card
-    .getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })
-    .fill(limits.timeout);
-  await card
-    .getByRole('combobox', { name: 'Credential action', exact: true })
-    .selectOption('clear');
+  await card.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }).fill(limits.input);
+  await card.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }).fill(limits.output);
+  await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill(limits.timeout);
+  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
   await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
   await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
 }
 
-test('the model card walks candidate → synthetic smoke → activate and keeps it across reload', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the model card walks candidate → synthetic smoke → activate and keeps it across reload', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   await contract.start();
   const context = await browser.newContext({ locale: 'en-US' });
@@ -350,9 +319,7 @@ test('the model card walks candidate → synthetic smoke → activate and keeps 
   await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
   await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(
-    card.getByText('Synthetic smoke passed; ready to activate.', { exact: true }),
-  ).toBeVisible();
+  await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
   await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
   expect(contract.requestCount).toBe(1);
 
@@ -363,51 +330,25 @@ test('the model card walks candidate → synthetic smoke → activate and keeps 
   await page.reload();
   const reloadedCard = page.getByTestId('model-profile-llm');
   await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(
-    reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true }),
-  ).toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue(
-    'qwen3-synthetic',
-  );
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }),
-  ).toHaveValue('8192');
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }),
-  ).toHaveValue('1536');
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }),
-  ).toHaveValue('45000');
+  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('45000');
 
-  await reloadedCard
-    .getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })
-    .fill('46000');
+  await reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('46000');
   await reloadedCard.getByRole('button', { name: 'Save candidate', exact: true }).click();
   await expect(reloadedCard.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await expect(
-    reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true }),
-  ).toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue(
-    'qwen3-synthetic',
-  );
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }),
-  ).toHaveValue('8192');
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }),
-  ).toHaveValue('1536');
-  await expect(
-    reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }),
-  ).toHaveValue('46000');
+  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
   await context.close();
   await contract.stop();
 });
 
-test('the Embedding card verifies, grants, and activates a zero-content vector generation', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the Embedding card verifies, grants, and activates a zero-content vector generation', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   await contract.start();
   const context = await browser.newContext({ locale: 'en-US' });
@@ -440,20 +381,14 @@ test('the Embedding card verifies, grants, and activates a zero-content vector g
   await page.reload();
   const reloadedCard = page.getByTestId('model-profile-embedding');
   await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true }))
-    .toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Vector dimension', exact: true }))
-    .toHaveValue('2');
+  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+  await expect(reloadedCard.getByRole('spinbutton', { name: 'Vector dimension', exact: true })).toHaveValue('2');
   await expect(reloadedCard.getByTestId('vector-index-status')).toContainText('CURRENT');
   await context.close();
   await contract.stop();
 });
 
-test('the Reranker card verifies, activates and grants only remote reranking', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the Reranker card verifies, activates and grants only remote reranking', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   await contract.start();
   const context = await browser.newContext({ locale: 'en-US' });
@@ -482,20 +417,14 @@ test('the Reranker card verifies, activates and grants only remote reranking', a
   await page.reload();
   const reloaded = page.getByTestId('model-profile-reranker');
   await expect(reloaded.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true }))
-    .toHaveValue(endpointUrl);
-  await expect(reloaded.getByRole('spinbutton', { name: 'Candidate limit', exact: true }))
-    .toHaveValue('32');
+  await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+  await expect(reloaded.getByRole('spinbutton', { name: 'Candidate limit', exact: true })).toHaveValue('32');
   await expect(reloaded.getByTestId('model-remote-granted')).toBeVisible();
   await context.close();
   await contract.stop();
 });
 
-test('a failing smoke renders its code in place and never activates', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a failing smoke renders its code in place and never activates', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   contract.mode = 'error';
   await contract.start();
@@ -516,11 +445,7 @@ test('a failing smoke renders its code in place and never activates', async ({
   await contract.stop();
 });
 
-test('a remote candidate explains its exact grant requirement before any real processing', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a remote candidate explains its exact grant requirement before any real processing', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -533,11 +458,7 @@ test('a remote candidate explains its exact grant requirement before any real pr
   await context.close();
 });
 
-test('a non-HTTPS endpoint is refused before any wire call', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a non-HTTPS endpoint is refused before any wire call', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   await contract.start();
   const context = await browser.newContext({ locale: 'en-US' });
@@ -546,18 +467,12 @@ test('a non-HTTPS endpoint is refused before any wire call', async ({
   await navigateTo(page, '/settings');
   const card = page.getByTestId('model-profile-llm');
 
-  await card
-    .getByRole('textbox', { name: 'Endpoint URL', exact: true })
-    .fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);
+  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);
   await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await card
-    .getByRole('combobox', { name: 'Credential action', exact: true })
-    .selectOption('clear');
+  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
   await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
-  await expect(card.getByTestId('model-profile-error')).toContainText(
-    'MODEL_PROFILE_ENDPOINT_INVALID',
-  );
+  await expect(card.getByTestId('model-profile-error')).toContainText('MODEL_PROFILE_ENDPOINT_INVALID');
   await expect(card.getByText('Candidate saved.', { exact: true })).toHaveCount(0);
   expect(contract.requestCount).toBe(0);
   await context.close();

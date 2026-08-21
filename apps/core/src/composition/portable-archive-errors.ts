@@ -6,7 +6,5 @@ export class PortableArchiveExportError extends Error {
 }
 
 export function portableArchiveInvalid(detail: string): PortableArchiveExportError {
-  return new PortableArchiveExportError(
-    detail === 'conflict' ? 'PORTABLE_ARCHIVE_CUT_CONFLICT' : 'PORTABLE_ARCHIVE_CUT_FAILED',
-  );
+  return new PortableArchiveExportError(detail === 'conflict' ? 'PORTABLE_ARCHIVE_CUT_CONFLICT' : 'PORTABLE_ARCHIVE_CUT_FAILED');
 }

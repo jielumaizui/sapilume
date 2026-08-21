@@ -8,7 +8,9 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SqliteInstallationRepository } from './installation-repository.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('SQLite active-pair binding projection', () => {
   it('binds and verifies only the exact lifecycle-store projection tuple', () => {
@@ -19,14 +21,18 @@ describe('SQLite active-pair binding projection', () => {
     const repository = new SqliteInstallationRepository(db);
     repository.create(43119, 'installation');
     const binding = {
-      installationId: 'installation', controlCenterPort: 43119,
-      dataGenerationId: 'data-generation', activePairBindingId: 'active-pair-binding',
+      installationId: 'installation',
+      controlCenterPort: 43119,
+      dataGenerationId: 'data-generation',
+      activePairBindingId: 'active-pair-binding',
     };
     repository.bindActivePair(binding);
 
     expect(repository.get()).toMatchObject({
-      installationId: 'installation', controlCenterPort: 43119,
-      dataGenerationId: 'data-generation', activePairBindingId: 'active-pair-binding',
+      installationId: 'installation',
+      controlCenterPort: 43119,
+      dataGenerationId: 'data-generation',
+      activePairBindingId: 'active-pair-binding',
     });
     expect(() => repository.assertActivePairBinding(binding)).not.toThrow();
     expect(() => repository.assertActivePairBinding({ ...binding, activePairBindingId: 'foreign' })).toThrow('BINDING_MISMATCH');

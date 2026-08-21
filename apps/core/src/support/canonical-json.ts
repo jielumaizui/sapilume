@@ -1,8 +1,5 @@
 /** Fixed-key-order canonical JSON shared by every persisted manifest/digest owner. */
-export function canonicalJson(
-  value: unknown,
-  invalid: (detail: string) => Error = (detail) => new TypeError(detail),
-): string {
+export function canonicalJson(value: unknown, invalid: (detail: string) => Error = (detail) => new TypeError(detail)): string {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value);
   }

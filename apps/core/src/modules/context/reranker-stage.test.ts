@@ -10,16 +10,10 @@ import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.j
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import {
-  CognitionModelTransientFailure,
-  type CognitionModelCallOptions,
-} from '../cognition/cognition-model-port.js';
+import { CognitionModelTransientFailure, type CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import {
-  freezeModelDestination,
-  type CognitionModelProfile,
-} from '../user-control/user-control-contract.js';
+import { freezeModelDestination, type CognitionModelProfile } from '../user-control/user-control-contract.js';
 import type { PreRerankCandidateSelection } from './context-contract.js';
 import { RerankerStage } from './reranker-stage.js';
 
@@ -29,7 +23,12 @@ const revision = (revisionId: string, statement: string): CurrentCognitionRevisi
   statement,
   type: 'UserPreference',
   applicability: {
-    summary: 'global', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [],
+    summary: 'global',
+    activities: [],
+    objects: [],
+    toolsTechnologies: [],
+    environments: [],
+    audiences: [],
   },
   allowedInfluence: ['RETRIEVAL'],
   temporalValidity: { kind: 'STANDING' },
@@ -39,10 +38,14 @@ const revision = (revisionId: string, statement: string): CurrentCognitionRevisi
   conflictNotice: null,
   revisionCreatedAtMs: 1,
   sourceIds: ['source-1'],
-  evidenceRefs: [{
-    evidenceSpanId: `span-${revisionId}`, sourceRevisionId: `source-${revisionId}`,
-    linkRole: 'BASIS', ordinal: 0,
-  }],
+  evidenceRefs: [
+    {
+      evidenceSpanId: `span-${revisionId}`,
+      sourceRevisionId: `source-${revisionId}`,
+      linkRole: 'BASIS',
+      ordinal: 0,
+    },
+  ],
 });
 
 describe('RerankerStage exact-purpose InputCut', () => {
@@ -55,35 +58,45 @@ describe('RerankerStage exact-purpose InputCut', () => {
   let eligibilityCurrent: boolean;
   let deadlineNowMs: number;
   const recheckEligibility = vi.fn(async () => eligibilityCurrent);
-  const rerank = vi.fn(async ({ candidates: inputs }: {
-    candidates: readonly { alias: string; text: string }[];
-  }, _options: CognitionModelCallOptions) =>
-    inputs.map(({ alias }) => alias).reverse());
+  const rerank = vi.fn(
+    async (
+      {
+        candidates: inputs,
+      }: {
+        candidates: readonly { alias: string; text: string }[];
+      },
+      _options: CognitionModelCallOptions,
+    ) => inputs.map(({ alias }) => alias).reverse(),
+  );
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'sapilume-reranker-stage-'));
     database = openDatabase(join(directory, 'sapilume.db'), 1_000);
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-    dataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(database, new ReadModelStore(database)),
-    );
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
     profile = {
-      profileId: 'reranker-1', role: 'RERANKER', adapterKind: 'OPENAI_COMPATIBLE',
-      endpointUrl: 'https://models.example.com/v1/rerank', modelId: 'rerank-1',
+      profileId: 'reranker-1',
+      role: 'RERANKER',
+      adapterKind: 'OPENAI_COMPATIBLE',
+      endpointUrl: 'https://models.example.com/v1/rerank',
+      modelId: 'rerank-1',
       destination: freezeModelDestination('https://models.example.com/v1/rerank')!,
-      credentialRef: null, credentialFingerprint: null,
+      credentialRef: null,
+      credentialFingerprint: null,
       limits: { kind: 'RERANKER', candidateLimit: 50, timeoutMs: 1_000 },
-      capabilityFingerprint: `sha256:${'b'.repeat(64)}`, state: 'active',
-      generation: 1, createdAtMs: 1, updatedAtMs: 1,
+      capabilityFingerprint: `sha256:${'b'.repeat(64)}`,
+      state: 'active',
+      generation: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
     };
     currentCandidates = candidates;
     eligibilityCurrent = true;
     deadlineNowMs = 0;
     recheckEligibility.mockClear();
     rerank.mockClear();
-    rerank.mockImplementation(async ({ candidates: inputs }) =>
-      inputs.map(({ alias }) => alias).reverse());
+    rerank.mockImplementation(async ({ candidates: inputs }) => inputs.map(({ alias }) => alias).reverse());
   });
 
   afterEach(() => {
@@ -96,51 +109,65 @@ describe('RerankerStage exact-purpose InputCut', () => {
     contextWatermark: 3,
     candidateRefs: candidates.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
     retrievalTrace: {
-      evaluatedAtMs: 10, cognitionWatermark: '2', contextWatermark: 3,
-      eligibilityDigest: 'a'.repeat(64), deletionGeneration: 0, eligibleCount: 2,
+      evaluatedAtMs: 10,
+      cognitionWatermark: '2',
+      contextWatermark: 3,
+      eligibilityDigest: 'a'.repeat(64),
+      deletionGeneration: 0,
+      eligibleCount: 2,
       rejectionCounts: {
-        DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
-        NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        DELIVERY_DENIED: 0,
+        INFLUENCE_NOT_RETRIEVAL: 0,
+        NOT_YET_EFFECTIVE: 0,
+        TEMPORALLY_EXPIRED: 0,
       },
-      lexicalCandidateCount: 2, lexicalState: 'USED',
-      vectorCandidateCount: 0, vectorState: 'DISABLED_PERMISSION',
+      lexicalCandidateCount: 2,
+      lexicalState: 'USED',
+      vectorCandidateCount: 0,
+      vectorState: 'DISABLED_PERMISSION',
       vectorReceipt: null,
-      relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
+      relationCandidateCount: 0,
+      relationState: 'NOT_USED_NO_MATCHES',
     },
   });
 
-  const stage = () => new RerankerStage({
-    cognition: {
-      readCurrent: (ids) => currentCandidates.filter(({ revisionId }) => ids.includes(revisionId)),
-    },
-    dataLifecycle,
-    profiles: () => [profile],
-    userId: () => 'user-1',
-    credentials: new InMemorySecureCredentialStore(),
-    credentialService: 'reranker-test',
-    adapterFactory: () => ({ rerank }),
-    deadlineNowMs: () => deadlineNowMs,
-    wallNowMs: () => 100,
-  });
+  const stage = () =>
+    new RerankerStage({
+      cognition: {
+        readCurrent: (ids) => currentCandidates.filter(({ revisionId }) => ids.includes(revisionId)),
+      },
+      dataLifecycle,
+      profiles: () => [profile],
+      userId: () => 'user-1',
+      credentials: new InMemorySecureCredentialStore(),
+      credentialService: 'reranker-test',
+      adapterFactory: () => ({ rerank }),
+      deadlineNowMs: () => deadlineNowMs,
+      wallNowMs: () => 100,
+    });
 
-  const rerankSelection = (overrides: { deadlineMs?: number; signal?: AbortSignal } = {}) => stage().rerank({
-    selection: selection(),
-    queryText: 'which preference applies?',
-    deadlineMs: overrides.deadlineMs ?? 1_000,
-    signal: overrides.signal ?? new AbortController().signal,
-    recheckEligibility,
-  });
+  const rerankSelection = (overrides: { deadlineMs?: number; signal?: AbortSignal } = {}) =>
+    stage().rerank({
+      selection: selection(),
+      queryText: 'which preference applies?',
+      deadlineMs: overrides.deadlineMs ?? 1_000,
+      signal: overrides.signal ?? new AbortController().signal,
+      recheckEligibility,
+    });
 
-  const grantRerank = () => dataLifecycle.grantUse({
-    useKind: 'MODEL_PROCESSING',
-    userId: 'user-1',
-    scope: exactDataUseScope({
-      processingLocation: 'REMOTE', provider: profile.profileId,
-      profileGeneration: profile.generation, modelRole: 'RERANKER',
-      modelPurpose: 'RERANK',
-      destinationFingerprint: modelDestinationFingerprint(profile.destination),
-    }),
-  });
+  const grantRerank = () =>
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: 'user-1',
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: 'RERANKER',
+        modelPurpose: 'RERANK',
+        destinationFingerprint: modelDestinationFingerprint(profile.destination),
+      }),
+    });
 
   it('sends zero candidate bytes without the separate exact RERANK grant', async () => {
     const result = await rerankSelection();
@@ -159,8 +186,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     const signal = new AbortController().signal;
     const result = await rerankSelection({ signal });
 
-    expect(result.candidateRefs.map(({ revisionId }) => revisionId))
-      .toEqual(['revision-2', 'revision-1']);
+    expect(result.candidateRefs.map(({ revisionId }) => revisionId)).toEqual(['revision-2', 'revision-1']);
     expect(result.retrievalTrace).toMatchObject({
       rerankCandidateCount: 2,
       rerankState: 'USED',
@@ -198,10 +224,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
 
   it('keeps provenance-incomplete candidates local and preserves pre-rerank order', async () => {
     grantRerank();
-    currentCandidates = [
-      { ...candidates[0]!, provenanceHealth: 'MISSING' },
-      candidates[1]!,
-    ];
+    currentCandidates = [{ ...candidates[0]!, provenanceHealth: 'MISSING' }, candidates[1]!];
 
     const result = await rerankSelection();
 
@@ -249,10 +272,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
 
   it('records a content-free failed-call receipt and preserves local order', async () => {
     grantRerank();
-    rerank.mockRejectedValueOnce(new CognitionModelTransientFailure(
-      'MODEL_NETWORK_TRANSIENT',
-      'synthetic network failure',
-    ));
+    rerank.mockRejectedValueOnce(new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'synthetic network failure'));
     const result = await rerankSelection();
     expect(result.candidateRefs).toEqual(selection().candidateRefs);
     expect(result.retrievalTrace).toMatchObject({

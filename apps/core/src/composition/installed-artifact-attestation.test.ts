@@ -32,11 +32,18 @@ describe('installed artifact attestation', () => {
     chmodSync(join(executableRoot, 'core', 'main.mjs'), 0o700);
     writeFileSync(join(executableRoot, 'control-center', 'index.html'), 'ui', { mode: 0o600 });
     const runtime = stableRuntimeContract({
-      nodeVersion: '24.19.0', platform: 'darwin', arch: 'arm64',
-      files: walkArtifactFilesV1({ root: layout.stableRuntimeRoot, invalid: Error, executablePaths: new Set(['bin/node']) }),
+      nodeVersion: '24.19.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      files: walkArtifactFilesV1({
+        root: layout.stableRuntimeRoot,
+        invalid: Error,
+        executablePaths: new Set(['bin/node']),
+      }),
     });
     const executable = developmentExecutableContract({
-      platform: 'darwin', arch: 'arm64',
+      platform: 'darwin',
+      arch: 'arm64',
       files: walkArtifactFilesV1({ root: executableRoot, invalid: Error, executablePaths: new Set(['core/main.mjs']) }),
     });
     const payload = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE');
@@ -46,13 +53,25 @@ describe('installed artifact attestation', () => {
       ...payload,
       launcherControl: {
         ...payload.launcherControl,
-        stableLauncher: { ...payload.launcherControl.stableLauncher, path: layout.stableLauncherPath, digest: createHash('sha256').update('launcher').digest('hex') },
-        stableRuntime: { ...payload.launcherControl.stableRuntime, root: layout.stableRuntimeRoot, inventoryDigest: runtime.inventoryDigest },
+        stableLauncher: {
+          ...payload.launcherControl.stableLauncher,
+          path: layout.stableLauncherPath,
+          digest: createHash('sha256').update('launcher').digest('hex'),
+        },
+        stableRuntime: {
+          ...payload.launcherControl.stableRuntime,
+          root: layout.stableRuntimeRoot,
+          inventoryDigest: runtime.inventoryDigest,
+        },
         installationState: {
           mode: 'ACTIVE' as const,
           retainedDataGeneration: null,
           activePair: {
-            ...pair, executableGenerationId, dataGenerationId, executableRoot, dataDir,
+            ...pair,
+            executableGenerationId,
+            dataGenerationId,
+            executableRoot,
+            dataDir,
             executableRootIdentity: rootIdentityV1(executableRoot, Error, 'darwin'),
             dataDirIdentity: rootIdentityV1(dataDir, Error, 'darwin'),
             entrypointDigest: createHash('sha256').update('core').digest('hex'),

@@ -18,7 +18,9 @@ const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 const MAX_DISCOVERY_FILES = 20_000;
 const MAX_DISCOVERY_BYTES = 256 * 1024 * 1024;
 
-interface FileIdentity extends RegularFileSnapshot { readonly path: string; }
+interface FileIdentity extends RegularFileSnapshot {
+  readonly path: string;
+}
 
 function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): void {
   if (input.signal.aborted) throw new Error('CLAUDE_CODE_HISTORY_CANCELLED');
@@ -79,9 +81,10 @@ function turnFromLine(line: string): { readonly sessionId: string; readonly turn
     throw new Error('CLAUDE_CODE_TRANSCRIPT_ENTRY_ID_INVALID');
   }
   const message = entry['message'];
-  const content = typeof message === 'object' && message !== null && !Array.isArray(message)
-    ? visibleText((message as Record<string, unknown>)['content'])
-    : { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE' };
+  const content =
+    typeof message === 'object' && message !== null && !Array.isArray(message)
+      ? visibleText((message as Record<string, unknown>)['content'])
+      : { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE' };
   return {
     sessionId,
     turn: {
@@ -141,7 +144,7 @@ function transcriptFiles(root: string, input: { readonly signal: AbortSignal; re
     assertLive(input);
     const directory = directories.pop()!;
     assertNonSymlinkDirectory(directory);
-    let entries;
+    let entries: import('node:fs').Dirent[];
     try {
       entries = readdirSync(directory, { withFileTypes: true });
     } catch (error) {
@@ -169,12 +172,7 @@ function transcriptFiles(root: string, input: { readonly signal: AbortSignal; re
 export class ClaudeCodeNativeHistorySource implements ClaudeCodeHistorySource {
   private readonly sessions = new Map<string, FileIdentity>();
 
-  constructor(
-    private readonly transcriptRoot: string = join(
-      process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'),
-      'projects',
-    ),
-  ) {}
+  constructor(private readonly transcriptRoot: string = join(process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'), 'projects')) {}
 
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly ClaudeCodeHistorySession[]> {
     const discovered = new Map<string, FileIdentity>();
@@ -196,11 +194,7 @@ export class ClaudeCodeNativeHistorySource implements ClaudeCodeHistorySource {
       .sort((left, right) => left.nativeSessionId.localeCompare(right.nativeSessionId));
   }
 
-  async read(input: {
-    nativeSessionId: string;
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<ClaudeCodeTranscriptSnapshot> {
+  async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<ClaudeCodeTranscriptSnapshot> {
     const record = this.sessions.get(input.nativeSessionId);
     if (record === undefined) throw new Error('CLAUDE_CODE_HISTORY_SESSION_UNKNOWN');
     const snapshot = readSnapshot(record.path, input, record);

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../adapters/sqlite/global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
 import { defaultRestoreSchemaClassificationPath } from './paths.js';
 import { inspectPortableRestoreTarget } from './portable-restore-empty-target.js';
 
@@ -31,13 +31,15 @@ function isolateClassificationMutation(database: SqliteDatabase): void {
 }
 
 function insertStructuralRow(database: SqliteDatabase, table: string): void {
-  const columns = database.all<{
-    readonly hidden: number;
-    readonly name: string;
-    readonly notnull: number;
-    readonly pk: number;
-    readonly type: string;
-  }>(`PRAGMA table_xinfo(${quoteIdentifier(table)})`).filter(({ hidden }) => hidden === 0);
+  const columns = database
+    .all<{
+      readonly hidden: number;
+      readonly name: string;
+      readonly notnull: number;
+      readonly pk: number;
+      readonly type: string;
+    }>(`PRAGMA table_xinfo(${quoteIdentifier(table)})`)
+    .filter(({ hidden }) => hidden === 0);
   let selected = columns.filter(({ notnull, pk }) => notnull === 1 || pk > 0);
   if (selected.length === 0) selected = columns.slice(0, 1);
   const values = selected.map(({ name, type }) => {
@@ -59,13 +61,19 @@ function target() {
     INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
     VALUES ('01234567-89ab-4cde-8fab-0123456789ab', NULL, 'bookmark', 7, 7)
   `);
-  database.run(`
+  database.run(
+    `
     INSERT INTO dl_portable_restore_operations (
       operation_id, user_id, archive_file_identity_json, preview_binding_digest,
       expected_store_revision, expected_active_pair_revision, target_empty_state_digest,
       target_restore_epoch, next_restore_epoch, state, created_at_ms, updated_at_ms
     ) VALUES (?, '01234567-89ab-4cde-8fab-0123456789ab', ?, ?, 0, 0, ?, 0, 1, 'PREVIEWED', 8, 8)
-  `, operationId, JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }), 'a'.repeat(64), 'b'.repeat(64));
+  `,
+    operationId,
+    JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }),
+    'a'.repeat(64),
+    'b'.repeat(64),
+  );
   return database;
 }
 
@@ -74,13 +82,19 @@ describe('portable restore exact empty target', () => {
     const database = target();
     database.run('DELETE FROM dl_portable_restore_operations');
     const beforeOperation = inspectPortableRestoreTarget({ database, currentRestoreOperationId: null });
-    database.run(`
+    database.run(
+      `
       INSERT INTO dl_portable_restore_operations (
         operation_id, user_id, archive_file_identity_json, preview_binding_digest,
         expected_store_revision, expected_active_pair_revision, target_empty_state_digest,
         target_restore_epoch, next_restore_epoch, state, created_at_ms, updated_at_ms
       ) VALUES (?, '01234567-89ab-4cde-8fab-0123456789ab', ?, ?, 0, 0, ?, 0, 1, 'PREVIEWED', 8, 8)
-    `, operationId, JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }), 'a'.repeat(64), 'b'.repeat(64));
+    `,
+      operationId,
+      JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }),
+      'a'.repeat(64),
+      'b'.repeat(64),
+    );
     const first = inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId });
     const second = inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId });
     expect(second).toEqual(first);
@@ -115,14 +129,12 @@ describe('portable restore exact empty target', () => {
     const database = target();
     database.run('DELETE FROM dl_portable_restore_operations');
     isolateClassificationMutation(database);
-    const entries = classifications.filter(({ category, predicate }) =>
-      (category === 'RESTORE' || category === 'BLOCK_IF_NONEMPTY') && predicate === 'TARGET_EMPTY');
+    const entries = classifications.filter(
+      ({ category, predicate }) => (category === 'RESTORE' || category === 'BLOCK_IF_NONEMPTY') && predicate === 'TARGET_EMPTY',
+    );
     for (const { objectName } of entries) {
       insertStructuralRow(database, objectName);
-      expect(
-        () => inspectPortableRestoreTarget({ database, currentRestoreOperationId: null }),
-        objectName,
-      ).toThrow();
+      expect(() => inspectPortableRestoreTarget({ database, currentRestoreOperationId: null }), objectName).toThrow();
       database.run(`DELETE FROM ${quoteIdentifier(objectName)}`);
     }
   });
@@ -136,14 +148,17 @@ describe('portable restore exact empty target', () => {
       const rows = database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(objectName)}`)?.count ?? 0;
       if (rows === 0) insertStructuralRow(database, objectName);
     }
-    const expected = Object.fromEntries(['REBUILD', 'DISCARD_AS_DEVICE_LOCAL'].map((category) => [
-      category,
-      classifications
-        .filter((entry) => entry.category === category)
-        .reduce((sum, { objectName }) => sum + (database.get<{ count: number }>(
-          `SELECT COUNT(*) AS count FROM ${quoteIdentifier(objectName)}`,
-        )?.count ?? 0), 0),
-    ]));
+    const expected = Object.fromEntries(
+      ['REBUILD', 'DISCARD_AS_DEVICE_LOCAL'].map((category) => [
+        category,
+        classifications
+          .filter((entry) => entry.category === category)
+          .reduce(
+            (sum, { objectName }) => sum + (database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(objectName)}`)?.count ?? 0),
+            0,
+          ),
+      ]),
+    );
     const result = inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId });
     expect(result.rebuildableRows).toBe(expected.REBUILD);
     expect(result.discardedRows).toBe(expected.DISCARD_AS_DEVICE_LOCAL);
@@ -172,13 +187,18 @@ describe('portable restore exact empty target', () => {
 
   it('never generalizes the current-operation exception to another restore row', () => {
     const database = target();
-    database.run(`
+    database.run(
+      `
       INSERT INTO dl_portable_restore_operations (
         operation_id, user_id, archive_file_identity_json, preview_binding_digest,
         expected_store_revision, expected_active_pair_revision, target_empty_state_digest,
         target_restore_epoch, next_restore_epoch, state, created_at_ms, updated_at_ms
       ) VALUES ('foreign-operation', '01234567-89ab-4cde-8fab-0123456789ab', ?, ?, 0, 0, ?, 0, 1, 'FAILED', 8, 8)
-    `, JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }), 'c'.repeat(64), 'd'.repeat(64));
+    `,
+      JSON.stringify({ schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' }),
+      'c'.repeat(64),
+      'd'.repeat(64),
+    );
     expect(() => inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId })).toThrow();
   });
 });

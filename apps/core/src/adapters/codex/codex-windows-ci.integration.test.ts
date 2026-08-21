@@ -1,36 +1,21 @@
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
-import {
-  codexPluginTemplatesDir,
-  defaultCodexBridgeMainPath,
-} from '../../composition/paths.js';
-import {
-  codexProcessInvocation,
-  ProcessCodexCliRunner,
-} from './codex-cli-process.js';
+import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from '../../composition/paths.js';
+import { codexProcessInvocation, ProcessCodexCliRunner } from './codex-cli-process.js';
 import { CodexPluginInstaller, marketplaceRenderArtifactPaths } from './codex-plugin-installer.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 import { WindowsCodexProbe } from './platform/windows-codex-probe.js';
 import { terminateWindowsProcessTree } from './platform/windows-process-tree.js';
 
-const windowsCiEnabled = process.platform === 'win32'
-  && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
+const windowsCiEnabled = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 
 function waitForClose(closed: Promise<void>, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error('WINDOWS_CODEX_HOOK_PROCESS_TREE_DID_NOT_EXIT')),
-      timeoutMs,
-    );
+    const timer = setTimeout(() => reject(new Error('WINDOWS_CODEX_HOOK_PROCESS_TREE_DID_NOT_EXIT')), timeoutMs);
     void closed.then(() => {
       clearTimeout(timer);
       resolve();
@@ -73,26 +58,22 @@ describe.skipIf(!windowsCiEnabled)('Codex Windows remote-CI integration', () => 
     );
     await installer.install(codexHome, marketplaceDir);
     await installer.install(codexHome, marketplaceDir);
-    await expect(new FileCodexPluginProbe(codexHome, expected).probeCodexPlugin())
-      .resolves.toMatchObject({
-        pluginInstalled: true,
-        pluginEnabled: true,
-        mcpServerConfigured: true,
-        error: null,
-      });
+    await expect(new FileCodexPluginProbe(codexHome, expected).probeCodexPlugin()).resolves.toMatchObject({
+      pluginInstalled: true,
+      pluginEnabled: true,
+      mcpServerConfigured: true,
+      error: null,
+    });
 
     await installer.uninstall(codexHome);
-    await expect(new FileCodexPluginProbe(codexHome, expected).probeCodexPlugin())
-      .resolves.toMatchObject({
-        marketplaceRegistered: false,
-        pluginRegistered: false,
-        cachePresent: false,
-        pluginInstalled: false,
-        error: null,
-      });
-    expect(marketplaceRenderArtifactPaths(marketplaceDir)
-      .filter((path) => path !== marketplaceDir && existsSync(path)))
-      .toEqual([]);
+    await expect(new FileCodexPluginProbe(codexHome, expected).probeCodexPlugin()).resolves.toMatchObject({
+      marketplaceRegistered: false,
+      pluginRegistered: false,
+      cachePresent: false,
+      pluginInstalled: false,
+      error: null,
+    });
+    expect(marketplaceRenderArtifactPaths(marketplaceDir).filter((path) => path !== marketplaceDir && existsSync(path))).toEqual([]);
   });
 
   it('runs the packaged Sapilume Hook only through explicit trust and removes every owned artifact', {
@@ -140,17 +121,17 @@ describe.skipIf(!windowsCiEnabled)('Codex Windows remote-CI integration', () => 
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(markers).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        source: 'codex-hook-bridge',
-        eventKind: 'SESSION_END_WATCH',
-      }),
-    ]));
+    expect(markers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: 'codex-hook-bridge',
+          eventKind: 'SESSION_END_WATCH',
+        }),
+      ]),
+    );
     expect(JSON.stringify(markers)).not.toContain('hi');
 
     await installer.uninstall(codexHome);
-    expect(marketplaceRenderArtifactPaths(marketplaceDir)
-      .filter((path) => path !== marketplaceDir && existsSync(path)))
-      .toEqual([]);
+    expect(marketplaceRenderArtifactPaths(marketplaceDir).filter((path) => path !== marketplaceDir && existsSync(path))).toEqual([]);
   });
 });

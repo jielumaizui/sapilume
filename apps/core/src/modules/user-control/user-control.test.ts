@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UserControlState } from './user-control-contract.js';
-import {
-  UserControl,
-  type UserControlRepository,
-} from './user-control.js';
+import { UserControl, type UserControlRepository } from './user-control.js';
 
 function repositoryFor(state: UserControlState): UserControlRepository {
   return {
@@ -45,9 +42,9 @@ describe('UserControl transition invariants', () => {
       locale: 'en',
       onboardingStep: 'done',
     });
-    expect(
-      thrownBy(() => new UserControl(completedRepository).acknowledgeBookmark()),
-    ).toMatchObject({ code: 'USER_CONTROL_TRANSITION_INVALID' });
+    expect(thrownBy(() => new UserControl(completedRepository).acknowledgeBookmark())).toMatchObject({
+      code: 'USER_CONTROL_TRANSITION_INVALID',
+    });
     expect(completedRepository.transitionOnboarding).not.toHaveBeenCalled();
 
     const initialRepository = repositoryFor({
@@ -55,9 +52,9 @@ describe('UserControl transition invariants', () => {
       locale: null,
       onboardingStep: 'bookmark',
     });
-    expect(
-      thrownBy(() => new UserControl(initialRepository).completeOnboarding('en')),
-    ).toMatchObject({ code: 'USER_CONTROL_TRANSITION_INVALID' });
+    expect(thrownBy(() => new UserControl(initialRepository).completeOnboarding('en'))).toMatchObject({
+      code: 'USER_CONTROL_TRANSITION_INVALID',
+    });
     expect(initialRepository.completeOnboarding).not.toHaveBeenCalled();
   });
 
@@ -95,26 +92,10 @@ describe('UserControl transition invariants', () => {
 
   it('turns every lost required write into a typed invariant failure', () => {
     const failures = [
-      thrownBy(() =>
-        new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
-        ).chooseLocale('en'),
-      ),
-      thrownBy(() =>
-        new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' }),
-        ).acknowledgeBookmark(),
-      ),
-      thrownBy(() =>
-        new UserControl(
-          repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language' }),
-        ).completeOnboarding('en'),
-      ),
-      thrownBy(() =>
-        new UserControl(
-          repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done' }),
-        ).restartOnboarding(),
-      ),
+      thrownBy(() => new UserControl(repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' })).chooseLocale('en')),
+      thrownBy(() => new UserControl(repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'bookmark' })).acknowledgeBookmark()),
+      thrownBy(() => new UserControl(repositoryFor({ userId: 'user-1', locale: null, onboardingStep: 'language' })).completeOnboarding('en')),
+      thrownBy(() => new UserControl(repositoryFor({ userId: 'user-1', locale: 'en', onboardingStep: 'done' })).restartOnboarding()),
     ];
 
     for (const failure of failures) {

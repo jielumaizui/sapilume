@@ -7,10 +7,7 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
 import { createBackup } from './backup-restore.js';
-import {
-  canonicalDataUseScopeJson,
-  dataUseScopeAllAny,
-} from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { restoreOfflineBackup } from './offline-restore.js';
 import { defaultMigrationsDir } from './paths.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -37,10 +34,12 @@ describe('offline global restore', () => {
     runMigrations(sourceDb, defaultMigrationsDir);
     sourceDb.run(`INSERT INTO app_installations VALUES ('archive-installation',43119,1,NULL,NULL)`);
     sourceDb.run(`INSERT INTO uc_users VALUES ('user-1','zh','done',1,1)`);
-    sourceDb.run(`INSERT INTO dl_data_use_grants
+    sourceDb.run(
+      `INSERT INTO dl_data_use_grants
       (permission_id,use_kind,user_id,scope_json,state,generation,retention_policy,created_at_ms,updated_at_ms)
       VALUES ('grant-1','NEW_FILE_IMPORT','user-1',?,'granted',1,'SESSION',1,1)`,
-      canonicalDataUseScopeJson(dataUseScopeAllAny()));
+      canonicalDataUseScopeJson(dataUseScopeAllAny()),
+    );
     const backup = await createBackup(
       {
         dataDir: sourceDir,

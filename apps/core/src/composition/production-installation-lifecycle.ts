@@ -42,14 +42,18 @@ function materializerSource(layout: InstallLayout): ConstructorParameters<typeof
   const developmentExecutable = join(corePackageDir, 'dist', 'development-executable');
   const developmentRuntime = join(corePackageDir, 'dist', 'stable-runtime');
   const developmentLauncher = join(corePackageDir, 'dist', 'stable-launcher.cjs');
-  const development = directDirectory(developmentExecutable) && directDirectory(developmentRuntime)
-    && directFile(developmentLauncher) && directFile(join(repoRootDir, '.node-version'));
-  const packaged = directFile(join(corePackageDir, 'core', 'main.mjs')) && store !== null
-    && directDirectory(layout.stableRuntimeRoot) && directFile(layout.stableLauncherPath);
+  const development =
+    directDirectory(developmentExecutable) &&
+    directDirectory(developmentRuntime) &&
+    directFile(developmentLauncher) &&
+    directFile(join(repoRootDir, '.node-version'));
+  const packaged =
+    directFile(join(corePackageDir, 'core', 'main.mjs')) &&
+    store !== null &&
+    directDirectory(layout.stableRuntimeRoot) &&
+    directFile(layout.stableLauncherPath);
   if (development === packaged) throw invalid('exactly one development or installed materializer source must exist');
-  const nodeVersion = packaged
-    ? store!.launcherControl.stableRuntime.nodeVersion
-    : readFileSync(join(repoRootDir, '.node-version'), 'utf8').trim();
+  const nodeVersion = packaged ? store!.launcherControl.stableRuntime.nodeVersion : readFileSync(join(repoRootDir, '.node-version'), 'utf8').trim();
   if (!/^24\.[0-9]+\.[0-9]+$/u.test(nodeVersion)) throw invalid('materializer Node version is not exact 24.x.y');
   return {
     executableRoot: packaged ? corePackageDir : developmentExecutable,
@@ -57,7 +61,14 @@ function materializerSource(layout: InstallLayout): ConstructorParameters<typeof
     stableLauncherPath: packaged ? layout.stableLauncherPath : developmentLauncher,
     nodeVersion,
     platform: process.platform === 'win32' ? 'win32' : 'darwin',
-    arch: process.arch === 'x64' ? 'x64' : process.arch === 'arm64' ? 'arm64' : (() => { throw invalid('host architecture is unsupported'); })(),
+    arch:
+      process.arch === 'x64'
+        ? 'x64'
+        : process.arch === 'arm64'
+          ? 'arm64'
+          : (() => {
+              throw invalid('host architecture is unsupported');
+            })(),
     migrationsDir: defaultMigrationsDir,
   };
 }
@@ -67,7 +78,10 @@ export class ProductionInstallationLifecycle {
   private readonly store: InstallationLifecycleStore;
   private readonly launcher: CoreLauncher;
 
-  constructor(private readonly layout: InstallLayout, platform: InstallLifecyclePlatformAdapter) {
+  constructor(
+    private readonly layout: InstallLayout,
+    platform: InstallLifecyclePlatformAdapter,
+  ) {
     this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
     this.launcher = platform.createCoreLauncher(layout);
     this.platform = platform;
@@ -98,10 +112,13 @@ export class ProductionInstallationLifecycle {
 
   private assertInstalled(): void {
     const current = this.store.read();
-    if (current === null || current.coordinatorPayload.currentOperation !== null
-      || current.launcherControl.installationState.mode !== 'ACTIVE'
-      || current.launcherControl.applicationBarrier.mode !== 'OPEN'
-      || current.launcherControl.operationalHealth !== 'HEALTHY') {
+    if (
+      current === null ||
+      current.coordinatorPayload.currentOperation !== null ||
+      current.launcherControl.installationState.mode !== 'ACTIVE' ||
+      current.launcherControl.applicationBarrier.mode !== 'OPEN' ||
+      current.launcherControl.operationalHealth !== 'HEALTHY'
+    ) {
       throw invalid('install command ended without one healthy active installation');
     }
   }
@@ -111,12 +128,17 @@ export class ProductionInstallationLifecycle {
     const operation = current?.coordinatorPayload.currentOperation;
     if (current === null) {
       if (existsSync(join(this.layout.dataDir, 'installation.identity.json'))) await this.coordinator().adoptLegacy();
-      else await this.coordinator().install(await selectAvailableControlCenterPort(controlCenterCandidatePorts({
-        explicitPort: undefined,
-        existingPort: undefined,
-        defaultPort: config.controlCenterDefaultPort.value,
-        probeLimit: config.controlCenterPortProbeLimit.value,
-      })));
+      else
+        await this.coordinator().install(
+          await selectAvailableControlCenterPort(
+            controlCenterCandidatePorts({
+              explicitPort: undefined,
+              existingPort: undefined,
+              defaultPort: config.controlCenterDefaultPort.value,
+              probeLimit: config.controlCenterPortProbeLimit.value,
+            }),
+          ),
+        );
       this.assertInstalled();
       return;
     }
@@ -126,8 +148,7 @@ export class ProductionInstallationLifecycle {
       return;
     }
     if (operation?.kind === 'INSTALL') {
-      if (current.launcherControl.operationControl?.status === 'FAILED'
-        || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
+      if (current.launcherControl.operationControl?.status === 'FAILED' || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
         await this.coordinator().rollbackInterruptedInstall();
         throw invalid('interrupted install rolled back; run install again to begin a new transaction');
       } else {
@@ -158,8 +179,10 @@ export class ProductionInstallationLifecycle {
       await this.coordinator().adoptLegacy();
     }
     const adopted = this.store.read();
-    if (adopted?.coordinatorPayload.currentOperation?.kind === 'UNINSTALL'
-      && adopted.coordinatorPayload.currentOperation.phasePayload.uninstallMode === 'RETAIN_DATA') {
+    if (
+      adopted?.coordinatorPayload.currentOperation?.kind === 'UNINSTALL' &&
+      adopted.coordinatorPayload.currentOperation.phasePayload.uninstallMode === 'RETAIN_DATA'
+    ) {
       await this.coordinator().uninstallRetainingData();
       return;
     }

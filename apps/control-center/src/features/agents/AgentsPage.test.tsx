@@ -4,14 +4,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataUseScopeAllAny, exactDataUseScope } from '@sapilume/core/data-lifecycle-contract';
-import type {
-  AgentsCommandResponse,
-  ControlCenterSession,
-} from '@sapilume/core/control-center/system-contract';
-import {
-  catalogAgentFixture,
-  providerAgentFixture,
-} from '../../test-support/agent-fixture';
+import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import { catalogAgentFixture, providerAgentFixture } from '../../test-support/agent-fixture';
 import { sessionFixture } from '../../test-support/session-fixture';
 import AgentsPage from './AgentsPage';
 
@@ -58,60 +52,63 @@ function commandResponse(session: ControlCenterSession): AgentsCommandResponse {
 
 function directorySession(): ControlCenterSession {
   const session = sessionFixture();
-  session.agents = names.map(([id, displayName, kind]) => id === 'codex'
-    ? providerAgentFixture({
-      id,
-      displayName,
-      kind,
-      openGapCount: 1,
-      observed: {
-        state: 'DETACHED',
-        reason: null,
-        surfaces: [{
-          surfaceId: 'cli',
-          displayName: 'CLI',
-          version: '0.147.0',
-          detected: true,
-          error: null,
-        }],
-        integration: {
-          kind: 'codex-plugin',
-          displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
-          configurationName: { zh: 'MCP', en: 'MCP' },
-          installed: true,
-          version: '0.1.0',
-          configured: true,
-        },
-      },
-    })
-    : catalogAgentFixture({ id, displayName, kind }));
+  session.agents = names.map(([id, displayName, kind]) =>
+    id === 'codex'
+      ? providerAgentFixture({
+          id,
+          displayName,
+          kind,
+          openGapCount: 1,
+          observed: {
+            state: 'DETACHED',
+            reason: null,
+            surfaces: [
+              {
+                surfaceId: 'cli',
+                displayName: 'CLI',
+                version: '0.147.0',
+                detected: true,
+                error: null,
+              },
+            ],
+            integration: {
+              kind: 'codex-plugin',
+              displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+              configurationName: { zh: 'MCP', en: 'MCP' },
+              installed: true,
+              version: '0.1.0',
+              configured: true,
+            },
+          },
+        })
+      : catalogAgentFixture({ id, displayName, kind }),
+  );
   session.dataUses = session.dataUses.map((overview) => {
     if (overview.useKind !== 'NEW_CONVERSATION_CAPTURE' && overview.useKind !== 'CONTEXT_DELIVERY') {
       return overview;
     }
-    const scope = overview.useKind === 'CONTEXT_DELIVERY'
-      ? exactDataUseScope({ agent: 'registration-codex' })
-      : dataUseScopeAllAny();
+    const scope = overview.useKind === 'CONTEXT_DELIVERY' ? exactDataUseScope({ agent: 'registration-codex' }) : dataUseScopeAllAny();
     return {
       ...overview,
-      grants: [{
-        permissionId: `permission-${overview.useKind}`,
-        useKind: overview.useKind,
-        scope,
-        state: 'granted' as const,
-        generation: 1,
-        retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
-        createdAtMs: 1,
-        updatedAtMs: 1,
-      }],
+      grants: [
+        {
+          permissionId: `permission-${overview.useKind}`,
+          useKind: overview.useKind,
+          scope,
+          state: 'granted' as const,
+          generation: 1,
+          retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        },
+      ],
     };
   });
   return session;
 }
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
-  const match = [...container.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent === label);
+  const match = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
   if (match === undefined) throw new Error(`Missing button: ${label}`);
   return match;
 }
@@ -149,12 +146,10 @@ describe('AgentsPage single Agent directory', () => {
     for (const excluded of ['Gemini CLI', 'Kiro', 'Crush', 'Grok Build', 'Cursor', 'DeepSeek Harness']) {
       expect(container.textContent).not.toContain(excluded);
     }
-    expect([...container.querySelectorAll('button')].filter((candidate) => candidate.textContent === 'Disable'))
-      .toHaveLength(1);
+    expect([...container.querySelectorAll('button')].filter((candidate) => candidate.textContent === 'Disable')).toHaveLength(1);
     expect(container.textContent).toContain('Native surfacesTUI · tui');
     expect(container.textContent).toContain('Platform scopeMACOS ARM64');
-    expect(container.textContent?.match(/Capability evidenceImplementation or verification pending/g))
-      .toHaveLength(6);
+    expect(container.textContent?.match(/Capability evidenceImplementation or verification pending/g)).toHaveLength(6);
     expect(container.textContent).not.toContain('IMPLEMENTED_VERIFICATION_PENDING');
     expect(container.textContent).toContain('New conversation capture Granted');
     expect(container.textContent).toContain('Context delivery Granted');
@@ -174,13 +169,15 @@ describe('AgentsPage single Agent directory', () => {
           zh: { title: '需要重绑', impact: '连接不可用', action: '重新绑定 Codex' },
           en: { title: 'Rebind required', impact: 'Connection unavailable', action: 'Rebind Codex' },
         },
-        surfaces: [{
-          surfaceId: 'cli',
-          displayName: 'CLI',
-          version: null,
-          detected: false,
-          error: null,
-        }],
+        surfaces: [
+          {
+            surfaceId: 'cli',
+            displayName: 'CLI',
+            version: null,
+            detected: false,
+            error: null,
+          },
+        ],
         integration: null,
       },
     });
@@ -215,10 +212,7 @@ describe('AgentsPage single Agent directory', () => {
     expect(mocks.rebindAgent).toHaveBeenCalledWith('registration-codex');
 
     await act(async () => button(container, 'View details').click());
-    expect(mocks.openInspector).toHaveBeenCalledWith(
-      { kind: 'agent', id: 'registration-codex' },
-      expect.any(HTMLButtonElement),
-    );
+    expect(mocks.openInspector).toHaveBeenCalledWith({ kind: 'agent', id: 'registration-codex' }, expect.any(HTMLButtonElement));
 
     await act(async () => button(container, 'Re-detect').click());
     expect(mocks.reprobeAgents).toHaveBeenCalledOnce();

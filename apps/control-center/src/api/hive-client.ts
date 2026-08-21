@@ -10,7 +10,7 @@ import {
   type CognitionMocNodesResponse,
   type HiveTileResponse,
 } from '@sapilume/core/control-center/hive-contract';
-import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
 export class HiveClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -23,24 +23,11 @@ export class HiveClient {
     },
     signal?: AbortSignal,
   ): Promise<CognitionListResponse> {
-    return this.transport.read(
-      CognitionListResponseSchema,
-      '/api/v1/cognitions',
-      queryOf(input),
-      signal,
-    );
+    return this.transport.read(CognitionListResponseSchema, '/api/v1/cognitions', queryOf(input), signal);
   }
 
-  cognitionDetail(
-    cognitionId: string,
-    signal?: AbortSignal,
-  ): Promise<CognitionDetailResponse> {
-    return this.transport.read(
-      CognitionDetailResponseSchema,
-      `/api/v1/cognitions/${encodeURIComponent(cognitionId)}`,
-      undefined,
-      signal,
-    );
+  cognitionDetail(cognitionId: string, signal?: AbortSignal): Promise<CognitionDetailResponse> {
+    return this.transport.read(CognitionDetailResponseSchema, `/api/v1/cognitions/${encodeURIComponent(cognitionId)}`, undefined, signal);
   }
 
   hiveTiles(
@@ -54,24 +41,11 @@ export class HiveClient {
     },
     signal?: AbortSignal,
   ): Promise<HiveTileResponse> {
-    return this.transport.read(
-      HiveTileResponseSchema,
-      '/api/v1/cognition-hive/tiles',
-      queryOf(input),
-      signal,
-    );
+    return this.transport.read(HiveTileResponseSchema, '/api/v1/cognition-hive/tiles', queryOf(input), signal);
   }
 
-  cognitionMoc(
-    input: { cursor?: string | undefined; limit?: number | undefined } = {},
-    signal?: AbortSignal,
-  ): Promise<CognitionMocNodesResponse> {
-    return this.transport.read(
-      CognitionMocNodesResponseSchema,
-      '/api/v1/cognition-hive/moc',
-      queryOf(input),
-      signal,
-    );
+  cognitionMoc(input: { cursor?: string | undefined; limit?: number | undefined } = {}, signal?: AbortSignal): Promise<CognitionMocNodesResponse> {
+    return this.transport.read(CognitionMocNodesResponseSchema, '/api/v1/cognition-hive/moc', queryOf(input), signal);
   }
 
   cognitionMocNode(
@@ -91,7 +65,6 @@ export class HiveClient {
       signal,
     );
   }
-
 }
 
 export const hiveClient = new HiveClient();

@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import {
-  walkArtifactFilesV1,
-} from './artifact-tree.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { parseArtifactPathV1, rootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
@@ -49,8 +47,12 @@ function hashRegularFile(path: string): string {
 }
 
 function sameRootIdentity(left: ReturnType<typeof rootIdentityV1>, right: ReturnType<typeof rootIdentityV1>): boolean {
-  return left.platform === right.platform && left.canonicalPathSha256 === right.canonicalPathSha256
-    && left.deviceIdDecimal === right.deviceIdDecimal && left.inodeDecimal === right.inodeDecimal;
+  return (
+    left.platform === right.platform &&
+    left.canonicalPathSha256 === right.canonicalPathSha256 &&
+    left.deviceIdDecimal === right.deviceIdDecimal &&
+    left.inodeDecimal === right.inodeDecimal
+  );
 }
 
 export function attestStableLaunchArtifacts(input: {
@@ -61,9 +63,11 @@ export function attestStableLaunchArtifacts(input: {
 }): void {
   const controlRoot = join(input.installationRoot, 'control');
   const launcherPath = realpathSync.native(input.launcherPath);
-  if (launcherPath !== realpathSync.native(input.control.stableLauncher.path)
-    || input.control.stableLauncher.path !== join(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs')
-    || hashRegularFile(launcherPath) !== input.control.stableLauncher.digest) {
+  if (
+    launcherPath !== realpathSync.native(input.control.stableLauncher.path) ||
+    input.control.stableLauncher.path !== join(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs') ||
+    hashRegularFile(launcherPath) !== input.control.stableLauncher.digest
+  ) {
     throw invalid('stable launcher path or digest does not match the store');
   }
 
@@ -71,11 +75,7 @@ export function attestStableLaunchArtifacts(input: {
   if (runtime.platform !== process.platform || runtime.arch !== process.arch || runtime.nodeVersion !== process.versions.node) {
     throw invalid('stable runtime process identity does not match the store');
   }
-  if (runtime.root !== join(
-    controlRoot,
-    'runtime',
-    `node-${runtime.nodeVersion}-${runtime.platform}-${runtime.arch}`,
-  )) {
+  if (runtime.root !== join(controlRoot, 'runtime', `node-${runtime.nodeVersion}-${runtime.platform}-${runtime.arch}`)) {
     throw invalid('stable runtime topology does not match the installation root');
   }
   const runtimeEntry = parseArtifactPathV1(runtime.entrypointRelative, invalid);
@@ -94,25 +94,29 @@ export function attestStableLaunchArtifacts(input: {
     arch: runtime.arch,
     files: runtimeFiles,
   });
-  if (runtimeContract.entrypointRelative !== runtime.entrypointRelative
-    || runtimeContract.inventoryDigest !== runtime.inventoryDigest) {
+  if (runtimeContract.entrypointRelative !== runtime.entrypointRelative || runtimeContract.inventoryDigest !== runtime.inventoryDigest) {
     throw invalid('stable runtime inventory does not match the store');
   }
 
-  if (input.pair.platform !== process.platform || input.pair.arch !== process.arch
-    || basename(input.pair.executableRoot) !== input.pair.executableGenerationId
-    || basename(input.pair.dataDir) !== input.pair.dataGenerationId
-    || input.pair.executableRoot !== join(input.installationRoot, 'generations', 'executable', input.pair.executableGenerationId)
-    || input.pair.dataDir !== join(input.installationRoot, 'generations', 'data', input.pair.dataGenerationId)) {
+  if (
+    input.pair.platform !== process.platform ||
+    input.pair.arch !== process.arch ||
+    basename(input.pair.executableRoot) !== input.pair.executableGenerationId ||
+    basename(input.pair.dataDir) !== input.pair.dataGenerationId ||
+    input.pair.executableRoot !== join(input.installationRoot, 'generations', 'executable', input.pair.executableGenerationId) ||
+    input.pair.dataDir !== join(input.installationRoot, 'generations', 'data', input.pair.dataGenerationId)
+  ) {
     throw invalid('active pair topology does not match the installation root');
   }
   verifyRootIdentityV1(input.pair.executableRoot, input.pair.executableRootIdentity, invalid, input.pair.platform);
   verifyRootIdentityV1(input.pair.dataDir, input.pair.dataDirIdentity, invalid, input.pair.platform);
   const entrypoint = parseArtifactPathV1(input.pair.entrypointRelative, invalid);
   const uiRoot = parseArtifactPathV1(input.pair.uiRootRelative, invalid);
-  if (entrypoint.pathComparisonKey === uiRoot.pathComparisonKey
-    || entrypoint.pathComparisonKey.startsWith(`${uiRoot.pathComparisonKey}/`)
-    || uiRoot.pathComparisonKey.startsWith(`${entrypoint.pathComparisonKey}/`)) {
+  if (
+    entrypoint.pathComparisonKey === uiRoot.pathComparisonKey ||
+    entrypoint.pathComparisonKey.startsWith(`${uiRoot.pathComparisonKey}/`) ||
+    uiRoot.pathComparisonKey.startsWith(`${entrypoint.pathComparisonKey}/`)
+  ) {
     throw invalid('Core entrypoint and UI root collide');
   }
   const executableFiles = walkArtifactFilesV1({
@@ -125,9 +129,12 @@ export function attestStableLaunchArtifacts(input: {
     files: executableFiles,
   });
   const entry = executableFiles.find(({ path }) => path === input.pair.entrypointRelative);
-  if (entry === undefined || entry.sha256 !== input.pair.entrypointDigest
-    || executableContract.buildIdentity !== input.pair.buildIdentity
-    || executableContract.executableInventoryDigest !== input.pair.executableInventoryDigest) {
+  if (
+    entry === undefined ||
+    entry.sha256 !== input.pair.entrypointDigest ||
+    executableContract.buildIdentity !== input.pair.buildIdentity ||
+    executableContract.executableInventoryDigest !== input.pair.executableInventoryDigest
+  ) {
     throw invalid('active executable inventory does not match the stored pair');
   }
   if (!sameRootIdentity(rootIdentityV1(input.pair.executableRoot, invalid, input.pair.platform), input.pair.executableRootIdentity)) {

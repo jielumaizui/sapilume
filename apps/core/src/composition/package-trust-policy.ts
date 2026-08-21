@@ -14,52 +14,77 @@ function strictlySorted(values: readonly string[]): boolean {
   return values.every((value, index) => index === 0 || values[index - 1]! < value);
 }
 
-const PackageHighwaterV1BaseSchema = z.object({
-  channel,
-  packageId: token,
-  packageDigest: sha256,
-  buildIdentity: token,
-  buildSequence: safeNonnegative,
-  platform: z.enum(['darwin', 'win32']),
-  arch: z.enum(['x64', 'arm64']),
-}).strict();
+const PackageHighwaterV1BaseSchema = z
+  .object({
+    channel,
+    packageId: token,
+    packageDigest: sha256,
+    buildIdentity: token,
+    buildSequence: safeNonnegative,
+    platform: z.enum(['darwin', 'win32']),
+    arch: z.enum(['x64', 'arm64']),
+  })
+  .strict();
 export const PackageHighwaterV1Schema = PackageHighwaterV1BaseSchema.readonly();
 
-export const TrustHighwaterV1Schema = z.object({
-  policyId: token,
-  policyEpoch: safeNonnegative,
-  policyFingerprint: sha256,
-}).strict().readonly();
+export const TrustHighwaterV1Schema = z
+  .object({
+    policyId: token,
+    policyEpoch: safeNonnegative,
+    policyFingerprint: sha256,
+  })
+  .strict()
+  .readonly();
 
 export const ActivePackageIdentityV1Schema = PackageHighwaterV1BaseSchema.extend({
   signerKeyId: token,
   policyId: token,
   policyEpoch: safeNonnegative,
   policyFingerprint: sha256,
-}).strict().readonly();
+})
+  .strict()
+  .readonly();
 
-export const PackageTrustPolicyV1Schema = z.object({
-  schema: z.literal('PACKAGE_TRUST_POLICY_V1'),
-  policyVersion: z.literal(1),
-  policyId: token,
-  mode: z.literal('TEST_SIGNED_ISOLATED'),
-  policyEpoch: safeNonnegative,
-  productId: z.literal('sapilume'),
-  allowedChannels: z.array(channel).min(1).max(16).refine(strictlySorted, 'allowed channels are not strictly sorted and unique'),
-  allowedPlatforms: z.array(z.enum(['darwin', 'win32'])).min(1).max(2)
-    .refine(strictlySorted, 'allowed platforms are not strictly sorted and unique'),
-  allowedArches: z.array(z.enum(['x64', 'arm64'])).min(1).max(2)
-    .refine(strictlySorted, 'allowed arches are not strictly sorted and unique'),
-  keys: z.array(z.object({ keyId: token, publicKey: base64url }).strict().readonly()).min(1).max(32)
-    .refine((keys) => strictlySorted(keys.map(({ keyId }) => keyId)), 'keys are not strictly sorted and unique'),
-  minimumAcceptedBuilds: z.array(z.object({ channel, buildSequence: safeNonnegative }).strict().readonly()).min(1).max(16)
-    .refine((items) => strictlySorted(items.map((item) => item.channel)), 'minimum builds are not strictly sorted and unique'),
-}).strict().readonly().superRefine((policy, context) => {
-  if (policy.minimumAcceptedBuilds.length !== policy.allowedChannels.length
-    || policy.minimumAcceptedBuilds.some((item, index) => item.channel !== policy.allowedChannels[index])) {
-    context.addIssue({ code: 'custom', message: 'minimum builds do not correspond exactly to allowed channels' });
-  }
-});
+export const PackageTrustPolicyV1Schema = z
+  .object({
+    schema: z.literal('PACKAGE_TRUST_POLICY_V1'),
+    policyVersion: z.literal(1),
+    policyId: token,
+    mode: z.literal('TEST_SIGNED_ISOLATED'),
+    policyEpoch: safeNonnegative,
+    productId: z.literal('sapilume'),
+    allowedChannels: z.array(channel).min(1).max(16).refine(strictlySorted, 'allowed channels are not strictly sorted and unique'),
+    allowedPlatforms: z
+      .array(z.enum(['darwin', 'win32']))
+      .min(1)
+      .max(2)
+      .refine(strictlySorted, 'allowed platforms are not strictly sorted and unique'),
+    allowedArches: z
+      .array(z.enum(['x64', 'arm64']))
+      .min(1)
+      .max(2)
+      .refine(strictlySorted, 'allowed arches are not strictly sorted and unique'),
+    keys: z
+      .array(z.object({ keyId: token, publicKey: base64url }).strict().readonly())
+      .min(1)
+      .max(32)
+      .refine((keys) => strictlySorted(keys.map(({ keyId }) => keyId)), 'keys are not strictly sorted and unique'),
+    minimumAcceptedBuilds: z
+      .array(z.object({ channel, buildSequence: safeNonnegative }).strict().readonly())
+      .min(1)
+      .max(16)
+      .refine((items) => strictlySorted(items.map((item) => item.channel)), 'minimum builds are not strictly sorted and unique'),
+  })
+  .strict()
+  .readonly()
+  .superRefine((policy, context) => {
+    if (
+      policy.minimumAcceptedBuilds.length !== policy.allowedChannels.length ||
+      policy.minimumAcceptedBuilds.some((item, index) => item.channel !== policy.allowedChannels[index])
+    ) {
+      context.addIssue({ code: 'custom', message: 'minimum builds do not correspond exactly to allowed channels' });
+    }
+  });
 
 export type PackageHighwaterV1 = z.infer<typeof PackageHighwaterV1Schema>;
 export type TrustHighwaterV1 = z.infer<typeof TrustHighwaterV1Schema>;
@@ -95,14 +120,16 @@ export function parsePackageTrustPolicyV1(exactPolicyBytes: string): {
   });
 }
 
-export function packageTrustPolicySignerV1(
-  parsed: ReturnType<typeof parsePackageTrustPolicyV1>,
-  manifest: VerifiedSapkg01['manifest'],
-): KeyObject {
+export function packageTrustPolicySignerV1(parsed: ReturnType<typeof parsePackageTrustPolicyV1>, manifest: VerifiedSapkg01['manifest']): KeyObject {
   const policy = parsed.policy;
-  if (manifest.productId !== policy.productId || manifest.policyEpoch !== policy.policyEpoch
-    || !policy.allowedChannels.includes(manifest.channel) || !policy.allowedPlatforms.includes(manifest.platform)
-    || !policy.allowedArches.includes(manifest.arch)) throw rejected('package target is outside policy');
+  if (
+    manifest.productId !== policy.productId ||
+    manifest.policyEpoch !== policy.policyEpoch ||
+    !policy.allowedChannels.includes(manifest.channel) ||
+    !policy.allowedPlatforms.includes(manifest.platform) ||
+    !policy.allowedArches.includes(manifest.arch)
+  )
+    throw rejected('package target is outside policy');
   const key = policy.keys.find(({ keyId }) => keyId === manifest.signerKeyId);
   if (key === undefined) throw rejected('package signer is outside policy');
   return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: key.publicKey }, format: 'jwk' });
@@ -127,10 +154,13 @@ export function acceptPackageTrustPolicyV1(input: {
 } {
   const { policy, policyFingerprint } = parsePackageTrustPolicyV1(input.exactPolicyBytes);
   const manifest = input.verifiedPackage.manifest;
-  if (manifest.productId !== policy.productId
-    || !policy.allowedChannels.includes(manifest.channel)
-    || !policy.allowedPlatforms.includes(manifest.platform)
-    || !policy.allowedArches.includes(manifest.arch)) throw rejected('package target is outside policy');
+  if (
+    manifest.productId !== policy.productId ||
+    !policy.allowedChannels.includes(manifest.channel) ||
+    !policy.allowedPlatforms.includes(manifest.platform) ||
+    !policy.allowedArches.includes(manifest.arch)
+  )
+    throw rejected('package target is outside policy');
   if (manifest.policyEpoch !== policy.policyEpoch) throw rejected('package and policy epochs differ');
   const key = policy.keys.find(({ keyId }) => keyId === manifest.signerKeyId);
   if (key === undefined) throw rejected('package signer is outside policy');
@@ -139,19 +169,25 @@ export function acceptPackageTrustPolicyV1(input: {
   if (minimumBuild === undefined || manifest.buildSequence < minimumBuild.buildSequence) throw rejected('package build is below policy minimum');
 
   const trustIdentity = TrustHighwaterV1Schema.parse({
-    policyId: policy.policyId, policyEpoch: policy.policyEpoch, policyFingerprint,
+    policyId: policy.policyId,
+    policyEpoch: policy.policyEpoch,
+    policyFingerprint,
   });
   if (input.trustHighwater !== null) {
     const current = TrustHighwaterV1Schema.parse(input.trustHighwater);
     if (trustIdentity.policyEpoch < current.policyEpoch) throw rejected('policy epoch is below trust highwater');
-    if (trustIdentity.policyEpoch === current.policyEpoch
-      && canonicalJsonScj1(trustIdentity, rejected) !== canonicalJsonScj1(current, rejected)) throw rejected('policy equivocation at trust highwater');
+    if (trustIdentity.policyEpoch === current.policyEpoch && canonicalJsonScj1(trustIdentity, rejected) !== canonicalJsonScj1(current, rejected))
+      throw rejected('policy equivocation at trust highwater');
   }
 
   const packageHighwater = PackageHighwaterV1Schema.parse({
-    channel: manifest.channel, packageId: manifest.packageId, packageDigest: input.verifiedPackage.packageDigest,
-    buildIdentity: manifest.buildIdentity, buildSequence: manifest.buildSequence,
-    platform: manifest.platform, arch: manifest.arch,
+    channel: manifest.channel,
+    packageId: manifest.packageId,
+    packageDigest: input.verifiedPackage.packageDigest,
+    buildIdentity: manifest.buildIdentity,
+    buildSequence: manifest.buildSequence,
+    platform: manifest.platform,
+    arch: manifest.arch,
   });
   const highwaters = input.packageHighwaters.map((value) => PackageHighwaterV1Schema.parse(value));
   if (!strictlySorted(highwaters.map(({ channel: value }) => value))) throw rejected('package highwaters are not strictly sorted and unique');
@@ -174,5 +210,12 @@ export function acceptPackageTrustPolicyV1(input: {
     policyEpoch: policy.policyEpoch,
     policyFingerprint,
   });
-  return Object.freeze({ policy, policyFingerprint, signerPublicKey, packageIdentity, packageHighwater, trustHighwater: trustIdentity });
+  return Object.freeze({
+    policy,
+    policyFingerprint,
+    signerPublicKey,
+    packageIdentity,
+    packageHighwater,
+    trustHighwater: trustIdentity,
+  });
 }

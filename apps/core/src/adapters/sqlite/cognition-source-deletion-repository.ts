@@ -119,19 +119,20 @@ export class CognitionSourceDeletionRepository {
        FROM cg_owner_state WHERE owner_id = 1`,
     );
     if (
-      state === undefined || !Number.isSafeInteger(state.watermark) || state.watermark < 0 ||
-      !Number.isSafeInteger(state.active_head_count) || state.active_head_count < 0
-    ) throw new CognitionStateCorrupt();
+      state === undefined ||
+      !Number.isSafeInteger(state.watermark) ||
+      state.watermark < 0 ||
+      !Number.isSafeInteger(state.active_head_count) ||
+      state.active_head_count < 0
+    )
+      throw new CognitionStateCorrupt();
     return state;
   }
 
   cognitionHeadIdentity(): CognitionHeadIdentity {
     const state = this.cognitionHeadState();
     const cached = this.cachedHeadIdentity;
-    if (
-      cached !== null && cached.watermark === state.watermark &&
-      cached.activeHeadCount === state.active_head_count
-    ) return cached;
+    if (cached !== null && cached.watermark === state.watermark && cached.activeHeadCount === state.active_head_count) return cached;
     const hash = createHash('sha256');
     const length = Buffer.allocUnsafe(4);
     let activeHeadCount = 0;
@@ -150,11 +151,8 @@ export class CognitionSourceDeletionRepository {
       activeHeadCount += 1;
     }
     const confirmed = this.cognitionHeadState();
-    if (
-      confirmed.watermark !== state.watermark ||
-      confirmed.active_head_count !== state.active_head_count ||
-      activeHeadCount !== state.active_head_count
-    ) throw new CognitionStateCorrupt();
+    if (confirmed.watermark !== state.watermark || confirmed.active_head_count !== state.active_head_count || activeHeadCount !== state.active_head_count)
+      throw new CognitionStateCorrupt();
     const identity: CognitionHeadIdentity = {
       watermark: state.watermark,
       currentHeadDigest: hash.digest('hex'),
@@ -191,30 +189,24 @@ export class CognitionSourceDeletionRepository {
     let exclusiveCount = 0;
     let minimumReceiptItemBytes = 0;
     for (const row of rows) {
-      if (
-        row.cognition_id.length === 0 || row.current_revision_id.length === 0 ||
-        (row.is_exclusive !== 0 && row.is_exclusive !== 1)
-      ) throw new CognitionStateCorrupt();
+      if (row.cognition_id.length === 0 || row.current_revision_id.length === 0 || (row.is_exclusive !== 0 && row.is_exclusive !== 1))
+        throw new CognitionStateCorrupt();
       if (row.is_exclusive === 0) continue;
-      if (
-        row.current_statement_utf8_bytes === null ||
-        !Number.isSafeInteger(row.current_statement_utf8_bytes) ||
-        row.current_statement_utf8_bytes < 1
-      ) throw new CognitionStateCorrupt();
+      if (row.current_statement_utf8_bytes === null || !Number.isSafeInteger(row.current_statement_utf8_bytes) || row.current_statement_utf8_bytes < 1)
+        throw new CognitionStateCorrupt();
       exclusiveCount += 1;
-      minimumReceiptItemBytes += 157
-        + Buffer.byteLength(row.cognition_id, 'utf8')
-        + Buffer.byteLength(row.current_revision_id, 'utf8')
-        + Math.min(row.current_statement_utf8_bytes, 509);
+      minimumReceiptItemBytes +=
+        157 +
+        Buffer.byteLength(row.cognition_id, 'utf8') +
+        Buffer.byteLength(row.current_revision_id, 'utf8') +
+        Math.min(row.current_statement_utf8_bytes, 509);
     }
     return {
       watermark,
       scannedCount: rows.length,
       exclusiveCount,
       minimumReceiptItemBytes,
-      nextRevisionId: rows.length === input.limit
-        ? rows.at(-1)?.current_revision_id ?? null
-        : null,
+      nextRevisionId: rows.length === input.limit ? (rows.at(-1)?.current_revision_id ?? null) : null,
     };
   }
 
@@ -224,9 +216,12 @@ export class CognitionSourceDeletionRepository {
     readonly expectedCount: number;
   }): ExclusiveSourceCognitionSnapshot | null {
     if (
-      !Number.isSafeInteger(input.expectedCount) || input.expectedCount < 0 || input.expectedCount > 50_000 ||
+      !Number.isSafeInteger(input.expectedCount) ||
+      input.expectedCount < 0 ||
+      input.expectedCount > 50_000 ||
       this.cognitionHeadState().watermark !== input.expectedWatermark
-    ) return null;
+    )
+      return null;
     if (input.sourceRevisionIds.length === 0) {
       if (input.expectedCount !== 0) return null;
     }
@@ -246,10 +241,14 @@ export class CognitionSourceDeletionRepository {
     for (const row of rows) {
       const type = CognitionTypeSchema.safeParse(row.cognition_type);
       if (
-        row.cognition_id.length === 0 || row.current_revision_id.length === 0 ||
-        row.statement.length === 0 || !type.success ||
-        !Number.isSafeInteger(row.basis_count) || row.basis_count < 1
-      ) throw new CognitionStateCorrupt();
+        row.cognition_id.length === 0 ||
+        row.current_revision_id.length === 0 ||
+        row.statement.length === 0 ||
+        !type.success ||
+        !Number.isSafeInteger(row.basis_count) ||
+        row.basis_count < 1
+      )
+        throw new CognitionStateCorrupt();
       items.push({
         cognitionId: row.cognition_id,
         currentRevisionId: row.current_revision_id,
@@ -289,10 +288,7 @@ export class CognitionSourceDeletionRepository {
     );
     if (impact === undefined) throw new CognitionStateCorrupt();
     const keepCount = headIdentity.activeHeadCount - items.length - impact.degrade_count;
-    if (
-      keepCount < 0 ||
-      headIdentity.watermark !== input.expectedWatermark
-    ) return null;
+    if (keepCount < 0 || headIdentity.watermark !== input.expectedWatermark) return null;
     return {
       watermark: input.expectedWatermark,
       overflow: false,
@@ -378,12 +374,15 @@ export class CognitionSourceDeletionRepository {
         payload,
       ).changes;
       if (changed !== rows.length) throw new CognitionStateCorrupt();
-      if (this.db.run(
-        `UPDATE cg_owner_state SET active_head_count = active_head_count - ?
+      if (
+        this.db.run(
+          `UPDATE cg_owner_state SET active_head_count = active_head_count - ?
          WHERE owner_id = 1 AND active_head_count >= ?`,
-        rows.length,
-        rows.length,
-      ).changes !== 1) throw new CognitionStateCorrupt();
+          rows.length,
+          rows.length,
+        ).changes !== 1
+      )
+        throw new CognitionStateCorrupt();
       const previousRevisionIds = JSON.stringify(rows.map((row) => row.expectedRevisionId));
       const historicalRelations = this.db.run(
         `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'
@@ -428,10 +427,13 @@ export class CognitionSourceDeletionRepository {
   }
 
   private advanceOwnerWatermark(): void {
-    if (this.db.run(
-      `UPDATE cg_owner_state
+    if (
+      this.db.run(
+        `UPDATE cg_owner_state
        SET watermark = watermark + 1, context_watermark = context_watermark + 1
        WHERE owner_id = 1`,
-    ).changes !== 1) throw new CognitionStateCorrupt();
+      ).changes !== 1
+    )
+      throw new CognitionStateCorrupt();
   }
 }

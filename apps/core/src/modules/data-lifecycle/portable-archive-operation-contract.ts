@@ -91,10 +91,7 @@ export interface PortableArchiveOperationStore {
     after?: { readonly updatedAtMs: number; readonly operationId: string } | undefined;
   }): readonly PortableArchiveOperationView[];
   /** Enumerates every operation whose database-bound resources must be settled before a DB swap. */
-  listDatabaseReplacementCandidates(input: {
-    limit: number;
-    afterOperationId?: string | undefined;
-  }): readonly PortableArchiveOperationView[];
+  listDatabaseReplacementCandidates(input: { limit: number; afterOperationId?: string | undefined }): readonly PortableArchiveOperationView[];
   beginPreparingCut(operationId: string, scratchLeafToken: string, nowMs: number): boolean;
   recordSnapshotIdentity(operationId: string, snapshotIdentityScj1: Buffer, nowMs: number): boolean;
   insertPins(operationId: string, pins: readonly PortableContentPin[]): number;
@@ -117,13 +114,7 @@ export interface PortableArchiveOperationStore {
   recordPublishIntent(operationId: string, intent: PortableArchivePublishIntent, nowMs: number): boolean;
   beginPublishing(operationId: string, nowMs: number): boolean;
   recordPublishedFile(operationId: string, published: PortableArchivePublishedFile, nowMs: number): boolean;
-  updateProgress(input: {
-    operationId: string;
-    state: 'ENCRYPTING' | 'VERIFYING';
-    completedItems: number;
-    completedBytes: number;
-    nowMs: number;
-  }): boolean;
+  updateProgress(input: { operationId: string; state: 'ENCRYPTING' | 'VERIFYING'; completedItems: number; completedBytes: number; nowMs: number }): boolean;
   complete(operationId: string, nowMs: number): boolean;
   cancel(operationId: string, nowMs: number): boolean;
   expire(operationId: string, nowMs: number): boolean;
@@ -154,9 +145,6 @@ export function isPortableArchiveOperationState(value: string): value is Portabl
   return PORTABLE_ARCHIVE_OPERATION_STATES.includes(value as PortableArchiveOperationState);
 }
 
-export function allowsPortableArchiveTransition(
-  from: PortableArchiveOperationState,
-  to: PortableArchiveOperationState,
-): boolean {
+export function allowsPortableArchiveTransition(from: PortableArchiveOperationState, to: PortableArchiveOperationState): boolean {
   return TRANSITIONS[from].includes(to);
 }

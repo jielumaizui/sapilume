@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import type {
-  CodexHistorySnapshot,
-  CodexHistorySession,
-  CodexHistorySource,
-  CodexHistoryTurn,
-} from './codex-conversation-history-reader.js';
+import type { CodexHistorySnapshot, CodexHistorySession, CodexHistorySource, CodexHistoryTurn } from './codex-conversation-history-reader.js';
 
 export const CODEX_THREAD_READ_CLI_VERSION = '0.147.0';
 
@@ -23,63 +18,65 @@ export class CodexRolloutUnavailable extends Error {
 }
 
 export interface CodexThreadReadClient {
-  list(input: {
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<readonly { readonly archived: boolean; readonly page: unknown }[]>;
-  read(input: {
-    readonly nativeSessionId: string;
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<unknown>;
+  list(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<readonly { readonly archived: boolean; readonly page: unknown }[]>;
+  read(input: { readonly nativeSessionId: string; readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<unknown>;
 }
 
 export interface CodexRolloutSource {
-  listSessions(input: {
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<readonly CodexHistorySession[]>;
-  read(input: {
-    readonly nativeSessionId: string;
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<CodexHistorySnapshot>;
+  listSessions(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<readonly CodexHistorySession[]>;
+  read(input: { readonly nativeSessionId: string; readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<CodexHistorySnapshot>;
 }
 
 const textInputSchema = z.object({ type: z.literal('text'), text: z.string() }).passthrough();
-const userMessageSchema = z.object({
-  id: z.string().min(1),
-  type: z.literal('userMessage'),
-  content: z.array(z.object({ type: z.string().min(1) }).passthrough()),
-}).passthrough();
-const agentMessageSchema = z.object({
-  id: z.string().min(1),
-  type: z.literal('agentMessage'),
-  phase: z.string().nullable().optional(),
-  text: z.string(),
-}).passthrough();
+const userMessageSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal('userMessage'),
+    content: z.array(z.object({ type: z.string().min(1) }).passthrough()),
+  })
+  .passthrough();
+const agentMessageSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal('agentMessage'),
+    phase: z.string().nullable().optional(),
+    text: z.string(),
+  })
+  .passthrough();
 const threadItemSchema = z.object({ type: z.string().min(1) }).passthrough();
-const turnSchema = z.object({
-  id: z.string().min(1),
-  startedAt: z.number().int().nullable().optional(),
-  itemsView: z.string().optional().default('full'),
-  items: z.array(threadItemSchema),
-}).passthrough();
-const threadReadResponseSchema = z.object({
-  thread: z.object({
+const turnSchema = z
+  .object({
     id: z.string().min(1),
-    sessionId: z.string().min(1).optional(),
-    cliVersion: z.string().min(1),
-    turns: z.array(turnSchema),
-  }).passthrough(),
-}).passthrough();
-const threadListPageSchema = z.object({
-  data: z.array(z.object({
-    id: z.string().min(1),
-    updatedAt: z.number().int().nullable().optional(),
-  }).passthrough()),
-  nextCursor: z.string().nullable(),
-}).passthrough();
+    startedAt: z.number().int().nullable().optional(),
+    itemsView: z.string().optional().default('full'),
+    items: z.array(threadItemSchema),
+  })
+  .passthrough();
+const threadReadResponseSchema = z
+  .object({
+    thread: z
+      .object({
+        id: z.string().min(1),
+        sessionId: z.string().min(1).optional(),
+        cliVersion: z.string().min(1),
+        turns: z.array(turnSchema),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+const threadListPageSchema = z
+  .object({
+    data: z.array(
+      z
+        .object({
+          id: z.string().min(1),
+          updatedAt: z.number().int().nullable().optional(),
+        })
+        .passthrough(),
+    ),
+    nextCursor: z.string().nullable(),
+  })
+  .passthrough();
 
 function appendReason(reasons: string[], reason: string): void {
   if (!reasons.includes(reason)) reasons.push(reason);
@@ -109,16 +106,12 @@ function mapTurn(input: z.infer<typeof turnSchema>): CodexHistoryTurn {
     }
   }
   const finalMessages = agentMessages.filter(({ phase }) => phase === 'final_answer');
-  const selected = finalMessages.length > 0
-    ? finalMessages.at(-1)
-    : agentMessages.at(-1);
+  const selected = finalMessages.length > 0 ? finalMessages.at(-1) : agentMessages.at(-1);
   if (agentMessages.length > 1) appendReason(reasons, 'MULTIPLE_AGENT_MESSAGES_OMITTED');
-  const assistantText = selected?.text.length === 0 ? null : selected?.text ?? null;
+  const assistantText = selected?.text.length === 0 ? null : (selected?.text ?? null);
   return {
     turnId: input.id,
-    occurredAtMs: input.startedAt === null || input.startedAt === undefined
-      ? null
-      : input.startedAt * 1_000,
+    occurredAtMs: input.startedAt === null || input.startedAt === undefined ? null : input.startedAt * 1_000,
     userText,
     assistantText,
     missingReason: reasons.length === 0 ? null : reasons.join(';'),
@@ -131,10 +124,7 @@ export class CodexNativeHistorySource implements CodexHistorySource {
     private readonly rollout: CodexRolloutSource,
   ) {}
 
-  async listSessions(input: {
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<readonly CodexHistorySession[]> {
+  async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly CodexHistorySession[]> {
     let pages: readonly { readonly archived: boolean; readonly page: unknown }[] = [];
     let appServerUnavailable = false;
     try {
@@ -166,16 +156,12 @@ export class CodexNativeHistorySource implements CodexHistorySource {
         });
       }
     }
-    return [...sessions.values()].sort((left, right) =>
-      (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) ||
-      left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
+    return [...sessions.values()].sort(
+      (left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'),
+    );
   }
 
-  async read(input: {
-    nativeSessionId: string;
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<CodexHistorySnapshot> {
+  async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<CodexHistorySnapshot> {
     let raw: unknown;
     try {
       raw = await this.threadRead.read(input);
@@ -187,8 +173,7 @@ export class CodexNativeHistorySource implements CodexHistorySource {
     if (
       !parsed.success ||
       parsed.data.thread.id !== input.nativeSessionId ||
-      (parsed.data.thread.sessionId !== undefined &&
-        parsed.data.thread.sessionId !== input.nativeSessionId)
+      (parsed.data.thread.sessionId !== undefined && parsed.data.thread.sessionId !== input.nativeSessionId)
     ) {
       throw new Error('CODEX_THREAD_READ_INVALID');
     }

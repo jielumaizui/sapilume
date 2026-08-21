@@ -3,16 +3,8 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import {
-  SecureCredentialAlreadyExists,
-  type CoreLauncher,
-  type InstallLifecyclePlatformAdapter,
-  type SecureCredentialStore,
-} from './platform-adapter.js';
-import {
-  MacosCoreService,
-  ProcessLaunchctlRunner,
-} from '@sapilume/agent-connector-bridge/macos-core-service';
+import { SecureCredentialAlreadyExists, type CoreLauncher, type InstallLifecyclePlatformAdapter, type SecureCredentialStore } from './platform-adapter.js';
+import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { config } from '../config.js';
 import { resolveInstallLayout, type InstallLayout } from '../composition/install-layout.js';
 
@@ -64,7 +56,10 @@ export interface SecurityCommandRunner {
 }
 
 export class SecurityCommandFailed extends Error {
-  constructor(readonly exitCode: number | null, readonly stderr: string) {
+  constructor(
+    readonly exitCode: number | null,
+    readonly stderr: string,
+  ) {
     super(`macOS security command failed (${exitCode ?? 'signal'})`);
     this.name = 'SecurityCommandFailed';
   }
@@ -81,17 +76,11 @@ export class SecureCredentialVerificationFailed extends Error {
 }
 
 function isMissingCredential(error: unknown): boolean {
-  return (
-    error instanceof SecurityCommandFailed &&
-    (error.exitCode === 44 || /could not be found/i.test(error.stderr))
-  );
+  return error instanceof SecurityCommandFailed && (error.exitCode === 44 || /could not be found/i.test(error.stderr));
 }
 
 function isDuplicateCredential(error: unknown): boolean {
-  return (
-    error instanceof SecurityCommandFailed &&
-    (error.exitCode === 45 || /already exists/i.test(error.stderr))
-  );
+  return error instanceof SecurityCommandFailed && (error.exitCode === 45 || /already exists/i.test(error.stderr));
 }
 
 function stripSecurityOutputTerminator(stdout: string): string {
@@ -106,11 +95,7 @@ function promptedPassword(command: SecurityCommand): {
   account: string;
   secret: string;
 } | null {
-  if (
-    command.args[0] !== 'add-generic-password' ||
-    command.args.at(-1) !== '-w' ||
-    command.stdin === undefined
-  ) {
+  if (command.args[0] !== 'add-generic-password' || command.args.at(-1) !== '-w' || command.stdin === undefined) {
     return null;
   }
   const values = command.stdin.split('\n');
@@ -132,10 +117,7 @@ function promptedPassword(command: SecurityCommand): {
   return { service, account, secret: values[0] ?? '' };
 }
 
-function promptedPasswordInput(
-  prompted: { service: string; account: string; secret: string },
-  keychainPath: string | null,
-): string {
+function promptedPasswordInput(prompted: { service: string; account: string; secret: string }, keychainPath: string | null): string {
   return `${prompted.service}\n${prompted.account}\n${prompted.secret}\n${keychainPath ?? ''}\n`;
 }
 
@@ -150,15 +132,10 @@ export class ProcessSecurityCommandRunner implements SecurityCommandRunner {
   run(command: SecurityCommand): Promise<{ stdout: string }> {
     return new Promise((resolveCommand, rejectCommand) => {
       const prompted = promptedPassword(command);
-      const commandArgs =
-        prompted === null && this.keychainPath !== null
-          ? [...command.args, this.keychainPath]
-          : command.args;
+      const commandArgs = prompted === null && this.keychainPath !== null ? [...command.args, this.keychainPath] : command.args;
       const child = spawn(
         prompted === null ? '/usr/bin/security' : SECURITY_EXPECT_PATH,
-        prompted === null
-          ? commandArgs
-          : ['-c', ADD_GENERIC_PASSWORD_EXPECT_SCRIPT],
+        prompted === null ? commandArgs : ['-c', ADD_GENERIC_PASSWORD_EXPECT_SCRIPT],
         {
           stdio: ['pipe', 'pipe', 'pipe'],
         },
@@ -176,19 +153,13 @@ export class ProcessSecurityCommandRunner implements SecurityCommandRunner {
         }
         resolveCommand({ stdout: Buffer.concat(stdout).toString('utf8') });
       });
-      child.stdin.end(
-        prompted === null
-          ? command.stdin
-          : promptedPasswordInput(prompted, this.keychainPath),
-      );
+      child.stdin.end(prompted === null ? command.stdin : promptedPasswordInput(prompted, this.keychainPath));
     });
   }
 }
 
 export class MacosSecureCredentialStore implements SecureCredentialStore {
-  constructor(
-    private readonly runner: SecurityCommandRunner = new ProcessSecurityCommandRunner(),
-  ) {}
+  constructor(private readonly runner: SecurityCommandRunner = new ProcessSecurityCommandRunner()) {}
 
   async read(service: string, account: string): Promise<string | null> {
     try {
@@ -241,10 +212,7 @@ export class MacosSecureCredentialStore implements SecureCredentialStore {
     try {
       await this.delete(service, account);
     } catch (cleanupFailure) {
-      throw new AggregateError(
-        [verificationFailure, cleanupFailure],
-        'credential verification failed and the unverified Keychain item could not be removed',
-      );
+      throw new AggregateError([verificationFailure, cleanupFailure], 'credential verification failed and the unverified Keychain item could not be removed');
     }
     throw verificationFailure;
   }
@@ -285,10 +253,7 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
     await execFileAsync('open', [url]);
   }
 
-  resolveInstallLayout(
-    env: NodeJS.ProcessEnv = process.env,
-    dataDirOverride?: string,
-  ): InstallLayout {
+  resolveInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
     return resolveInstallLayout(env, dataDirOverride);
   }
 

@@ -3,16 +3,8 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type {
-  CodexPluginProbe,
-  CodexPluginStatus,
-} from './codex-observation.js';
-import {
-  CODEX_MARKETPLACE_NAME,
-  CODEX_MCP_SERVER_NAME,
-  CODEX_PLUGIN_ID,
-  CODEX_PLUGIN_NAME,
-} from './codex-plugin-identity.js';
+import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
+import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 
 /**
@@ -43,20 +35,14 @@ function readTomlSection(content: string, sectionHeader: string): Map<string, st
     if (!inSection || trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
-    const match = /^([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)$/.exec(
-      trimmed,
-    );
+    const match = /^([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)$/.exec(trimmed);
     if (match?.[1] === undefined || match[2] === undefined) {
-      throw new Error(
-        `unsupported Codex TOML value in [${sectionHeader}] at line ${index + 1}`,
-      );
+      throw new Error(`unsupported Codex TOML value in [${sectionHeader}] at line ${index + 1}`);
     }
     if (values.has(match[1])) {
       throw new Error(`duplicate Codex TOML key ${match[1]} in [${sectionHeader}]`);
     }
-    const value = match[2].startsWith('"')
-      ? (JSON.parse(match[2]) as unknown)
-      : match[2];
+    const value = match[2].startsWith('"') ? (JSON.parse(match[2]) as unknown) : match[2];
     if (typeof value !== 'string') {
       throw new Error(`invalid Codex TOML string at line ${index + 1}`);
     }
@@ -95,9 +81,7 @@ export interface CodexPluginExpectation {
 }
 
 function definitionDigest(definition: unknown): string {
-  return `sha256:${createHash('sha256')
-    .update(canonicalJson(definition), 'utf8')
-    .digest('hex')}`;
+  return `sha256:${createHash('sha256').update(canonicalJson(definition), 'utf8').digest('hex')}`;
 }
 
 function readJson(path: string): unknown {
@@ -118,12 +102,7 @@ function definitionStatus(
     const manifest = readJson(join(pluginDir, '.codex-plugin', 'plugin.json'));
     const hooks = readJson(join(pluginDir, 'hooks', 'hooks.json'));
     const mcp = readJson(join(pluginDir, '.mcp.json'));
-    if (
-      typeof manifest !== 'object' ||
-      manifest === null ||
-      typeof mcp !== 'object' ||
-      mcp === null
-    ) {
+    if (typeof manifest !== 'object' || manifest === null || typeof mcp !== 'object' || mcp === null) {
       return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
     const manifestRecord = manifest as Record<string, unknown>;
@@ -133,14 +112,8 @@ function definitionStatus(
     }
     const serverRecord = server as Record<string, unknown>;
     const command = expected?.nodePath ?? serverRecord['command'];
-    const bridgeMainPath = expected?.bridgeMainPath ??
-      (Array.isArray(serverRecord['args']) ? serverRecord['args'][0] : undefined);
-    if (
-      typeof command !== 'string' ||
-      !isAbsolute(command) ||
-      typeof bridgeMainPath !== 'string' ||
-      !isAbsolute(bridgeMainPath)
-    ) {
+    const bridgeMainPath = expected?.bridgeMainPath ?? (Array.isArray(serverRecord['args']) ? serverRecord['args'][0] : undefined);
+    if (typeof command !== 'string' || !isAbsolute(command) || typeof bridgeMainPath !== 'string' || !isAbsolute(bridgeMainPath)) {
       return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
     const expectedMcpServer = { command, args: [bridgeMainPath, '--mcp'] };
@@ -181,9 +154,7 @@ function definitionStatus(
       valid: false,
       mcpServerConfigured: false,
       digest: null,
-      error: `plugin definition could not be read: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      error: `plugin definition could not be read: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }
@@ -195,8 +166,7 @@ function definitionStatus(
  */
 export class FileCodexPluginProbe implements CodexPluginProbe {
   constructor(
-    private readonly codexHome: string = process.env['CODEX_HOME'] ??
-      join(homedir(), '.codex'),
+    private readonly codexHome: string = process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
     private readonly expected?: CodexPluginExpectation,
   ) {}
 
@@ -221,13 +191,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
 
   private probe(): CodexPluginStatus {
     const configPath = join(this.codexHome, 'config.toml');
-    const cachePluginDir = join(
-      this.codexHome,
-      'plugins',
-      'cache',
-      CODEX_MARKETPLACE_NAME,
-      CODEX_PLUGIN_NAME,
-    );
+    const cachePluginDir = join(this.codexHome, 'plugins', 'cache', CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_NAME);
 
     let configContent = '';
     try {
@@ -238,10 +202,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
       }
     }
 
-    const marketplaceSection = readTomlSection(
-      configContent,
-      `marketplaces.${CODEX_MARKETPLACE_NAME}`,
-    );
+    const marketplaceSection = readTomlSection(configContent, `marketplaces.${CODEX_MARKETPLACE_NAME}`);
     const pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
     const cache = readInstalledCacheState(cachePluginDir);
     const cachedVersion = cache.version;

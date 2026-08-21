@@ -17,18 +17,11 @@ import {
 } from './control-center-fixture';
 
 const controlCenterManifest = JSON.parse(
-  readFileSync(
-    fileURLToPath(
-      new URL('../../apps/control-center/dist/.vite/manifest.json', import.meta.url),
-    ),
-    'utf8',
-  ),
+  readFileSync(fileURLToPath(new URL('../../apps/control-center/dist/.vite/manifest.json', import.meta.url)), 'utf8'),
 ) as Record<string, { file: string; name?: string; isDynamicEntry?: boolean }>;
 
 function dynamicAsset(name: string): string {
-  const record = Object.values(controlCenterManifest).find(
-    (candidate) => candidate.name === name && candidate.isDynamicEntry === true,
-  );
+  const record = Object.values(controlCenterManifest).find((candidate) => candidate.name === name && candidate.isDynamicEntry === true);
   if (record === undefined) throw new Error(`missing dynamic asset for ${name}`);
   return `/${record.file}`;
 }
@@ -39,10 +32,16 @@ test('Garden does not prefetch the three cognition reading surfaces', async ({ b
   const reads: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if ([
-      '/api/v1/sources', '/api/v1/cognition-operations', '/api/v1/cognition-quality-findings',
-      '/api/v1/cognitions', '/api/v1/cognition-hive/tiles', '/api/v1/cognition-hive/moc',
-    ].includes(path)) {
+    if (
+      [
+        '/api/v1/sources',
+        '/api/v1/cognition-operations',
+        '/api/v1/cognition-quality-findings',
+        '/api/v1/cognitions',
+        '/api/v1/cognition-hive/tiles',
+        '/api/v1/cognition-hive/moc',
+      ].includes(path)
+    ) {
       reads.push(path);
     }
   });
@@ -58,11 +57,7 @@ test('Inspector code loads only when requested and only for its active kind', as
   const requestedAssets = new Set<string>();
   page.on('request', (request) => requestedAssets.add(new URL(request.url()).pathname));
   const panelAsset = dynamicAsset('InspectorPanel');
-  const domainAssets = [
-    dynamicAsset('SourceInspectorContent'),
-    dynamicAsset('WorkshopInspectorContent'),
-    dynamicAsset('CognitionInspectorContent'),
-  ];
+  const domainAssets = [dynamicAsset('SourceInspectorContent'), dynamicAsset('WorkshopInspectorContent'), dynamicAsset('CognitionInspectorContent')];
 
   await openReadyControlCenter(page);
   await expect(page.locator('[data-garden-hero]')).toBeVisible();
@@ -78,11 +73,7 @@ test('Inspector code loads only when requested and only for its active kind', as
   await context.close();
 });
 
-test('representative pages, Inspector and restore Dialog have no serious accessibility violations', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('representative pages, Inspector and restore Dialog have no serious accessibility violations', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -121,20 +112,14 @@ test('representative pages, Inspector and restore Dialog have no serious accessi
   await context.close();
 });
 
-test('Garden stays honest while browser-only appearance preferences persist', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('Garden stays honest while browser-only appearance preferences persist', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
 
   await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
   await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('heading', { name: 'Cognition growth', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cognition growth', exact: true })).toBeVisible();
   await expect(page.getByText('Formation stays traceable', { exact: true })).toBeVisible();
   await expect(page.locator('canvas[data-garden-canvas]')).toBeVisible();
   await expect(page.locator('[data-canvas-enhanced="true"]')).toHaveCount(1);
@@ -158,9 +143,7 @@ test('Garden stays honest while browser-only appearance preferences persist', as
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'moon');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
-  expect(
-    await page.evaluate(() => JSON.parse(localStorage.getItem('sapilume.ui-preferences.v1') ?? '{}')),
-  ).toEqual({
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sapilume.ui-preferences.v1') ?? '{}'))).toEqual({
     themePreference: 'moon',
     reduceMotion: 'reduced',
     textScale: '125',
@@ -170,27 +153,19 @@ test('Garden stays honest while browser-only appearance preferences persist', as
   await navigateTo(page, '/');
   await expect(page.getByText('Dreams recede; the mind', { exact: true })).toBeVisible();
   await expect(page.getByText('quietly takes shape.', { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await navigateTo(page, '/settings');
   await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dawn');
   await navigateTo(page, '/');
   await expect(page.getByText('Morning has arrived; cognition', { exact: true })).toBeVisible();
   await expect(page.getByText('grows in measured order.', { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await htmlLang(page)).toBe('en');
   await context.close();
 });
 
-test('opening a second tab does not invalidate the first tab CSRF token', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('opening a second tab does not invalidate the first tab CSRF token', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const first = await context.newPage();
   await openReadyControlCenter(first);
@@ -211,11 +186,7 @@ test('opening a second tab does not invalidate the first tab CSRF token', async 
   await context.close();
 });
 
-test('a rejected language command does not create an optimistic local state', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a rejected language command does not create an optimistic local state', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -234,17 +205,11 @@ test('a rejected language command does not create an optimistic local state', as
 
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
-  await expect(
-    page.getByRole('region', { name: 'Interface language' }).getByRole('alert'),
-  ).toContainText('The change was not saved');
+  await expect(page.getByRole('region', { name: 'Interface language' }).getByRole('alert')).toContainText('The change was not saved');
   await context.close();
 });
 
-test('an Agent command failure stays with the exact card and action area', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('an Agent command failure stays with the exact card and action area', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -266,11 +231,7 @@ test('an Agent command failure stays with the exact card and action area', async
   await context.close();
 });
 
-test('rerun state, stable address and language survive a core restart', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('rerun state, stable address and language survive a core restart', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'zh-CN' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -278,9 +239,7 @@ test('rerun state, stable address and language survive a core restart', async ({
 
   await navigateTo(page, '/settings');
 
-  await page
-    .getByRole('button', { name: 'Run first-time setup again', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Run first-time setup again', exact: true }).click();
   await expect(
     page.getByRole('button', {
       name: '我知道了，继续 / Got it, continue',
@@ -310,21 +269,13 @@ test('rerun state, stable address and language survive a core restart', async ({
   expect(page.url()).toBe(canonicalUrl);
   expect(await htmlLang(page)).toBe('en');
 
-  await page
-    .getByRole('button', { name: '我知道了，继续 / Got it, continue', exact: true })
-    .click();
-  await page
-    .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
-    .click();
+  await page.getByRole('button', { name: '我知道了，继续 / Got it, continue', exact: true }).click();
+  await page.getByRole('button', { name: 'Finish and open the Control Center', exact: true }).click();
   await expectGardenHealthy(page);
   await context.close();
 });
 
-test('the detected Codex is enabled by default and the toggle persists', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the detected Codex is enabled by default and the toggle persists', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -361,21 +312,19 @@ test('the detected Codex is enabled by default and the toggle persists', async (
   await context.close();
 });
 
-test('needs attention, diagnostics and re-detect render and work', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('needs attention, diagnostics and re-detect render and work', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await expectGardenHealthy(page);
   await navigateTo(page, '/system');
 
-  await expect(page.getByRole('heading', {
-    name: 'See the garden—and the health of its roots.',
-    exact: true,
-  })).toBeVisible();
+  await expect(
+    page.getByRole('heading', {
+      name: 'See the garden—and the health of its roots.',
+      exact: true,
+    }),
+  ).toBeVisible();
   const healthGrid = page.locator('[data-health-grid]');
   await expect(healthGrid.locator('article')).toHaveCount(4);
   await expect(healthGrid.locator('article').nth(0)).toContainText('Local Core');
@@ -385,14 +334,9 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await expect(page.locator('[data-diagnostic-log]')).toContainText('cognition.index');
   await expect(page.locator('[data-future-note]')).toContainText('Evolution · Future capability');
   await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-duration', '0.36s');
-  await expect(page.locator('[data-page-stack]')).toHaveCSS(
-    'animation-timing-function',
-    'cubic-bezier(0.22, 0.82, 0.24, 1.08)',
-  );
+  await expect(page.locator('[data-page-stack]')).toHaveCSS('animation-timing-function', 'cubic-bezier(0.22, 0.82, 0.24, 1.08)');
 
-  const sessionResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/diagnostics/recheck' && response.status() === 200,
-  );
+  const sessionResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/diagnostics/recheck' && response.status() === 200);
   await page.getByRole('button', { name: 'Run checks', exact: true }).click();
   await sessionResponse;
   await expect(page.getByText('Checks complete; the latest Core state is loaded.')).toBeVisible();
@@ -404,15 +348,11 @@ test('needs attention, diagnostics and re-detect render and work', async ({
     });
   });
   await page.getByRole('button', { name: 'Run checks', exact: true }).click();
-  await expect(
-    page.getByText('Checks failed; the last Core-confirmed state is retained.'),
-  ).toBeVisible();
+  await expect(page.getByText('Checks failed; the last Core-confirmed state is retained.')).toBeVisible();
   await expect(healthGrid.locator('article')).toHaveCount(4);
   await page.unroute('**/api/v1/diagnostics/recheck');
 
-  await expect(
-    page.getByRole('heading', { name: 'Needs attention', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs attention', exact: true })).toBeVisible();
   await expect(page.getByText('Nothing needs your attention.')).toBeVisible();
 
   await expect(page.getByRole('region', { name: 'Diagnostics', exact: true })).toBeVisible();
@@ -433,11 +373,7 @@ test('needs attention, diagnostics and re-detect render and work', async ({
   await context.close();
 });
 
-test('Inspector keeps one URL, history and focus lifecycle across management pages', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('Inspector keeps one URL, history and focus lifecycle across management pages', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -449,10 +385,7 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   const inspector = page.getByRole('dialog', { name: 'Codex details' });
   await expect(inspector).toBeVisible();
   await expect(inspector).toHaveCSS('animation-duration', '0.38s');
-  await expect(inspector).toHaveCSS(
-    'animation-timing-function',
-    'cubic-bezier(0.2, 0.82, 0.22, 1)',
-  );
+  await expect(inspector).toHaveCSS('animation-timing-function', 'cubic-bezier(0.2, 0.82, 0.22, 1)');
   await expect(page.getByRole('button', { name: 'Close details' })).toBeFocused();
   await expect(inspector.getByText('Expected connection')).toBeVisible();
   await expect(inspector.getByText('Observed connection')).toBeVisible();
@@ -465,9 +398,7 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await chineseInspector.getByRole('button', { name: 'English', exact: true }).click();
 
   await page.keyboard.press('Shift+Tab');
-  expect(
-    await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null),
-  ).toBe(true);
+  expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(new URL('/agents', canonicalUrl).href);
   await expect(agentDetails).toBeFocused();
@@ -504,15 +435,19 @@ test('Inspector keeps one URL, history and focus lifecycle across management pag
   await expect(reducedScrim).toHaveCSS('animation-name', /scrim-fade-in/);
   await expect(reducedScrim).toHaveCSS('animation-duration', '0.12s');
   await expect(reducedScrim).toHaveCSS('backdrop-filter', 'blur(4px)');
-  expect(await reducedScrim.evaluate((element) => {
-    const effect = element.getAnimations()[0]?.effect;
-    if (!(effect instanceof KeyframeEffect)) return null;
-    const metadata = new Set(['offset', 'computedOffset', 'easing', 'composite']);
-    return effect.getKeyframes().map((frame) => ({
-      animatedProperties: Object.keys(frame).filter((key) => !metadata.has(key)).sort(),
-      opacity: frame.opacity,
-    }));
-  })).toEqual([
+  expect(
+    await reducedScrim.evaluate((element) => {
+      const effect = element.getAnimations()[0]?.effect;
+      if (!(effect instanceof KeyframeEffect)) return null;
+      const metadata = new Set(['offset', 'computedOffset', 'easing', 'composite']);
+      return effect.getKeyframes().map((frame) => ({
+        animatedProperties: Object.keys(frame)
+          .filter((key) => !metadata.has(key))
+          .sort(),
+        opacity: frame.opacity,
+      }));
+    }),
+  ).toEqual([
     { animatedProperties: ['opacity'], opacity: '0' },
     { animatedProperties: ['opacity'], opacity: '1' },
   ]);

@@ -5,15 +5,14 @@ import type { DirectoryFileReadResult } from './source-directory-contract.js';
 
 const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
 
-function matchesObservedFile(
-  stats: BigIntStats,
-  observed: { dev: string; ino: string; byteLength: number; mtimeNs: string },
-): boolean {
-  return stats.isFile() &&
+function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number; mtimeNs: string }): boolean {
+  return (
+    stats.isFile() &&
     String(stats.dev) === observed.dev &&
     String(stats.ino) === observed.ino &&
     Number(stats.size) === observed.byteLength &&
-    stats.mtimeNs.toString() === observed.mtimeNs;
+    stats.mtimeNs.toString() === observed.mtimeNs
+  );
 }
 
 /**
@@ -60,7 +59,7 @@ export async function readDirectoryFileAtCut(
       return { kind: 'ENTRY_DRIFT' };
     }
     return { kind: 'STABLE', bytes };
-  } catch (error) {
+  } catch {
     input.signal.throwIfAborted();
     return { kind: 'UNREADABLE' };
   } finally {
@@ -127,7 +126,7 @@ export async function enumerateDirectory(
       gaps.push(receiptKey);
       return;
     }
-    let dirents;
+    let dirents: import('node:fs').Dirent[];
     try {
       dirents = await readdir(absoluteDirectory, { withFileTypes: true });
     } catch {
@@ -138,7 +137,8 @@ export async function enumerateDirectory(
     }
     const after = await lstat(absoluteDirectory, { bigint: true }).catch(() => null);
     if (
-      after === null || !after.isDirectory() ||
+      after === null ||
+      !after.isDirectory() ||
       (directoryDev !== null && String(after.dev) !== directoryDev) ||
       (directoryIno !== null && String(after.ino) !== directoryIno)
     ) {
@@ -149,7 +149,7 @@ export async function enumerateDirectory(
       const rawName = dirent.name;
       const nfcName = rawName.normalize('NFC');
       const relativePath = nfcPrefix === '' ? nfcName : `${nfcPrefix}/${nfcName}`;
-      let stats;
+      let stats: BigIntStats;
       try {
         stats = await lstat(join(absoluteDirectory, rawName), { bigint: true });
       } catch {
@@ -162,13 +162,7 @@ export async function enumerateDirectory(
           continue;
         }
         seenKeys.add(relativePath);
-        await walk(
-          join(absoluteDirectory, rawName),
-          [...rawPrefix, rawName],
-          relativePath,
-          String(stats.dev),
-          String(stats.ino),
-        );
+        await walk(join(absoluteDirectory, rawName), [...rawPrefix, rawName], relativePath, String(stats.dev), String(stats.ino));
       } else if (stats.isFile()) {
         if (seenKeys.has(relativePath)) {
           foldDuplicates += 1;
@@ -230,7 +224,7 @@ export async function previewDirectoryTree(input: {
   };
   let visited = 0;
   const walk = async (absoluteDirectory: string): Promise<void> => {
-    let dirents;
+    let dirents: import('node:fs').Dirent[];
     try {
       dirents = await readdir(absoluteDirectory, { withFileTypes: true });
     } catch {
@@ -243,8 +237,7 @@ export async function previewDirectoryTree(input: {
         return;
       }
       visited += 1;
-      const stats = await lstat(join(absoluteDirectory, dirent.name), { bigint: true })
-        .catch(() => null);
+      const stats = await lstat(join(absoluteDirectory, dirent.name), { bigint: true }).catch(() => null);
       if (stats === null) {
         counts.unreadableDirectories += dirent.isDirectory() ? 1 : 0;
         counts.unsupportedFiles += dirent.isDirectory() ? 0 : 1;

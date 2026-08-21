@@ -1,9 +1,5 @@
 import type { CognitionReadPort } from '../cognition/cognition-contract.js';
-import {
-  type EvidenceBundle,
-  type EvidenceReadRequest,
-  type EvidenceSpanView,
-} from '../source-evidence/source-evidence-contract.js';
+import type { EvidenceBundle, EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import { readExactEvidenceSpans } from '../source-evidence/read-exact-evidence-spans.js';
 import {
   CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX,
@@ -21,14 +17,14 @@ interface ContextSourceEvidencePort {
  * SourceEvidence owns exact span identity, coordinates, quote verification and
  * readability. This class stores neither and never substitutes display text. */
 export class ContextEvidencePackager implements ContextEvidencePackagerPort {
-  constructor(private readonly dependencies: {
-    readonly cognition: Pick<CognitionReadPort, 'readCurrent'>;
-    readonly sourceEvidence: ContextSourceEvidencePort;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly cognition: Pick<CognitionReadPort, 'readCurrent'>;
+      readonly sourceEvidence: ContextSourceEvidencePort;
+    },
+  ) {}
 
-  package(
-    candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[],
-  ): readonly PackagedContextCandidate[] {
+  package(candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[]): readonly PackagedContextCandidate[] {
     if (candidateRefs.length === 0) return [];
     const uniqueRevisionIds = [...new Set(candidateRefs.map(({ revisionId }) => revisionId))];
     if (uniqueRevisionIds.length !== candidateRefs.length) throw new ContextIndexStale();
@@ -50,18 +46,12 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
       return revision;
     });
     for (const revision of ordered) {
-      const linkKeys = new Set(revision.evidenceRefs.map((link) =>
-        `${link.evidenceSpanId}\u0000${link.sourceRevisionId}\u0000${link.linkRole}`));
+      const linkKeys = new Set(revision.evidenceRefs.map((link) => `${link.evidenceSpanId}\u0000${link.sourceRevisionId}\u0000${link.linkRole}`));
       if (linkKeys.size !== revision.evidenceRefs.length) throw new ContextIndexStale();
     }
-    const spanIds = [...new Set(ordered.flatMap(({ evidenceRefs }) =>
-      evidenceRefs.map(({ evidenceSpanId }) => evidenceSpanId)))];
+    const spanIds = [...new Set(ordered.flatMap(({ evidenceRefs }) => evidenceRefs.map(({ evidenceSpanId }) => evidenceSpanId)))];
     const requestedSpanIds = new Set(spanIds);
-    const spans = readExactEvidenceSpans(
-      this.dependencies.sourceEvidence,
-      'CONTEXT_PACKAGING',
-      spanIds,
-    );
+    const spans = readExactEvidenceSpans(this.dependencies.sourceEvidence, 'CONTEXT_PACKAGING', spanIds);
     const spansById = new Map<string, EvidenceSpanView>();
     for (const span of spans) {
       if (!requestedSpanIds.has(span.evidenceSpanId) || spansById.has(span.evidenceSpanId)) {
@@ -106,25 +96,27 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
   }
 }
 
-export function sameContextEvidenceSpans(
-  left: readonly ContextEvidenceSpan[],
-  right: readonly ContextEvidenceSpan[],
-): boolean {
-  return left.length === right.length && left.every((span, index) => {
-    const other = right[index];
-    return other !== undefined &&
-      span.evidenceSpanId === other.evidenceSpanId &&
-      span.sourceRevisionId === other.sourceRevisionId &&
-      span.sourceId === other.sourceId &&
-      span.revisionSeq === other.revisionSeq &&
-      span.fragmentOrdinal === other.fragmentOrdinal &&
-      span.role === other.role &&
-      span.linkRole === other.linkRole &&
-      span.linkOrdinal === other.linkOrdinal &&
-      span.startUtf8Byte === other.startUtf8Byte &&
-      span.endUtf8Byte === other.endUtf8Byte &&
-      span.quoteSha256 === other.quoteSha256 &&
-      span.lineStart === other.lineStart &&
-      span.lineEnd === other.lineEnd;
-  });
+export function sameContextEvidenceSpans(left: readonly ContextEvidenceSpan[], right: readonly ContextEvidenceSpan[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((span, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        span.evidenceSpanId === other.evidenceSpanId &&
+        span.sourceRevisionId === other.sourceRevisionId &&
+        span.sourceId === other.sourceId &&
+        span.revisionSeq === other.revisionSeq &&
+        span.fragmentOrdinal === other.fragmentOrdinal &&
+        span.role === other.role &&
+        span.linkRole === other.linkRole &&
+        span.linkOrdinal === other.linkOrdinal &&
+        span.startUtf8Byte === other.startUtf8Byte &&
+        span.endUtf8Byte === other.endUtf8Byte &&
+        span.quoteSha256 === other.quoteSha256 &&
+        span.lineStart === other.lineStart &&
+        span.lineEnd === other.lineEnd
+      );
+    })
+  );
 }

@@ -10,32 +10,58 @@ import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './sta
 import { acknowledgeStableRollbackBootstrap, attestStableCoreService } from './stable-core-bootstrap.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 class Service implements CoreServiceController {
-  readonly serviceKind = process.platform === 'win32' ? 'windows-task' as const : 'macos-launch-agent' as const;
+  readonly serviceKind = process.platform === 'win32' ? ('windows-task' as const) : ('macos-launch-agent' as const);
   readonly serviceId = 'com.sapilume.package-upgrade-test';
   readonly definitionPath: string;
-  constructor(root: string, private readonly installed = 'stable-package-service') { this.definitionPath = join(root, 'control', 'package-service'); }
-  renderDefinition(): string { return 'stable-package-service'; }
-  readInstalledDefinition(): string { return this.installed; }
-  install(): Promise<void> { return Promise.resolve(); }
-  kickstart(): Promise<void> { return Promise.resolve(); }
-  unload(): Promise<void> { return Promise.resolve(); }
+  constructor(
+    root: string,
+    private readonly installed = 'stable-package-service',
+  ) {
+    this.definitionPath = join(root, 'control', 'package-service');
+  }
+  renderDefinition(): string {
+    return 'stable-package-service';
+  }
+  readInstalledDefinition(): string {
+    return this.installed;
+  }
+  install(): Promise<void> {
+    return Promise.resolve();
+  }
+  kickstart(): Promise<void> {
+    return Promise.resolve();
+  }
+  unload(): Promise<void> {
+    return Promise.resolve();
+  }
   removeDefinition(): void {}
-  uninstall(): Promise<void> { return Promise.resolve(); }
-  isLoaded(): Promise<boolean> { return Promise.resolve(true); }
-  loadedPid(): Promise<number> { return Promise.resolve(process.pid); }
-  ownsRuntime(): Promise<boolean> { return Promise.resolve(true); }
-  uninstallRecoveryAction(): string { return 'test'; }
+  uninstall(): Promise<void> {
+    return Promise.resolve();
+  }
+  isLoaded(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  loadedPid(): Promise<number> {
+    return Promise.resolve(process.pid);
+  }
+  ownsRuntime(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  uninstallRecoveryAction(): string {
+    return 'test';
+  }
 }
 
 const descriptor: CoreServiceDescriptor = { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' };
 
 describe('stable cross-version Core bootstrap', () => {
   it('rejects native service definition drift before acknowledging a rollback', async () => {
-    await expect(attestStableCoreService(new Service('/tmp', 'drifted-service'), descriptor))
-      .rejects.toThrow('native service binding is not exact');
+    await expect(attestStableCoreService(new Service('/tmp', 'drifted-service'), descriptor)).rejects.toThrow('native service binding is not exact');
   });
 
   it('acknowledges an E previous pair against a v3 package operation without parsing or rewriting coordinator facts', async () => {
@@ -50,20 +76,30 @@ describe('stable cross-version Core bootstrap', () => {
     scenario.liveDatabase.close();
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT', 'HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS'] as const) {
-      stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-        control: stable.launcherControl,
-        transition,
-        nowMs: 10,
-        ...(transition === 'WRITE_TARGET_INTENT' ? { attemptId: '00000000-0000-4000-8000-000000000001' } : {}),
-      }), scenario.baton);
+      stable = writeStableLauncherStoreFile(
+        scenario.store.path,
+        stable.launcherControl.storeRevision,
+        applyStableLauncherTransition({
+          control: stable.launcherControl,
+          transition,
+          nowMs: 10,
+          ...(transition === 'WRITE_TARGET_INTENT' ? { attemptId: '00000000-0000-4000-8000-000000000001' } : {}),
+        }),
+        scenario.baton,
+      );
     }
     const rollbackAttempt = '00000000-0000-4000-8000-000000000002';
-    stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-      control: stable.launcherControl,
-      transition: 'WRITE_PREVIOUS_INTENT',
-      nowMs: 11,
-      attemptId: rollbackAttempt,
-    }), scenario.baton);
+    stable = writeStableLauncherStoreFile(
+      scenario.store.path,
+      stable.launcherControl.storeRevision,
+      applyStableLauncherTransition({
+        control: stable.launcherControl,
+        transition: 'WRITE_PREVIOUS_INTENT',
+        nowMs: 11,
+        attemptId: rollbackAttempt,
+      }),
+      scenario.baton,
+    );
     const opaqueBefore = stable.coordinatorPayloadScj1;
     await acknowledgeStableRollbackBootstrap({
       storePath: scenario.store.path,

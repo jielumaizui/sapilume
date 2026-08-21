@@ -8,10 +8,7 @@ import {
   agentConnectorCapabilityFingerprint,
   type AgentConnectorPreflightResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import {
-  OPENCODE_INSTALLATION_ID_FILENAME,
-  OPENCODE_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/opencode-connector-extension-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -21,9 +18,7 @@ import {
   type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import {
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
 const OPENCODE_CONNECTOR_IDENTITY = {
   agentType: 'opencode',
@@ -93,16 +88,22 @@ interface OpenCodePluginInput {
 interface OpenCodePluginHooks {
   readonly dispose: () => Promise<void>;
   readonly event: (input: { readonly event: unknown }) => Promise<void>;
-  readonly 'chat.message': (input: {
-    readonly sessionID: string;
-    readonly messageID?: string | undefined;
-  }, output: {
-    readonly message: OpenCodeUserMessage;
-    readonly parts: readonly OpenCodeTextPart[];
-  }) => Promise<void>;
-  readonly 'experimental.chat.system.transform': (input: {
-    readonly sessionID?: string | undefined;
-  }, output: { readonly system: string[] }) => Promise<void>;
+  readonly 'chat.message': (
+    input: {
+      readonly sessionID: string;
+      readonly messageID?: string | undefined;
+    },
+    output: {
+      readonly message: OpenCodeUserMessage;
+      readonly parts: readonly OpenCodeTextPart[];
+    },
+  ) => Promise<void>;
+  readonly 'experimental.chat.system.transform': (
+    input: {
+      readonly sessionID?: string | undefined;
+    },
+    output: { readonly system: string[] },
+  ) => Promise<void>;
 }
 
 interface PreparedTurn {
@@ -132,12 +133,14 @@ function errorCode(error: unknown, defaultCode: string): string {
 }
 
 function recordGapMarker(environment: OpenCodePluginBridgeEnvironment, eventKind: string, cause: unknown, defaultCode: string): void {
-  if (!appendAgentConnectorGapMarker(environment.dataDir, {
-    agentType: OPENCODE_CONNECTOR_IDENTITY.agentType,
-    source: 'opencode-plugin-bridge',
-    eventKind,
-    errorCode: errorCode(cause, defaultCode),
-  })) {
+  if (
+    !appendAgentConnectorGapMarker(environment.dataDir, {
+      agentType: OPENCODE_CONNECTOR_IDENTITY.agentType,
+      source: 'opencode-plugin-bridge',
+      eventKind,
+      errorCode: errorCode(cause, defaultCode),
+    })
+  ) {
     process.stderr.write(`sapilume-opencode plugin: gap marker could not be persisted (${defaultCode})\n`);
   }
 }
@@ -150,27 +153,21 @@ export function readOpenCodeInstallationId(installationIdPath: string): string {
   return value;
 }
 
-async function withAvailableCore<T>(
-  environment: OpenCodePluginBridgeEnvironment,
-  operation: () => Promise<T>,
-): Promise<T> {
-  return withDesktopCoreAvailability({
-    dataDir: environment.dataDir,
-    coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
-  }, operation);
+async function withAvailableCore<T>(environment: OpenCodePluginBridgeEnvironment, operation: () => Promise<T>): Promise<T> {
+  return withDesktopCoreAvailability(
+    {
+      dataDir: environment.dataDir,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
+    },
+    operation,
+  );
 }
 
-async function bindingSecret(
-  handshake: { readonly bindingKeychainAccount: string | null },
-  environment: OpenCodePluginBridgeEnvironment,
-): Promise<string> {
+async function bindingSecret(handshake: { readonly bindingKeychainAccount: string | null }, environment: OpenCodePluginBridgeEnvironment): Promise<string> {
   if (handshake.bindingKeychainAccount === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret account is missing');
   }
-  const secret = await (environment.credentialReader ?? defaultCredentialReader())(
-    AGENT_BINDING_CREDENTIAL_SERVICE,
-    handshake.bindingKeychainAccount,
-  );
+  const secret = await (environment.credentialReader ?? defaultCredentialReader())(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
   if (secret === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret is missing from the secure store');
   }
@@ -195,7 +192,12 @@ function visibleText(parts: readonly OpenCodeTextPart[]): string | null {
 function eventRecord(event: unknown): { readonly type: string; readonly properties: Record<string, unknown> } | null {
   if (typeof event !== 'object' || event === null || Array.isArray(event)) return null;
   const candidate = event as Record<string, unknown>;
-  if (typeof candidate['type'] !== 'string' || typeof candidate['properties'] !== 'object' || candidate['properties'] === null || Array.isArray(candidate['properties'])) {
+  if (
+    typeof candidate['type'] !== 'string' ||
+    typeof candidate['properties'] !== 'object' ||
+    candidate['properties'] === null ||
+    Array.isArray(candidate['properties'])
+  ) {
     return null;
   }
   return { type: candidate['type'], properties: candidate['properties'] as Record<string, unknown> };
@@ -203,9 +205,7 @@ function eventRecord(event: unknown): { readonly type: string; readonly properti
 
 function nativeIdentifier(record: Record<string, unknown>, field: string): string | null {
   const value = record[field];
-  return typeof value === 'string' && value.length > 0 && value.length <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH
-    ? value
-    : null;
+  return typeof value === 'string' && value.length > 0 && value.length <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH ? value : null;
 }
 
 function isNativeIdentifier(value: unknown): value is string {
@@ -263,14 +263,17 @@ class OpenCodePluginBridge {
       });
       if (handshake.outcome !== 'CONNECTED') return null;
       const secret = await bindingSecret(handshake, this.environment);
-      const decision = await client.preflight({
-        ...OPENCODE_CONNECTOR_IDENTITY,
-        connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-        nativeTurnId: input.nativeTurnId,
-        eventKind: input.eventKind,
-        cwdHint: input.cwdHint,
-      }, secret);
+      const decision = await client.preflight(
+        {
+          ...OPENCODE_CONNECTOR_IDENTITY,
+          connectorInstallationId,
+          nativeSessionId: input.nativeSessionId,
+          nativeTurnId: input.nativeTurnId,
+          eventKind: input.eventKind,
+          cwdHint: input.cwdHint,
+        },
+        secret,
+      );
       return { connectorInstallationId, client, bindingSecret: secret, decision };
     });
   }
@@ -286,34 +289,40 @@ class OpenCodePluginBridge {
     const { prepared } = input;
     let contextText: string | null = null;
     if (input.deliverContext && prepared.decision.contextEligible) {
-      const delivery = await prepared.client.deliverContext({
-        ...OPENCODE_CONNECTOR_IDENTITY,
-        connectorInstallationId: prepared.connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-        nativeTurnId: input.nativeTurnId,
-        taskText: input.payload,
-        cwdHint: input.cwdHint,
-      }, prepared.bindingSecret);
+      const delivery = await prepared.client.deliverContext(
+        {
+          ...OPENCODE_CONNECTOR_IDENTITY,
+          connectorInstallationId: prepared.connectorInstallationId,
+          nativeSessionId: input.nativeSessionId,
+          nativeTurnId: input.nativeTurnId,
+          taskText: input.payload,
+          cwdHint: input.cwdHint,
+        },
+        prepared.bindingSecret,
+      );
       contextText = delivery.contextText;
     }
     if (prepared.decision.captureEligible) {
-      await prepared.client.event({
-        schemaVersion: 2,
-        ...OPENCODE_CONNECTOR_IDENTITY,
-        connectorInstallationId: prepared.connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-        nativeTurnId: input.nativeTurnId,
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        role: 'USER',
-        finality: null,
-        bridgeRequestId: this.environment.bridgeRequestId(),
-        cursor: null,
-        gap: null,
-        cwdHint: input.cwdHint,
-        payload: input.payload,
-        occurredAtMs: null,
-        capturedAtMs: Date.now(),
-      }, prepared.bindingSecret);
+      await prepared.client.event(
+        {
+          schemaVersion: 2,
+          ...OPENCODE_CONNECTOR_IDENTITY,
+          connectorInstallationId: prepared.connectorInstallationId,
+          nativeSessionId: input.nativeSessionId,
+          nativeTurnId: input.nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: this.environment.bridgeRequestId(),
+          cursor: null,
+          gap: null,
+          cwdHint: input.cwdHint,
+          payload: input.payload,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        prepared.bindingSecret,
+      );
     }
     return contextText;
   }
@@ -327,23 +336,26 @@ class OpenCodePluginBridge {
     readonly occurredAtMs: number | null;
   }): Promise<void> {
     if (!input.prepared.decision.captureEligible) return;
-    await input.prepared.client.event({
-      schemaVersion: 2,
-      ...OPENCODE_CONNECTOR_IDENTITY,
-      connectorInstallationId: input.prepared.connectorInstallationId,
-      nativeSessionId: input.nativeSessionId,
-      nativeTurnId: input.nativeTurnId,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      role: 'ASSISTANT',
-      finality: 'TERMINAL',
-      bridgeRequestId: this.environment.bridgeRequestId(),
-      cursor: null,
-      gap: null,
-      cwdHint: input.cwdHint,
-      payload: input.payload,
-      occurredAtMs: input.occurredAtMs,
-      capturedAtMs: Date.now(),
-    }, input.prepared.bindingSecret);
+    await input.prepared.client.event(
+      {
+        schemaVersion: 2,
+        ...OPENCODE_CONNECTOR_IDENTITY,
+        connectorInstallationId: input.prepared.connectorInstallationId,
+        nativeSessionId: input.nativeSessionId,
+        nativeTurnId: input.nativeTurnId,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        role: 'ASSISTANT',
+        finality: 'TERMINAL',
+        bridgeRequestId: this.environment.bridgeRequestId(),
+        cursor: null,
+        gap: null,
+        cwdHint: input.cwdHint,
+        payload: input.payload,
+        occurredAtMs: input.occurredAtMs,
+        capturedAtMs: Date.now(),
+      },
+      input.prepared.bindingSecret,
+    );
   }
 
   gap(eventKind: string, cause: unknown, defaultCode: string): void {
@@ -357,9 +369,7 @@ class OpenCodePluginBridge {
  * host callback with the following hook callback; Core remains every durable
  * session, permission, Context and content owner.
  */
-export function createSapilumeOpenCodePlugin(
-  options: OpenCodePluginFactoryOptions = {},
-): (input: OpenCodePluginInput) => Promise<OpenCodePluginHooks> {
+export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptions = {}): (input: OpenCodePluginInput) => Promise<OpenCodePluginHooks> {
   return async (input) => {
     const environment = { ...defaultOpenCodePluginBridgeEnvironment(), ...options.bridgeEnvironment };
     const bridge = new OpenCodePluginBridge(environment);
@@ -370,11 +380,7 @@ export function createSapilumeOpenCodePlugin(
     let queuedSessionOperationCount = 0;
     const enqueueSessionOperation = async <T>(sessionId: string, operation: () => Promise<T>): Promise<T | null> => {
       if (queuedSessionOperationCount >= MAX_TRACKED_NATIVE_SESSIONS) {
-        bridge.gap(
-          'SESSION_OPERATION',
-          new Error('native session operation capacity was reached'),
-          'OPENCODE_SESSION_TRACKING_CAPACITY_REACHED',
-        );
+        bridge.gap('SESSION_OPERATION', new Error('native session operation capacity was reached'), 'OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
         return null;
       }
       queuedSessionOperationCount += 1;
@@ -422,11 +428,7 @@ export function createSapilumeOpenCodePlugin(
           } catch (error) {
             bridge.gap('SESSION_ENDED', error, 'OPENCODE_SESSION_END_FAILED');
           }
-          bridge.gap(
-            'SESSION_ENDED',
-            new Error('native session tracking capacity was reached'),
-            'OPENCODE_SESSION_TRACKING_CAPACITY_REACHED',
-          );
+          bridge.gap('SESSION_ENDED', new Error('native session tracking capacity was reached'), 'OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
           return;
         }
       }
@@ -488,11 +490,7 @@ export function createSapilumeOpenCodePlugin(
     return {
       dispose: async () => {
         await Promise.all([...sessionOperations.values()]);
-        await Promise.all(
-          [...activeSessions].map((sessionId) =>
-            enqueueSessionOperation(sessionId, () => end(sessionId, 'opencode_plugin_disposed')),
-          ),
-        );
+        await Promise.all([...activeSessions].map((sessionId) => enqueueSessionOperation(sessionId, () => end(sessionId, 'opencode_plugin_disposed'))));
       },
       event: async ({ event }) => {
         const parsed = eventRecord(event);
@@ -522,7 +520,15 @@ export function createSapilumeOpenCodePlugin(
         const role = record['role'];
         const parentID = nativeIdentifier(record, 'parentID');
         const time = record['time'];
-        if (id === null || sessionID === null || role !== 'assistant' || parentID === null || typeof time !== 'object' || time === null || Array.isArray(time)) {
+        if (
+          id === null ||
+          sessionID === null ||
+          role !== 'assistant' ||
+          parentID === null ||
+          typeof time !== 'object' ||
+          time === null ||
+          Array.isArray(time)
+        ) {
           if (role === 'assistant') {
             bridge.gap('ASSISTANT_STOP_OBSERVED', new Error('assistant parent message is missing'), 'OPENCODE_ASSISTANT_PARENT_INVALID');
           }
@@ -536,7 +542,8 @@ export function createSapilumeOpenCodePlugin(
           !Number.isSafeInteger(created) ||
           !Number.isSafeInteger(completed) ||
           completed < created
-        ) return;
+        )
+          return;
         await enqueueSessionOperation(sessionID, async () => {
           await trackSession(sessionID);
           await captureAssistant({ id, sessionID, parentID, role, time: { created, completed } });
@@ -580,11 +587,7 @@ export function createSapilumeOpenCodePlugin(
           if (pendingContext) {
             pendingSystemContext.delete(message.sessionID);
             contextTransformDrainRequired.add(message.sessionID);
-            bridge.gap(
-              'USER_PROMPT_SUBMITTED',
-              new Error('previous same-session Context transform was not consumed'),
-              'OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED',
-            );
+            bridge.gap('USER_PROMPT_SUBMITTED', new Error('previous same-session Context transform was not consumed'), 'OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED');
           }
           if (!pendingContext && waitingForEarlierTransform) {
             bridge.gap(

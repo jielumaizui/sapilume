@@ -84,22 +84,14 @@ function nodeLibraryRules(): string[] {
     const resolvedRoot = realpathSync(linkedRoot);
     return linkedRoot === resolvedRoot ? [linkedRoot] : [linkedRoot, resolvedRoot];
   });
-  cachedNodeLibraryRules = [...new Set(packageRoots)]
-    .map((path) => `(subpath ${seatbeltLiteral(path)})`);
+  cachedNodeLibraryRules = [...new Set(packageRoots)].map((path) => `(subpath ${seatbeltLiteral(path)})`);
   return cachedNodeLibraryRules;
 }
 
 function macosProfile(entryPath: string, stagingDir: string): string {
   const stagingPaths = pathAliases(stagingDir);
-  const contentRoots = [
-    ...runtimeReadRoots(entryPath),
-    ...stagingPaths,
-    dirname(dirname(realpathSync(process.execPath))),
-  ];
-  const readRules = [
-    ...contentRoots.map((path) => `(subpath ${seatbeltLiteral(path)})`),
-    ...nodeLibraryRules(),
-  ].join(' ');
+  const contentRoots = [...runtimeReadRoots(entryPath), ...stagingPaths, dirname(dirname(realpathSync(process.execPath)))];
+  const readRules = [...contentRoots.map((path) => `(subpath ${seatbeltLiteral(path)})`), ...nodeLibraryRules()].join(' ');
   const metadataRules = pathAncestors(contentRoots)
     .map((path) => `(literal ${seatbeltLiteral(path)})`)
     .join(' ');
@@ -117,17 +109,11 @@ function macosProfile(entryPath: string, stagingDir: string): string {
 }
 
 /** The only production launcher for untrusted Office parser code. */
-export function officeWorkerLaunch(
-  entryPath: string,
-  stagingDir: string,
-  memoryMb: number,
-): OfficeWorkerLaunch {
+export function officeWorkerLaunch(entryPath: string, stagingDir: string, memoryMb: number): OfficeWorkerLaunch {
   const permissions = nodePermissionArgs(entryPath, stagingDir, memoryMb);
   return {
     execPath: process.platform === 'darwin' ? '/usr/bin/sandbox-exec' : process.execPath,
-    execArgv: process.platform === 'darwin'
-      ? ['-p', macosProfile(entryPath, stagingDir), process.execPath, ...permissions]
-      : permissions,
+    execArgv: process.platform === 'darwin' ? ['-p', macosProfile(entryPath, stagingDir), process.execPath, ...permissions] : permissions,
     env: {
       LANG: 'C',
       NODE_ENV: 'production',

@@ -9,20 +9,13 @@ import {
   runMigrations,
   writeFileSync,
   type SqliteDatabase,
-} from './global-schema-test-support.js';
+} from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
-const rebuiltOwnerTables = [
-  'se_sources',
-  'se_source_revisions',
-  'se_evidence',
-  'cg_revisions',
-  'cg_relations',
-  'cg_topics',
-] as const;
+const rebuiltOwnerTables = ['se_sources', 'se_source_revisions', 'se_evidence', 'cg_revisions', 'cg_relations', 'cg_topics'] as const;
 
 function quoteIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
@@ -31,45 +24,51 @@ function quoteIdentifier(value: string): string {
 type OwnerColumns = ReadonlyMap<string, readonly { name: string; pk: number }[]>;
 
 function rebuiltOwnerColumns(database: SqliteDatabase): OwnerColumns {
-  return new Map(rebuiltOwnerTables.map((table) => [
-    table,
-    database.all<{ name: string; pk: number }>(`PRAGMA table_info(${quoteIdentifier(table)})`),
-  ]));
+  return new Map(rebuiltOwnerTables.map((table) => [table, database.all<{ name: string; pk: number }>(`PRAGMA table_info(${quoteIdentifier(table)})`)]));
 }
 
 function snapshotRebuiltOwners(database: SqliteDatabase, ownerColumns: OwnerColumns): Map<string, unknown[]> {
-  return new Map(rebuiltOwnerTables.map((table) => {
-    const columns = ownerColumns.get(table) ?? [];
-    const projection = columns.map(({ name }) => quoteIdentifier(name)).join(', ');
-    const primaryKey = columns
-      .filter(({ pk }) => pk > 0)
-      .sort((left, right) => left.pk - right.pk)
-      .map(({ name }) => quoteIdentifier(name));
-    expect(primaryKey.length, `${table} must have a stable primary key`).toBeGreaterThan(0);
-    return [table, database.all(`SELECT ${projection} FROM ${quoteIdentifier(table)} ORDER BY ${primaryKey.join(', ')}`)];
-  }));
+  return new Map(
+    rebuiltOwnerTables.map((table) => {
+      const columns = ownerColumns.get(table) ?? [];
+      const projection = columns.map(({ name }) => quoteIdentifier(name)).join(', ');
+      const primaryKey = columns
+        .filter(({ pk }) => pk > 0)
+        .sort((left, right) => left.pk - right.pk)
+        .map(({ name }) => quoteIdentifier(name));
+      expect(primaryKey.length, `${table} must have a stable primary key`).toBeGreaterThan(0);
+      return [table, database.all(`SELECT ${projection} FROM ${quoteIdentifier(table)} ORDER BY ${primaryKey.join(', ')}`)];
+    }),
+  );
 }
 
 function snapshotDependentSchemaObjects(database: SqliteDatabase): unknown[] {
-  return database.all<{ name: string; sql: string; tblName: string; type: string }>(`
+  return database
+    .all<{ name: string; sql: string; tblName: string; type: string }>(`
     SELECT type, name, tbl_name AS tblName, sql
     FROM sqlite_schema
     WHERE type IN ('index', 'trigger')
       AND sql IS NOT NULL
     ORDER BY type, name
-  `).filter(({ sql }) => rebuiltOwnerTables.some((table) => new RegExp(`\\b${table}\\b`, 'u').test(sql)));
+  `)
+    .filter(({ sql }) => rebuiltOwnerTables.some((table) => new RegExp(`\\b${table}\\b`, 'u').test(sql)));
 }
 
 function snapshotOwnerIndexes(database: SqliteDatabase): Map<string, unknown[]> {
-  return new Map(rebuiltOwnerTables.map((table) => [table, database
-    .all<{ name: string; origin: string; partial: number; unique: number }>(`PRAGMA index_list(${quoteIdentifier(table)})`)
-    .map((index) => ({
-      ...index,
-      columns: database
-        .all<{ name: string; seqno: number }>(`PRAGMA index_info(${quoteIdentifier(index.name)})`)
-        .map(({ name, seqno }) => ({ name, seqno })),
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name))]));
+  return new Map(
+    rebuiltOwnerTables.map((table) => [
+      table,
+      database
+        .all<{ name: string; origin: string; partial: number; unique: number }>(`PRAGMA index_list(${quoteIdentifier(table)})`)
+        .map((index) => ({
+          ...index,
+          columns: database
+            .all<{ name: string; seqno: number }>(`PRAGMA index_info(${quoteIdentifier(index.name)})`)
+            .map(({ name, seqno }) => ({ name, seqno })),
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name)),
+    ]),
+  );
 }
 
 function migrationDirectoryThrough(version: number): string {
@@ -149,35 +148,55 @@ describe('portable restore schema migration', () => {
     expect(snapshotRebuiltOwners(database, nativeColumns)).toEqual(nativeRowsBefore);
     expect(snapshotDependentSchemaObjects(database)).toEqual(dependentSchemaBefore);
     expect(snapshotOwnerIndexes(database)).toEqual(ownerIndexesBefore);
-    expect(database.get(`SELECT source_id, portable_origin_id FROM se_sources`))
-      .toEqual({ source_id: 'source-1', portable_origin_id: null });
-    expect(database.get(`SELECT source_revision_id, origin, portable_origin_id FROM se_source_revisions`))
-      .toEqual({ source_revision_id: 'source-revision-1', origin: 'LIVE', portable_origin_id: null });
-    expect(database.get(`SELECT evidence_id, portable_origin_id FROM se_evidence`))
-      .toEqual({ evidence_id: 'evidence-1', portable_origin_id: null });
-    expect(database.all(`SELECT cognitive_revision_id, portable_origin_id FROM cg_revisions ORDER BY cognitive_revision_id`))
-      .toEqual([
-        { cognitive_revision_id: 'cognition-revision-1', portable_origin_id: null },
-        { cognitive_revision_id: 'cognition-revision-2', portable_origin_id: null },
-      ]);
-    expect(database.get(`SELECT relation_id, portable_origin_id FROM cg_relations`))
-      .toEqual({ relation_id: 'relation-1', portable_origin_id: null });
-    expect(database.get(`SELECT topic_id, portable_origin_id FROM cg_topics`))
-      .toEqual({ topic_id: 'topic-1', portable_origin_id: null });
+    expect(database.get(`SELECT source_id, portable_origin_id FROM se_sources`)).toEqual({
+      source_id: 'source-1',
+      portable_origin_id: null,
+    });
+    expect(database.get(`SELECT source_revision_id, origin, portable_origin_id FROM se_source_revisions`)).toEqual({
+      source_revision_id: 'source-revision-1',
+      origin: 'LIVE',
+      portable_origin_id: null,
+    });
+    expect(database.get(`SELECT evidence_id, portable_origin_id FROM se_evidence`)).toEqual({
+      evidence_id: 'evidence-1',
+      portable_origin_id: null,
+    });
+    expect(database.all(`SELECT cognitive_revision_id, portable_origin_id FROM cg_revisions ORDER BY cognitive_revision_id`)).toEqual([
+      { cognitive_revision_id: 'cognition-revision-1', portable_origin_id: null },
+      { cognitive_revision_id: 'cognition-revision-2', portable_origin_id: null },
+    ]);
+    expect(database.get(`SELECT relation_id, portable_origin_id FROM cg_relations`)).toEqual({
+      relation_id: 'relation-1',
+      portable_origin_id: null,
+    });
+    expect(database.get(`SELECT topic_id, portable_origin_id FROM cg_topics`)).toEqual({
+      topic_id: 'topic-1',
+      portable_origin_id: null,
+    });
 
     const sourceOrigin = 's'.repeat(43);
     const cognitionOrigin = 'c'.repeat(43);
-    database.run(`INSERT INTO se_portable_origins (
+    database.run(
+      `INSERT INTO se_portable_origins (
       portable_origin_id, origin_class, source_kind, fidelity, exported_at_ms
-    ) VALUES (?, 'FILE', 'FILE', 'CANONICAL', 2)`, sourceOrigin);
-    database.run(`INSERT INTO se_portable_origins (
+    ) VALUES (?, 'FILE', 'FILE', 'CANONICAL', 2)`,
+      sourceOrigin,
+    );
+    database.run(
+      `INSERT INTO se_portable_origins (
       portable_origin_id, origin_class, fidelity, exported_at_ms
-    ) VALUES (?, 'COGNITION_DERIVATION', 'CANONICAL', 2)`, cognitionOrigin);
-    database.run(`INSERT INTO se_sources (
+    ) VALUES (?, 'COGNITION_DERIVATION', 'CANONICAL', 2)`,
+      cognitionOrigin,
+    );
+    database.run(
+      `INSERT INTO se_sources (
       source_id, user_id, source_kind, stable_origin_key, portable_origin_id,
       source_generation, lifecycle_state, created_at_ms
-    ) VALUES ('portable-source', 'user-1', 'FILE', X'02', ?, 1, 'ACTIVE', 2)`, sourceOrigin);
-    database.run(`INSERT INTO se_source_revisions (
+    ) VALUES ('portable-source', 'user-1', 'FILE', X'02', ?, 1, 'ACTIVE', 2)`,
+      sourceOrigin,
+    );
+    database.run(
+      `INSERT INTO se_source_revisions (
       source_revision_id, source_id, parent_source_revision_id, revision_seq,
       revision_kind, completeness, content_id, cwd_hint, native_turn_id,
       portable_origin_id, permission_generation_observed, deletion_generation_observed,
@@ -185,16 +204,22 @@ describe('portable restore schema migration', () => {
     ) VALUES (
       'portable-source-revision', 'portable-source', NULL, 1, 'FILE_IMPORTED', 'COMPLETE', NULL,
       NULL, NULL, ?, 0, 0, NULL, NULL, 2, 'PORTABLE_RESTORE'
-    )`, sourceOrigin);
-    database.run(`INSERT INTO se_evidence (
+    )`,
+      sourceOrigin,
+    );
+    database.run(
+      `INSERT INTO se_evidence (
       evidence_id, source_revision_id, role, fragment_ordinal, agent_registration_id,
       portable_origin_id, created_at_ms
-    ) VALUES ('portable-evidence', 'portable-source-revision', 'DOCUMENT', 0, NULL, ?, 2)`, sourceOrigin);
+    ) VALUES ('portable-evidence', 'portable-source-revision', 'DOCUMENT', 0, NULL, ?, 2)`,
+      sourceOrigin,
+    );
     database.run(`INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
       VALUES ('portable-cognition-1', NULL, 'ACTIVE', 2)`);
     database.run(`INSERT INTO cg_cognitions (cognition_id, current_revision_id, lifecycle_state, created_at_ms)
       VALUES ('portable-cognition-2', NULL, 'ACTIVE', 2)`);
-    database.run(`INSERT INTO cg_revisions (
+    database.run(
+      `INSERT INTO cg_revisions (
       cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
       applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
       expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
@@ -202,8 +227,11 @@ describe('portable restore schema migration', () => {
     ) VALUES (
       'portable-revision-1', 'portable-cognition-1', 1, 'portable first', 'WorldClaim', '{}', '[]',
       'STANDING', NULL, NULL, 0.1, 'AUTO_DERIVED', NULL, ?, 'ACTIVE', 2
-    )`, cognitionOrigin);
-    database.run(`INSERT INTO cg_revisions (
+    )`,
+      cognitionOrigin,
+    );
+    database.run(
+      `INSERT INTO cg_revisions (
       cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
       applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
       expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
@@ -211,19 +239,27 @@ describe('portable restore schema migration', () => {
     ) VALUES (
       'portable-revision-2', 'portable-cognition-2', 1, 'portable second', 'WorldClaim', '{}', '[]',
       'STANDING', NULL, NULL, 0.1, 'AUTO_DERIVED', NULL, ?, 'ACTIVE', 2
-    )`, cognitionOrigin);
-    database.run(`INSERT INTO cg_relations (
+    )`,
+      cognitionOrigin,
+    );
+    database.run(
+      `INSERT INTO cg_relations (
       relation_id, from_revision_id, to_revision_id, relation_type,
       admission_decision_id, created_by_operation_id, portable_origin_id,
       explanation, lifecycle_state, created_at_ms
     ) VALUES (
       'portable-relation', 'portable-revision-1', 'portable-revision-2', 'SUPPORTS',
       NULL, NULL, ?, NULL, 'ACTIVE', 2
-    )`, cognitionOrigin);
-    database.run(`INSERT INTO cg_topics (
+    )`,
+      cognitionOrigin,
+    );
+    database.run(
+      `INSERT INTO cg_topics (
       topic_id, display_name, state, suggested_by_operation_id, portable_origin_id,
       authorized_by_user_id, created_at_ms, updated_at_ms
-    ) VALUES ('portable-topic', 'Portable topic', 'CONFIRMED', NULL, ?, 'user-1', 2, 2)`, cognitionOrigin);
+    ) VALUES ('portable-topic', 'Portable topic', 'CONFIRMED', NULL, ?, 'user-1', 2, 2)`,
+      cognitionOrigin,
+    );
 
     expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_operations`)?.count).toBe(1);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
@@ -238,17 +274,14 @@ describe('portable restore schema migration', () => {
     runMigrations(database, migrations);
     seedNativeOwners(database);
     const migration = readFileSync(join(defaultMigrationsDir, '0031_portable_restore.sql'), 'utf8');
-    writeFileSync(join(migrations, '0031_portable_restore.sql'), migration.replace(
-      '-- SAPILUME_MIGRATION_REQUIRES_FOREIGN_KEYS_OFF\n',
-      '',
-    ));
+    writeFileSync(join(migrations, '0031_portable_restore.sql'), migration.replace('-- SAPILUME_MIGRATION_REQUIRES_FOREIGN_KEYS_OFF\n', ''));
 
     expect(() => runMigrations(database, migrations)).toThrow();
     expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
-    expect(database.get(`SELECT MAX(version) AS version FROM sl_schema_migrations`))
-      .toEqual({ version: 30 });
-    expect(database.get(`SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1`))
-      .toEqual({ schema_version: 30 });
+    expect(database.get(`SELECT MAX(version) AS version FROM sl_schema_migrations`)).toEqual({ version: 30 });
+    expect(database.get(`SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1`)).toEqual({
+      schema_version: 30,
+    });
     expect(database.get(`SELECT name FROM sqlite_master WHERE name = 'se_portable_origins'`)).toBeUndefined();
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
     expect(database.get(`SELECT source_id FROM se_sources`)).toEqual({ source_id: 'source-1' });

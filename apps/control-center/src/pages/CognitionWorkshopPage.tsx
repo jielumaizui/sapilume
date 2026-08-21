@@ -1,8 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  WorkshopResponseSchema,
-  type WorkshopResponse,
-} from '@sapilume/core/control-center/workshop-contract';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WorkshopResponseSchema, type WorkshopResponse } from '@sapilume/core/control-center/workshop-contract';
 import { workshopClient } from '../api/workshop-client';
 import { commandErrorText } from '../api/command-error';
 import { PageHeader } from '../components/PageHeader';
@@ -13,11 +10,7 @@ import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import {
-  cacheResponse,
-  readCachedResponse,
-  sessionCacheRevision,
-} from '../display-cache/read-model-cache';
+import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 import { globalReadState } from '../display-cache/global-read-state';
@@ -57,28 +50,30 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const queryKey = state || 'all';
   const resetKey = `${cacheRevision}:${queryKey}`;
   const lastResetKey = useRef<string | null>(null);
-  const loadInitial = async (signal?: AbortSignal) => {
-    const epoch = requestEpoch.current;
-    setBusy(true);
-    setError(null);
-    try {
-      if (session !== null) {
-        const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey)
-          .catch(() => null);
-        if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+  const loadInitial = useCallback(
+    async (signal?: AbortSignal) => {
+      const epoch = requestEpoch.current;
+      setBusy(true);
+      setError(null);
+      try {
+        if (session !== null) {
+          const cached = await readCachedResponse(WorkshopResponseSchema, 'workshop', queryKey).catch(() => null);
+          if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+        }
+        const next = await workshopClient.cognitionOperations({ states: state || undefined }, signal);
+        if (epoch !== requestEpoch.current) return;
+        if (session !== null) {
+          void cacheResponse(session, 'workshop', queryKey, next).catch(() => undefined);
+        }
+        setData(next);
+      } catch (failure) {
+        if (!signal?.aborted && epoch === requestEpoch.current) setError(failure);
+      } finally {
+        if (epoch === requestEpoch.current) setBusy(false);
       }
-      const next = await workshopClient.cognitionOperations({ states: state || undefined }, signal);
-      if (epoch !== requestEpoch.current) return;
-      if (session !== null) {
-        void cacheResponse(session, 'workshop', queryKey, next).catch(() => undefined);
-      }
-      setData(next);
-    } catch (failure) {
-      if (!signal?.aborted && epoch === requestEpoch.current) setError(failure);
-    } finally {
-      if (epoch === requestEpoch.current) setBusy(false);
-    }
-  };
+    },
+    [queryKey, session, state],
+  );
   const loadToIndex = async (targetIndex: number): Promise<boolean> => {
     const epoch = requestEpoch.current;
     if (data === null || targetIndex < data.rows.length) return true;
@@ -107,6 +102,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     }
   };
   useEffect(() => {
+    void convergenceRevision;
     requestEpoch.current += 1;
     if (lastResetKey.current !== resetKey) {
       lastResetKey.current = resetKey;
@@ -115,18 +111,18 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [resetKey, convergenceRevision]);
+  }, [convergenceRevision, loadInitial, resetKey]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readState = globalReadState({ data, queryError: error, rowCount: rows.length });
   const readModel = data?.readModel ?? null;
-  const rowsVisible = readState.kind === 'ready-data'
-    || readState.kind === 'updating'
-    || readState.kind === 'degraded';
+  const rowsVisible = readState.kind === 'ready-data' || readState.kind === 'updating' || readState.kind === 'degraded';
   if (session === null) return null;
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('workshopDescription', locale)} />
-      {readModel === null ? null : <SpaceDeliveryBanner kind="workshop" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />}
+      {readModel === null ? null : (
+        <SpaceDeliveryBanner kind="workshop" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />
+      )}
       <section
         className={space.layout}
         aria-label={title}
@@ -134,36 +130,48 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
         data-read-state={readState.kind}
       >
         <aside className={space.rail}>
-          <label className={space.filters}><span className={space.muted}>{t('workshopSelected', locale)}</span>
+          <label className={space.filters}>
+            <span className={space.muted}>{t('workshopSelected', locale)}</span>
             <select value={state} onChange={(event) => setState(event.target.value)}>
               <option value="">{t('workshopAllStates', locale)}</option>
               {Object.keys(WORKSHOP_STATE_KEYS).map((value) => (
-                <option key={value} value={value}>{stateLabel(value, locale)}</option>
+                <option key={value} value={value}>
+                  {stateLabel(value, locale)}
+                </option>
               ))}
             </select>
           </label>
         </aside>
         <div className={space.stage}>
-          {readState.kind === 'failed' ? <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p> : null}
+          {readState.kind === 'failed' ? (
+            <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
+          ) : null}
           {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
           {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptyWorkshop', locale)}</p> : null}
           <WorkshopQualityPanel locale={locale} revision={cacheRevision} />
-          {rowsVisible ? <VirtualWindow
-            items={rows}
-            rowHeight={84}
-            viewportHeight={520}
-            ariaLabel={locale === 'zh' ? '认知操作列表' : 'Cognition operations'}
-            totalCount={data?.totalCount ?? rows.length}
-            loadToIndex={loadToIndex}
-            itemKey={(row) => row.operationId}
-            renderRow={(row, _index, focus) => (
-              <button {...focus} type="button" className={space.rowButton} onClick={(event) => openInspector({ kind: 'cognition-operation', id: row.operationId }, event.currentTarget)}>
-                <strong>{stateLabel(row.state, locale)}</strong>
-                <span className={space.rowMeta}>{row.finalResult ?? row.detailCode ?? '—'}</span>
-                <span className={space.rowMeta}>{new Date(row.updatedAtMs).toLocaleString(locale)}</span>
-              </button>
-            )}
-          /> : null}
+          {rowsVisible ? (
+            <VirtualWindow
+              items={rows}
+              rowHeight={84}
+              viewportHeight={520}
+              ariaLabel={locale === 'zh' ? '认知操作列表' : 'Cognition operations'}
+              totalCount={data?.totalCount ?? rows.length}
+              loadToIndex={loadToIndex}
+              itemKey={(row) => row.operationId}
+              renderRow={(row, _index, focus) => (
+                <button
+                  {...focus}
+                  type="button"
+                  className={space.rowButton}
+                  onClick={(event) => openInspector({ kind: 'cognition-operation', id: row.operationId }, event.currentTarget)}
+                >
+                  <strong>{stateLabel(row.state, locale)}</strong>
+                  <span className={space.rowMeta}>{row.finalResult ?? row.detailCode ?? '—'}</span>
+                  <span className={space.rowMeta}>{new Date(row.updatedAtMs).toLocaleString(locale)}</span>
+                </button>
+              )}
+            />
+          ) : null}
           {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </div>
       </section>

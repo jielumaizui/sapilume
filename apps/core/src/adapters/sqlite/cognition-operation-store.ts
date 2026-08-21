@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import {
-  CognitionConsolidationJudgmentSchema,
-} from '../../modules/cognition/cognition-consolidation-contract.js';
-import {
-  CognitionStateCorrupt,
-  type CognitionTargetSpanRef,
-} from '../../modules/cognition/cognition-contract.js';
+import { CognitionConsolidationJudgmentSchema } from '../../modules/cognition/cognition-consolidation-contract.js';
+import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import {
   AllowedInfluenceSchema,
   ApplicabilityProfileSchema,
@@ -31,10 +26,7 @@ import type {
   CognitionProposalRecord,
   CognitionTriggerInsert,
 } from '../../modules/cognition/cognition-persistence-contract.js';
-import {
-  CognitionWindowBoundaryReviewSchema,
-  CognitionWindowContentResultSchema,
-} from '../../modules/cognition/cognition-model-port.js';
+import { CognitionWindowBoundaryReviewSchema, CognitionWindowContentResultSchema } from '../../modules/cognition/cognition-model-port.js';
 import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
@@ -46,19 +38,9 @@ import {
   type CommandRow,
   type OperationJoinRow,
 } from './cognition-operation-row-codec.js';
-import {
-  decodeCognitionInterpretationRow,
-  type CognitionInterpretationRow,
-} from './cognition-interpretation-row-codec.js';
+import { decodeCognitionInterpretationRow, type CognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
 
-const NON_TERMINAL_STATES = [
-  'received',
-  'waiting_for_evidence',
-  'target_resolved',
-  'interpreting',
-  'retry_pending',
-  'applying',
-] as const;
+const NON_TERMINAL_STATES = ['received', 'waiting_for_evidence', 'target_resolved', 'interpreting', 'retry_pending', 'applying'] as const;
 
 const ProposalRecordSchema = z
   .object({
@@ -125,9 +107,7 @@ export class CognitionOperationStore {
         record.operationKind,
         record.state,
         record.inputDigest,
-        record.permissionSnapshot === null
-          ? null
-          : JSON.stringify(record.permissionSnapshot),
+        record.permissionSnapshot === null ? null : JSON.stringify(record.permissionSnapshot),
         record.interpretationRounds,
         record.retryCount,
         record.nextRunAtMs,
@@ -176,30 +156,17 @@ export class CognitionOperationStore {
   }
 
   getOperation(operationId: string): CognitionOperationRecord | null {
-    const row = this.db.get<OperationJoinRow>(
-      `${OPERATION_SELECT} WHERE operation.operation_id = ?`,
-      operationId,
-    );
+    const row = this.db.get<OperationJoinRow>(`${OPERATION_SELECT} WHERE operation.operation_id = ?`, operationId);
     return row === undefined ? null : operationFromRow(row);
   }
 
-  findCommandByIdempotency(
-    channel: string,
-    callerIdempotencyKey: string,
-  ): CognitionCommandRecord | null {
-    const row = this.db.get<CommandRow>(
-      'SELECT * FROM cg_explicit_commands WHERE channel = ? AND caller_idempotency_key = ?',
-      channel,
-      callerIdempotencyKey,
-    );
+  findCommandByIdempotency(channel: string, callerIdempotencyKey: string): CognitionCommandRecord | null {
+    const row = this.db.get<CommandRow>('SELECT * FROM cg_explicit_commands WHERE channel = ? AND caller_idempotency_key = ?', channel, callerIdempotencyKey);
     return row === undefined ? null : commandFromRow(row);
   }
 
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null {
-    const row = this.db.get<CommandRow>(
-      'SELECT * FROM cg_explicit_commands WHERE operation_id = ?',
-      operationId,
-    );
+    const row = this.db.get<CommandRow>('SELECT * FROM cg_explicit_commands WHERE operation_id = ?', operationId);
     return row === undefined ? null : commandFromRow(row);
   }
 
@@ -213,10 +180,7 @@ export class CognitionOperationStore {
   }
 
   findCommandById(commandId: string): CognitionCommandRecord | null {
-    const row = this.db.get<CommandRow>(
-      'SELECT * FROM cg_explicit_commands WHERE command_id = ?',
-      commandId,
-    );
+    const row = this.db.get<CommandRow>('SELECT * FROM cg_explicit_commands WHERE command_id = ?', commandId);
     return row === undefined ? null : commandFromRow(row);
   }
 
@@ -307,9 +271,7 @@ export class CognitionOperationStore {
       claimedAtMs,
       operationId,
     );
-    return claimed.changes === 1
-      ? { operationId, claimToken, claimedAtMs, leaseUntilMs }
-      : null;
+    return claimed.changes === 1 ? { operationId, claimToken, claimedAtMs, leaseUntilMs } : null;
   }
 
   renewClaim(operationId: string, claimToken: string, leaseUntilMs: number): boolean {
@@ -342,11 +304,7 @@ export class CognitionOperationStore {
     ).changes;
   }
 
-  transitionOperation(
-    operationId: string,
-    claimToken: string,
-    transition: CognitionOperationTransition,
-  ): boolean {
+  transitionOperation(operationId: string, claimToken: string, transition: CognitionOperationTransition): boolean {
     const assignments: string[] = ['state = ?', 'updated_at_ms = ?'];
     const parameters: Array<string | number | null> = [transition.state, Date.now()];
     const push = (column: string, value: string | number | null | undefined): void => {
@@ -357,11 +315,7 @@ export class CognitionOperationStore {
     };
     if (transition.permissionSnapshot !== undefined) {
       assignments.push('permission_snapshot_json = ?');
-      parameters.push(
-        transition.permissionSnapshot === null
-          ? null
-          : JSON.stringify(transition.permissionSnapshot),
-      );
+      parameters.push(transition.permissionSnapshot === null ? null : JSON.stringify(transition.permissionSnapshot));
     }
     push('interpretation_rounds', transition.interpretationRounds);
     push('retry_count', transition.retryCount);
@@ -377,7 +331,8 @@ export class CognitionOperationStore {
     if (transition.releaseClaim === true) {
       assignments.push('claim_token = NULL', 'claimed_at_ms = NULL', 'lease_until_ms = NULL');
     }
-    const changed = this.db.run(
+    const changed =
+      this.db.run(
         `UPDATE cg_operations SET ${assignments.join(', ')}
          WHERE operation_id = ? AND claim_token = ?`,
         ...parameters,
@@ -403,10 +358,7 @@ export class CognitionOperationStore {
     );
   }
 
-  finalizeCommandForOperation(
-    operationId: string,
-    finalization: CognitionCommandFinalization,
-  ): boolean {
+  finalizeCommandForOperation(operationId: string, finalization: CognitionCommandFinalization): boolean {
     return (
       this.db.run(
         `UPDATE cg_explicit_commands
@@ -453,7 +405,8 @@ export class CognitionOperationStore {
 
   discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean {
     const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
-    const changed = this.db.run(
+    const changed =
+      this.db.run(
         `UPDATE cg_operations
          SET state = 'discarded_deleted_generation', terminal_at_ms = ?, finished_at_ms = ?, updated_at_ms = ?,
              claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
@@ -536,26 +489,14 @@ export class CognitionOperationStore {
       operationId,
     );
     if (row === undefined) return null;
-    const content = row.window_content_result_json === null
-      ? null
-      : CognitionWindowContentResultSchema.safeParse(
-          JSON.parse(row.window_content_result_json) as unknown,
-        );
-    const boundary = row.window_boundary_review_json === null
-      ? null
-      : CognitionWindowBoundaryReviewSchema.safeParse(
-          JSON.parse(row.window_boundary_review_json) as unknown,
-        );
-    const consolidation = row.consolidation_judgment_json === null
-      ? null
-      : CognitionConsolidationJudgmentSchema.safeParse(
-          JSON.parse(row.consolidation_judgment_json) as unknown,
-        );
-    if (
-      (content !== null && !content.success) ||
-      (boundary !== null && !boundary.success) ||
-      (consolidation !== null && !consolidation.success)
-    ) throw new CognitionStateCorrupt();
+    const content =
+      row.window_content_result_json === null ? null : CognitionWindowContentResultSchema.safeParse(JSON.parse(row.window_content_result_json) as unknown);
+    const boundary =
+      row.window_boundary_review_json === null ? null : CognitionWindowBoundaryReviewSchema.safeParse(JSON.parse(row.window_boundary_review_json) as unknown);
+    const consolidation =
+      row.consolidation_judgment_json === null ? null : CognitionConsolidationJudgmentSchema.safeParse(JSON.parse(row.consolidation_judgment_json) as unknown);
+    if ((content !== null && !content.success) || (boundary !== null && !boundary.success) || (consolidation !== null && !consolidation.success))
+      throw new CognitionStateCorrupt();
     const modelCall = {
       modelCallId: row.model_call_id,
       roundNo: row.round_no,
@@ -611,19 +552,16 @@ export class CognitionOperationStore {
     );
   }
 
-  listInterpretations(
-    operationId: string,
-    limit?: number,
-    cursor?: CognitionInterpretationPageCursor | null,
-  ): CognitionInterpretationRecord[] {
+  listInterpretations(operationId: string, limit?: number, cursor?: CognitionInterpretationPageCursor | null): CognitionInterpretationRecord[] {
     const parameters: Array<string | number> = [operationId];
-    const cursorSql = cursor === undefined || cursor === null
-      ? ''
-      : cursor.mode === 'AFTER_ID'
-        ? 'AND (created_at_ms > ? OR (created_at_ms = ? AND interpretation_id > ?))'
-        : cursor.mode === 'AT_OR_AFTER_CREATED_AT'
-          ? 'AND created_at_ms >= ?'
-          : 'AND created_at_ms > ?';
+    const cursorSql =
+      cursor === undefined || cursor === null
+        ? ''
+        : cursor.mode === 'AFTER_ID'
+          ? 'AND (created_at_ms > ? OR (created_at_ms = ? AND interpretation_id > ?))'
+          : cursor.mode === 'AT_OR_AFTER_CREATED_AT'
+            ? 'AND created_at_ms >= ?'
+            : 'AND created_at_ms > ?';
     if (cursor !== undefined && cursor !== null) {
       parameters.push(cursor.createdAtMs);
       if (cursor.mode === 'AFTER_ID') {
@@ -635,9 +573,7 @@ export class CognitionOperationStore {
       .all<CognitionInterpretationRow>(
         `SELECT * FROM cg_interpretations WHERE operation_id = ?
          ${cursorSql}
-         ORDER BY ${cursor === undefined
-           ? 'round_no, created_at_ms, interpretation_id'
-           : 'created_at_ms, interpretation_id'}
+         ORDER BY ${cursor === undefined ? 'round_no, created_at_ms, interpretation_id' : 'created_at_ms, interpretation_id'}
          ${limit === undefined ? '' : 'LIMIT ?'}`,
         ...parameters,
       )
@@ -664,10 +600,7 @@ export class CognitionOperationStore {
       cognition_id: string | null;
       created_at_ms: number;
     }
-    const row = this.db.get<ProposalRow>(
-      'SELECT * FROM cg_proposals WHERE proposal_identity = ?',
-      proposalIdentity,
-    );
+    const row = this.db.get<ProposalRow>('SELECT * FROM cg_proposals WHERE proposal_identity = ?', proposalIdentity);
     if (row === undefined) {
       return null;
     }
@@ -681,11 +614,7 @@ export class CognitionOperationStore {
       type: row.cognition_type,
       applicability: JSON.parse(row.applicability_json),
       effectiveAllowedInfluence: JSON.parse(row.allowed_influence_json),
-      temporalValidity: temporalValidityFromRow(
-        row.temporal_validity,
-        row.effective_from_ms,
-        row.expires_at_ms,
-      ),
+      temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
       uncertainty: row.uncertainty,
       assertionStatus: row.assertion_status,
       disposition: row.disposition,
@@ -730,26 +659,29 @@ export class CognitionOperationStore {
   }
 
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void {
-    this.requireOne(this.db.run(
-      `INSERT INTO cg_admission_decisions (
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_admission_decisions (
          admission_decision_id, operation_id, proposal_id, decision, reason_code,
          explanation, result_cognition_id, result_revision_id, created_at_ms
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.admissionDecisionId,
-      record.operationId,
-      record.proposalId,
-      record.decision,
-      record.reasonCode,
-      record.explanation,
-      record.resultCognitionId,
-      record.resultRevisionId,
-      record.createdAtMs,
-    ));
+        record.admissionDecisionId,
+        record.operationId,
+        record.proposalId,
+        record.decision,
+        record.reasonCode,
+        record.explanation,
+        record.resultCognitionId,
+        record.resultRevisionId,
+        record.createdAtMs,
+      ),
+    );
   }
 
   attachProposalAdmissionDecision(proposalId: string, admissionDecisionId: string): void {
-    this.requireOne(this.db.run(
-      `UPDATE cg_proposals SET terminal_admission_decision_id = ?
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_proposals SET terminal_admission_decision_id = ?
        WHERE proposal_id = ? AND (
          terminal_admission_decision_id IS NULL OR EXISTS (
            SELECT 1 FROM cg_admission_decisions AS prior
@@ -757,9 +689,10 @@ export class CognitionOperationStore {
              AND prior.decision = 'DEFERRED'
          )
        )`,
-      admissionDecisionId,
-      proposalId,
-    ));
+        admissionDecisionId,
+        proposalId,
+      ),
+    );
   }
 
   findNonTerminalSubjectOperationId(subjectKey: string): string | null {
@@ -783,10 +716,12 @@ export class CognitionOperationStore {
   }
 
   protected advanceOwnerWatermark(): void {
-    this.requireOne(this.db.run(
-      `UPDATE cg_owner_state
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_owner_state
        SET watermark = watermark + 1, context_watermark = context_watermark + 1
        WHERE owner_id = 1`,
-    ));
+      ),
+    );
   }
 }

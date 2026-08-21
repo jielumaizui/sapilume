@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  SUPERSEDED_MARKER,
-  canonicalStandingFromManifest,
-  validateRestoreSchemaClassification,
-  validateP2Standing,
-} from './p2-standing-consistency-lib.mjs';
+import { SUPERSEDED_MARKER, canonicalStandingFromManifest, validateRestoreSchemaClassification, validateP2Standing } from './p2-standing-consistency-lib.mjs';
 
 function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connector = 13 } = {}) {
   const migrationSuffix = String(migrationMax).padStart(4, '0');
@@ -28,8 +23,8 @@ function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connec
     connectorRuntime: {
       sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
       genericRoutes: "'/internal/v2/connector/events'",
-      codexHook: "@sapilume/agent-connector-bridge/core-client client.event(",
-      claudeCodeHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+      codexHook: '@sapilume/agent-connector-bridge/core-client client.event(',
+      claudeCodeHook: '@sapilume/agent-connector-bridge/core-client client.event(',
     },
     currentDocuments: {
       readme: projected,
@@ -40,10 +35,7 @@ function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connec
   };
 }
 
-function reliabilityStatus({
-  currentSlice = 'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS',
-  nextSlice = 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED',
-} = {}) {
+function reliabilityStatus({ currentSlice = 'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS', nextSlice = 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED' } = {}) {
   return {
     phase: `${currentSlice}_PROJECTED`,
     product_source: `${currentSlice}_PROJECTED`,
@@ -80,8 +72,8 @@ function reliabilitySnapshot(status = reliabilityStatus()) {
     connectorRuntime: {
       sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
       genericRoutes: "'/internal/v2/connector/events'",
-      codexHook: "@sapilume/agent-connector-bridge/core-client client.event(",
-      claudeCodeHook: "@sapilume/agent-connector-bridge/core-client client.event(",
+      codexHook: '@sapilume/agent-connector-bridge/core-client client.event(',
+      claudeCodeHook: '@sapilume/agent-connector-bridge/core-client client.event(',
     },
     currentDocuments: { current: projected },
     historicalDocuments: { oldDesign: SUPERSEDED_MARKER },
@@ -134,10 +126,7 @@ test('derives the C-in-progress summary from the reliability matrix and rejects 
     canonicalStandingFromManifest(status),
     'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS / P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14',
   );
-  assert.match(
-    validateP2Standing(snapshot).join('\n'),
-    /manifest current_slice does not project the reliability matrix/u,
-  );
+  assert.match(validateP2Standing(snapshot).join('\n'), /manifest current_slice does not project the reliability matrix/u);
 });
 
 test('accepts the product-qualified current projection used by the C—I design documents', () => {
@@ -155,16 +144,33 @@ test('rejects a document drifted back to migration 0011', () => {
 });
 
 test('rejects a stale current projection even when a later historical section contains the canonical standing', () => {
-  const snapshot = validSnapshot({ slice: 'P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED', migrationMax: 28, connector: 14 });
+  const snapshot = validSnapshot({
+    slice: 'P2_05_CURRENT_AGENT_CATALOG_CLEANUP_CLOSED',
+    migrationMax: 28,
+    connector: 14,
+  });
   const canonical = canonicalStandingFromManifest(snapshot.manifest.status);
   snapshot.currentDocuments.record = [
     '> 当前 standing：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0028 / CONNECTOR_V14`',
     `standing：\`${canonical}\``,
   ].join('\n');
-  assert.match(
-    validateP2Standing(snapshot).join('\n'),
-    /record does not project the canonical standing from its current projection/u,
-  );
+  assert.match(validateP2Standing(snapshot).join('\n'), /record does not project the canonical standing from its current projection/u);
+});
+
+test('rejects any later conflicting projection in an active document', () => {
+  const snapshot = validSnapshot();
+  snapshot.currentDocuments.record += '\n> 当前执行投影：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`';
+  assert.match(validateP2Standing(snapshot).join('\n'), /record does not project the canonical standing from its current projection/u);
+});
+
+test('ignores conflicting projections only inside an explicit point-in-time block', () => {
+  const snapshot = validSnapshot();
+  snapshot.currentDocuments.record += [
+    '\n<!-- SAPILUME_POINT_IN_TIME_BEGIN -->',
+    '> 当前执行投影：`P2_05F_IMPLEMENTED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0026 / CONNECTOR_V13`',
+    '<!-- SAPILUME_POINT_IN_TIME_END -->',
+  ].join('\n');
+  assert.deepEqual(validateP2Standing(snapshot), []);
 });
 
 test('rejects a manifest that silently starts or invents the next slice', () => {
@@ -215,6 +221,6 @@ test('rejects a vNext contract that leaves either producer or a v13 path behind'
 
 test('rejects the retired contract specifier without rejecting the canonical v14 contract name', () => {
   const snapshot = validSnapshot({ slice: 'P2_05B_IMPLEMENTED', migrationMax: 28, connector: 14 });
-  snapshot.connectorRuntime.codexHook = "@sapilume/contracts/connector-contract client.event(";
+  snapshot.connectorRuntime.codexHook = '@sapilume/contracts/connector-contract client.event(';
   assert.match(validateP2Standing(snapshot).join('\n'), /vNext runtime is incomplete/u);
 });

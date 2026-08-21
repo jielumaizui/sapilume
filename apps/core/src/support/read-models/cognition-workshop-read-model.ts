@@ -5,9 +5,7 @@ import {
   ExplicitCommandResultSchema,
   type CognitionOperationState,
 } from '../../modules/cognition/cognition-contract.js';
-import {
-  cognitionWorkshopOperationReasonCode,
-} from '../../modules/cognition/cognition-workshop-contract.js';
+import { cognitionWorkshopOperationReasonCode } from '../../modules/cognition/cognition-workshop-contract.js';
 import { parseQualityFindingOwnerObjectId } from '../../modules/cognition/cognition-quality-contract.js';
 import type { WorkshopQualityFinding, WorkshopRow } from './read-model-contract.js';
 
@@ -134,13 +132,14 @@ export class CognitionWorkshopReadModel {
        ON CONFLICT(finding_key, finding_version) DO NOTHING`,
       payload,
     ).changes;
-    const existing = this.db.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM json_each(?) AS selected
+    const existing =
+      this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM json_each(?) AS selected
        JOIN app_cognition_workshop_findings AS finding
          ON finding.finding_key = selected.value ->> '$.findingKey'
         AND finding.finding_version = CAST(selected.value ->> '$.findingVersion' AS INTEGER)`,
-      payload,
-    )?.count ?? 0;
+        payload,
+      )?.count ?? 0;
     if (changed > versions.length || existing !== versions.length) throw new CognitionStateCorrupt();
   }
 
@@ -157,44 +156,44 @@ export class CognitionWorkshopReadModel {
       parameters.push(...input.statuses);
     }
     parameters.push(input.limit);
-    return this.db.all<{
-      projection_seq: number;
-      finding_key: string;
-      finding_version: number;
-      finding_kind: string;
-      object_kind: string;
-      object_id: string;
-      cognition_ids_json: string;
-      detail_json: string;
-      status: 'OPEN' | 'RESOLVED';
-      active_from_ms: number;
-      evaluated_at_ms: number;
-    }>(
-      `SELECT projection_seq, finding_key, finding_version, finding_kind, object_kind, object_id,
+    return this.db
+      .all<{
+        projection_seq: number;
+        finding_key: string;
+        finding_version: number;
+        finding_kind: string;
+        object_kind: string;
+        object_id: string;
+        cognition_ids_json: string;
+        detail_json: string;
+        status: 'OPEN' | 'RESOLVED';
+        active_from_ms: number;
+        evaluated_at_ms: number;
+      }>(
+        `SELECT projection_seq, finding_key, finding_version, finding_kind, object_kind, object_id,
               cognition_ids_json, detail_json, status, active_from_ms, evaluated_at_ms
        FROM app_cognition_workshop_findings
        WHERE ${predicates.join(' AND ')}
        ORDER BY projection_seq DESC LIMIT ?`,
-      ...parameters,
-    ).map((row) => ({
-      findingKey: row.finding_key,
-      findingVersion: row.finding_version,
-      findingKind: row.finding_kind,
-      objectKind: row.object_kind,
-      objectId: row.object_id,
-      cognitionIds: JSON.parse(row.cognition_ids_json) as string[],
-      detail: JSON.parse(row.detail_json) as Record<string, string | number | boolean | null>,
-      status: row.status,
-      activeFromMs: row.active_from_ms,
-      evaluatedAtMs: row.evaluated_at_ms,
-      projectionSequence: row.projection_seq,
-    }));
+        ...parameters,
+      )
+      .map((row) => ({
+        findingKey: row.finding_key,
+        findingVersion: row.finding_version,
+        findingKind: row.finding_kind,
+        objectKind: row.object_kind,
+        objectId: row.object_id,
+        cognitionIds: JSON.parse(row.cognition_ids_json) as string[],
+        detail: JSON.parse(row.detail_json) as Record<string, string | number | boolean | null>,
+        status: row.status,
+        activeFromMs: row.active_from_ms,
+        evaluatedAtMs: row.evaluated_at_ms,
+        projectionSequence: row.projection_seq,
+      }));
   }
 
   qualityHighSequence(): number {
-    return this.db.get<{ high: number }>(
-      'SELECT COALESCE(MAX(projection_seq), 0) AS high FROM app_cognition_workshop_findings',
-    )?.high ?? 0;
+    return this.db.get<{ high: number }>('SELECT COALESCE(MAX(projection_seq), 0) AS high FROM app_cognition_workshop_findings')?.high ?? 0;
   }
 
   list(input: {
@@ -214,31 +213,37 @@ export class CognitionWorkshopReadModel {
       parameters.push(input.cursor.createdAtMs, input.cursor.createdAtMs, input.cursor.operationId);
     }
     parameters.push(input.limit);
-    return this.db.all<WorkshopProjectionRow>(
-      `SELECT operation_id, state, final_result, detail_code, result_revision_id,
+    return this.db
+      .all<WorkshopProjectionRow>(
+        `SELECT operation_id, state, final_result, detail_code, result_revision_id,
               created_at_ms, updated_at_ms
        FROM app_cognition_workshop_rows
        ${predicates.length === 0 ? '' : `WHERE ${predicates.join(' AND ')}`}
        ORDER BY created_at_ms DESC, operation_id DESC LIMIT ?`,
-      ...parameters,
-    ).map(toWorkshopRow);
+        ...parameters,
+      )
+      .map(toWorkshopRow);
   }
 
   snapshotHighRowId(): string {
-    return this.db.get<{ high_row_id: string }>(
-      `SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) AS high_row_id
+    return (
+      this.db.get<{ high_row_id: string }>(
+        `SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) AS high_row_id
        FROM app_cognition_workshop_rows`,
-    )?.high_row_id ?? '0';
+      )?.high_row_id ?? '0'
+    );
   }
 
   count(input: { snapshotHighRowId: string; states: readonly CognitionOperationState[] }): number {
-    return this.db.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM app_cognition_workshop_rows
+    return (
+      this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM app_cognition_workshop_rows
        WHERE rowid <= CAST(? AS INTEGER)
          ${input.states.length === 0 ? '' : `AND state IN (${input.states.map(() => '?').join(', ')})`}`,
-      input.snapshotHighRowId,
-      ...input.states,
-    )?.count ?? 0;
+        input.snapshotHighRowId,
+        ...input.states,
+      )?.count ?? 0
+    );
   }
 
   row(operationId: string): WorkshopRow | null {
@@ -254,9 +259,7 @@ export class CognitionWorkshopReadModel {
 
 function toWorkshopRow(row: WorkshopProjectionRow): WorkshopRow {
   const state = CognitionOperationStateSchema.safeParse(row.state);
-  const finalResult = row.final_result === null
-    ? null
-    : ExplicitCommandResultSchema.safeParse(row.final_result);
+  const finalResult = row.final_result === null ? null : ExplicitCommandResultSchema.safeParse(row.final_result);
   if (!state.success || (finalResult !== null && !finalResult.success)) {
     throw new CognitionStateCorrupt();
   }

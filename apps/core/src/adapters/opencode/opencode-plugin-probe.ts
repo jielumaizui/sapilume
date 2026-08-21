@@ -1,8 +1,6 @@
 import { join } from 'node:path';
 import type { OpenCodePluginProbe, OpenCodePluginStatus } from './opencode-observation.js';
-import {
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
   isOpenCodePluginExpectationAbsolute,
   openCodePluginDefinitionDigest,
@@ -22,7 +20,11 @@ export class FileOpenCodePluginProbe implements OpenCodePluginProbe {
   probeOpenCodePlugin(): Promise<OpenCodePluginStatus> {
     try {
       if (this.expectation === undefined || !isOpenCodePluginExpectationAbsolute(this.expectation)) {
-        return Promise.resolve({ configured: false, definitionDigest: null, error: 'Plugin expectation requires absolute runtime paths' });
+        return Promise.resolve({
+          configured: false,
+          definitionDigest: null,
+          error: 'Plugin expectation requires absolute runtime paths',
+        });
       }
       const pluginPath = join(this.pluginDir, OPENCODE_PLUGIN_FILENAME);
       let source: string;
@@ -43,12 +45,20 @@ export class FileOpenCodePluginProbe implements OpenCodePluginProbe {
         installationId = readUtf8RegularFileNoFollow(this.expectation.installationIdPath, 256).content.trim();
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-          return Promise.resolve({ configured: false, definitionDigest: null, error: 'Sapilume OpenCode installation identity is missing' });
+          return Promise.resolve({
+            configured: false,
+            definitionDigest: null,
+            error: 'Sapilume OpenCode installation identity is missing',
+          });
         }
         throw error;
       }
       if (installationId !== this.expectation.installationId) {
-        return Promise.resolve({ configured: false, definitionDigest: null, error: 'Sapilume OpenCode installation identity differs from this data directory' });
+        return Promise.resolve({
+          configured: false,
+          definitionDigest: null,
+          error: 'Sapilume OpenCode installation identity differs from this data directory',
+        });
       }
       return Promise.resolve({
         configured: true,

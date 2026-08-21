@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync,
-} from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
-  walkArtifactFilesV1,
-} from './artifact-tree.js';
-import {
-  directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, publishOwnerOnlyDirectory,
-  parseArtifactPathV1, rootIdentityV1, validateArtifactPathSetV1, verifyRootIdentityV1,
+  directoryIdentity,
+  fsyncDirectory,
+  ownerOnlyDirectoryIdentity,
+  publishOwnerOnlyDirectory,
+  parseArtifactPathV1,
+  rootIdentityV1,
+  validateArtifactPathSetV1,
+  verifyRootIdentityV1,
   type DirectoryIdentity,
 } from './fs-target-discipline.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
@@ -21,10 +23,14 @@ import {
   type InstallationLifecyclePayload,
   type InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
-
+import {
+  LifecycleOperationArtifactInvalid,
+  lifecycleOperationArtifactInvalid as invalid,
+  type ReadLifecycleAction,
+} from './lifecycle-operation-artifact-contract.js';
+export { LifecycleOperationArtifactInvalid, type ReadLifecycleAction } from './lifecycle-operation-artifact-contract.js';
 type Operation = NonNullable<
-  InstallationLifecyclePayload['coordinatorPayload']['currentOperation']
-  | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
+  InstallationLifecyclePayload['coordinatorPayload']['currentOperation'] | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
 >;
 type Artifact = NonNullable<Operation['phasePayload']['operationArtifact']>;
 
@@ -34,35 +40,28 @@ const MAX_TOTAL_BYTES = 1024 ** 3;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const ALLOWED_SCHEMAS = Object.freeze({
   BASELINE_ADOPT: new Set([
-    'BASELINE_ADOPT_FACTS_V1', 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1', 'EXTERNAL_ASSET_INVENTORY_V1',
-    'SAPILUME_EXECUTABLE_GENERATION_V1', 'SAPILUME_RUNTIME_INVENTORY_V1', 'LIFECYCLE_ACTION_PLAN_V1',
-    'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
+    'BASELINE_ADOPT_FACTS_V1',
+    'LEGACY_MANAGED_OUTPUT_INVENTORY_V1',
+    'EXTERNAL_ASSET_INVENTORY_V1',
+    'SAPILUME_EXECUTABLE_GENERATION_V1',
+    'SAPILUME_RUNTIME_INVENTORY_V1',
+    'LIFECYCLE_ACTION_PLAN_V1',
+    'LIFECYCLE_ACTION_STATE_BYTES_V1',
+    'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
   ]),
   INSTALL: new Set([
-    'INSTALL_FACTS_V1', 'SAPILUME_EXECUTABLE_GENERATION_V1', 'SAPILUME_RUNTIME_INVENTORY_V1',
-    'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
-  ]),
-  REPAIR: new Set([
-    'REPAIR_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1',
+    'INSTALL_FACTS_V1',
+    'SAPILUME_EXECUTABLE_GENERATION_V1',
+    'SAPILUME_RUNTIME_INVENTORY_V1',
+    'LIFECYCLE_ACTION_PLAN_V1',
+    'LIFECYCLE_ACTION_STATE_BYTES_V1',
     'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
   ]),
-  UNINSTALL: new Set([
-    'UNINSTALL_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1',
-    'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
-  ]),
+  REPAIR: new Set(['REPAIR_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
+  UNINSTALL: new Set(['UNINSTALL_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
   PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
   PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
 });
-
-export class LifecycleOperationArtifactInvalid extends Error {
-  readonly code = 'LIFECYCLE_OPERATION_ARTIFACT_INVALID';
-  constructor(detail: string) {
-    super(`Sapilume lifecycle operation artifact is invalid: ${detail}`);
-    this.name = 'LifecycleOperationArtifactInvalid';
-  }
-}
-
-const invalid = (detail: string): LifecycleOperationArtifactInvalid => new LifecycleOperationArtifactInvalid(detail);
 
 interface ManifestEntry {
   readonly path: string;
@@ -73,30 +72,43 @@ interface ManifestEntry {
 
 const FACT_KEYS = Object.freeze({
   BASELINE_ADOPT: [
-    'schema', 'operationId', 'legacyDataRootIdentity', 'legacyDatabaseSha256',
-    'legacyInstallationIdentityRef', 'oldServiceDefinitionRef', 'oldCredentialRefs',
-    'oldExternalAssets', 'oldExternalEffects', 'targetPair', 'managedInventoryRef',
-    'externalAssetInventoryRef', 'fence', 'rollbackActionsRef',
+    'schema',
+    'operationId',
+    'legacyDataRootIdentity',
+    'legacyDatabaseSha256',
+    'legacyInstallationIdentityRef',
+    'oldServiceDefinitionRef',
+    'oldCredentialRefs',
+    'oldExternalAssets',
+    'oldExternalEffects',
+    'targetPair',
+    'managedInventoryRef',
+    'externalAssetInventoryRef',
+    'fence',
+    'rollbackActionsRef',
   ],
-  INSTALL: [
-    'schema', 'operationId', 'installMode', 'targetPair',
-    'serviceDefinitionRef', 'createdCredentialRefs', 'cleanupPlanRef',
-  ],
-  REPAIR: [
-    'schema', 'operationId', 'repairScope', 'expectedPair', 'beforeStateRef',
-    'expectedStateRef', 'actionPlanRef',
-  ],
-  UNINSTALL: [
-    'schema', 'operationId', 'uninstallMode',
-    'deletionPlanRef', 'deletionAuthorizationDigest',
-  ],
+  INSTALL: ['schema', 'operationId', 'installMode', 'targetPair', 'serviceDefinitionRef', 'createdCredentialRefs', 'cleanupPlanRef'],
+  REPAIR: ['schema', 'operationId', 'repairScope', 'expectedPair', 'beforeStateRef', 'expectedStateRef', 'actionPlanRef'],
+  UNINSTALL: ['schema', 'operationId', 'uninstallMode', 'deletionPlanRef', 'deletionAuthorizationDigest'],
   PORTABLE_RESTORE_ACTIVATION: [
-    'schema', 'operationId', 'archiveFileIdentity', 'emptyTargetDigest', 'handoffDigest',
-    'previousPair', 'targetPair', 'stagingValidationReceipt',
+    'schema',
+    'operationId',
+    'archiveFileIdentity',
+    'emptyTargetDigest',
+    'handoffDigest',
+    'previousPair',
+    'targetPair',
+    'stagingValidationReceipt',
   ],
   PACKAGE_UPGRADE: [
-    'schema', 'operationId', 'packageIdentity', 'trustIdentity', 'previousPair', 'targetPair',
-    'previousExecutableInventoryRef', 'migrationPlanDigest',
+    'schema',
+    'operationId',
+    'packageIdentity',
+    'trustIdentity',
+    'previousPair',
+    'targetPair',
+    'previousExecutableInventoryRef',
+    'migrationPlanDigest',
   ],
 } satisfies Record<Operation['kind'], readonly string[]>);
 
@@ -108,24 +120,24 @@ function factsSchema(kind: Operation['kind']): string {
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
-  return actual.length === expected.length
-    && [...expected].sort().every((key, index) => actual[index] === key);
+  return actual.length === expected.length && [...expected].sort().every((key, index) => actual[index] === key);
 }
 
-function validateEntryRef(
-  value: unknown,
-  entries: readonly ManifestEntry[],
-  expectedSchema: string,
-): void {
+function validateEntryRef(value: unknown, entries: readonly ManifestEntry[], expectedSchema: string): void {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('artifact entry ref is not an object');
   const ref = value as Record<string, unknown>;
-  if (!exactKeys(ref, ['path', 'contentSchema', 'bytes', 'sha256'])
-    || ref['contentSchema'] !== expectedSchema || typeof ref['path'] !== 'string'
-    || !Number.isSafeInteger(ref['bytes']) || typeof ref['sha256'] !== 'string') {
+  if (
+    !exactKeys(ref, ['path', 'contentSchema', 'bytes', 'sha256']) ||
+    ref['contentSchema'] !== expectedSchema ||
+    typeof ref['path'] !== 'string' ||
+    !Number.isSafeInteger(ref['bytes']) ||
+    typeof ref['sha256'] !== 'string'
+  ) {
     throw invalid('artifact entry ref contract is invalid');
   }
-  const matching = entries.filter((entry) => entry.path === ref['path']
-    && entry.contentSchema === ref['contentSchema'] && entry.bytes === ref['bytes'] && entry.sha256 === ref['sha256']);
+  const matching = entries.filter(
+    (entry) => entry.path === ref['path'] && entry.contentSchema === ref['contentSchema'] && entry.bytes === ref['bytes'] && entry.sha256 === ref['sha256'],
+  );
   if (matching.length !== 1) throw invalid('artifact entry ref does not resolve exactly once');
 }
 
@@ -139,8 +151,7 @@ function validateFactsContent(
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('facts body is not an object');
   const value = parsed as Record<string, unknown>;
-  if (!exactKeys(value, FACT_KEYS[kind]) || value['schema'] !== factsSchema(kind)
-    || value['operationId'] !== operationId) {
+  if (!exactKeys(value, FACT_KEYS[kind]) || value['schema'] !== factsSchema(kind) || value['operationId'] !== operationId) {
     throw invalid('facts body is not the exact operation contract');
   }
   if (kind === 'PORTABLE_RESTORE_ACTIVATION') {
@@ -160,18 +171,19 @@ function validateFactsContent(
       platform: pair.platform,
       arch: pair.arch,
     });
-    if (Buffer.byteLength(canonicalJsonScj1(stagingValidationReceipt, invalid), 'utf8') > 16 * 1024
-      || previousPair.pairId === targetPair.pairId
-      || previousPair.dataGenerationId === targetPair.dataGenerationId
-      || previousPair.executableGenerationId !== targetPair.executableGenerationId
-      || canonicalJsonScj1(executableProjection(previousPair), invalid)
-        !== canonicalJsonScj1(executableProjection(targetPair), invalid)
-      || stagingValidationReceipt.dataGenerationId !== targetPair.dataGenerationId
-      || canonicalJsonScj1(stagingValidationReceipt.dataRootIdentity, invalid) !== canonicalJsonScj1(targetPair.dataDirIdentity, invalid)
-      || stagingValidationReceipt.activePairBindingId !== targetPair.activePairBindingId
-      || stagingValidationReceipt.schemaFamily !== targetPair.schemaFamily
-      || stagingValidationReceipt.schemaVersion !== targetPair.schemaVersion
-      || stagingValidationReceipt.restoreEpoch !== targetPair.restoreEpoch) {
+    if (
+      Buffer.byteLength(canonicalJsonScj1(stagingValidationReceipt, invalid), 'utf8') > 16 * 1024 ||
+      previousPair.pairId === targetPair.pairId ||
+      previousPair.dataGenerationId === targetPair.dataGenerationId ||
+      previousPair.executableGenerationId !== targetPair.executableGenerationId ||
+      canonicalJsonScj1(executableProjection(previousPair), invalid) !== canonicalJsonScj1(executableProjection(targetPair), invalid) ||
+      stagingValidationReceipt.dataGenerationId !== targetPair.dataGenerationId ||
+      canonicalJsonScj1(stagingValidationReceipt.dataRootIdentity, invalid) !== canonicalJsonScj1(targetPair.dataDirIdentity, invalid) ||
+      stagingValidationReceipt.activePairBindingId !== targetPair.activePairBindingId ||
+      stagingValidationReceipt.schemaFamily !== targetPair.schemaFamily ||
+      stagingValidationReceipt.schemaVersion !== targetPair.schemaVersion ||
+      stagingValidationReceipt.restoreEpoch !== targetPair.restoreEpoch
+    ) {
       throw invalid('portable restore facts do not bind the previous and target pair exactly');
     }
     if (entries.length !== 1) throw invalid('portable restore artifact must contain only facts.scj1');
@@ -180,8 +192,12 @@ function validateFactsContent(
   if (kind === 'PACKAGE_UPGRADE') {
     const facts = PackageUpgradeFactsV3Schema.safeParse(value);
     if (!facts.success) throw invalid(`package upgrade facts are invalid: ${facts.error.issues[0]?.message ?? 'unknown issue'}`);
-    if (entries.length > 2 || entries.some(({ path, contentSchema }) => path !== 'facts.scj1'
-      && (path !== 'executable-inventory.scj1' || contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'))) {
+    if (
+      entries.length > 2 ||
+      entries.some(
+        ({ path, contentSchema }) => path !== 'facts.scj1' && (path !== 'executable-inventory.scj1' || contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'),
+      )
+    ) {
       throw invalid('package upgrade artifact contains an unrelated entry');
     }
     validateEntryRef(facts.data.previousExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
@@ -214,8 +230,7 @@ function validateFactsContent(
 function parseFacts(root: string, entries: readonly ManifestEntry[], operationId: string, kind: Operation['kind']): Readonly<Record<string, unknown>> {
   const entry = entries.find(({ path }) => path === 'facts.scj1')!;
   const facts = readUtf8RegularFileNoFollow(join(root, 'facts.scj1'), entry.bytes);
-  if (facts.identity.size !== entry.bytes
-    || createHash('sha256').update(Buffer.from(facts.content, 'utf8')).digest('hex') !== entry.sha256) {
+  if (facts.identity.size !== entry.bytes || createHash('sha256').update(Buffer.from(facts.content, 'utf8')).digest('hex') !== entry.sha256) {
     throw invalid('facts bytes differ from the manifest');
   }
   return validateFactsContent(facts.content, entry.bytes, operationId, kind, entries);
@@ -225,24 +240,39 @@ function validateActionPlanContent(content: string, bytes: number, entries: read
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes: bytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('action plan is not an object');
   const value = parsed as Record<string, unknown>;
-  if (!exactKeys(value, ['schema', 'actions']) || value['schema'] !== 'LIFECYCLE_ACTION_PLAN_V1'
-    || !Array.isArray(value['actions']) || value['actions'].length > 256) throw invalid('action plan envelope is invalid');
+  if (
+    !exactKeys(value, ['schema', 'actions']) ||
+    value['schema'] !== 'LIFECYCLE_ACTION_PLAN_V1' ||
+    !Array.isArray(value['actions']) ||
+    value['actions'].length > 256
+  )
+    throw invalid('action plan envelope is invalid');
   const claimed = new Set<string>();
   value['actions'].forEach((raw, ordinal) => {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('action plan item is not an object');
     const action = raw as Record<string, unknown>;
-    if (!exactKeys(action, ['ordinal', 'ownerKind', 'actionKind', 'objectRef']) || action['ordinal'] !== ordinal
-      || !['SERVICE', 'IDENTITY', 'CREDENTIAL', 'EXTERNAL_EFFECT', 'EXTERNAL_ASSET', 'DATA', 'EXECUTABLE', 'MANAGED_OUTPUT'].includes(String(action['ownerKind']))
-      || !['CREATE', 'REPLACE', 'DELETE', 'REGISTER', 'UNREGISTER'].includes(String(action['actionKind']))
-      || typeof action['objectRef'] !== 'string' || Buffer.byteLength(action['objectRef']) < 1 || Buffer.byteLength(action['objectRef']) > 8192) {
+    if (
+      !exactKeys(action, ['ordinal', 'ownerKind', 'actionKind', 'objectRef']) ||
+      action['ordinal'] !== ordinal ||
+      !['SERVICE', 'IDENTITY', 'CREDENTIAL', 'EXTERNAL_EFFECT', 'EXTERNAL_ASSET', 'DATA', 'EXECUTABLE', 'MANAGED_OUTPUT'].includes(
+        String(action['ownerKind']),
+      ) ||
+      !['CREATE', 'REPLACE', 'DELETE', 'REGISTER', 'UNREGISTER'].includes(String(action['actionKind'])) ||
+      typeof action['objectRef'] !== 'string' ||
+      Buffer.byteLength(action['objectRef']) < 1 ||
+      Buffer.byteLength(action['objectRef']) > 8192
+    ) {
       throw invalid('action plan item contract is invalid');
     }
-    const stateNames = action['actionKind'] === 'CREATE' || action['actionKind'] === 'REGISTER'
-      ? ['after'] : action['actionKind'] === 'REPLACE' ? ['before', 'after'] : ['before'];
+    const stateNames =
+      action['actionKind'] === 'CREATE' || action['actionKind'] === 'REGISTER'
+        ? ['after']
+        : action['actionKind'] === 'REPLACE'
+          ? ['before', 'after']
+          : ['before'];
     for (const stateName of stateNames) {
       const path = `action-states/${String(ordinal).padStart(3, '0')}/${stateName}.bin`;
-      const expectedSchema = action['ownerKind'] === 'CREDENTIAL'
-        ? 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1' : 'LIFECYCLE_ACTION_STATE_BYTES_V1';
+      const expectedSchema = action['ownerKind'] === 'CREDENTIAL' ? 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1' : 'LIFECYCLE_ACTION_STATE_BYTES_V1';
       if (entries.filter((entry) => entry.path === path && entry.contentSchema === expectedSchema).length !== 1) {
         throw invalid('action state mapping is incomplete or ambiguous');
       }
@@ -256,10 +286,13 @@ function validateCredentialObservation(content: string, bytes: number): void {
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes: bytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('credential observation is not an object');
   const value = parsed as Record<string, unknown>;
-  if (!exactKeys(value, ['schema', 'service', 'account', 'presence'])
-    || value['schema'] !== 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1'
-    || typeof value['service'] !== 'string' || typeof value['account'] !== 'string'
-    || !['ABSENT', 'PRESENT'].includes(String(value['presence']))) {
+  if (
+    !exactKeys(value, ['schema', 'service', 'account', 'presence']) ||
+    value['schema'] !== 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1' ||
+    typeof value['service'] !== 'string' ||
+    typeof value['account'] !== 'string' ||
+    !['ABSENT', 'PRESENT'].includes(String(value['presence']))
+  ) {
     throw invalid('credential observation contract is invalid');
   }
 }
@@ -268,8 +301,7 @@ function validateActionPlansFromDisk(root: string, entries: readonly ManifestEnt
   const claimed = new Set<string>();
   for (const entry of entries.filter(({ contentSchema }) => contentSchema === 'LIFECYCLE_ACTION_PLAN_V1')) {
     const content = readUtf8RegularFileNoFollow(join(root, entry.path), entry.bytes);
-    if (content.identity.size !== entry.bytes
-      || createHash('sha256').update(Buffer.from(content.content, 'utf8')).digest('hex') !== entry.sha256) {
+    if (content.identity.size !== entry.bytes || createHash('sha256').update(Buffer.from(content.content, 'utf8')).digest('hex') !== entry.sha256) {
       throw invalid('action plan bytes differ from the manifest');
     }
     for (const path of validateActionPlanContent(content.content, entry.bytes, entries)) claimed.add(path);
@@ -294,11 +326,9 @@ function writeOwnerFile(root: DirectoryIdentity, path: string, bytes: Uint8Array
   const parentPath = join(root.path, ...parsed.components.slice(0, -1));
   secureNativeFiles.ensureOwnerOnlyDirectory(parentPath);
   const parent = directoryIdentity(parentPath, invalid);
-  const descriptor = secureNativeFiles.createOwnerOnlyRegularFile(
-    parent.path, BigInt(parent.dev), BigInt(parent.ino), parsed.components.at(-1)!,
-  );
+  const descriptor = secureNativeFiles.createOwnerOnlyRegularFile(parent.path, BigInt(parent.dev), BigInt(parent.ino), parsed.components.at(-1)!);
   try {
-    for (let offset = 0; offset < bytes.length;) {
+    for (let offset = 0; offset < bytes.length; ) {
       const written = writeSync(descriptor, bytes, offset, bytes.length - offset);
       if (written <= 0) throw invalid(`write stalled for ${path}`);
       offset += written;
@@ -345,7 +375,10 @@ export function publishLifecycleOperationArtifact(input: {
     throw invalid('operation identity is not a canonical UUID leaf');
   }
   if (input.entries.length < 1 || input.entries.length > 1024) throw invalid('entry denominator is empty or oversized');
-  const sortedPaths = validateArtifactPathSetV1(input.entries.map(({ path }) => path), invalid);
+  const sortedPaths = validateArtifactPathSetV1(
+    input.entries.map(({ path }) => path),
+    invalid,
+  );
   const byPath = new Map(input.entries.map((entry) => [parseArtifactPathV1(entry.path, invalid).pathComparisonKey, entry]));
   let totalBytes = 0;
   const entries = sortedPaths.map(({ pathComparisonKey }) => {
@@ -380,12 +413,18 @@ export function publishLifecycleOperationArtifact(input: {
     const source = byPath.get(parseArtifactPathV1(manifestEntry.path, invalid).pathComparisonKey)!;
     validateCredentialObservation(Buffer.from(source.content).toString('utf8'), source.content.length);
   }
-  const manifestBytes = Buffer.from(canonicalJsonScj1({
-    schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1',
-    operationId: input.operationId,
-    kind: input.kind,
-    entries,
-  }, invalid), 'utf8');
+  const manifestBytes = Buffer.from(
+    canonicalJsonScj1(
+      {
+        schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1',
+        operationId: input.operationId,
+        kind: input.kind,
+        entries,
+      },
+      invalid,
+    ),
+    'utf8',
+  );
   if (manifestBytes.length > MAX_MANIFEST_BYTES) throw invalid('manifest exceeds its byte bound');
   secureNativeFiles.ensureOwnerOnlyDirectory(input.operationsRoot);
   const parent = directoryIdentity(input.operationsRoot, invalid);
@@ -403,7 +442,10 @@ export function publishLifecycleOperationArtifact(input: {
       manifestSha256: createHash('sha256').update(existingBytes).digest('hex'),
     };
     attestLifecycleOperationArtifact({
-      descriptor, operationId: input.operationId, kind: input.kind, operationsRoot: input.operationsRoot,
+      descriptor,
+      operationId: input.operationId,
+      kind: input.kind,
+      operationsRoot: input.operationsRoot,
     });
     return descriptor;
   }
@@ -427,13 +469,19 @@ export function publishLifecycleOperationArtifact(input: {
       manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     };
     attestLifecycleOperationArtifact({
-      descriptor, operationId: input.operationId, kind: input.kind, operationsRoot: input.operationsRoot,
+      descriptor,
+      operationId: input.operationId,
+      kind: input.kind,
+      operationsRoot: input.operationsRoot,
     });
     return descriptor;
   } catch (error) {
     if (!published) {
-      try { removeOwnedArtifactTree(staging, parent); }
-      catch (cleanupError) { throw new AggregateError([error, cleanupError], 'operation artifact publication and cleanup failed'); }
+      try {
+        removeOwnedArtifactTree(staging, parent);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'operation artifact publication and cleanup failed');
+      }
     }
     throw error;
   }
@@ -443,27 +491,42 @@ function parseManifest(content: string, operationId: string, kind: Operation['ki
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes: MAX_MANIFEST_BYTES });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('manifest is not an object');
   const manifest = parsed as Record<string, unknown>;
-  if (Object.keys(manifest).sort().join(',') !== 'entries,kind,operationId,schema'
-    || manifest['schema'] !== 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1'
-    || manifest['operationId'] !== operationId || manifest['kind'] !== kind
-    || !Array.isArray(manifest['entries']) || manifest['entries'].length < 1 || manifest['entries'].length > 1024) {
+  if (
+    Object.keys(manifest).sort().join(',') !== 'entries,kind,operationId,schema' ||
+    manifest['schema'] !== 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1' ||
+    manifest['operationId'] !== operationId ||
+    manifest['kind'] !== kind ||
+    !Array.isArray(manifest['entries']) ||
+    manifest['entries'].length < 1 ||
+    manifest['entries'].length > 1024
+  ) {
     throw invalid('manifest envelope is not exact');
   }
   let totalBytes = 0;
   const entries = manifest['entries'].map((value): ManifestEntry => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('manifest entry is not an object');
     const entry = value as Record<string, unknown>;
-    if (Object.keys(entry).sort().join(',') !== 'bytes,contentSchema,path,sha256'
-      || typeof entry['path'] !== 'string' || typeof entry['contentSchema'] !== 'string'
-      || !Number.isSafeInteger(entry['bytes']) || (entry['bytes'] as number) < 0 || (entry['bytes'] as number) > MAX_ENTRY_BYTES
-      || typeof entry['sha256'] !== 'string' || !SHA256.test(entry['sha256'])
-      || !ALLOWED_SCHEMAS[kind].has(entry['contentSchema'])) throw invalid('manifest entry contract is invalid');
+    if (
+      Object.keys(entry).sort().join(',') !== 'bytes,contentSchema,path,sha256' ||
+      typeof entry['path'] !== 'string' ||
+      typeof entry['contentSchema'] !== 'string' ||
+      !Number.isSafeInteger(entry['bytes']) ||
+      (entry['bytes'] as number) < 0 ||
+      (entry['bytes'] as number) > MAX_ENTRY_BYTES ||
+      typeof entry['sha256'] !== 'string' ||
+      !SHA256.test(entry['sha256']) ||
+      !ALLOWED_SCHEMAS[kind].has(entry['contentSchema'])
+    )
+      throw invalid('manifest entry contract is invalid');
     parseArtifactPathV1(entry['path'], invalid);
     totalBytes += entry['bytes'] as number;
     if (totalBytes > MAX_TOTAL_BYTES) throw invalid('manifest entries exceed the aggregate byte bound');
     return entry as unknown as ManifestEntry;
   });
-  const ordered = validateArtifactPathSetV1(entries.map(({ path }) => path), invalid);
+  const ordered = validateArtifactPathSetV1(
+    entries.map(({ path }) => path),
+    invalid,
+  );
   if (ordered.some((item, index) => item.path !== entries[index]?.path)) throw invalid('manifest entries are not canonically sorted');
   const expectedFacts = factsSchema(kind);
   if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === expectedFacts).length !== 1) {
@@ -513,16 +576,26 @@ export function attestLifecycleOperationArtifact(input: {
   }
   verifyRootIdentityV1(expectedRoot, input.descriptor.rootIdentity, invalid);
   const manifest = readUtf8RegularFileNoFollow(input.descriptor.manifestPath, MAX_MANIFEST_BYTES);
-  if (manifest.identity.size !== input.descriptor.manifestBytes
-    || createHash('sha256').update(Buffer.from(manifest.content, 'utf8')).digest('hex') !== input.descriptor.manifestSha256) {
+  if (
+    manifest.identity.size !== input.descriptor.manifestBytes ||
+    createHash('sha256').update(Buffer.from(manifest.content, 'utf8')).digest('hex') !== input.descriptor.manifestSha256
+  ) {
     throw invalid('manifest bytes or digest changed');
   }
   const entries = parseManifest(manifest.content, input.operationId, input.kind);
-  const actual = walkArtifactFilesV1({ root: expectedRoot, invalid, maximumFiles: 1025, maximumFileBytes: MAX_ENTRY_BYTES, maximumTotalBytes: MAX_TOTAL_BYTES + MAX_MANIFEST_BYTES });
+  const actual = walkArtifactFilesV1({
+    root: expectedRoot,
+    invalid,
+    maximumFiles: 1025,
+    maximumFileBytes: MAX_ENTRY_BYTES,
+    maximumTotalBytes: MAX_TOTAL_BYTES + MAX_MANIFEST_BYTES,
+  });
   const expected = [
     ...entries.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256, modeClass: 'REGULAR_0644' as const })),
     {
-      path: 'manifest.scj1', bytes: manifest.identity.size, sha256: input.descriptor.manifestSha256,
+      path: 'manifest.scj1',
+      bytes: manifest.identity.size,
+      sha256: input.descriptor.manifestSha256,
       modeClass: 'REGULAR_0644' as const,
     },
   ].sort((left, right) => parseArtifactPathV1(left.path, invalid).pathComparisonKey.localeCompare(parseArtifactPathV1(right.path, invalid).pathComparisonKey));
@@ -596,15 +669,6 @@ export function lifecycleOperationArtifactState(input: {
   }
 }
 
-export interface ReadLifecycleAction {
-  readonly ordinal: number;
-  readonly ownerKind: string;
-  readonly actionKind: string;
-  readonly objectRef: string;
-  readonly before: Uint8Array | null;
-  readonly after: Uint8Array | null;
-}
-
 /** Resolves one facts-bound action plan and its deterministic state bytes. */
 export function readLifecycleActionPlan(input: {
   readonly descriptor: Artifact;
@@ -621,15 +685,17 @@ export function readLifecycleActionPlan(input: {
   const parsed = parseCanonicalJsonScj1(content.content, invalid, { maximumBytes: ref.bytes }) as {
     actions: Array<{ ordinal: number; ownerKind: string; actionKind: string; objectRef: string }>;
   };
-  return Object.freeze(parsed.actions.map((action) => {
-    const state = (name: 'before' | 'after'): Uint8Array | null => {
-      const path = `action-states/${String(action.ordinal).padStart(3, '0')}/${name}.bin`;
-      const manifest = entries.find((entry) => entry.path === path);
-      if (manifest === undefined) return null;
-      return readEntryBytes(join(input.descriptor.root, path), manifest);
-    };
-    return Object.freeze({ ...action, before: state('before'), after: state('after') });
-  }));
+  return Object.freeze(
+    parsed.actions.map((action) => {
+      const state = (name: 'before' | 'after'): Uint8Array | null => {
+        const path = `action-states/${String(action.ordinal).padStart(3, '0')}/${name}.bin`;
+        const manifest = entries.find((entry) => entry.path === path);
+        if (manifest === undefined) return null;
+        return readEntryBytes(join(input.descriptor.root, path), manifest);
+      };
+      return Object.freeze({ ...action, before: state('before'), after: state('after') });
+    }),
+  );
 }
 
 /** Deletes only a fully attested immutable artifact root, deepest objects first. */
@@ -645,12 +711,14 @@ export function removeLifecycleOperationArtifact(input: {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  if (input.descriptor.root !== join(input.operationsRoot, input.operationId)
-    || input.descriptor.manifestPath !== join(input.descriptor.root, 'manifest.scj1')) {
+  if (
+    input.descriptor.root !== join(input.operationsRoot, input.operationId) ||
+    input.descriptor.manifestPath !== join(input.descriptor.root, 'manifest.scj1')
+  ) {
     throw invalid('artifact paths are not bound to the operation root');
   }
   verifyRootIdentityV1(input.descriptor.root, input.descriptor.rootIdentity, invalid);
-  let manifest;
+  let manifest: ReturnType<typeof readUtf8RegularFileNoFollow>;
   try {
     manifest = readUtf8RegularFileNoFollow(input.descriptor.manifestPath, MAX_MANIFEST_BYTES);
   } catch (error) {
@@ -660,20 +728,23 @@ export function removeLifecycleOperationArtifact(input: {
       throw invalid('recoverable cleanup lost its manifest before all entries');
     }
     const operations = directoryIdentity(input.operationsRoot, invalid);
-    secureNativeFiles.removeOwnerOnlyDirectory(
-      root.path, BigInt(root.dev), BigInt(root.ino), BigInt(operations.dev), BigInt(operations.ino),
-    );
+    secureNativeFiles.removeOwnerOnlyDirectory(root.path, BigInt(root.dev), BigInt(root.ino), BigInt(operations.dev), BigInt(operations.ino));
     return;
   }
-  if (manifest.identity.size !== input.descriptor.manifestBytes
-    || createHash('sha256').update(Buffer.from(manifest.content, 'utf8')).digest('hex') !== input.descriptor.manifestSha256) {
+  if (
+    manifest.identity.size !== input.descriptor.manifestBytes ||
+    createHash('sha256').update(Buffer.from(manifest.content, 'utf8')).digest('hex') !== input.descriptor.manifestSha256
+  ) {
     throw invalid('manifest changed during recoverable cleanup');
   }
   const entries = parseManifest(manifest.content, input.operationId, input.kind);
   const root = ownerOnlyDirectoryIdentity(input.descriptor.root, invalid);
   const expected = new Map(entries.map((entry) => [parseArtifactPathV1(entry.path, invalid).pathComparisonKey, entry]));
   const actual = walkArtifactFilesV1({
-    root: root.path, invalid, maximumFiles: 1025, maximumFileBytes: MAX_ENTRY_BYTES,
+    root: root.path,
+    invalid,
+    maximumFiles: 1025,
+    maximumFileBytes: MAX_ENTRY_BYTES,
     maximumTotalBytes: MAX_TOTAL_BYTES + MAX_MANIFEST_BYTES,
   });
   const manifestActual = actual.find(({ path }) => path === 'manifest.scj1');
@@ -692,9 +763,7 @@ export function removeLifecycleOperationArtifact(input: {
     const path = join(root.path, ...parseArtifactPathV1(relative, invalid).components);
     const metadata = lstatSync(path, { bigint: true });
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) throw invalid('artifact changed before deletion');
-    secureNativeFiles.removeOwnerOnlyArtifactRegularFile(
-      path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, false,
-    );
+    secureNativeFiles.removeOwnerOnlyArtifactRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, false);
   }
   const directories = new Set<string>();
   for (const { path } of entries) {

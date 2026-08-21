@@ -64,29 +64,36 @@ function triggerPathExists(pattern) {
   const parent = dirname(prefix);
   const leafPrefix = prefix.slice(parent.length + (parent === '.' ? 0 : 1));
   const absoluteParent = join(root, parent);
-  return existsSync(absoluteParent)
-    && readdirSync(absoluteParent, { encoding: 'utf8' }).some((name) => name.startsWith(leafPrefix));
+  return existsSync(absoluteParent) && readdirSync(absoluteParent, { encoding: 'utf8' }).some((name) => name.startsWith(leafPrefix));
 }
 
 requireText(reusable, 'fail-fast: false', 'Windows matrix must not cancel the other architecture');
 requireText(reusable, '- windows-2022\n          - windows-11-arm', 'Windows x64/ARM64 matrix drifted');
 requireReadOnlyPermissions(reusable, 1, 'reusable workflow permissions drifted');
 requireText(reusable, 'persist-credentials: false', 'checkout credentials must not persist');
-if (reusable.indexOf('- name: Create isolated runner roots')
-  >= reusable.indexOf('- name: Checkout exact event commit')) {
+if (reusable.indexOf('- name: Create isolated runner roots') >= reusable.indexOf('- name: Checkout exact event commit')) {
   fail('isolated profile roots must exist before checkout consumes the job environment');
 }
 requireText(reusable, 'retention-days: 1', 'remote receipts must expire after one day');
 requireText(reusable, 'if-no-files-found: error', 'missing remote receipt must fail');
-requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}',
-  'remote receipt artifact is not bound to the exact event commit');
+requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}', 'remote receipt artifact is not bound to the exact event commit');
 requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
 requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
 for (const variable of [
-  'SAPILUME_DATA_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR',
-  'HERMES_HOME', 'CLINE_HOME', 'OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH',
-  'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'NPM_CONFIG_USERCONFIG',
-]) requireText(reusable, `${variable}: $` + '{{ runner.temp }}', `${variable} escaped runner.temp`);
+  'SAPILUME_DATA_DIR',
+  'CODEX_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'OPENCODE_CONFIG_DIR',
+  'HERMES_HOME',
+  'CLINE_HOME',
+  'OPENCLAW_STATE_DIR',
+  'OPENCLAW_CONFIG_PATH',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'NPM_CONFIG_USERCONFIG',
+])
+  requireText(reusable, `${variable}: $` + '{{ runner.temp }}', `${variable} escaped runner.temp`);
 
 for (const match of reusable.matchAll(/^\s*uses:\s*([^\s#]+)/gmu)) {
   const action = match[1];
@@ -94,9 +101,15 @@ for (const match of reusable.matchAll(/^\s*uses:\s*([^\s#]+)/gmu)) {
     fail(`external action is not an approved immutable SHA: ${action}`);
   }
 }
-if (/pnpm\/action-setup|actions\/setup-node|@(?![a-f0-9]{40}(?:\s|$))/u.test(
-  reusable.split('\n').filter((line) => line.includes('uses: actions/')).join('\n'),
-)) fail('mutable or duplicate toolchain action remains');
+if (
+  /pnpm\/action-setup|actions\/setup-node|@(?![a-f0-9]{40}(?:\s|$))/u.test(
+    reusable
+      .split('\n')
+      .filter((line) => line.includes('uses: actions/'))
+      .join('\n'),
+  )
+)
+  fail('mutable or duplicate toolchain action remains');
 
 for (const suite of SUITES) {
   const path = `.github/workflows/p2-${suite}-windows.yml`;
@@ -113,7 +126,9 @@ for (const suite of SUITES) {
 }
 
 const workflowText = readdirSync(join(root, '.github/workflows'), { encoding: 'utf8' })
-  .filter((name) => name.endsWith('.yml')).map((name) => read(`.github/workflows/${name}`)).join('\n');
+  .filter((name) => name.endsWith('.yml'))
+  .map((name) => read(`.github/workflows/${name}`))
+  .join('\n');
 if (/\$\{\{\s*(?:secrets\.|github\.token\b)/u.test(workflowText)) {
   fail('Windows workflows must not consume repository secrets or the ambient token');
 }
@@ -129,9 +144,11 @@ requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEn
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
 requireText(headers, 'extractNodeSelection(archive, layout, selected, staging, fail)', 'Windows ZIP headers bypass the archive owner');
 if (headers.includes("extractTarSelection(archive, 'J'")) fail('tar-only header extraction remains');
-requireText(read('scripts/p2-windows-ci-receipt.mjs'),
+requireText(
+  read('scripts/p2-windows-ci-receipt.mjs'),
   'windowsRunnerArchitecture(input.runner) !== process.arch',
-  'Windows receipt does not bind runner label to the tested architecture');
+  'Windows receipt does not bind runner label to the tested architecture',
+);
 
 const scripts = packageJson.scripts;
 if (scripts['test:performance:p2-platform-reliability'] !== 'node scripts/p2-platform-reliability-gate.mjs performance') {
@@ -153,10 +170,21 @@ for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics
 const totalGate = read('scripts/p2-06-local-gate.mjs');
 let priorCommandOffset = -1;
 for (const command of [
-  "['install', '--offline', '--frozen-lockfile']", "['build']", "['typecheck']", "['test']",
-  "['test:coverage']", "['test:e2e']", "['test:performance']", "['test:p2-portable']",
-  "['test:p2-lifecycle']", "['test:p2-restore']", "['test:p2-package']", "['test:p2-diagnostics']",
-  "['check:p2-standing']", "['check:p1-global-invariants']", "['check:p2-platform-reliability']",
+  "['install', '--offline', '--frozen-lockfile']",
+  "['build']",
+  "['typecheck']",
+  "['test']",
+  "['test:coverage']",
+  "['test:e2e']",
+  "['test:performance']",
+  "['test:p2-portable']",
+  "['test:p2-lifecycle']",
+  "['test:p2-restore']",
+  "['test:p2-package']",
+  "['test:p2-diagnostics']",
+  "['check:p2-standing']",
+  "['check:p1-global-invariants']",
+  "['check:p2-platform-reliability']",
 ]) {
   const offset = totalGate.indexOf(command);
   if (offset <= priorCommandOffset) fail(`H total gate omits or reorders ${command}`);

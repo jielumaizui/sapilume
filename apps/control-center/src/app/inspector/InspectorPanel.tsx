@@ -1,16 +1,5 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from 'react';
-import {
-  NEEDS_ATTENTION_REGISTRY,
-  type NeedsAttentionReasonEntry,
-} from '@sapilume/core/needs-attention-contract';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { NEEDS_ATTENTION_REGISTRY, type NeedsAttentionReasonEntry } from '@sapilume/core/needs-attention-contract';
 import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
@@ -62,10 +51,7 @@ export function InspectorPanel() {
   const [languageBusy, setLanguageBusy] = useState(false);
   const [languageError, setLanguageError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
-  const entity = useMemo(
-    () => (session === null || descriptor === null ? null : resolveInspectorEntity(session, descriptor)),
-    [descriptor, session],
-  );
+  const entity = useMemo(() => (session === null || descriptor === null ? null : resolveInspectorEntity(session, descriptor)), [descriptor, session]);
 
   useEffect(() => {
     if (descriptor === null) {
@@ -99,9 +85,7 @@ export function InspectorPanel() {
       return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
     }
     if (entity?.kind === 'needs-attention') {
-      const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[
-        entity.value.code
-      ]?.[locale];
+      const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[entity.value.code]?.[locale];
       return entry?.title ?? t('needsAttentionDetailsTitle', locale);
     }
     if (entity?.kind === 'diagnostic-activity') {
@@ -153,68 +137,35 @@ export function InspectorPanel() {
         }
       }}
     >
-      <aside
-        ref={panel}
-        className={styles.panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="inspector-title"
-        onKeyDown={keepFocusInside}
-      >
+      <aside ref={panel} className={styles.panel} role="dialog" aria-modal="true" aria-labelledby="inspector-title" onKeyDown={keepFocusInside}>
         <header className={styles.header}>
           <div className={styles.titleBlock}>
             <p>{t('inspectorEyebrow', locale)}</p>
             <h2 id="inspector-title">{title}</h2>
           </div>
-          <button
-            ref={closeButton}
-            type="button"
-            className={styles.closeButton}
-            aria-label={t('inspectorClose', locale)}
-            onClick={closeInspector}
-          >
+          <button ref={closeButton} type="button" className={styles.closeButton} aria-label={t('inspectorClose', locale)} onClick={closeInspector}>
             <span aria-hidden="true">×</span>
           </button>
           <div className={styles.globalControls}>
-            <LanguageSwitch
-              locale={locale}
-              disabled={languageBusy}
-              onSelect={(next) => void changeLocale(next)}
-            />
-            <button
-              type="button"
-              aria-label={t('settingsThemeLabel', locale)}
-              onClick={() => setThemePreference(resolvedTheme === 'dawn' ? 'moon' : 'dawn')}
-            >
+            <LanguageSwitch locale={locale} disabled={languageBusy} onSelect={(next) => void changeLocale(next)} />
+            <button type="button" aria-label={t('settingsThemeLabel', locale)} onClick={() => setThemePreference(resolvedTheme === 'dawn' ? 'moon' : 'dawn')}>
               <span aria-hidden="true">{resolvedTheme === 'dawn' ? '☼' : '☾'}</span>
             </button>
           </div>
-          {languageError === null ? null : (
-            <p role="alert">{commandErrorText(languageError, locale)}</p>
-          )}
+          {languageError === null ? null : <p role="alert">{commandErrorText(languageError, locale)}</p>}
         </header>
         <div className={styles.body}>
           <Suspense fallback={<p role="status">{t('loading', locale)}</p>}>
             {entity?.kind === 'agent' ? (
-              <AgentInspectorContent
-                agent={entity.value}
-                locale={locale}
-                dataUses={session.dataUses}
-              />
+              <AgentInspectorContent agent={entity.value} locale={locale} dataUses={session.dataUses} />
             ) : entity?.kind === 'needs-attention' ? (
-              <NeedsAttentionInspectorContent
-                issue={entity.value}
-                locale={locale}
-                onDismissed={closeInspector}
-              />
+              <NeedsAttentionInspectorContent issue={entity.value} locale={locale} onDismissed={closeInspector} />
             ) : entity?.kind === 'diagnostic-activity' ? (
               <DiagnosticActivityInspectorContent activity={entity.value} locale={locale} />
             ) : descriptor.kind === 'source' ? (
               <SourceInspectorContent
                 sourceId={descriptor.id}
-                {...(descriptor.evidenceSpanId === undefined
-                  ? {}
-                  : { evidenceSpanId: descriptor.evidenceSpanId })}
+                {...(descriptor.evidenceSpanId === undefined ? {} : { evidenceSpanId: descriptor.evidenceSpanId })}
               />
             ) : descriptor.kind === 'cognition-operation' ? (
               <WorkshopInspectorContent operationId={descriptor.id} />

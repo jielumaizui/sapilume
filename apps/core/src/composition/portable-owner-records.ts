@@ -5,11 +5,9 @@ import type { SourceEvidencePortableExportReadPort } from '../modules/source-evi
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { type PortableExportOriginFact, type PortableExportOrigins } from './portable-export-origins.js';
+import type { PortableExportOriginFact, PortableExportOrigins } from './portable-export-origins.js';
 
-export const PORTABLE_OWNER_IDS = [
-  'user-control', 'data-lifecycle', 'source-evidence', 'cognition',
-] as const;
+export const PORTABLE_OWNER_IDS = ['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const;
 
 export type PortableOwnerId = (typeof PORTABLE_OWNER_IDS)[number];
 
@@ -17,12 +15,27 @@ export const PORTABLE_RECORD_TYPES: Readonly<Record<PortableOwnerId, readonly st
   'user-control': Object.freeze(['MODEL_PROFILE_CANDIDATE', 'USER']),
   'data-lifecycle': Object.freeze(['DELETION_GENERATION', 'DELETION_TOMBSTONE', 'RESTORE_EPOCH']),
   'source-evidence': Object.freeze([
-    'CONTENT_META', 'EVIDENCE', 'EVIDENCE_SPAN', 'FOLDER', 'ORGANIZATION', 'PORTABLE_ORIGIN',
-    'REPRESENTATION', 'SOURCE', 'SOURCE_REVISION',
+    'CONTENT_META',
+    'EVIDENCE',
+    'EVIDENCE_SPAN',
+    'FOLDER',
+    'ORGANIZATION',
+    'PORTABLE_ORIGIN',
+    'REPRESENTATION',
+    'SOURCE',
+    'SOURCE_REVISION',
   ]),
   cognition: Object.freeze([
-    'COGNITION', 'COLLECTION', 'COLLECTION_EDGE', 'COLLECTION_ITEM', 'RELATION', 'REVISION',
-    'REVISION_EVIDENCE', 'REVISION_PARENT', 'TOPIC', 'TOPIC_MEMBERSHIP',
+    'COGNITION',
+    'COLLECTION',
+    'COLLECTION_EDGE',
+    'COLLECTION_ITEM',
+    'RELATION',
+    'REVISION',
+    'REVISION_EVIDENCE',
+    'REVISION_PARENT',
+    'TOPIC',
+    'TOPIC_MEMBERSHIP',
   ]),
 });
 
@@ -74,12 +87,18 @@ function digestRecordId(ownerId: PortableOwnerId, recordType: string, primaryKey
   if (owner.length === 0 || owner.length > 128 || type.length === 0 || type.length > 128) invalid();
   const bytes = Buffer.allocUnsafe(domain.length + 4 + owner.length + 4 + type.length + 4 + primaryKeyScj1.length);
   let offset = 0;
-  domain.copy(bytes, offset); offset += domain.length;
-  bytes.writeUInt32BE(owner.length, offset); offset += 4;
-  owner.copy(bytes, offset); offset += owner.length;
-  bytes.writeUInt32BE(type.length, offset); offset += 4;
-  type.copy(bytes, offset); offset += type.length;
-  bytes.writeUInt32BE(primaryKeyScj1.length, offset); offset += 4;
+  domain.copy(bytes, offset);
+  offset += domain.length;
+  bytes.writeUInt32BE(owner.length, offset);
+  offset += 4;
+  owner.copy(bytes, offset);
+  offset += owner.length;
+  bytes.writeUInt32BE(type.length, offset);
+  offset += 4;
+  type.copy(bytes, offset);
+  offset += type.length;
+  bytes.writeUInt32BE(primaryKeyScj1.length, offset);
+  offset += 4;
   primaryKeyScj1.copy(bytes, offset);
   return createHash('sha256').update(bytes).digest('base64url');
 }
@@ -106,15 +125,18 @@ function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableR
   try {
     primaryKeyScj1 = Buffer.from(canonicalJsonScj1(value.primaryKey), 'utf8');
     const recordId = digestRecordId(ownerId, value.recordType, primaryKeyScj1);
-    bytes = Buffer.from(canonicalJsonScj1({
-      body: value.body,
-      ordinal,
-      ownerId,
-      recordId,
-      recordType: value.recordType,
-      schema: 'OWNER_RECORD_V1',
-      segmentVersion: 1,
-    }), 'utf8');
+    bytes = Buffer.from(
+      canonicalJsonScj1({
+        body: value.body,
+        ordinal,
+        ownerId,
+        recordId,
+        recordType: value.recordType,
+        schema: 'OWNER_RECORD_V1',
+        segmentVersion: 1,
+      }),
+      'utf8',
+    );
     if (bytes.length === 0 || bytes.length > 16 * 1024 * 1024 || recordId.length !== 43) invalid();
     return Object.freeze({
       ownerId,
@@ -141,9 +163,10 @@ function* ordered(ownerId: PortableOwnerId, definitions: Iterable<PortableRecord
     if (!PORTABLE_RECORD_TYPES[ownerId].includes(value.recordType)) invalid();
     const primaryKeyScj1 = Buffer.from(canonicalJsonScj1(value.primaryKey), 'utf8');
     if (
-      (previousType !== null && compareUtf8(value.recordType, previousType) < 0)
-      || (previousType === value.recordType && previousPrimaryKey !== null && Buffer.compare(primaryKeyScj1, previousPrimaryKey) <= 0)
-    ) invalid();
+      (previousType !== null && compareUtf8(value.recordType, previousType) < 0) ||
+      (previousType === value.recordType && previousPrimaryKey !== null && Buffer.compare(primaryKeyScj1, previousPrimaryKey) <= 0)
+    )
+      invalid();
     const record = materialize(ownerId, ordinal, value);
     previousType = value.recordType;
     previousPrimaryKey = primaryKeyScj1;
@@ -161,11 +184,7 @@ function requireSourceAlias(origins: PortableExportOrigins, sourceId: string): s
   }
 }
 
-function requireCognitionAlias(
-  origins: PortableExportOrigins,
-  kind: 'REVISION' | 'RELATION' | 'TOPIC',
-  primaryId: string,
-): string {
+function requireCognitionAlias(origins: PortableExportOrigins, kind: 'REVISION' | 'RELATION' | 'TOPIC', primaryId: string): string {
   const alias = origins.cognitionAlias(kind, primaryId);
   return alias ?? invalid();
 }
@@ -258,10 +277,7 @@ function* dataLifecycleOriginFacts(port: DataLifecyclePortableExportReadPort): I
   }
 }
 
-function* sourceEvidenceDefinitions(
-  port: SourceEvidencePortableExportReadPort,
-  origins: PortableExportOrigins,
-): Iterable<PortableRecordDefinition> {
+function* sourceEvidenceDefinitions(port: SourceEvidencePortableExportReadPort, origins: PortableExportOrigins): Iterable<PortableRecordDefinition> {
   for (const content of port.contentMetadata()) {
     yield definition('CONTENT_META', [content.contentId], {
       byteLength: content.byteLength,
@@ -326,18 +342,23 @@ function* sourceEvidenceDefinitions(
     });
   }
   for (const representation of port.representations()) {
-    yield definition('REPRESENTATION', [representation.representationId], {
-      createdAtMs: representation.createdAtMs,
-      inputByteLength: representation.inputByteLength,
-      inputSha256: representation.inputSha256,
-      outputContentId: representation.outputContentId,
-      outputSha256: representation.outputSha256,
-      parserId: representation.parserId,
-      parserVersion: representation.parserVersion,
-      representationId: representation.representationId,
-      sourceRevisionId: representation.sourceRevisionId,
-      warningsJsonUtf8: representation.warningsJsonUtf8,
-    }, [representation.outputContentId]);
+    yield definition(
+      'REPRESENTATION',
+      [representation.representationId],
+      {
+        createdAtMs: representation.createdAtMs,
+        inputByteLength: representation.inputByteLength,
+        inputSha256: representation.inputSha256,
+        outputContentId: representation.outputContentId,
+        outputSha256: representation.outputSha256,
+        parserId: representation.parserId,
+        parserVersion: representation.parserVersion,
+        representationId: representation.representationId,
+        sourceRevisionId: representation.sourceRevisionId,
+        warningsJsonUtf8: representation.warningsJsonUtf8,
+      },
+      [representation.outputContentId],
+    );
   }
   for (const source of port.sources()) {
     yield definition('SOURCE', [source.sourceId], {
@@ -351,20 +372,25 @@ function* sourceEvidenceDefinitions(
     });
   }
   for (const revision of port.revisions()) {
-    yield definition('SOURCE_REVISION', [revision.sourceRevisionId], {
-      capturedAtMs: revision.capturedAtMs,
-      committedAtMs: revision.committedAtMs,
-      completeness: revision.completeness,
-      contentId: revision.contentId,
-      deletionGenerationObserved: revision.deletionGenerationObserved,
-      occurredAtMs: revision.occurredAtMs,
-      originAlias: requireSourceAlias(origins, revision.sourceId),
-      parentSourceRevisionId: revision.parentSourceRevisionId,
-      revisionKind: revision.revisionKind,
-      revisionSeq: revision.revisionSeq,
-      sourceId: revision.sourceId,
-      sourceRevisionId: revision.sourceRevisionId,
-    }, revision.contentId === null ? [] : [revision.contentId]);
+    yield definition(
+      'SOURCE_REVISION',
+      [revision.sourceRevisionId],
+      {
+        capturedAtMs: revision.capturedAtMs,
+        committedAtMs: revision.committedAtMs,
+        completeness: revision.completeness,
+        contentId: revision.contentId,
+        deletionGenerationObserved: revision.deletionGenerationObserved,
+        occurredAtMs: revision.occurredAtMs,
+        originAlias: requireSourceAlias(origins, revision.sourceId),
+        parentSourceRevisionId: revision.parentSourceRevisionId,
+        revisionKind: revision.revisionKind,
+        revisionSeq: revision.revisionSeq,
+        sourceId: revision.sourceId,
+        sourceRevisionId: revision.sourceRevisionId,
+      },
+      revision.contentId === null ? [] : [revision.contentId],
+    );
   }
 }
 
@@ -374,10 +400,7 @@ function* sourceEvidenceOriginFacts(port: SourceEvidencePortableExportReadPort):
   }
 }
 
-function* cognitionDefinitions(
-  port: CognitionPortableExportReadPort,
-  origins: PortableExportOrigins,
-): Iterable<PortableRecordDefinition> {
+function* cognitionDefinitions(port: CognitionPortableExportReadPort, origins: PortableExportOrigins): Iterable<PortableRecordDefinition> {
   for (const cognition of port.cognitions()) {
     yield definition('COGNITION', [cognition.cognitionId], {
       cognitionId: cognition.cognitionId,
@@ -580,8 +603,13 @@ function codec(input: {
       return ordered(ownerId, input.definitions(sources, origins));
     },
     restore(target: PortableOwnerRestoreWritePort, record: PortableOwnerRestoreRecord): void | Promise<void> {
-      if (target.ownerId !== ownerId || record.ownerId !== ownerId || record.ownerOrdinal !== ownerOrdinal(ownerId)
-        || !PORTABLE_RECORD_TYPES[ownerId].includes(record.recordType)) invalid();
+      if (
+        target.ownerId !== ownerId ||
+        record.ownerId !== ownerId ||
+        record.ownerOrdinal !== ownerOrdinal(ownerId) ||
+        !PORTABLE_RECORD_TYPES[ownerId].includes(record.recordType)
+      )
+        invalid();
       return target.writeRecord(record);
     },
   });

@@ -1,16 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  forgetCognitionCommand,
-  rememberCognitionCommand,
-  resumableCognitionCommand,
-  type ResumableCognitionCommand,
-} from './cognition-command-resume';
+import { forgetCognitionCommand, rememberCognitionCommand, resumableCognitionCommand, type ResumableCognitionCommand } from './cognition-command-resume';
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
-  getItem(key: string): string | null { return this.values.get(key) ?? null; }
-  setItem(key: string, value: string): void { this.values.set(key, value); }
-  removeItem(key: string): void { this.values.delete(key); }
+  getItem(key: string): string | null {
+    return this.values.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.values.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.values.delete(key);
+  }
 }
 
 const command = (overrides: Partial<ResumableCognitionCommand> = {}): ResumableCognitionCommand => ({
@@ -38,10 +39,13 @@ describe('durable Cognition command pointer', () => {
 
   it('fails closed on malformed or cross-cognition storage records', () => {
     const storage = new MemoryStorage();
-    storage.setItem('sapilume.cognition-command-resume.v1', JSON.stringify({
-      'cognition-1': command({ cognitionId: 'cognition-2' }),
-      'cognition-2': { ...command({ cognitionId: 'cognition-2' }), action: 'RETRY' },
-    }));
+    storage.setItem(
+      'sapilume.cognition-command-resume.v1',
+      JSON.stringify({
+        'cognition-1': command({ cognitionId: 'cognition-2' }),
+        'cognition-2': { ...command({ cognitionId: 'cognition-2' }), action: 'RETRY' },
+      }),
+    );
     vi.stubGlobal('window', { localStorage: storage });
 
     expect(resumableCognitionCommand('cognition-1')).toBeNull();

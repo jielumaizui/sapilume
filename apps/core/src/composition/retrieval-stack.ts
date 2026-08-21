@@ -2,17 +2,11 @@ import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { CognitionReadPort } from '../modules/cognition/cognition-contract.js';
 import type { CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
-import {
-  type CognitionVectorGeneration,
-  type EmbeddingAdapterFactory,
-} from '../modules/context/cognition-vector-generation.js';
+import type { CognitionVectorGeneration, EmbeddingAdapterFactory } from '../modules/context/cognition-vector-generation.js';
 import { ContextWorkerPool } from '../modules/context/context-worker-pool.js';
 import { EmbeddingQueryStage } from '../modules/context/embedding-query-stage.js';
 import { HybridRetrievalSelector } from '../modules/context/hybrid-retrieval-selector.js';
-import {
-  RerankerStage,
-  type RerankerAdapterFactory,
-} from '../modules/context/reranker-stage.js';
+import { RerankerStage, type RerankerAdapterFactory } from '../modules/context/reranker-stage.js';
 
 /** Builds the one Context-owned retrieval composition. Keeping this lifecycle
  * boundary together prevents CoreStack from separately wiring a Search path

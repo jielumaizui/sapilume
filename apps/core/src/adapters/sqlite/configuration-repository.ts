@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from './database.js';
 import {
   ConfigurationRevisionConflict,
-  ConfigurationRevisionRecord,
-  ConfigurationStore,
-  StoredConfigurationValue,
+  type ConfigurationRevisionRecord,
+  type ConfigurationStore,
+  type StoredConfigurationValue,
 } from '../../application/configuration-store.js';
 
 export { ConfigurationRevisionConflict };
@@ -50,25 +50,15 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
   }
 
   readValue(key: string): StoredConfigurationValue | null {
-    const row = this.db.get<ValueRow>(
-      'SELECT value_json, revision, updated_at_ms FROM app_configuration_values WHERE key = ?',
-      key,
-    );
-    return row === undefined
-      ? null
-      : { valueJson: row.value_json, revision: row.revision, updatedAtMs: row.updated_at_ms };
+    const row = this.db.get<ValueRow>('SELECT value_json, revision, updated_at_ms FROM app_configuration_values WHERE key = ?', key);
+    return row === undefined ? null : { valueJson: row.value_json, revision: row.revision, updatedAtMs: row.updated_at_ms };
   }
 
   currentRevision(key: string): number {
     return this.readValue(key)?.revision ?? 0;
   }
 
-  saveValue(input: {
-    key: string;
-    valueJson: string;
-    expectedRevision: number;
-    applyMode: string;
-  }): number {
+  saveValue(input: { key: string; valueJson: string; expectedRevision: number; applyMode: string }): number {
     return this.db.transaction(() => {
       const current = this.readValue(input.key);
       const currentRevision = current?.revision ?? 0;
@@ -153,12 +143,7 @@ export class SqliteConfigurationRepository implements ConfigurationStore {
     });
   }
 
-  recordRejectedRevision(input: {
-    key: string;
-    expectedRevision: number;
-    applyMode: string;
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT';
-  }): void {
+  recordRejectedRevision(input: { key: string; expectedRevision: number; applyMode: string; reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT' }): void {
     this.insertRevision({
       key: input.key,
       valueJson: null,

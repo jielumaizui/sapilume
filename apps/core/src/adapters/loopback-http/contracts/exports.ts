@@ -29,9 +29,7 @@ export const ExportPreviewViewSchema = z
   .strict();
 export type ExportPreviewView = z.infer<typeof ExportPreviewViewSchema>;
 
-export const ExportPreviewResponseSchema = z
-  .object({ preview: ExportPreviewViewSchema })
-  .strict();
+export const ExportPreviewResponseSchema = z.object({ preview: ExportPreviewViewSchema }).strict();
 export type ExportPreviewResponse = z.infer<typeof ExportPreviewResponseSchema>;
 
 export const ExportStartCommandSchema = z
@@ -83,7 +81,5 @@ export const ExportOperationStatusSchema = z.discriminatedUnion('state', [
 ]);
 export type ExportOperationStatusView = z.infer<typeof ExportOperationStatusSchema>;
 
-export const ExportStatusResponseSchema = z
-  .object({ status: ExportOperationStatusSchema })
-  .strict();
+export const ExportStatusResponseSchema = z.object({ status: ExportOperationStatusSchema }).strict();
 export type ExportStatusResponse = z.infer<typeof ExportStatusResponseSchema>;

@@ -19,69 +19,95 @@ const RESTORE_SCHEMA_CATEGORY_SECTIONS = [
 ];
 const RELIABILITY_MILESTONES = [
   {
-    slice: 'C', localStatus: IN_PROGRESS,
+    slice: 'C',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_IN_PROGRESS',
-    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED', migrationMaximums: [28, 29],
+    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED',
+    migrationMaximums: [28, 29],
   },
   {
-    slice: 'C', localStatus: LOCAL_VERIFIED,
+    slice: 'C',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED',
-    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED', migrationMaximums: [29],
+    nextSlice: 'P2_06E_INSTALLATION_LIFECYCLE_NOT_STARTED',
+    migrationMaximums: [29],
   },
   {
-    slice: 'E', localStatus: IN_PROGRESS,
+    slice: 'E',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06E_INSTALLATION_LIFECYCLE_IN_PROGRESS',
-    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED', migrationMaximums: [29, 30],
+    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED',
+    migrationMaximums: [29, 30],
   },
   {
-    slice: 'E', localStatus: LOCAL_VERIFIED,
+    slice: 'E',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06E_INSTALLATION_LIFECYCLE_LOCAL_VERIFIED',
-    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED', migrationMaximums: [30],
+    nextSlice: 'P2_06D_PORTABLE_RESTORE_NOT_STARTED',
+    migrationMaximums: [30],
   },
   {
-    slice: 'D', localStatus: IN_PROGRESS,
+    slice: 'D',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06D_PORTABLE_RESTORE_IN_PROGRESS',
-    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED', migrationMaximums: [30, 31],
+    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED',
+    migrationMaximums: [30, 31],
   },
   {
-    slice: 'D', localStatus: LOCAL_VERIFIED,
+    slice: 'D',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06D_PORTABLE_RESTORE_LOCAL_VERIFIED',
-    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'F', localStatus: IN_PROGRESS,
+    slice: 'F',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_IN_PROGRESS',
-    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'F', localStatus: LOCAL_VERIFIED,
+    slice: 'F',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06F_TRUSTED_PACKAGE_UPGRADE_LOCAL_VERIFIED',
-    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06G_DIAGNOSTICS_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'G', localStatus: IN_PROGRESS,
+    slice: 'G',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06G_DIAGNOSTICS_IN_PROGRESS',
-    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'G', localStatus: LOCAL_VERIFIED,
+    slice: 'G',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06G_DIAGNOSTICS_LOCAL_VERIFIED',
-    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06H_LOCAL_FULL_AUDIT_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'H', localStatus: IN_PROGRESS,
+    slice: 'H',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06H_LOCAL_FULL_AUDIT_IN_PROGRESS',
-    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'H', localStatus: LOCAL_VERIFIED,
+    slice: 'H',
+    localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED',
-    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'P2_06I_WINDOWS_VALIDATION_NOT_STARTED',
+    migrationMaximums: [31],
   },
   {
-    slice: 'I', localStatus: IN_PROGRESS,
+    slice: 'I',
+    localStatus: IN_PROGRESS,
     currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
-    nextSlice: 'NEXT_SLICE_NOT_STARTED', migrationMaximums: [31],
+    nextSlice: 'NEXT_SLICE_NOT_STARTED',
+    migrationMaximums: [31],
   },
 ];
 
@@ -95,17 +121,15 @@ function reliabilitySummary(reliability) {
   ) {
     return null;
   }
-  return RELIABILITY_MILESTONES.find((milestone) => {
-    const activeIndex = RELIABILITY_SLICE_ORDER.indexOf(milestone.slice);
-    return RELIABILITY_SLICE_ORDER.every((slice, index) => {
-      const expected = index < activeIndex
-        ? LOCAL_VERIFIED
-        : index === activeIndex
-          ? milestone.localStatus
-          : NOT_STARTED;
-      return slices[slice] === expected;
-    });
-  }) ?? null;
+  return (
+    RELIABILITY_MILESTONES.find((milestone) => {
+      const activeIndex = RELIABILITY_SLICE_ORDER.indexOf(milestone.slice);
+      return RELIABILITY_SLICE_ORDER.every((slice, index) => {
+        const expected = index < activeIndex ? LOCAL_VERIFIED : index === activeIndex ? milestone.localStatus : NOT_STARTED;
+        return slices[slice] === expected;
+      });
+    }) ?? null
+  );
 }
 
 export function canonicalStandingFromManifest(manifest) {
@@ -121,19 +145,20 @@ function addError(errors, condition, message) {
 }
 
 function projectsCurrentStanding(text, canonicalStanding) {
-  return text.match(CURRENT_STANDING_PROJECTION)?.[1] === canonicalStanding;
+  const projections = [...text.matchAll(new RegExp(CURRENT_STANDING_PROJECTION.source, 'gu'))].map((match) => match[1]);
+  return projections.length > 0 && projections.every((projection) => projection === canonicalStanding);
 }
 
 export function validateRestoreSchemaClassification(binding) {
   const errors = [];
-  if (binding === undefined || !/^[a-f0-9]{64}$/u.test(binding.expectedSha256 ?? '')
-    || !/^[a-f0-9]{64}$/u.test(binding.sha256 ?? '')) {
+  if (binding === undefined || !/^[a-f0-9]{64}$/u.test(binding.expectedSha256 ?? '') || !/^[a-f0-9]{64}$/u.test(binding.sha256 ?? '')) {
     return ['portable restore schema classification binding is missing or malformed'];
   }
   addError(errors, binding.sha256 === binding.expectedSha256, 'portable restore schema classification digest drifted');
-  const objects = binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1'
-    && binding.registry.schemaVersion === 31 && Array.isArray(binding.registry.objects)
-    ? binding.registry.objects : null;
+  const objects =
+    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 31 && Array.isArray(binding.registry.objects)
+      ? binding.registry.objects
+      : null;
   if (objects === null || typeof binding.design !== 'string') {
     errors.push('portable restore schema classification registry or design is malformed');
     return errors;
@@ -169,9 +194,7 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
-  const reliability = manifest.p2_06_reliability === undefined
-    ? undefined
-    : reliabilitySummary(manifest.p2_06_reliability);
+  const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability);
   const canonicalStanding = canonicalStandingFromManifest(manifest);
 
   if (manifest.p2_06_reliability === undefined) {
@@ -179,44 +202,25 @@ export function validateP2Standing(snapshot) {
   } else {
     addError(errors, reliability !== null, 'manifest reliability matrix is invalid');
     if (reliability !== null) {
-      addError(
-        errors,
-        manifest.current_slice === reliability.currentSlice,
-        'manifest current_slice does not project the reliability matrix',
-      );
-      addError(
-        errors,
-        manifest.next_slice === reliability.nextSlice,
-        'manifest next_slice does not project the reliability matrix',
-      );
-      addError(
-        errors,
-        reliability.migrationMaximums.includes(migrationMax),
-        'active migrations do not match the reliability matrix milestone',
-      );
+      addError(errors, manifest.current_slice === reliability.currentSlice, 'manifest current_slice does not project the reliability matrix');
+      addError(errors, manifest.next_slice === reliability.nextSlice, 'manifest next_slice does not project the reliability matrix');
+      addError(errors, reliability.migrationMaximums.includes(migrationMax), 'active migrations do not match the reliability matrix milestone');
     }
   }
-  if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined
-    && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
-    errors.push(...validateRestoreSchemaClassification({
-      ...snapshot.restoreSchemaClassification,
-      expectedSha256: manifest.p2_06_reliability.restoreSchemaClassificationSha256,
-    }));
+  if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
+    errors.push(
+      ...validateRestoreSchemaClassification({
+        ...snapshot.restoreSchemaClassification,
+        expectedSha256: manifest.p2_06_reliability.restoreSchemaClassificationSha256,
+      }),
+    );
   }
   const projectedCurrentSlice = reliability?.currentSlice ?? manifest.current_slice;
   addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');
-  addError(
-    errors,
-    manifest.product_source?.includes(projectedCurrentSlice),
-    'manifest product_source does not project current_slice',
-  );
+  addError(errors, manifest.product_source?.includes(projectedCurrentSlice), 'manifest product_source does not project current_slice');
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');
   addError(errors, connectorVersion !== undefined, 'manifest connector contract is invalid');
-  addError(
-    errors,
-    snapshot.productHead.startsWith(manifest.current_product_head),
-    'manifest current_product_head does not match the product repository',
-  );
+  addError(errors, snapshot.productHead.startsWith(manifest.current_product_head), 'manifest current_product_head does not match the product repository');
   if (migrationMax !== undefined) {
     addError(
       errors,
@@ -225,38 +229,29 @@ export function validateP2Standing(snapshot) {
     );
   }
   if (connectorVersion !== undefined) {
-    addError(
-      errors,
-      snapshot.connectorVersion === connectorVersion,
-      'canonical connector contract does not match the product repository',
-    );
+    addError(errors, snapshot.connectorVersion === connectorVersion, 'canonical connector contract does not match the product repository');
   }
   const connectorRuntime = snapshot.connectorRuntime;
   addError(
     errors,
-      connectorRuntime !== undefined &&
+    connectorRuntime !== undefined &&
       connectorRuntime.sharedContract.includes('AGENT_CONNECTOR_CONTRACT_VERSION') &&
       connectorRuntime.genericRoutes.includes("'/internal/v2/connector/events'") &&
       connectorRuntime.codexHook.includes('@sapilume/agent-connector-bridge/core-client') &&
       connectorRuntime.codexHook.includes('client.event(') &&
       connectorRuntime.claudeCodeHook.includes('@sapilume/agent-connector-bridge/core-client') &&
       connectorRuntime.claudeCodeHook.includes('client.event(') &&
-      !Object.values(connectorRuntime).some((source) =>
-        /@sapilume\/contracts\/connector-contract|codex-v13|internal\/v1|\bv13\b/u.test(source)),
+      !Object.values(connectorRuntime).some((source) => /@sapilume\/contracts\/connector-contract|codex-v13|internal\/v1|\bv13\b/u.test(source)),
     'connector vNext runtime is incomplete or retains a v13 compatibility path',
   );
 
   for (const [name, text] of Object.entries(snapshot.currentDocuments)) {
-    addError(
-      errors,
-      projectsCurrentStanding(text, canonicalStanding),
-      `${name} does not project the canonical standing from its current projection`,
-    );
     const currentText = text
       .replaceAll(POINT_IN_TIME, '')
       .split('\n')
       .filter((line) => !line.includes('必须失败'))
       .join('\n');
+    addError(errors, projectsCurrentStanding(currentText, canonicalStanding), `${name} does not project the canonical standing from its current projection`);
     addError(
       errors,
       !/P2_01C_WORKTREE_PAUSED|P2-01C[^\n]{0,40}(?:暂停|在途)|0001[^\n]{0,20}0011/u.test(currentText),

@@ -20,19 +20,10 @@ import {
   BackupKeyMissing,
   BackupResourceLimitExceeded,
 } from '../../composition/backup-archive.js';
-import {
-  BackupOperationInProgress,
-  BackupPathInvalid,
-  BackupSecurityReconciliationFailed,
-  RestoreSwitchFailed,
-} from '../../composition/backup-restore.js';
+import { BackupOperationInProgress, BackupPathInvalid, BackupSecurityReconciliationFailed, RestoreSwitchFailed } from '../../composition/backup-restore.js';
 import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
 
-function backupErrorResponse(
-  reply: FastifyReply,
-  error: unknown,
-  sendError: SendError,
-): FastifyReply | undefined {
+function backupErrorResponse(reply: FastifyReply, error: unknown, sendError: SendError): FastifyReply | undefined {
   if (error instanceof BackupPathInvalid || error instanceof BackupArchiveInvalid) {
     return sendError(reply, 400, error.code);
   }
@@ -49,30 +40,12 @@ function backupErrorResponse(
 }
 
 type SystemRouteContext = VerticalRouteContext<
-  | 'activityLog'
-  | 'backupRestore'
-  | 'needsAttention'
-  | 'sessionBootstrap'
-  | 'sessions'
-  | 'transaction',
-  | 'canonicalAddress'
-  | 'webSessionToken'
-  | 'sessionPayload'
-  | 'requireWebSession'
-  | 'runRestoreExclusive'
+  'activityLog' | 'backupRestore' | 'needsAttention' | 'sessionBootstrap' | 'sessions' | 'transaction',
+  'canonicalAddress' | 'webSessionToken' | 'sessionPayload' | 'requireWebSession' | 'runRestoreExclusive'
 >;
 
 export function registerSystemRoutes(context: SystemRouteContext): void {
-  const {
-    app,
-    options,
-    canonicalAddress,
-    webSessionToken,
-    sessionPayload,
-    requireWebSession,
-    runRestoreExclusive,
-    sendError,
-  } = context;
+  const { app, options, canonicalAddress, webSessionToken, sessionPayload, requireWebSession, runRestoreExclusive, sendError } = context;
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
     const header = request.headers['x-sapilume-bootstrap'];
@@ -86,14 +59,13 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
 
   app.post('/api/v1/session/bootstrap', async (request, reply) => {
     const body = request.body as unknown;
-    const ticket =
-      typeof body === 'object' && body !== null ? (body as { ticket?: unknown }).ticket : undefined;
+    const ticket = typeof body === 'object' && body !== null ? (body as { ticket?: unknown }).ticket : undefined;
     if (!options.sessionBootstrap.consumeOpenTicket(ticket)) {
       return sendError(reply, 401, 'WEB_BOOTSTRAP_TICKET_INVALID');
     }
     const issued = options.sessions.issue();
     return ControlCenterSessionBootstrapSchema.parse({
-      ...sessionPayload(issued) as object,
+      ...(sessionPayload(issued) as object),
       sessionToken: `${issued.sessionId}.${issued.secret}`,
     });
   });
@@ -102,25 +74,20 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     const token = webSessionToken(request);
     const existing = options.sessions.verify(token);
     if (!existing) {
-      return sendError(
-        reply,
-        401,
-        token ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED',
-      );
+      return sendError(reply, 401, token ? 'WEB_SESSION_INVALID' : 'WEB_SESSION_BOOTSTRAP_REQUIRED');
     }
     return sessionPayload(existing);
   });
 
   app.get('/api/v1/needs-attention', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({ cursor: z.string().min(1).max(4_096).optional() })
+    const parsed = z
+      .object({ cursor: z.string().min(1).max(4_096).optional() })
       .strict()
       .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'NEEDS_ATTENTION_CURSOR_INVALID');
     try {
-      return NeedsAttentionPageSchema.parse(options.needsAttention.pageOpen(
-        parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor },
-      ));
+      return NeedsAttentionPageSchema.parse(options.needsAttention.pageOpen(parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor }));
     } catch (error) {
       if (error instanceof NeedsAttentionCursorInvalid) {
         return sendError(reply, 400, 'NEEDS_ATTENTION_CURSOR_INVALID');
@@ -130,16 +97,14 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
   });
 
   app.post('/api/v1/needs-attention/dismiss', async (request, reply) => {
-    const parsed = z.object({ issueId: z.string().min(1) }).strict().safeParse(request.body);
+    const parsed = z
+      .object({ issueId: z.string().min(1) })
+      .strict()
+      .safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'NEEDS_ATTENTION_COMMAND_INVALID');
     const dismissed = options.transaction(() => {
       if (!options.needsAttention.dismiss(parsed.data.issueId)) return false;
-      options.activityLog.record(
-        'NEEDS_ATTENTION_DISMISSED',
-        'issue',
-        parsed.data.issueId,
-        'dismissed',
-      );
+      options.activityLog.record('NEEDS_ATTENTION_DISMISSED', 'issue', parsed.data.issueId, 'dismissed');
       return true;
     });
     if (!dismissed) return sendError(reply, 404, 'NEEDS_ATTENTION_NOT_FOUND');
@@ -171,14 +136,12 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
       return sendError(reply, 401, 'WEB_SESSION_INVALID');
     }
     try {
-      const result = await options.backupRestore.restore(parsed.data, (operation) =>
-        runRestoreExclusive(request.id, operation),
-      );
+      const result = await options.backupRestore.restore(parsed.data, (operation) => runRestoreExclusive(request.id, operation));
       const issued = options.sessions.issue();
       return BackupRestoreResponseSchema.parse({
         ...result,
         session: {
-          ...sessionPayload(issued) as object,
+          ...(sessionPayload(issued) as object),
           sessionToken: `${issued.sessionId}.${issued.secret}`,
         },
       });
@@ -188,5 +151,4 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
       throw error;
     }
   });
-
 }

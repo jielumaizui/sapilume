@@ -25,9 +25,15 @@ function parseArguments(argv) {
   const runner = values.get('--runner');
   const toolchainReceipt = values.get('--toolchain-receipt');
   const output = values.get('--output');
-  if (values.size !== 5 || !SUITES.has(suite) || !/^[a-f0-9]{40}$/u.test(commit ?? '')
-    || !['windows-2022', 'windows-11-arm'].includes(runner)
-    || toolchainReceipt === undefined || output === undefined) fail('invalid receipt fields');
+  if (
+    values.size !== 5 ||
+    !SUITES.has(suite) ||
+    !/^[a-f0-9]{40}$/u.test(commit ?? '') ||
+    !['windows-2022', 'windows-11-arm'].includes(runner) ||
+    toolchainReceipt === undefined ||
+    output === undefined
+  )
+    fail('invalid receipt fields');
   return { suite, commit, runner, toolchainReceipt, output };
 }
 
@@ -53,23 +59,25 @@ try {
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPOSITORY_ROOT, encoding: 'utf8' });
   if (head.status !== 0 || head.stdout.trim() !== input.commit) fail('tested checkout does not match the event commit');
   const toolchain = JSON.parse(readFileSync(input.toolchainReceipt, 'utf8'));
-  if (toolchain.schema !== 'NODE_TOOLCHAIN_RECEIPT_V1'
-    || toolchain.platform !== process.platform || toolchain.arch !== process.arch) {
+  if (toolchain.schema !== 'NODE_TOOLCHAIN_RECEIPT_V1' || toolchain.platform !== process.platform || toolchain.arch !== process.arch) {
     fail('toolchain receipt does not match the tested runtime');
   }
-  const receipt = Buffer.from(`${JSON.stringify({
-    arch: process.arch,
-    commit: input.commit,
-    nodeArtifactSha256: toolchain.nodeArtifactSha256,
-    nodeVersion: toolchain.nodeVersion,
-    pnpmArtifactSha256: toolchain.pnpmArtifactSha256,
-    pnpmVersion: toolchain.pnpmVersion,
-    runner: input.runner,
-    schema: 'P2_WINDOWS_CI_RECEIPT_V1',
-    status: 'PASS',
-    suite: input.suite,
-    toolchainInventoryDigest: toolchain.toolchainInventoryDigest,
-  })}\n`, 'utf8');
+  const receipt = Buffer.from(
+    `${JSON.stringify({
+      arch: process.arch,
+      commit: input.commit,
+      nodeArtifactSha256: toolchain.nodeArtifactSha256,
+      nodeVersion: toolchain.nodeVersion,
+      pnpmArtifactSha256: toolchain.pnpmArtifactSha256,
+      pnpmVersion: toolchain.pnpmVersion,
+      runner: input.runner,
+      schema: 'P2_WINDOWS_CI_RECEIPT_V1',
+      status: 'PASS',
+      suite: input.suite,
+      toolchainInventoryDigest: toolchain.toolchainInventoryDigest,
+    })}\n`,
+    'utf8',
+  );
   writeExclusive(resolve(input.output), receipt);
   process.stdout.write(receipt);
 } catch (error) {

@@ -1,13 +1,6 @@
 import { join } from 'node:path';
-import {
-  assertNonSymlinkDirectory,
-  ConnectorPathRejected,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  CLAUDE_CODE_INSTALLATION_ID_FILENAME,
-  CLAUDE_CODE_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/claude-code-connector-extension-contract';
+import { assertNonSymlinkDirectory, ConnectorPathRejected, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/claude-code-connector-extension-contract';
 
 export {
   CLAUDE_CODE_INSTALLATION_ID_FILENAME,
@@ -19,9 +12,7 @@ export {
  * Claude directory. It is a stable binding identity, never a session ID or
  * a value inferred from a path.
  */
-export function probeClaudeCodeInstallationId(
-  claudeDir: string,
-): { value: string | null; error: string | null } {
+export function probeClaudeCodeInstallationId(claudeDir: string): { value: string | null; error: string | null } {
   try {
     assertNonSymlinkDirectory(claudeDir);
     const path = join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);

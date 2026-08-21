@@ -1,18 +1,12 @@
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import type {
-  DataLifecycleOwnerGenerations,
-  DeletionRetryPolicy,
-} from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataLifecycleOwnerGenerations, DeletionRetryPolicy } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { NeedsAttention } from '../support/needs-attention.js';
 import type { ContextEvidencePackagerPort } from '../modules/context/context-contract.js';
 import type { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
-import {
-  GlobalDiscoveryReadModel,
-  type GlobalRetrievalSelectorPort,
-} from '../support/read-models/global-discovery-read-model.js';
+import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from '../support/read-models/global-discovery-read-model.js';
 import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
@@ -42,14 +36,7 @@ export function buildReadModelStack(input: {
     workshop,
     hive,
     moc,
-    discovery: new GlobalDiscoveryReadModel(
-      input.database,
-      garden,
-      input.selector,
-      input.evidencePackager,
-      input.evidenceAnswer,
-      input.userId,
-    ),
+    discovery: new GlobalDiscoveryReadModel(input.database, garden, input.selector, input.evidencePackager, input.evidenceAnswer, input.userId),
     status: new ReadModelStatusReader(input.store, input.ownerGenerations),
     maintenance: new ReadModelMaintenance({
       store: input.store,

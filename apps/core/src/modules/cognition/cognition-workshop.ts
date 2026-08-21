@@ -16,23 +16,27 @@ import {
 } from './cognition-workshop-contract.js';
 
 const RowIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,18})$/u);
-const CursorSchema = z.object({
-  version: z.literal(1),
-  operationId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
-  snapshot: z.object({
-    episodeHighRowId: RowIdSchema,
-    coverageWindowHighRowId: RowIdSchema,
-    consolidationCutHighRowId: RowIdSchema,
-    modelCallHighRowId: RowIdSchema,
-    interpretationHighRowId: RowIdSchema,
-    proposalHighRowId: RowIdSchema,
-    relationCandidateHighRowId: RowIdSchema,
-    admissionHighRowId: RowIdSchema,
-  }).strict(),
-  createdAtMs: z.number().int().nonnegative(),
-  artifactKind: z.enum(COGNITION_WORKSHOP_ARTIFACT_KINDS),
-  artifactId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
-}).strict();
+const CursorSchema = z
+  .object({
+    version: z.literal(1),
+    operationId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
+    snapshot: z
+      .object({
+        episodeHighRowId: RowIdSchema,
+        coverageWindowHighRowId: RowIdSchema,
+        consolidationCutHighRowId: RowIdSchema,
+        modelCallHighRowId: RowIdSchema,
+        interpretationHighRowId: RowIdSchema,
+        proposalHighRowId: RowIdSchema,
+        relationCandidateHighRowId: RowIdSchema,
+        admissionHighRowId: RowIdSchema,
+      })
+      .strict(),
+    createdAtMs: z.number().int().nonnegative(),
+    artifactKind: z.enum(COGNITION_WORKSHOP_ARTIFACT_KINDS),
+    artifactId: z.string().min(1).max(COGNITION_WORKSHOP_ID_MAX_CHARS),
+  })
+  .strict();
 
 export class CognitionWorkshopCursorInvalid extends Error {}
 
@@ -68,18 +72,14 @@ function decodeCursor(value: string | null): CognitionWorkshopCursor | null {
   throw new CognitionWorkshopCursorInvalid();
 }
 
-const encodeCursor = (cursor: CognitionWorkshopCursor | null): string | null => cursor === null
-  ? null
-  : Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+const encodeCursor = (cursor: CognitionWorkshopCursor | null): string | null =>
+  cursor === null ? null : Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
 
 /** Cognition-owned content-safe process view; HTTP only serializes this DTO. */
 export class CognitionWorkshop {
   constructor(private readonly repository: CognitionWorkshopRepository) {}
 
-  inspect(
-    operationId: string,
-    input: { readonly cursor?: string | null; readonly limit?: number } = {},
-  ): CognitionWorkshopDetail | null {
+  inspect(operationId: string, input: { readonly cursor?: string | null; readonly limit?: number } = {}): CognitionWorkshopDetail | null {
     if (operationId.length < 1 || operationId.length > COGNITION_WORKSHOP_ID_MAX_CHARS) {
       throw new CognitionWorkshopCursorInvalid();
     }
@@ -95,11 +95,8 @@ export class CognitionWorkshop {
     if (process === null) return null;
     const { operation } = process;
     const attempt = Math.max(1, operation.retryCount + 1);
-    const failureReasonCode = cognitionWorkshopOperationReasonCode(
-      operation.failureCode ?? operation.lastErrorCode,
-    );
-    const terminalReasonCode = failureReasonCode
-      ?? cognitionWorkshopOperationReasonCode(process.finalDetailCode);
+    const failureReasonCode = cognitionWorkshopOperationReasonCode(operation.failureCode ?? operation.lastErrorCode);
+    const terminalReasonCode = failureReasonCode ?? cognitionWorkshopOperationReasonCode(process.finalDetailCode);
     return {
       operationId,
       trigger: {
@@ -120,14 +117,17 @@ export class CognitionWorkshop {
         deadlineMs: operation.waitingDeadlineMs,
         terminalReasonCode,
       },
-      failure: failureReasonCode === null ? null : {
-        stage: 'OPERATION',
-        errorCode: failureReasonCode,
-        retryable: operation.state === 'retry_pending',
-        attempt,
-        safeMessage: boundedText(null, 1024),
-        userAction: boundedText(null, 1024),
-      },
+      failure:
+        failureReasonCode === null
+          ? null
+          : {
+              stage: 'OPERATION',
+              errorCode: failureReasonCode,
+              retryable: operation.state === 'retry_pending',
+              attempt,
+              safeMessage: boundedText(null, 1024),
+              userAction: boundedText(null, 1024),
+            },
       artifacts: process.artifacts.map((artifact): CognitionWorkshopArtifact => {
         switch (artifact.kind) {
           case 'EPISODE':
@@ -199,6 +199,10 @@ export class CognitionWorkshop {
               resultRevisionId: artifact.record.resultRevisionId,
               createdAtMs: artifact.record.createdAtMs,
             };
+          default: {
+            const exhaustive: never = artifact;
+            return exhaustive;
+          }
         }
       }),
       nextCursor: encodeCursor(process.nextCursor),

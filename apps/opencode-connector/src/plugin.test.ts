@@ -56,7 +56,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
       }
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
-    request.on('end', async () => {
+      request.on('end', async () => {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
         calls.push({ path: request.url ?? '', body, headers: request.headers });
         const bootstrapPath = request.url === '/internal/v2/connector/bootstrap' || request.url === '/internal/v2/connector/session-ended';
@@ -71,61 +71,78 @@ describe('Sapilume OpenCode plugin bridge', () => {
         }
         response.writeHead(200, { 'content-type': 'application/json' });
         if (request.url === '/internal/v2/connector/preflight') {
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: captureEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
-            captureEligible,
-            contextEligible,
-            captureGeneration: captureEligible ? 1 : null,
-            contextGeneration: contextEligible ? 1 : null,
-            deletionGeneration: 0,
-            userAction: null,
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: captureEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+              captureEligible,
+              contextEligible,
+              captureGeneration: captureEligible ? 1 : null,
+              contextGeneration: contextEligible ? 1 : null,
+              deletionGeneration: 0,
+              userAction: null,
+            }),
+          );
           return;
         }
         if (request.url === '/internal/v2/connector/context') {
           const delay = delayNextContextResponse;
           delayNextContextResponse = null;
           if (delay !== null) await delay();
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: 'PREPARED',
-            contextText: 'frozen OpenCode Context',
-            contextPackIdentity: 'pack-1',
-            runId: 'run-1',
-            explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'PREPARED',
+              contextText: 'frozen OpenCode Context',
+              contextPackIdentity: 'pack-1',
+              runId: 'run-1',
+              explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+            }),
+          );
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: 'ACCEPTED', inboxId: 'inbox-1', stopCycle: null,
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'ACCEPTED',
+              inboxId: 'inbox-1',
+              stopCycle: null,
+            }),
+          );
           return;
         }
         if (request.url === '/internal/v2/connector/session-ended') {
           response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
           return;
         }
-        response.end(JSON.stringify({
-          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-          outcome: 'CONNECTED', reasonCode: null, bindingKeychainAccount: 'binding-account', sessionGeneration: 1, preference: 'enabled',
-        }));
+        response.end(
+          JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: 'CONNECTED',
+            reasonCode: null,
+            bindingKeychainAccount: 'binding-account',
+            sessionGeneration: 1,
+            preference: 'enabled',
+          }),
+        );
       });
     });
     await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
     port = (server.address() as AddressInfo).port;
-    writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({
-      schemaVersion: 2,
-      runtimeId: 'runtime-1',
-      installationId: 'installation-1',
-      bootstrapCredentialAccount: 'bootstrap-account',
-      pid: process.pid,
-      port,
-      canonicalUrl: `http://sapilume-test.localhost:${port}/`,
-      startedAtMs: Date.now(),
-    }));
+    writeFileSync(
+      join(dataDir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -149,13 +166,21 @@ describe('Sapilume OpenCode plugin bridge', () => {
           message: async () => ({
             data: {
               info: {
-                id: 'assistant-turn-1', sessionID: 'session-1', parentID: 'user-turn-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
+                id: 'assistant-turn-1',
+                sessionID: 'session-1',
+                parentID: 'user-turn-1',
+                role: 'assistant',
+                time: { created: 1_000, completed: 2_000 },
               },
               parts: [{ type: 'text', text: 'visible assistant answer' }],
             },
           }),
         },
-        tui: { showToast: async (toast) => { toasts.push(toast); } },
+        tui: {
+          showToast: async (toast) => {
+            toasts.push(toast);
+          },
+        },
       },
     });
   }
@@ -188,9 +213,11 @@ describe('Sapilume OpenCode plugin bridge', () => {
     const system = ['existing host system instruction'];
     await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
     expect(system).toEqual(['existing host system instruction', 'frozen OpenCode Context']);
-    expect(toasts).toEqual([{
-      body: { title: 'Sapilume', message: 'Sapilume Context 已添加到本轮对话。', variant: 'info', duration: 5_000 },
-    }]);
+    expect(toasts).toEqual([
+      {
+        body: { title: 'Sapilume', message: 'Sapilume Context 已添加到本轮对话。', variant: 'info', duration: 5_000 },
+      },
+    ]);
   });
 
   it('does not read denied user content or manufacture a Context transform', async () => {
@@ -209,10 +236,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
     await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
 
     expect(partReads).toBe(0);
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     expect(system).toEqual([]);
     expect(toasts).toEqual([]);
   });
@@ -290,18 +314,22 @@ describe('Sapilume OpenCode plugin bridge', () => {
     captureEligible = true;
     const plugin = await hooks();
 
-    await plugin.event({ event: {
-      type: 'message.updated',
-      properties: { info: {
-        id: 'assistant-turn-1', sessionID: 'session-1', parentID: 'user-turn-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
-      } },
-    } });
+    await plugin.event({
+      event: {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-turn-1',
+            sessionID: 'session-1',
+            parentID: 'user-turn-1',
+            role: 'assistant',
+            time: { created: 1_000, completed: 2_000 },
+          },
+        },
+      },
+    });
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-      '/internal/v2/connector/events',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight', '/internal/v2/connector/events']);
     expect(calls[1]?.body).toMatchObject({ eventKind: 'ASSISTANT_STOP_OBSERVED', nativeTurnId: 'user-turn-1' });
     expect(calls[2]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
   });
@@ -309,12 +337,19 @@ describe('Sapilume OpenCode plugin bridge', () => {
   it('does not read an assistant message whose public user-turn parent is absent', async () => {
     const plugin = await hooks();
 
-    await plugin.event({ event: {
-      type: 'message.updated',
-      properties: { info: {
-        id: 'assistant-turn-1', sessionID: 'session-1', role: 'assistant', time: { created: 1_000, completed: 2_000 },
-      } },
-    } });
+    await plugin.event({
+      event: {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-turn-1',
+            sessionID: 'session-1',
+            role: 'assistant',
+            time: { created: 1_000, completed: 2_000 },
+          },
+        },
+      },
+    });
 
     expect(calls).toEqual([]);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
@@ -326,15 +361,15 @@ describe('Sapilume OpenCode plugin bridge', () => {
     captureEligible = true;
     const plugin = await hooks();
 
-    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
-      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
-      parts: [{ type: 'file' }],
-    });
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        parts: [{ type: 'file' }],
+      },
+    );
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
     expect(markers).not.toContain('session-1');
@@ -345,15 +380,15 @@ describe('Sapilume OpenCode plugin bridge', () => {
     const plugin = await hooks();
     const oversizedText = 'x'.repeat(AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES + 1);
 
-    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
-      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
-      parts: [{ type: 'text', text: oversizedText }],
-    });
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        parts: [{ type: 'text', text: oversizedText }],
+      },
+    );
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
     expect(markers).not.toContain(oversizedText);
@@ -364,15 +399,15 @@ describe('Sapilume OpenCode plugin bridge', () => {
     const plugin = await hooks();
     const parts = Array.from({ length: 4_097 }, () => ({ type: 'file' }));
 
-    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
-      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
-      parts,
-    });
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        parts,
+      },
+    );
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
   });
@@ -382,13 +417,16 @@ describe('Sapilume OpenCode plugin bridge', () => {
     let partReads = 0;
     const oversizedId = 'x'.repeat(AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH + 1);
 
-    await plugin['chat.message']({ sessionID: 'session-1', messageID: oversizedId }, {
-      message: { id: oversizedId, sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
-      get parts() {
-        partReads += 1;
-        return [{ type: 'text', text: 'private user prompt' }];
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: oversizedId },
+      {
+        message: { id: oversizedId, sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        get parts() {
+          partReads += 1;
+          return [{ type: 'text', text: 'private user prompt' }];
+        },
       },
-    });
+    );
 
     expect(calls).toEqual([]);
     expect(partReads).toBe(0);
@@ -422,9 +460,14 @@ describe('Sapilume OpenCode plugin bridge', () => {
       releaseBootstrapResponse = resolve;
     });
 
-    const operations = Array.from({ length: 129 }, (_, index) => plugin.event({ event: {
-      type: 'session.created', properties: { info: { id: `concurrent-session-${index}` } },
-    } }));
+    const operations = Array.from({ length: 129 }, (_, index) =>
+      plugin.event({
+        event: {
+          type: 'session.created',
+          properties: { info: { id: `concurrent-session-${index}` } },
+        },
+      }),
+    );
     await vi.waitFor(() => expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128));
     releaseBootstrapResponse();
     await Promise.all(operations);
@@ -440,20 +483,28 @@ describe('Sapilume OpenCode plugin bridge', () => {
     await plugin.event({ event: { type: 'session.deleted', properties: { info: { id: 'session-1' } } } });
 
     let partReads = 0;
-    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, {
-      message: { id: 'other-turn', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
-      get parts() {
-        partReads += 1;
-        return [{ type: 'text', text: 'private user prompt' }];
+    await plugin['chat.message'](
+      { sessionID: 'session-1', messageID: 'user-turn-1' },
+      {
+        message: { id: 'other-turn', sessionID: 'session-1', role: 'user', time: { created: 1_000 } },
+        get parts() {
+          partReads += 1;
+          return [{ type: 'text', text: 'private user prompt' }];
+        },
       },
-    });
+    );
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/session-ended',
-    ]);
-    expect(calls[0]?.body).toMatchObject({ agentType: 'opencode', nativeSessionId: 'session-1', lifecycleSource: 'STARTUP' });
-    expect(calls[1]?.body).toMatchObject({ agentType: 'opencode', nativeSessionId: 'session-1', reason: 'opencode_session_deleted' });
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/session-ended']);
+    expect(calls[0]?.body).toMatchObject({
+      agentType: 'opencode',
+      nativeSessionId: 'session-1',
+      lifecycleSource: 'STARTUP',
+    });
+    expect(calls[1]?.body).toMatchObject({
+      agentType: 'opencode',
+      nativeSessionId: 'session-1',
+      reason: 'opencode_session_deleted',
+    });
     expect(partReads).toBe(0);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_MESSAGE_INVALID');

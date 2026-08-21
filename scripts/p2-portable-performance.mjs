@@ -18,10 +18,7 @@ const CUT_PREPARATION_P99_BUDGET_MS = 150;
 const ARCHIVE_ROUND_TRIP_BUDGET_MS = 10_000;
 const ARCHIVE_PEAK_RSS_BUDGET_BYTES = 512 * 1024 * 1024;
 const repositoryRoot = resolve(import.meta.dirname, '..');
-const fixtureDescriptor = Buffer.from(
-  '{"boundedContentBytes":65536,"canonicalSources":1000,"schema":"P2_PORTABLE_PERFORMANCE_FIXTURE_V1"}',
-  'utf8',
-);
+const fixtureDescriptor = Buffer.from('{"boundedContentBytes":65536,"canonicalSources":1000,"schema":"P2_PORTABLE_PERFORMANCE_FIXTURE_V1"}', 'utf8');
 
 function fail(message) {
   throw new Error(`P2_PORTABLE_PERFORMANCE_FAILED: ${message}`);
@@ -64,7 +61,9 @@ function hardware() {
 /** Samples the real process for the full gate lifetime, including warmups and cleanup. */
 function startPeakRssMonitor() {
   let peakRssBytes = process.memoryUsage.rss();
-  const sample = () => { peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss()); };
+  const sample = () => {
+    peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss());
+  };
   const timer = setInterval(sample, 5);
   timer.unref();
   return Object.freeze({
@@ -88,7 +87,16 @@ async function loadOwners() {
     import('../apps/core/dist/support/request-quiescence.js'),
   ]);
   const operationRepository = await import('../apps/core/dist/adapters/sqlite/portable-archive-operation-repository.js');
-  return { ...database, ...migrations, ...paths, ...archive, ...durable, ...registry, ...admission, ...operationRepository };
+  return {
+    ...database,
+    ...migrations,
+    ...paths,
+    ...archive,
+    ...durable,
+    ...registry,
+    ...admission,
+    ...operationRepository,
+  };
 }
 
 async function main() {
@@ -160,7 +168,9 @@ async function main() {
       let exclusiveStartedAt = null;
       let cutRequestedAt = null;
       let signalCutEntered = () => fail('cut entry signal was not initialized');
-      const cutEntered = new Promise((resolveCutEntered) => { signalCutEntered = resolveCutEntered; });
+      const cutEntered = new Promise((resolveCutEntered) => {
+        signalCutEntered = resolveCutEntered;
+      });
       const previewStartedAt = performance.now();
       const preview = coordinator.createPreview({
         operationId: randomUUID(),
@@ -210,8 +220,7 @@ async function main() {
         const archiveRoundTripMs = performance.now() - archiveStartedAt;
         rssMonitor.sample();
         const completed = operationStore.find(result.operationId);
-        if (archive.bytes < 1 || !/^[0-9a-f]{64}$/u.test(archive.sha256)
-          || completed?.state !== 'COMPLETED' || completed.cleanupState !== 'RELEASED') {
+        if (archive.bytes < 1 || !/^[0-9a-f]{64}$/u.test(archive.sha256) || completed?.state !== 'COMPLETED' || completed.cleanupState !== 'RELEASED') {
           fail('the archive writer and independent reader did not complete one exact durable operation');
         }
         return {
@@ -221,7 +230,9 @@ async function main() {
         };
       }
       const cancelled = coordinator.cancel({
-        userId: 'portable-performance-user', operationId: result.operationId, nowMs: nowMs + 1,
+        userId: 'portable-performance-user',
+        operationId: result.operationId,
+        nowMs: nowMs + 1,
       });
       if (cancelled?.state !== 'CANCELLED' || cancelled.cleanupState !== 'RELEASED') {
         fail('the performance cut did not clean its operation-owned resources');
@@ -254,38 +265,43 @@ async function main() {
     if (peakRssBytes > ARCHIVE_PEAK_RSS_BUDGET_BYTES) {
       fail(`archive execution exceeded the frozen RSS budget (${peakRssBytes} bytes)`);
     }
-    process.stdout.write(`${JSON.stringify({
-      schema: 'P2_PORTABLE_PERFORMANCE_RECEIPT_V1',
-      result: 'PASSED',
-      nodeVersion: process.version,
-      pnpmVersion: PNPM_VERSION,
-      platform: process.platform,
-      arch: process.arch,
-      commit: receiptCommit(),
-      hardware: hardware(),
-      fixtureSha256: createHash('sha256').update(fixtureDescriptor).digest('hex'),
-      corpus: { canonicalSources: CANONICAL_SOURCES, boundedContentBytes: 64 * 1024 },
-      warmupRuns: WARMUPS,
-      measuredRuns: SAMPLES,
-      cutPreparationMedianMs: median(cutPreparationSamples),
-      cutPreparationP95Ms,
-      cutPreparationP99Ms,
-      acceptedWriteDrainMedianMs: median(cutDrainSamples),
-      acceptedWriteDrainP95Ms: cutDrainP95Ms,
-      acceptedWriteDrainP99Ms: cutDrainP99Ms,
-      archiveRoundTripMs: verifiedArchive.archiveRoundTripMs,
-      peakRssBytes,
-      thresholds: {
-        acceptedWriteDrainP95Ms: CUT_DRAIN_P95_BUDGET_MS,
-        acceptedWriteDrainP99Ms: CUT_DRAIN_P99_BUDGET_MS,
-        cutPreparationP95Ms: CUT_PREPARATION_P95_BUDGET_MS,
-        cutPreparationP99Ms: CUT_PREPARATION_P99_BUDGET_MS,
-        archiveRoundTripMs: ARCHIVE_ROUND_TRIP_BUDGET_MS,
-        archivePeakRssBytes: ARCHIVE_PEAK_RSS_BUDGET_BYTES,
-      },
-      thresholdRationale: 'The 3 warmup plus 30 measured cut denominator and one full 1000-item writer plus independent-reader round-trip were frozen from the C receipt; pre-wire separately covers the exact 1 GiB and 8 GiB streaming cases.',
-      samples,
-    })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({
+        schema: 'P2_PORTABLE_PERFORMANCE_RECEIPT_V1',
+        result: 'PASSED',
+        nodeVersion: process.version,
+        pnpmVersion: PNPM_VERSION,
+        platform: process.platform,
+        arch: process.arch,
+        commit: receiptCommit(),
+        hardware: hardware(),
+        fixtureSha256: createHash('sha256').update(fixtureDescriptor).digest('hex'),
+        corpus: { canonicalSources: CANONICAL_SOURCES, boundedContentBytes: 64 * 1024 },
+        warmupRuns: WARMUPS,
+        measuredRuns: SAMPLES,
+        cutPreparationMedianMs: median(cutPreparationSamples),
+        cutPreparationP95Ms,
+        cutPreparationP99Ms,
+        acceptedWriteDrainMedianMs: median(cutDrainSamples),
+        acceptedWriteDrainP95Ms: cutDrainP95Ms,
+        acceptedWriteDrainP99Ms: cutDrainP99Ms,
+        archiveRoundTripMs: verifiedArchive.archiveRoundTripMs,
+        peakRssBytes,
+        thresholds: {
+          acceptedWriteDrainP95Ms: CUT_DRAIN_P95_BUDGET_MS,
+          acceptedWriteDrainP99Ms: CUT_DRAIN_P99_BUDGET_MS,
+          cutPreparationP95Ms: CUT_PREPARATION_P95_BUDGET_MS,
+          cutPreparationP99Ms: CUT_PREPARATION_P99_BUDGET_MS,
+          archiveRoundTripMs: ARCHIVE_ROUND_TRIP_BUDGET_MS,
+          archivePeakRssBytes: ARCHIVE_PEAK_RSS_BUDGET_BYTES,
+        },
+        thresholdRationale: [
+          'The 3 warmup plus 30 measured cut denominator and one full 1000-item writer plus independent-reader round-trip were frozen from the C receipt;',
+          'pre-wire separately covers the exact 1 GiB and 8 GiB streaming cases.',
+        ].join(' '),
+        samples,
+      })}\n`,
+    );
   } finally {
     peakRssBytes = rssMonitor.stop();
     database.close();

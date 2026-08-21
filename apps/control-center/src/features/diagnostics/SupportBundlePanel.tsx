@@ -1,27 +1,37 @@
 import { useState } from 'react';
-import type {
-  SupportBundleCreateResponse,
-  SupportBundlePreview,
-} from '@sapilume/core/control-center/diagnostics-contract';
+import type { SupportBundleCreateResponse, SupportBundlePreview } from '@sapilume/core/control-center/diagnostics-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { diagnosticsClient } from '../../api/diagnostics-client';
 import primitives from '../../components/primitives.module.css';
 import styles from './diagnostics.module.css';
 
 export function SupportBundlePanel({ locale }: { locale: Locale }) {
-  const copy = locale === 'zh' ? {
-    eyebrow: '隐私保护', title: '脱敏支持包',
-    description: '先预览类别，再创建一个不上送且不含正文、秘密、原始路径或稳定用户标识的本地 JSON 文件。',
-    destination: '保存位置', placeholder: '/绝对路径/sapilume-support.json',
-    preview: '预览支持包', create: '创建支持包', creating: '正在创建…',
-    created: '支持包已创建', failed: '支持包未创建；现有数据未被更改。',
-  } : {
-    eyebrow: 'Privacy protected', title: 'Redacted support bundle',
-    description: 'Preview, then create one local JSON file. It is never uploaded and contains no content, secrets, raw paths, or stable user IDs.',
-    destination: 'Save location', placeholder: '/absolute/path/sapilume-support.json',
-    preview: 'Preview support bundle', create: 'Create support bundle', creating: 'Creating…',
-    created: 'Support bundle created', failed: 'No bundle was created; existing data was not changed.',
-  };
+  const copy =
+    locale === 'zh'
+      ? {
+          eyebrow: '隐私保护',
+          title: '脱敏支持包',
+          description: '先预览类别，再创建一个不上送且不含正文、秘密、原始路径或稳定用户标识的本地 JSON 文件。',
+          destination: '保存位置',
+          placeholder: '/绝对路径/sapilume-support.json',
+          preview: '预览支持包',
+          create: '创建支持包',
+          creating: '正在创建…',
+          created: '支持包已创建',
+          failed: '支持包未创建；现有数据未被更改。',
+        }
+      : {
+          eyebrow: 'Privacy protected',
+          title: 'Redacted support bundle',
+          description: 'Preview, then create one local JSON file. It is never uploaded and contains no content, secrets, raw paths, or stable user IDs.',
+          destination: 'Save location',
+          placeholder: '/absolute/path/sapilume-support.json',
+          preview: 'Preview support bundle',
+          create: 'Create support bundle',
+          creating: 'Creating…',
+          created: 'Support bundle created',
+          failed: 'No bundle was created; existing data was not changed.',
+        };
   const [preview, setPreview] = useState<SupportBundlePreview | null>(null);
   const [destinationPath, setDestinationPath] = useState('');
   const [created, setCreated] = useState<SupportBundleCreateResponse | null>(null);
@@ -29,15 +39,28 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
   const [failed, setFailed] = useState(false);
 
   const loadPreview = async () => {
-    setBusy('preview'); setFailed(false); setCreated(null);
-    try { setPreview(await diagnosticsClient.previewSupportBundle()); } catch { setFailed(true); }
-    finally { setBusy(null); }
+    setBusy('preview');
+    setFailed(false);
+    setCreated(null);
+    try {
+      setPreview(await diagnosticsClient.previewSupportBundle());
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(null);
+    }
   };
   const create = async () => {
     if (preview === null) return;
-    setBusy('create'); setFailed(false);
-    try { setCreated(await diagnosticsClient.createSupportBundle(preview.previewId, destinationPath.trim())); } catch { setFailed(true); }
-    finally { setBusy(null); }
+    setBusy('create');
+    setFailed(false);
+    try {
+      setCreated(await diagnosticsClient.createSupportBundle(preview.previewId, destinationPath.trim()));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -67,14 +90,18 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
       ) : (
         <div>
           <p>{preview.categories.join(' · ')}</p>
-          <p>{preview.counts.checks} checks · {preview.counts.findings} findings · {preview.counts.events} events · ≤ {preview.maximumBytes / 1024 / 1024} MiB</p>
+          <p>
+            {preview.counts.checks} checks · {preview.counts.findings} findings · {preview.counts.events} events · ≤ {preview.maximumBytes / 1024 / 1024} MiB
+          </p>
           <button type="button" disabled={busy !== null} onClick={() => void create()}>
             {busy === 'create' ? copy.creating : copy.create}
           </button>
         </div>
       )}
       {created === null ? null : (
-        <p aria-live="polite">{copy.created}: <code>{created.path}</code> ({created.bytes} bytes)</p>
+        <p aria-live="polite">
+          {copy.created}: <code>{created.path}</code> ({created.bytes} bytes)
+        </p>
       )}
       {failed ? <p role="alert">{copy.failed}</p> : null}
     </section>

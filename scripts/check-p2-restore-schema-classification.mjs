@@ -19,14 +19,7 @@ const CATEGORIES = new Set([
 ]);
 const TYPES = new Set(['table', 'view', 'virtual-table', 'fts-shadow']);
 const ENTRY_KEYS = ['action', 'category', 'objectName', 'owner', 'parentVirtualTable', 'predicate', 'type'];
-const DATA_USE_KINDS = [
-  'CONTEXT_DELIVERY',
-  'CONVERSATION_HISTORY_READ',
-  'DIRECTORY_SYNC',
-  'MODEL_PROCESSING',
-  'NEW_CONVERSATION_CAPTURE',
-  'NEW_FILE_IMPORT',
-];
+const DATA_USE_KINDS = ['CONTEXT_DELIVERY', 'CONVERSATION_HISTORY_READ', 'DIRECTORY_SYNC', 'MODEL_PROCESSING', 'NEW_CONVERSATION_CAPTURE', 'NEW_FILE_IMPORT'];
 
 function invariant(condition, message) {
   if (!condition) throw new Error(`P2_RESTORE_SCHEMA_CLASSIFICATION_INVALID: ${message}`);
@@ -116,12 +109,14 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
   const database = buildCurrentSchema(migrationsDir);
   try {
     const entries = new Map(registry.objects.map((entry) => [entry.objectName, entry]));
-    const objects = database.prepare(`
+    const objects = database
+      .prepare(`
       SELECT type, name, sql
       FROM sqlite_schema
       WHERE type IN ('table', 'view')
       ORDER BY name
-    `).all();
+    `)
+      .all();
     invariant(objects.length === entries.size, `registry has ${entries.size} objects but schema has ${objects.length}`);
     for (const object of objects) {
       const entry = entries.get(object.name);
@@ -134,34 +129,58 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
       }
     }
     for (const name of entries.keys()) {
-      invariant(objects.some((object) => object.name === name), `registry object missing from schema ${name}`);
+      invariant(
+        objects.some((object) => object.name === name),
+        `registry object missing from schema ${name}`,
+      );
     }
 
-    const ownedSchemaObjects = database.prepare(`
+    const ownedSchemaObjects = database
+      .prepare(`
       SELECT type, name, tbl_name AS parentName
       FROM sqlite_schema
       WHERE type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_autoindex_%'
       ORDER BY type, name
-    `).all();
+    `)
+      .all();
     for (const object of ownedSchemaObjects) {
       invariant(entries.has(object.parentName), `${object.type} ${object.name} has unclassified parent ${object.parentName}`);
     }
 
-    const metadata = database.prepare(`
+    const metadata = database
+      .prepare(`
       SELECT schema_family AS schemaFamily, payload_kind AS payloadKind,
              schema_version AS schemaVersion, restore_epoch AS restoreEpoch
       FROM sl_schema_metadata WHERE metadata_id = 1
-    `).get();
-    invariant(JSON.stringify(metadata) === JSON.stringify({
-      schemaFamily: 'sapilume-global-v1', payloadKind: 'RUNTIME', schemaVersion: 31, restoreEpoch: 0,
-    }), 'current schema metadata seed');
-    const dataUseSeeds = database.prepare(`
+    `)
+      .get();
+    invariant(
+      JSON.stringify(metadata) ===
+        JSON.stringify({
+          schemaFamily: 'sapilume-global-v1',
+          payloadKind: 'RUNTIME',
+          schemaVersion: 31,
+          restoreEpoch: 0,
+        }),
+      'current schema metadata seed',
+    );
+    const dataUseSeeds = database
+      .prepare(`
       SELECT use_kind AS useKind, current_generation AS currentGeneration, updated_at_ms AS updatedAtMs
       FROM dl_data_use_generations ORDER BY use_kind
-    `).all();
-    invariant(JSON.stringify(dataUseSeeds) === JSON.stringify(DATA_USE_KINDS.map((useKind) => ({
-      useKind, currentGeneration: 0, updatedAtMs: 0,
-    }))), 'data-use authority seed');
+    `)
+      .all();
+    invariant(
+      JSON.stringify(dataUseSeeds) ===
+        JSON.stringify(
+          DATA_USE_KINDS.map((useKind) => ({
+            useKind,
+            currentGeneration: 0,
+            updatedAtMs: 0,
+          })),
+        ),
+      'data-use authority seed',
+    );
     invariant(database.prepare('PRAGMA foreign_key_check').all().length === 0, 'foreign key check');
     return { objectCount: objects.length, ownedSchemaObjectCount: ownedSchemaObjects.length };
   } finally {

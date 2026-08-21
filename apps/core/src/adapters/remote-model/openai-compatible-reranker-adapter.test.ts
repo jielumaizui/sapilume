@@ -11,14 +11,20 @@ const config = (results: unknown[]) => ({
   modelId: 'rerank-v1',
   credentialSecret: 'test-secret',
   destination: {
-    scheme: 'https' as const, host: 'models.example.test', port: 443,
-    basePath: '/v1/rerank', tls: 'required' as const, proxy: 'none' as const,
-    redirect: 'deny' as const, transport: 'https-fetch/1' as const,
+    scheme: 'https' as const,
+    host: 'models.example.test',
+    port: 443,
+    basePath: '/v1/rerank',
+    tls: 'required' as const,
+    proxy: 'none' as const,
+    redirect: 'deny' as const,
+    transport: 'https-fetch/1' as const,
   },
-  transport: async () => new Response(JSON.stringify({ model: 'rerank-v1', results }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  }),
+  transport: async () =>
+    new Response(JSON.stringify({ model: 'rerank-v1', results }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
 });
 
 const request = {
@@ -42,19 +48,27 @@ describe('OpenAiCompatibleRerankerAdapter', () => {
       modelId: 'rerank-v1',
       credentialSecret: 'test-secret',
       destination: {
-        scheme: 'https', host: 'models.example.test', port: 443,
-        basePath: '/v1/rerank', tls: 'required', proxy: 'none',
-        redirect: 'deny', transport: 'https-fetch/1',
+        scheme: 'https',
+        host: 'models.example.test',
+        port: 443,
+        basePath: '/v1/rerank',
+        tls: 'required',
+        proxy: 'none',
+        redirect: 'deny',
+        transport: 'https-fetch/1',
       },
       transport: async (_url, init) => {
         sentBody = JSON.parse(init.body) as unknown;
-        return new Response(JSON.stringify({
-          model: 'rerank-v1',
-          results: [
-            { alias: ALIAS_B, relevance_score: 0.9 },
-            { alias: ALIAS_A, relevance_score: 0.4 },
-          ],
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
+        return new Response(
+          JSON.stringify({
+            model: 'rerank-v1',
+            results: [
+              { alias: ALIAS_B, relevance_score: 0.9 },
+              { alias: ALIAS_A, relevance_score: 0.4 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
       },
     });
 
@@ -72,28 +86,32 @@ describe('OpenAiCompatibleRerankerAdapter', () => {
   });
 
   it('derives one deterministic order from scores, not provider array order', async () => {
-    const adapter = new OpenAiCompatibleRerankerAdapter(config([
-      { alias: ALIAS_A, relevance_score: 0.4 },
-      { alias: ALIAS_B, relevance_score: 0.9 },
-    ]));
+    const adapter = new OpenAiCompatibleRerankerAdapter(
+      config([
+        { alias: ALIAS_A, relevance_score: 0.4 },
+        { alias: ALIAS_B, relevance_score: 0.9 },
+      ]),
+    );
 
     await expect(adapter.rerank(request, options())).resolves.toEqual([ALIAS_B, ALIAS_A]);
   });
 
   it.each([
     { results: [{ alias: ALIAS_A, relevance_score: 0.9 }] },
-    { results: [
-      { alias: ALIAS_A, relevance_score: 0.9 },
-      { alias: ALIAS_A, relevance_score: 0.4 },
-    ] },
-    { results: [
-      { alias: ALIAS_A, relevance_score: 0.9 },
-      { alias: `r1.${NAMESPACE}.${'D'.repeat(22)}`, relevance_score: 0.4 },
-    ] },
+    {
+      results: [
+        { alias: ALIAS_A, relevance_score: 0.9 },
+        { alias: ALIAS_A, relevance_score: 0.4 },
+      ],
+    },
+    {
+      results: [
+        { alias: ALIAS_A, relevance_score: 0.9 },
+        { alias: `r1.${NAMESPACE}.${'D'.repeat(22)}`, relevance_score: 0.4 },
+      ],
+    },
   ])('rejects missing, duplicate and foreign response aliases as one invalid result', async ({ results }) => {
     const adapter = new OpenAiCompatibleRerankerAdapter(config(results));
-    await expect(adapter.rerank(request, options())).rejects.toBeInstanceOf(
-      CognitionModelPermanentFailure,
-    );
+    await expect(adapter.rerank(request, options())).rejects.toBeInstanceOf(CognitionModelPermanentFailure);
   });
 });

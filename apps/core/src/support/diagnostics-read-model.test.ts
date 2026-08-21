@@ -10,11 +10,7 @@ import { defaultMigrationsDir, repoRootDir } from '../composition/paths.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { ActivityLog } from './activity-log.js';
-import {
-  CoreVersionUnavailable,
-  DiagnosticsReadModel,
-  readInstalledCoreVersion,
-} from './diagnostics-read-model.js';
+import { CoreVersionUnavailable, DiagnosticsReadModel, readInstalledCoreVersion } from './diagnostics-read-model.js';
 
 const tempDirs: string[] = [];
 
@@ -107,7 +103,8 @@ describe('global diagnostics owner summaries', () => {
         cognition: { pendingOperations: 1, failedOperations: 1, technical: { semanticRelations: 0 } },
       });
       await expect(diagnostics.fullRecheck()).resolves.toMatchObject({
-        status: 'WARN', checks: [
+        status: 'WARN',
+        checks: [
           { checkId: 'ONLINE_SUMMARY', status: 'PASS' },
           { checkId: 'ACTIVE_PAIR_REQUIRED', status: 'SKIPPED' },
         ],
@@ -131,25 +128,33 @@ describe('global diagnostics owner summaries', () => {
       },
     } as unknown as SqliteDatabase;
     try {
-      await expect(new DiagnosticsReadModel(guarded, new ActivityLog(guarded)).fullRecheck())
-        .resolves.toMatchObject({ status: 'WARN' });
+      await expect(new DiagnosticsReadModel(guarded, new ActivityLog(guarded)).fullRecheck()).resolves.toMatchObject({
+        status: 'WARN',
+      });
       expect(fullPragmaCalls).toBe(0);
-    } finally { database.close(); }
+    } finally {
+      database.close();
+    }
   });
 
   it('binds an installed full run to one pair/watermark cut and fails it when the store drifts', async () => {
     const created = mkdtempSync(join(tmpdir(), 'sapilume-diagnostics-cut-'));
     tempDirs.push(created);
     const dataRoot = realpathSync.native(created);
-    const temporaryRoot = join(dataRoot, 'diagnostic-temp'); mkdirSync(temporaryRoot);
+    const temporaryRoot = join(dataRoot, 'diagnostic-temp');
+    mkdirSync(temporaryRoot);
     const database = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
     runMigrations(database, defaultMigrationsDir);
     const installationId = randomUUID();
     const activePairBindingId = randomBytes(32).toString('hex');
     const installations = new SqliteInstallationRepository(database);
     installations.create(43123, installationId, 1);
-    installations.bindActivePair({ installationId, controlCenterPort: 43123,
-      dataGenerationId: randomUUID(), activePairBindingId });
+    installations.bindActivePair({
+      installationId,
+      controlCenterPort: 43123,
+      dataGenerationId: randomUUID(),
+      activePairBindingId,
+    });
     let reads = 0;
     const diagnostics = new DiagnosticsReadModel(database, new ActivityLog(database), undefined, {
       nodePath: process.execPath,
@@ -158,15 +163,24 @@ describe('global diagnostics owner summaries', () => {
       temporaryRoot,
       readCut: () => ({
         storeRevision: reads++ === 0 ? 4 : 5,
-        activePairRevision: 2, activePairBindingId, dataRoot,
+        activePairRevision: 2,
+        activePairBindingId,
+        dataRoot,
         dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
-        lifecycle: { storeVersion: 3, operationalHealth: 'HEALTHY', applicationBarrierClosed: false,
-          currentOperationKind: null, activePackageIdentityPresent: true, trustHighwaterPresent: true },
+        lifecycle: {
+          storeVersion: 3,
+          operationalHealth: 'HEALTHY',
+          applicationBarrierClosed: false,
+          currentOperationKind: null,
+          activePackageIdentityPresent: true,
+          trustHighwaterPresent: true,
+        },
       }),
     });
     try {
       await expect(diagnostics.fullRecheck()).resolves.toMatchObject({
-        status: 'FAIL', stale: true,
+        status: 'FAIL',
+        stale: true,
         cut: { storeRevision: 4, activePairRevision: 2, activePairBindingId, ownerWatermark: 0 },
         checks: [
           { checkId: 'ONLINE_SUMMARY', status: 'PASS' },

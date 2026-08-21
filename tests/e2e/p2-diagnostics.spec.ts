@@ -1,22 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
-import {
-  expect,
-  expectLayoutIntegrity,
-  expectNoSeriousAccessibilityViolations,
-  navigateTo,
-  openReadyControlCenter,
-  test,
-} from './control-center-fixture';
+import { expect, expectLayoutIntegrity, expectNoSeriousAccessibilityViolations, navigateTo, openReadyControlCenter, test } from './control-center-fixture';
 
 test('runs explicit full diagnostics and previews before creating a redacted local support bundle', async ({ page }, testInfo) => {
   await openReadyControlCenter(page);
   await navigateTo(page, '/system');
 
-  const fullResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/diagnostics/recheck' && response.status() === 200,
-  );
+  const fullResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/diagnostics/recheck' && response.status() === 200);
   await page.getByRole('button', { name: 'Run checks', exact: true }).click();
-  const receipt = await (await fullResponse).json() as {
+  const receipt = (await (await fullResponse).json()) as {
     mode: string;
     checks: Array<{ checkId: string; status: string; reasonCode: string }>;
   };
@@ -39,11 +30,11 @@ test('runs explicit full diagnostics and previews before creating a redacted loc
   await expectNoSeriousAccessibilityViolations(page, 'support bundle preview');
   await expectLayoutIntegrity(page, 'support bundle preview');
 
-  const createResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/diagnostics/support/create' && response.status() === 200,
+  const createResponse = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/diagnostics/support/create' && response.status() === 200,
   );
   await page.getByRole('button', { name: 'Create support bundle', exact: true }).click();
-  const created = await (await createResponse).json() as { path: string; bytes: number };
+  const created = (await (await createResponse).json()) as { path: string; bytes: number };
   expect(created.path).toBe(destinationPath);
   expect(existsSync(created.path)).toBe(true);
   const text = readFileSync(created.path, 'utf8');

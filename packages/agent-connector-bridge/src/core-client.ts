@@ -31,23 +31,16 @@ import {
   RuntimeDescriptorSchema,
   type RuntimeDescriptor,
 } from '@sapilume/contracts/runtime-descriptor';
-import {
-  defaultMacosCoreServiceLocation,
-  MacosCoreService,
-  ProcessLaunchctlRunner,
-} from './macos-core-service.js';
-import {
-  defaultWindowsCoreServiceLocation,
-  WindowsCoreService,
-} from './windows-core-service.js';
+import { defaultMacosCoreServiceLocation, MacosCoreService, ProcessLaunchctlRunner } from './macos-core-service.js';
+import { defaultWindowsCoreServiceLocation, WindowsCoreService } from './windows-core-service.js';
 import { WindowsCredentialManager } from './windows-desktop.js';
-import {
-  assertNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-} from './safe-files.js';
+import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 
 export class CoreClientError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
     super(message);
     this.name = 'CoreClientError';
   }
@@ -97,37 +90,26 @@ async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<voi
   }
   const parsed = CoreLivenessPayloadSchema.safeParse(await readBoundedJsonResponse(response));
   if (!response.ok || !parsed.success || parsed.data.runtimeId !== descriptor.runtimeId) {
-    throw new CoreClientError(
-      'CORE_RUNTIME_IDENTITY_MISMATCH',
-      'The loopback listener does not match the active Sapilume runtime descriptor',
-    );
+    throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
   }
 }
 
 /** macOS default only; Windows bridges provide a Credential Manager reader. */
 export function readMacosKeychainCredential(service: string, account: string): Promise<string | null> {
   return new Promise((resolveRead, rejectRead) => {
-    execFile(
-      '/usr/bin/security',
-      ['find-generic-password', '-s', service, '-a', account, '-w'],
-      { timeout: 5_000 },
-      (error, stdout) => {
-        if (error) {
-          const code = (error as { code?: string | number }).code;
-          const message = String(error.message);
-          if (code === 44 || /could not be found/i.test(message)) {
-            resolveRead(null);
-            return;
-          }
-          rejectRead(new CoreClientError(
-            'CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE',
-            `could not read the InstallationBootstrapCredential: ${message}`,
-          ));
+    execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account, '-w'], { timeout: 5_000 }, (error, stdout) => {
+      if (error) {
+        const code = (error as { code?: string | number }).code;
+        const message = String(error.message);
+        if (code === 44 || /could not be found/i.test(message)) {
+          resolveRead(null);
           return;
         }
-        resolveRead(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
-      },
-    );
+        rejectRead(new CoreClientError('CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE', `could not read the InstallationBootstrapCredential: ${message}`));
+        return;
+      }
+      resolveRead(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
+    });
   });
 }
 
@@ -150,16 +132,12 @@ export async function readWindowsCredentialManagerCredential(
 
 /** The concrete bridge read path is native on both supported desktop platforms. */
 export function defaultCredentialReader(): CredentialReader {
-  return process.platform === 'win32'
-    ? readWindowsCredentialManagerCredential
-    : readMacosKeychainCredential;
+  return process.platform === 'win32' ? readWindowsCredentialManagerCredential : readMacosKeychainCredential;
 }
 
-export function defaultConnectorDataDir(options: {
-  readonly platform?: NodeJS.Platform;
-  readonly homeDir?: string;
-  readonly localAppData?: string | undefined;
-} = {}): string {
+export function defaultConnectorDataDir(
+  options: { readonly platform?: NodeJS.Platform; readonly homeDir?: string; readonly localAppData?: string | undefined } = {},
+): string {
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? homedir();
   if (platform === 'win32') {
@@ -171,19 +149,16 @@ export function defaultConnectorDataDir(options: {
 
 /** Stateless vNext client shared by concrete Agent hook/process bridges. */
 export class AgentConnectorCoreClient {
-  private constructor(private readonly port: number, private readonly credential: string) {}
+  private constructor(
+    private readonly port: number,
+    private readonly credential: string,
+  ) {}
 
-  static async connect(options: {
-    dataDir?: string | undefined;
-    credentialReader: CredentialReader;
-  }): Promise<AgentConnectorCoreClient> {
+  static async connect(options: { dataDir?: string | undefined; credentialReader: CredentialReader }): Promise<AgentConnectorCoreClient> {
     const dataDir = options.dataDir ?? defaultConnectorDataDir();
     const descriptor = readConnectorRuntimeDescriptor(dataDir);
     await verifyRuntimeIdentity(descriptor);
-    const credential = await options.credentialReader(
-      CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
-      descriptor.bootstrapCredentialAccount,
-    );
+    const credential = await options.credentialReader(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
     if (credential === null || credential.length < 32) {
       throw new CoreClientError(
         'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING',
@@ -208,52 +183,36 @@ export class AgentConnectorCoreClient {
     return parseResponse(AgentConnectorSessionEndedResponseSchema, response, 'core session end response failed schema parse');
   }
 
-  async preflight(
-    request: AgentConnectorPreflightRequest,
-    bindingSecret: string,
-  ): Promise<AgentConnectorPreflightResponse> {
+  async preflight(request: AgentConnectorPreflightRequest, bindingSecret: string): Promise<AgentConnectorPreflightResponse> {
     const response = await this.post('/internal/v2/connector/preflight', request, {
-      kind: 'binding', bindingSecret,
+      kind: 'binding',
+      bindingSecret,
     });
     return parseResponse(AgentConnectorPreflightResponseSchema, response, 'core preflight response failed schema parse');
   }
 
-  async event(
-    envelope: AgentConnectorEventEnvelope,
-    bindingSecret: string,
-  ): Promise<AgentConnectorAcceptance> {
+  async event(envelope: AgentConnectorEventEnvelope, bindingSecret: string): Promise<AgentConnectorAcceptance> {
     const response = await this.post('/internal/v2/connector/events', envelope, {
-      kind: 'binding', bindingSecret,
+      kind: 'binding',
+      bindingSecret,
     });
     return parseResponse(AgentConnectorAcceptanceSchema, response, 'core event response failed schema parse');
   }
 
-  async deliverContext(
-    request: AgentConnectorContextDeliveryRequest,
-    bindingSecret: string,
-  ): Promise<AgentConnectorContextDeliveryResponse> {
+  async deliverContext(request: AgentConnectorContextDeliveryRequest, bindingSecret: string): Promise<AgentConnectorContextDeliveryResponse> {
     const response = await this.post('/internal/v2/connector/context', request, {
-      kind: 'binding', bindingSecret,
+      kind: 'binding',
+      bindingSecret,
     });
-    return parseResponse(
-      AgentConnectorContextDeliveryResponseSchema,
-      response,
-      'core Context response failed schema parse',
-    );
+    return parseResponse(AgentConnectorContextDeliveryResponseSchema, response, 'core Context response failed schema parse');
   }
 
-  async replayContext(
-    request: AgentConnectorContextReplayRequest,
-    bindingSecret: string,
-  ): Promise<AgentConnectorContextDeliveryResponse> {
+  async replayContext(request: AgentConnectorContextReplayRequest, bindingSecret: string): Promise<AgentConnectorContextDeliveryResponse> {
     const response = await this.post('/internal/v2/connector/context/replay', request, {
-      kind: 'binding', bindingSecret,
+      kind: 'binding',
+      bindingSecret,
     });
-    return parseResponse(
-      AgentConnectorContextDeliveryResponseSchema,
-      response,
-      'core Context replay response failed schema parse',
-    );
+    return parseResponse(AgentConnectorContextDeliveryResponseSchema, response, 'core Context replay response failed schema parse');
   }
 
   /**
@@ -283,16 +242,16 @@ export class AgentConnectorCoreClient {
     return this.request(path, { method: 'GET' }, { kind: 'bootstrap' });
   }
 
-  private post(
-    path: string,
-    body: unknown,
-    auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string },
-  ): Promise<unknown> {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }, auth);
+  private post(path: string, body: unknown, auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string }): Promise<unknown> {
+    return this.request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      auth,
+    );
   }
 
   private async request(
@@ -309,9 +268,7 @@ export class AgentConnectorCoreClient {
         ...init,
         headers: {
           ...(init.headers ?? {}),
-          ...(auth.kind === 'bootstrap'
-            ? { 'x-sapilume-connector-bootstrap': this.credential }
-            : { 'x-sapilume-agent-binding': auth.bindingSecret }),
+          ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
           ...additionalHeaders,
         },
         signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
@@ -322,18 +279,20 @@ export class AgentConnectorCoreClient {
     const body = await readBoundedJsonResponse(response);
     if (!response.ok) {
       const candidate = body as { error?: { code?: unknown } } | null;
-      const code = typeof candidate?.error?.code === 'string'
-        ? candidate.error.code
-        : 'CORE_RESPONSE_INVALID';
+      const code = typeof candidate?.error?.code === 'string' ? candidate.error.code : 'CORE_RESPONSE_INVALID';
       throw new CoreClientError(code, `core answered ${response.status}: ${code}`);
     }
     return body;
   }
 }
 
-function parseResponse<T>(schema: {
-  safeParse(value: unknown): { success: true; data: T } | { success: false };
-}, value: unknown, message: string): T {
+function parseResponse<T>(
+  schema: {
+    safeParse(value: unknown): { success: true; data: T } | { success: false };
+  },
+  value: unknown,
+  message: string,
+): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new CoreClientError('CORE_RESPONSE_INVALID', message);
   return parsed.data;
@@ -344,10 +303,7 @@ export function readConnectorRuntimeDescriptor(runtimeRoot: string): RuntimeDesc
   let raw: string;
   try {
     assertNonSymlinkDirectory(runtimeRoot);
-    raw = readUtf8RegularFileNoFollow(
-      join(runtimeRoot, RUNTIME_DESCRIPTOR_FILENAME),
-      MAX_CORE_RESPONSE_BYTES,
-    ).content;
+    raw = readUtf8RegularFileNoFollow(join(runtimeRoot, RUNTIME_DESCRIPTOR_FILENAME), MAX_CORE_RESPONSE_BYTES).content;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'No running Sapilume core was found');
@@ -382,9 +338,7 @@ function macosCoreService(definitionPath?: string): MacosCoreService {
 
 function windowsCoreService(definitionPath?: string): WindowsCoreService {
   const defaultLocation = defaultWindowsCoreServiceLocation();
-  return new WindowsCoreService(
-    definitionPath === undefined ? defaultLocation : { ...defaultLocation, definitionRef: definitionPath },
-  );
+  return new WindowsCoreService(definitionPath === undefined ? defaultLocation : { ...defaultLocation, definitionRef: definitionPath });
 }
 
 interface ExistingCoreServiceActivator {
@@ -403,15 +357,13 @@ async function withExistingCoreActivation<T>(
   try {
     return await operation();
   } catch (error) {
-    if (!(error instanceof CoreClientError) || ![
-      'CORE_UNREACHABLE',
-      'CORE_RUNTIME_DESCRIPTOR_MISSING',
-      'CORE_RUNTIME_IDENTITY_MISMATCH',
-    ].includes(error.code)) throw error;
+    if (!(error instanceof CoreClientError) || !['CORE_UNREACHABLE', 'CORE_RUNTIME_DESCRIPTOR_MISSING', 'CORE_RUNTIME_IDENTITY_MISMATCH'].includes(error.code))
+      throw error;
   }
   const previousRuntimeId = (() => {
-    try { return readConnectorRuntimeDescriptor(options.dataDir).runtimeId; }
-    catch (error) {
+    try {
+      return readConnectorRuntimeDescriptor(options.dataDir).runtimeId;
+    } catch (error) {
       if (error instanceof CoreClientError && error.code === 'CORE_RUNTIME_DESCRIPTOR_MISSING') return undefined;
       throw error;
     }

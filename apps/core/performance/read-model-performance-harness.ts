@@ -27,13 +27,15 @@ export function expectLatency(
 }
 
 export function reportLatency(label: string, metrics: Metrics): void {
-  console.info(`${label}: ${JSON.stringify({
-    p50: percentile(metrics.samples, 0.5),
-    p95: percentile(metrics.samples, 0.95),
-    p99: percentile(metrics.samples, 0.99),
-    max: Math.max(...metrics.samples),
-    rssDeltaBytes: metrics.rssDeltaBytes,
-    lagP99Ms: metrics.lagP99Ms,
-    maxResponseBytes: metrics.maxResponseBytes,
-  })}`);
+  console.info(
+    `${label}: ${JSON.stringify({
+      p50: percentile(metrics.samples, 0.5),
+      p95: percentile(metrics.samples, 0.95),
+      p99: percentile(metrics.samples, 0.99),
+      max: Math.max(...metrics.samples),
+      rssDeltaBytes: metrics.rssDeltaBytes,
+      lagP99Ms: metrics.lagP99Ms,
+      maxResponseBytes: metrics.maxResponseBytes,
+    })}`,
+  );
 }

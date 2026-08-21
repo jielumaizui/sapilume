@@ -92,30 +92,32 @@ describe('CodexConversationHistoryReader', () => {
       maxBytes: 4_096,
     });
     expect(first).toEqual({
-      ranges: [{
-        nativeRangeKey: 'turn:turn-1',
-        fidelity: 'ORIGINAL_COMPLETE',
-        missingReason: null,
-        compressionSource: null,
-        estimatedLossNote: null,
-        plannedEventCount: 2,
-        ...historyEventContentCut([
-          {
-            nativeTurnId: 'turn-1',
-            eventKind: 'USER_PROMPT_SUBMITTED',
-            payload: 'exact user one',
-            occurredAtMs: 1_000,
-            stopCycle: null,
-          },
-          {
-            nativeTurnId: 'turn-1',
-            eventKind: 'ASSISTANT_STOP_OBSERVED',
-            payload: 'exact assistant one',
-            occurredAtMs: 1_000,
-            stopCycle: 1,
-          },
-        ]),
-      }],
+      ranges: [
+        {
+          nativeRangeKey: 'turn:turn-1',
+          fidelity: 'ORIGINAL_COMPLETE',
+          missingReason: null,
+          compressionSource: null,
+          estimatedLossNote: null,
+          plannedEventCount: 2,
+          ...historyEventContentCut([
+            {
+              nativeTurnId: 'turn-1',
+              eventKind: 'USER_PROMPT_SUBMITTED',
+              payload: 'exact user one',
+              occurredAtMs: 1_000,
+              stopCycle: null,
+            },
+            {
+              nativeTurnId: 'turn-1',
+              eventKind: 'ASSISTANT_STOP_OBSERVED',
+              payload: 'exact assistant one',
+              occurredAtMs: 1_000,
+              stopCycle: 1,
+            },
+          ]),
+        },
+      ],
       nextCursor: 'offset:1',
       complete: false,
     });
@@ -126,12 +128,14 @@ describe('CodexConversationHistoryReader', () => {
       maxRanges: 1,
       maxBytes: 4_096,
     });
-    expect(second.ranges).toEqual([expect.objectContaining({
-      nativeRangeKey: 'turn:turn-2',
-      fidelity: 'ORIGINAL_PARTIAL',
-      missingReason: 'NON_TEXT_USER_INPUT_OMITTED',
-      plannedEventCount: 1,
-    })]);
+    expect(second.ranges).toEqual([
+      expect.objectContaining({
+        nativeRangeKey: 'turn:turn-2',
+        fidelity: 'ORIGINAL_PARTIAL',
+        missingReason: 'NON_TEXT_USER_INPUT_OMITTED',
+        plannedEventCount: 1,
+      }),
+    ]);
     expect(second.complete).toBe(true);
   });
 
@@ -168,39 +172,47 @@ describe('CodexConversationHistoryReader', () => {
 
   it('rejects unknown ranges and malformed cursors instead of falling back to another session', async () => {
     const reader = new CodexConversationHistoryReader(source());
-    await expect(reader.describeRanges({
-      ...call,
-      cursor: 'other:1',
-      maxRanges: 1,
-      maxBytes: 4_096,
-    })).rejects.toThrow('CODEX_HISTORY_CURSOR_INVALID');
-    await expect(reader.readRangeEvents({
-      ...call,
-      nativeRangeKey: 'turn:missing',
-      cursor: null,
-      maxEvents: 100,
-      maxBytes: 4_096,
-    })).rejects.toThrow('CODEX_HISTORY_RANGE_UNKNOWN');
+    await expect(
+      reader.describeRanges({
+        ...call,
+        cursor: 'other:1',
+        maxRanges: 1,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_HISTORY_CURSOR_INVALID');
+    await expect(
+      reader.readRangeEvents({
+        ...call,
+        nativeRangeKey: 'turn:missing',
+        cursor: null,
+        maxEvents: 100,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_HISTORY_RANGE_UNKNOWN');
   });
 
   it('rejects zero-progress page budgets and a foreign-session source report', async () => {
     const reader = new CodexConversationHistoryReader(source());
-    await expect(reader.describeRanges({
-      ...call,
-      cursor: null,
-      maxRanges: 0,
-      maxBytes: 4_096,
-    })).rejects.toThrow('CODEX_HISTORY_PAGE_BUDGET_INVALID');
+    await expect(
+      reader.describeRanges({
+        ...call,
+        cursor: null,
+        maxRanges: 0,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_HISTORY_PAGE_BUDGET_INVALID');
 
     const foreign = new CodexConversationHistoryReader({
       listSessions: async () => [],
       read: async () => ({ nativeSessionId: 'other-session', source: 'THREAD_READ', turns: [] }),
     });
-    await expect(foreign.describeRanges({
-      ...call,
-      cursor: null,
-      maxRanges: 1,
-      maxBytes: 4_096,
-    })).rejects.toThrow('CODEX_HISTORY_SESSION_MISMATCH');
+    await expect(
+      foreign.describeRanges({
+        ...call,
+        cursor: null,
+        maxRanges: 1,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_HISTORY_SESSION_MISMATCH');
   });
 });

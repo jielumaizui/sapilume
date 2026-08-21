@@ -8,10 +8,7 @@ import { openControlCenter } from '../../apps/core/dist/composition/control-cent
 import type { ActivePair } from '../../apps/core/dist/composition/installation-lifecycle-contract.js';
 import { startCore, type RunningCore } from '../../apps/core/dist/composition/root.js';
 import { applyStableLauncherTransition } from '../../apps/core/dist/composition/stable-launcher-store.js';
-import {
-  FakePlatformAdapter,
-  InMemorySecureCredentialStore,
-} from '../../apps/core/dist/platform/platform-adapter.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../apps/core/dist/platform/platform-adapter.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { acquireE2EInstalledCore } from './installed-core-lifecycle.mjs';
 import { freePort } from './process-message';
@@ -19,18 +16,70 @@ import { freePort } from './process-message';
 const PASSPHRASE = 'portable restore browser passphrase';
 const UI_BUILD = resolve('apps/control-center/dist');
 const ISOLATED_AGENT_PROBES = {
-  codexProbe: { probeCodex: async () => ({ cli: { version: null, error: null }, desktop: { version: null, error: null }, ideExtensionDetected: false, ideExtensionError: null, codexInstallationId: null, codexInstallationIdError: null }) },
-  codexPluginProbe: { probeCodexPlugin: async () => ({ marketplaceRegistered: false, marketplaceSource: null, pluginRegistered: false, cachePresent: false, pluginInstalled: false, pluginEnabled: false, installedVersion: null, mcpServerConfigured: false, definitionDigest: null, error: null }) },
-  claudeCodeProbe: { probeClaudeCode: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }) },
-  claudeCodeHookProbe: { probeClaudeCodeHooks: async () => ({ configured: false, definitionDigest: null, error: null }) },
-  openCodeProbe: { probeOpenCode: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }) },
-  openCodePluginProbe: { probeOpenCodePlugin: async () => ({ configured: false, definitionDigest: null, error: null }) },
-  hermesProbe: { probeHermes: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }) },
-  hermesPluginProbe: { probeHermesPlugin: async () => ({ configured: false, definitionDigest: null, damaged: false, error: null }) },
-  clineProbe: { probeCline: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }) },
+  codexProbe: {
+    probeCodex: async () => ({
+      cli: { version: null, error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: null,
+      codexInstallationIdError: null,
+    }),
+  },
+  codexPluginProbe: {
+    probeCodexPlugin: async () => ({
+      marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      definitionDigest: null,
+      error: null,
+    }),
+  },
+  claudeCodeProbe: {
+    probeClaudeCode: async () => ({
+      cli: { version: null, error: null },
+      installationId: null,
+      installationIdError: null,
+    }),
+  },
+  claudeCodeHookProbe: {
+    probeClaudeCodeHooks: async () => ({ configured: false, definitionDigest: null, error: null }),
+  },
+  openCodeProbe: {
+    probeOpenCode: async () => ({
+      cli: { version: null, error: null },
+      installationId: null,
+      installationIdError: null,
+    }),
+  },
+  openCodePluginProbe: {
+    probeOpenCodePlugin: async () => ({ configured: false, definitionDigest: null, error: null }),
+  },
+  hermesProbe: {
+    probeHermes: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
+  },
+  hermesPluginProbe: {
+    probeHermesPlugin: async () => ({ configured: false, definitionDigest: null, damaged: false, error: null }),
+  },
+  clineProbe: {
+    probeCline: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
+  },
   clinePluginProbe: { probeClinePlugin: async () => ({ configured: false, definitionDigest: null, error: null }) },
-  openClawProbe: { probeOpenClaw: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }) },
-  openClawPluginProbe: { probeOpenClawPlugin: async () => ({ configured: false, definitionDigest: null, error: null }) },
+  openClawProbe: {
+    probeOpenClaw: async () => ({
+      cli: { version: null, error: null },
+      installationId: null,
+      installationIdError: null,
+    }),
+  },
+  openClawPluginProbe: {
+    probeOpenClawPlugin: async () => ({ configured: false, definitionDigest: null, error: null }),
+  },
 };
 
 const delay = (milliseconds: number): Promise<void> => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
@@ -76,29 +125,34 @@ async function createSourceArchive(root: string): Promise<{ archivePath: string;
          created_at_ms, updated_at_ms, terminal_at_ms
        ) VALUES ('portable-restore-operation', 'portable-restore-trigger', 'completed', 'sha256:portable-restore-e2e', 1, 6, 6, 6)`,
     );
-    new SqliteCognitionRepository(source.stack.db, new ReadModelStore(source.stack.db))
-      .insertCognitionWithFirstRevision({
-        cognitionId: 'portable-restore-cognition',
-        revisionId: 'portable-restore-revision',
-        statement: 'Portable restore preserves cognition provenance.',
-        type: 'WorldClaim',
-        applicability: {
-          summary: 'portable restore e2e', activities: [], objects: [],
-          toolsTechnologies: [], environments: [], audiences: [],
-        },
-        allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: { kind: 'STANDING' },
-        uncertainty: 0.1,
-        assertion: 'SOURCE_ASSERTED_UNVERIFIED',
-        createdByOperationId: 'portable-restore-operation',
-        basisSpanRefs: [{
+    new SqliteCognitionRepository(source.stack.db, new ReadModelStore(source.stack.db)).insertCognitionWithFirstRevision({
+      cognitionId: 'portable-restore-cognition',
+      revisionId: 'portable-restore-revision',
+      statement: 'Portable restore preserves cognition provenance.',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'portable restore e2e',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'SOURCE_ASSERTED_UNVERIFIED',
+      createdByOperationId: 'portable-restore-operation',
+      basisSpanRefs: [
+        {
           evidenceSpanId: committed.evidenceSpanId,
           sourceRevisionId: committed.sourceRevisionId,
           sourceId: committed.sourceId,
           ordinal: 0,
-        }],
-        createdAtMs: 7,
-      });
+        },
+      ],
+      createdAtMs: 7,
+    });
     const nowMs = Date.now();
     const preview = await source.stack.portableArchive.createPreview({
       userId: archivedUser.userId,
@@ -156,12 +210,13 @@ test('restores a real fresh installation through session UI and lifecycle activa
     const source = await createSourceArchive(root);
     lifecycle = await createEmptyLifecycleTarget(root);
     const target = lifecycle;
-    const start = (pair: ActivePair) => startCore({
-      ...ISOLATED_AGENT_PROBES,
-      platform: target.platformAdapter,
-      autoOpen: false,
-      lifecycle: { ...target.lifecycle, pair },
-    });
+    const start = (pair: ActivePair) =>
+      startCore({
+        ...ISOLATED_AGENT_PROBES,
+        platform: target.platformAdapter,
+        autoOpen: false,
+        lifecycle: { ...target.lifecycle, pair },
+      });
 
     const oldPair = target.lifecycle.pair;
     const oldCore = await start(oldPair);
@@ -188,17 +243,13 @@ test('restores a real fresh installation through session UI and lifecycle activa
     await restore.getByRole('button', { name: 'Choose another archive', exact: true }).click();
     expect((await cancelResponse).status()).toBe(200);
     await expect(facts).not.toBeVisible();
-    expect(oldCore.stack.db.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM dl_portable_restore_operations',
-    )?.count).toBe(0);
+    expect(oldCore.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_portable_restore_operations')?.count).toBe(0);
 
     await restore.getByLabel('Archive file path', { exact: true }).fill(source.archivePath);
     await restore.getByLabel('Archive passphrase', { exact: true }).fill(PASSPHRASE);
     await restore.getByRole('button', { name: 'Authenticate and preview restore', exact: true }).click();
     await expect(restore.getByTestId('portable-restore-facts')).toBeVisible();
-    expect(oldCore.stack.db.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM dl_portable_restore_operations',
-    )?.count).toBe(1);
+    expect(oldCore.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_portable_restore_operations')?.count).toBe(1);
 
     await restore.getByLabel('Enter the archive passphrase again to confirm', { exact: true }).fill(PASSPHRASE);
     const responsePromise = page.waitForResponse((response) => response.url().endsWith('/confirm'));
@@ -244,17 +295,21 @@ test('restores a real fresh installation through session UI and lifecycle activa
     });
     expect(completed?.coordinatorPayload).toMatchObject({ currentOperation: null });
     expect(completed?.coordinatorPayload.terminalReceipts.at(-1)).toMatchObject({
-      outcome: 'COMPLETED', summaryCode: 'PORTABLE_RESTORE_COMPLETED',
+      outcome: 'COMPLETED',
+      summaryCode: 'PORTABLE_RESTORE_COMPLETED',
     });
     expect(newCore.stack.userControl.getState()).toMatchObject({
-      userId: source.userId, locale: 'en', onboardingStep: 'done',
+      userId: source.userId,
+      locale: 'en',
+      onboardingStep: 'done',
     });
     expect(newCore.stack.userControl.getState().userId).not.toBe(bootstrapUser.userId);
     expect(newCore.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_portable_restore_operations')?.count).toBe(0);
     expect(newCore.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources WHERE source_id = ?', source.sourceId)?.count).toBe(1);
-    expect(newCore.stack.db.get<{ current_revision_id: string }>(
-      `SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = 'portable-restore-cognition'`,
-    )?.current_revision_id).toBe('portable-restore-revision');
+    expect(
+      newCore.stack.db.get<{ current_revision_id: string }>(`SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = 'portable-restore-cognition'`)
+        ?.current_revision_id,
+    ).toBe('portable-restore-revision');
     expect(existsSync(oldPair.dataDir)).toBe(false);
 
     const staleSession = await fetch(new URL('/api/v1/session', newCore.url), {

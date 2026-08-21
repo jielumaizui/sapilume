@@ -1,37 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { sessionFixture } from '../../test-support/session-fixture';
 import { providerAgentFixture } from '../../test-support/agent-fixture';
-import {
-  parseInspectorDescriptor,
-  removeInspectorDescriptor,
-  resolveInspectorEntity,
-  writeInspectorDescriptor,
-} from '../../inspector/inspector-model';
+import { parseInspectorDescriptor, removeInspectorDescriptor, resolveInspectorEntity, writeInspectorDescriptor } from '../../inspector/inspector-model';
 
 const session = sessionFixture();
-session.agents = [providerAgentFixture({
-  id: 'codex',
-  displayName: 'Codex',
-  registrationId: 'agent/one',
-})];
+session.agents = [
+  providerAgentFixture({
+    id: 'codex',
+    displayName: 'Codex',
+    registrationId: 'agent/one',
+  }),
+];
 session.needsAttention = {
-  issues: [{
-    issueId: 'issue one',
-    code: 'TEST_ISSUE',
-    objectKey: 'test:one',
-    detail: 'test issue',
-    activeFromMs: 1,
-    updatedAtMs: 1,
-  }],
+  issues: [
+    {
+      issueId: 'issue one',
+      code: 'TEST_ISSUE',
+      objectKey: 'test:one',
+      detail: 'test issue',
+      activeFromMs: 1,
+      updatedAtMs: 1,
+    },
+  ],
   totalCount: 1,
   nextCursor: null,
 };
-session.diagnostics.recentActivity = [{
-  entryId: 'activity?one',
-  kind: 'test',
-  summary: 'test activity',
-  createdAtMs: 1,
-}];
+session.diagnostics.recentActivity = [
+  {
+    entryId: 'activity?one',
+    kind: 'test',
+    summary: 'test activity',
+    createdAtMs: 1,
+  },
+];
 
 describe('Inspector query model', () => {
   it('round-trips only an opaque kind-specific id and preserves unrelated query state', () => {
@@ -65,12 +66,8 @@ describe('Inspector query model', () => {
 
   it('resolves all three descriptor kinds from the current session instead of copied state', () => {
     expect(resolveInspectorEntity(session, { kind: 'agent', id: 'agent/one' })?.kind).toBe('agent');
-    expect(
-      resolveInspectorEntity(session, { kind: 'needs-attention', id: 'issue one' })?.kind,
-    ).toBe('needs-attention');
-    expect(
-      resolveInspectorEntity(session, { kind: 'diagnostic-activity', id: 'activity?one' })?.kind,
-    ).toBe('diagnostic-activity');
+    expect(resolveInspectorEntity(session, { kind: 'needs-attention', id: 'issue one' })?.kind).toBe('needs-attention');
+    expect(resolveInspectorEntity(session, { kind: 'diagnostic-activity', id: 'activity?one' })?.kind).toBe('diagnostic-activity');
     expect(resolveInspectorEntity(session, { kind: 'agent', id: 'missing' })).toBeNull();
   });
 });

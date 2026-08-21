@@ -1,9 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type {
-  DirectoryBindingPreviewResponse,
-  DirectoryBindingView,
-  DirectoryEntryView,
-} from '@sapilume/core/control-center/directory-bindings-contract';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { DirectoryBindingPreviewResponse, DirectoryBindingView, DirectoryEntryView } from '@sapilume/core/control-center/directory-bindings-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { ApiCommandError } from '../../api/transport';
 import { commandErrorText } from '../../api/command-error';
@@ -16,12 +12,7 @@ import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { observeDurableOperation } from '../durable-operation-observation';
-import {
-  SCAN_OBSERVATION_ENTRY_LIMIT,
-  scanReceiptIsTerminal,
-  shouldCloseRetireDialog,
-  shouldReloadEntries,
-} from './directory-sync-model';
+import { SCAN_OBSERVATION_ENTRY_LIMIT, scanReceiptIsTerminal, shouldCloseRetireDialog, shouldReloadEntries } from './directory-sync-model';
 import styles from './directory-sync.module.css';
 
 const OUTCOME_LABEL = {
@@ -42,14 +33,7 @@ function bindingTone(binding: DirectoryBindingView): 'healthy' | 'attention' | '
 }
 
 function bindingStateLabel(binding: DirectoryBindingView, locale: Locale): string {
-  return t(
-    binding.state === 'ACTIVE'
-      ? 'directoryStateActive'
-      : binding.state === 'SUSPENDED'
-        ? 'directoryStateSuspended'
-        : 'directoryStateRetired',
-    locale,
-  );
+  return t(binding.state === 'ACTIVE' ? 'directoryStateActive' : binding.state === 'SUSPENDED' ? 'directoryStateSuspended' : 'directoryStateRetired', locale);
 }
 
 function scanSummary(binding: DirectoryBindingView, locale: Locale): string {
@@ -151,7 +135,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   } | null>(null);
   const scanObserver = useRef<AbortController | null>(null);
 
-  const loadBindings = async (signal?: AbortSignal) => {
+  const loadBindings = useCallback(async (signal?: AbortSignal) => {
     try {
       const response = await directoryBindingsClient.directoryBindings(signal);
       setBindings(response.bindings);
@@ -159,7 +143,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     } catch (failure) {
       if (!signal?.aborted) setListError(failure);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -168,7 +152,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
       controller.abort();
       scanObserver.current?.abort();
     };
-  }, []);
+  }, [loadBindings]);
 
   const invalidateSources = async () => {
     if (session !== null) await purgeSessionCacheSpace(session, 'sources').catch(() => undefined);
@@ -218,26 +202,22 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     void observeDurableOperation({
       signal: controller.signal,
       readReceipt: async (signal) => {
-        const detail = await directoryBindingsClient.directoryBinding(
-          bindingId,
-          { limit: SCAN_OBSERVATION_ENTRY_LIMIT },
-          signal,
-        );
+        const detail = await directoryBindingsClient.directoryBinding(bindingId, { limit: SCAN_OBSERVATION_ENTRY_LIMIT }, signal);
         return {
-          outcome: scanReceiptIsTerminal(detail.binding.latestScan, operationId)
-            ? 'FINAL'
-            : 'PROCESSING',
+          outcome: scanReceiptIsTerminal(detail.binding.latestScan, operationId) ? 'FINAL' : 'PROCESSING',
         };
       },
       onTransientError: () => undefined,
-    }).then(async (observation) => {
-      if (observation.kind !== 'FINAL') return;
-      await loadBindings();
-      await invalidateSources();
-      if (shouldReloadEntries(expandedIdRef.current, bindingId)) {
-        await loadEntries(bindingId, null);
-      }
-    }).catch(() => undefined);
+    })
+      .then(async (observation) => {
+        if (observation.kind !== 'FINAL') return;
+        await loadBindings();
+        await invalidateSources();
+        if (shouldReloadEntries(expandedIdRef.current, bindingId)) {
+          await loadEntries(bindingId, null);
+        }
+      })
+      .catch(() => undefined);
   };
 
   const runScan = async (bindingId: string) => {
@@ -273,11 +253,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     setBusy(`retire:${retireTarget.bindingId}`);
     setCommandError(null);
     try {
-      const result = await directoryBindingsClient.retireDirectoryBinding(
-        retireTarget.bindingId,
-        true,
-        retireTarget.drainSourceCount,
-      );
+      const result = await directoryBindingsClient.retireDirectoryBinding(retireTarget.bindingId, true, retireTarget.drainSourceCount);
       if (!result.executed) throw new Error('DIRECTORY_RETIRE_NOT_EXECUTED');
       setRetireTarget(null);
       setNotice(t('directoryRetiredNotice', locale));
@@ -288,10 +264,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
       // the confirmation open for an honest re-decision.
       if (failure instanceof ApiCommandError && failure.status === 409) {
         try {
-          const fresh = await directoryBindingsClient.retireDirectoryBinding(
-            retireTarget.bindingId,
-            false,
-          );
+          const fresh = await directoryBindingsClient.retireDirectoryBinding(retireTarget.bindingId, false);
           setRetireTarget({ bindingId: retireTarget.bindingId, drainSourceCount: fresh.drainSourceCount });
         } catch (refreshFailure) {
           setCommandError(() => refreshFailure);
@@ -306,11 +279,8 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
 
   const loadEntries = async (bindingId: string, cursor: string | null) => {
     try {
-      const detail = await directoryBindingsClient.directoryBinding(
-        bindingId,
-        cursor === null ? {} : { cursor },
-      );
-      setEntries((current) => cursor === null ? detail.entries : [...current, ...detail.entries]);
+      const detail = await directoryBindingsClient.directoryBinding(bindingId, cursor === null ? {} : { cursor });
+      setEntries((current) => (cursor === null ? detail.entries : [...current, ...detail.entries]));
       setEntriesCursor(detail.nextCursor);
       setEntriesTotal(detail.totalEntries);
       setEntriesError(null);
@@ -380,11 +350,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
             placeholder="/Users/…/notes"
           />
         </label>
-        <button
-          type="button"
-          disabled={busy !== null || path.trim().length === 0}
-          onClick={() => void runPreview()}
-        >
+        <button type="button" disabled={busy !== null || path.trim().length === 0} onClick={() => void runPreview()}>
           {busy === 'preview' ? t('directoryPreviewing', locale) : t('directoryPreview', locale)}
         </button>
       </div>
@@ -392,8 +358,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
       {preview !== null ? (
         <div className={styles.previewCard} data-testid="directory-preview">
           <p>
-            {t('directoryPreviewSummary', locale)}: {preview.totalFiles} ·{' '}
-            {t('directoryCountNew', locale)} ≤ {preview.supportedFiles} ·{' '}
+            {t('directoryPreviewSummary', locale)}: {preview.totalFiles} · {t('directoryCountNew', locale)} ≤ {preview.supportedFiles} ·{' '}
             {t('directoryCountUnsupported', locale)} {preview.unsupportedFiles + preview.oversizeFiles}
             {preview.truncated ? ` · ${t('directoryPreviewTruncated', locale)}` : ''}
           </p>
@@ -402,14 +367,8 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
               {t('directoryPreviewUnreadable', locale)} {preview.unreadableDirectories}
             </p>
           ) : null}
-          {preview.existingBindingId !== null ? (
-            <p role="status">{t('directoryPreviewExisting', locale)}</p>
-          ) : null}
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void runBind()}
-          >
+          {preview.existingBindingId !== null ? <p role="status">{t('directoryPreviewExisting', locale)}</p> : null}
+          <button type="button" disabled={busy !== null} onClick={() => void runBind()}>
             {busy === 'bind' ? t('directoryBinding', locale) : t('directoryConfirmBind', locale)}
           </button>
         </div>
@@ -423,38 +382,20 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
             <li key={binding.bindingId} data-testid="directory-binding-row">
               <div className={styles.bindingHead}>
                 <strong>{binding.rootPath}</strong>
-                <StatusBadge tone={bindingTone(binding)}>
-                  {bindingStateLabel(binding, locale)}
-                </StatusBadge>
+                <StatusBadge tone={bindingTone(binding)}>{bindingStateLabel(binding, locale)}</StatusBadge>
               </div>
               <p className={styles.muted} data-testid="directory-scan-summary">
                 {scanSummary(binding, locale)}
               </p>
               <div className={styles.bindingActions}>
-                <button
-                  type="button"
-                  disabled={busy !== null || binding.state !== 'ACTIVE'}
-                  onClick={() => void runScan(binding.bindingId)}
-                >
-                  {busy === `scan:${binding.bindingId}`
-                    ? t('directoryScanRequesting', locale)
-                    : t('directoryScanNow', locale)}
+                <button type="button" disabled={busy !== null || binding.state !== 'ACTIVE'} onClick={() => void runScan(binding.bindingId)}>
+                  {busy === `scan:${binding.bindingId}` ? t('directoryScanRequesting', locale) : t('directoryScanNow', locale)}
                 </button>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void toggleEntries(binding.bindingId)}
-                >
-                  {expandedId === binding.bindingId
-                    ? t('directoryHideEntries', locale)
-                    : t('directoryShowEntries', locale)}
+                <button type="button" disabled={busy !== null} onClick={() => void toggleEntries(binding.bindingId)}>
+                  {expandedId === binding.bindingId ? t('directoryHideEntries', locale) : t('directoryShowEntries', locale)}
                 </button>
                 {binding.state !== 'RETIRED' ? (
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => void runRetirePreview(binding.bindingId)}
-                  >
+                  <button type="button" disabled={busy !== null} onClick={() => void runRetirePreview(binding.bindingId)}>
                     {t('directoryRetire', locale)}
                   </button>
                 ) : null}
@@ -471,9 +412,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
               ) : null}
               {expandedId === binding.bindingId ? (
                 <div className={styles.entries}>
-                  {entriesError !== null ? (
-                    <p role="alert">{commandErrorText(entriesError, locale)}</p>
-                  ) : null}
+                  {entriesError !== null ? <p role="alert">{commandErrorText(entriesError, locale)}</p> : null}
                   {entries.length === 0 && entriesCursor === null ? (
                     <p className={styles.muted}>{t('directoryEntriesEmpty', locale)}</p>
                   ) : (
@@ -489,9 +428,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
                         <div {...focus} className={styles.entryRow}>
                           <span className={styles.entryPath}>{entry.relativePath}</span>
                           <span className={styles.entryOutcome}>
-                            {entry.lastOutcome === null
-                              ? t('directoryOutcomePending', locale)
-                              : t(OUTCOME_LABEL[entry.lastOutcome], locale)}
+                            {entry.lastOutcome === null ? t('directoryOutcomePending', locale) : t(OUTCOME_LABEL[entry.lastOutcome], locale)}
                           </span>
                         </div>
                       )}

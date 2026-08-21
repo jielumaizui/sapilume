@@ -1,23 +1,10 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { CodexPluginStatus } from './codex-observation.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
 import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
-import {
-  CODEX_MARKETPLACE_NAME,
-  CODEX_PLUGIN_ID,
-} from './codex-plugin-identity.js';
+import { CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
 import type { CodexCliRunner } from './codex-cli-process.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 
@@ -105,9 +92,7 @@ export class CodexPluginInstaller {
         writeFileSync(output, definition.content, { flag: 'wx', mode: 0o600 });
       }
     } catch (error) {
-      cleanupAndRethrow(error, 'marketplace render failed and its staging tree remained', [
-        () => rmSync(stagingDir, { recursive: true, force: true }),
-      ]);
+      cleanupAndRethrow(error, 'marketplace render failed and its staging tree remained', [() => rmSync(stagingDir, { recursive: true, force: true })]);
     }
 
     let previousMoved = false;
@@ -191,9 +176,13 @@ export class CodexPluginInstaller {
   async queryPlugin(codexHome: string): Promise<boolean> {
     const observed = await this.probe(codexHome);
     if (observed.error !== null) throw new CodexPluginInstallFailed(observed.error);
-    const configured = observed.pluginRegistered && observed.pluginInstalled && observed.pluginEnabled
-      && observed.installedVersion === this.pluginVersion && observed.mcpServerConfigured
-      && observed.definitionDigest !== null;
+    const configured =
+      observed.pluginRegistered &&
+      observed.pluginInstalled &&
+      observed.pluginEnabled &&
+      observed.installedVersion === this.pluginVersion &&
+      observed.mcpServerConfigured &&
+      observed.definitionDigest !== null;
     if (!configured && (observed.pluginRegistered || observed.cachePresent || observed.pluginInstalled)) {
       throw new CodexPluginInstallFailed('registered plugin differs from the expected Sapilume definition');
     }
@@ -230,11 +219,7 @@ export class CodexPluginInstaller {
     }).probeCodexPlugin();
   }
 
-  private recoverInterruptedRender(
-    targetDir: string,
-    stagingDir: string,
-    previousDir: string,
-  ): void {
+  private recoverInterruptedRender(targetDir: string, stagingDir: string, previousDir: string): void {
     // Crash between target -> previous and staging -> target: restore the
     // last published tree first, then discard the incomplete staging tree.
     if (!existsSync(targetDir) && existsSync(previousDir)) {
@@ -276,9 +261,7 @@ export class CodexPluginInstaller {
     });
     const before = await probe.probeCodexPlugin();
     if (before.error !== null) {
-      throw new CodexPluginInstallFailed(
-        `cannot prove the pre-uninstall plugin state: ${before.error}`,
-      );
+      throw new CodexPluginInstallFailed(`cannot prove the pre-uninstall plugin state: ${before.error}`);
     }
     if (before.pluginRegistered) {
       await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
@@ -288,19 +271,10 @@ export class CodexPluginInstaller {
     }
     const after = await probe.probeCodexPlugin();
     if (after.error !== null) {
-      throw new CodexPluginInstallFailed(
-        `cannot verify plugin removal: ${after.error}`,
-      );
+      throw new CodexPluginInstallFailed(`cannot verify plugin removal: ${after.error}`);
     }
-    if (
-      after.pluginRegistered ||
-      after.cachePresent ||
-      after.pluginInstalled ||
-      after.marketplaceRegistered
-    ) {
-      throw new CodexPluginInstallFailed(
-        'plugin registration, cache or marketplace still present after uninstall',
-      );
+    if (after.pluginRegistered || after.cachePresent || after.pluginInstalled || after.marketplaceRegistered) {
+      throw new CodexPluginInstallFailed('plugin registration, cache or marketplace still present after uninstall');
     }
   }
 
@@ -320,16 +294,10 @@ export class CodexPluginInstaller {
       observedMarketplace = realpathSync(status.marketplaceSource);
       expectedMarketplace = realpathSync(marketplaceDir);
     } catch (error) {
-      throw new CodexPluginInstallFailed(
-        `cannot resolve the registered marketplace source: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      throw new CodexPluginInstallFailed(`cannot resolve the registered marketplace source: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (observedMarketplace !== expectedMarketplace) {
-      throw new CodexPluginInstallFailed(
-        `marketplace source mismatch: expected ${expectedMarketplace}, got ${observedMarketplace}`,
-      );
+      throw new CodexPluginInstallFailed(`marketplace source mismatch: expected ${expectedMarketplace}, got ${observedMarketplace}`);
     }
     if (!status.pluginInstalled) {
       throw new CodexPluginInstallFailed('plugin is not installed after install');
@@ -338,9 +306,7 @@ export class CodexPluginInstaller {
       throw new CodexPluginInstallFailed('plugin is installed but disabled');
     }
     if (status.installedVersion !== this.pluginVersion) {
-      throw new CodexPluginInstallFailed(
-        `expected version ${this.pluginVersion}, got ${status.installedVersion ?? 'none'}`,
-      );
+      throw new CodexPluginInstallFailed(`expected version ${this.pluginVersion}, got ${status.installedVersion ?? 'none'}`);
     }
     if (!status.mcpServerConfigured) {
       throw new CodexPluginInstallFailed('MCP server is not configured after install');

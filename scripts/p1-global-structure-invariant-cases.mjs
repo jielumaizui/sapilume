@@ -136,9 +136,7 @@ test('rejects a new file above 800 lines or growth beyond a frozen ceiling', () 
 
 test('detects focused-test runtime dependency on workspace dist', () => {
   const files = fixture();
-  files['vitest.workspace-source-aliases.ts'] = files[
-    'vitest.workspace-source-aliases.ts'
-  ].replace("'@sapilume/core/contract'", "'@sapilume/core/missing'");
+  files['vitest.workspace-source-aliases.ts'] = files['vitest.workspace-source-aliases.ts'].replace("'@sapilume/core/contract'", "'@sapilume/core/missing'");
   assert.match(failures(files).join('\n'), /focused-test/);
 
   const typeOnly = fixture();
@@ -152,9 +150,10 @@ test('performance metadata mutations fail for skip, missing corpus and zero deno
   assert.match(failures(skipped).join('\n'), /only\/skip/);
 
   const missingCorpus = fixture();
-  missingCorpus['apps/core/performance/f1-context-benchmark.test.ts'] = missingCorpus[
-    'apps/core/performance/f1-context-benchmark.test.ts'
-  ].replace('500_000', '499_999');
+  missingCorpus['apps/core/performance/f1-context-benchmark.test.ts'] = missingCorpus['apps/core/performance/f1-context-benchmark.test.ts'].replace(
+    '500_000',
+    '499_999',
+  );
   assert.match(failures(missingCorpus).join('\n'), /corpus denominator/);
 
   const missingRunner = fixture();

@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
 import { z } from 'zod';
-import type {
-  CaptureConversationCommand,
-  FileImportTransformCode,
-  SourceCommitResult,
-} from '../modules/source-evidence/source-evidence-contract.js';
+import type { CaptureConversationCommand, FileImportTransformCode, SourceCommitResult } from '../modules/source-evidence/source-evidence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceFileImportInvalid } from '../modules/source-evidence/source-evidence-values.js';
-import {
-  SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED,
-  SourceParserRegistry,
-} from '../modules/source-evidence/source-parsers.js';
+import { SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED, SourceParserRegistry } from '../modules/source-evidence/source-parsers.js';
 
 export const ImportManualFileCommandSchema = z
   .object({
@@ -22,10 +15,14 @@ export const ImportManualFileCommandSchema = z
     declaredContentType: z.string().min(1).max(200),
     bytes: z.instanceof(Buffer),
     maxSizeBytes: z.number().int().min(1),
-    target: z.object({
-      sourceId: z.string().min(1),
-      expectedSourceRevisionId: z.string().min(1),
-    }).strict().nullable().default(null),
+    target: z
+      .object({
+        sourceId: z.string().min(1),
+        expectedSourceRevisionId: z.string().min(1),
+      })
+      .strict()
+      .nullable()
+      .default(null),
   })
   .strict();
 export type ImportManualFileCommand = z.infer<typeof ImportManualFileCommandSchema>;
@@ -58,18 +55,13 @@ export class SourceFileTooLarge extends Error {
 /** The file import coordination the composition root wires in. */
 export interface FileImportDependencies {
   transact<T>(operation: () => T): T;
-  grantFileImportUse(input: {
-    readonly userId: string;
-    readonly operationId: string;
-  }): { readonly generation: number };
+  grantFileImportUse(input: { readonly userId: string; readonly operationId: string }): { readonly generation: number };
   /**
    * F1-06: IMPORT_AND_DISTILL enqueues the real chunked DISTILL operation on
    * the Cognition owner (same transaction as the Source commit); the file
    * never goes to the model whole.
    */
-  enqueueDistillation: (input: {
-    readonly sourceRevisionId: string;
-  }) => string;
+  enqueueDistillation: (input: { readonly sourceRevisionId: string }) => string;
   /** Content-free terminal state read; SourceEvidence freezes it on replay. */
   readDistillationTerminalResult: (operationId: string) => string | null;
 }
@@ -110,11 +102,7 @@ export class SourceIngestion {
     }
     const parsed = ImportManualFileCommandSchema.safeParse(rawCommand);
     if (!parsed.success) {
-      throw new SourceFileImportInvalid(
-        parsed.error.issues
-          .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-          .join('; '),
-      );
+      throw new SourceFileImportInvalid(parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '));
     }
     const input = parsed.data;
 
@@ -153,8 +141,7 @@ export class SourceIngestion {
       receivedAtMs: Date.now(),
     });
     // Content facts only; the canonical text itself is never a result field.
-    const parsedTransform = SourceParserRegistry.importFormats()
-      .find((format) => format.parserId === prepared.parserId)?.parsedTransform === true;
+    const parsedTransform = SourceParserRegistry.importFormats().find((format) => format.parserId === prepared.parserId)?.parsedTransform === true;
     const facts = {
       originalSha256: prepared.originalSha256,
       originalByteLength: prepared.originalByteLength,
@@ -162,37 +149,32 @@ export class SourceIngestion {
       canonicalByteLength: prepared.command.canonicalBytes.length,
       transformCode: (prepared.warnings.includes(SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED)
         ? 'UTF8_BOM_STRIPPED'
-        : parsedTransform ? 'PARSED' : 'IDENTITY') as FileImportTransformCode,
+        : parsedTransform
+          ? 'PARSED'
+          : 'IDENTITY') as FileImportTransformCode,
     };
     return fileImport.transact(() => {
       const existing = this.sourceEvidence.findImportByRequestId(input.importRequestId);
-      const permissionGeneration = existing === null
-        ? fileImport.grantFileImportUse({
-            userId: input.userId,
-            operationId: input.importRequestId,
-          }).generation
-        : 0;
+      const permissionGeneration =
+        existing === null
+          ? fileImport.grantFileImportUse({
+              userId: input.userId,
+              operationId: input.importRequestId,
+            }).generation
+          : 0;
       const committed = this.sourceEvidence.commitPreparedFile({
         ...prepared,
         command: {
           ...prepared.command,
-          fileOriginId: input.target === null
-            ? existing?.fileOriginId ?? generatedFileOriginId
-            : null,
+          fileOriginId: input.target === null ? (existing?.fileOriginId ?? generatedFileOriginId) : null,
           permissionGeneration,
         },
       });
       if (committed.outcome === 'REPLAYED') {
         if (committed.distillationOperationId !== null && existing?.terminalResult === null) {
-          const terminalResult = fileImport.readDistillationTerminalResult(
-            committed.distillationOperationId,
-          );
+          const terminalResult = fileImport.readDistillationTerminalResult(committed.distillationOperationId);
           if (terminalResult !== null) {
-            this.sourceEvidence.bindImportDistillationTerminalResult(
-              input.importRequestId,
-              committed.distillationOperationId,
-              terminalResult,
-            );
+            this.sourceEvidence.bindImportDistillationTerminalResult(input.importRequestId, committed.distillationOperationId, terminalResult);
           }
         }
       }
@@ -201,10 +183,7 @@ export class SourceIngestion {
           ? fileImport.enqueueDistillation({ sourceRevisionId: committed.sourceRevisionId })
           : committed.distillationOperationId;
       if (distillationOperationId !== null) {
-        this.sourceEvidence.bindImportDistillationOperation(
-          input.importRequestId,
-          distillationOperationId,
-        );
+        this.sourceEvidence.bindImportDistillationOperation(input.importRequestId, distillationOperationId);
       }
       return {
         outcome: committed.outcome,

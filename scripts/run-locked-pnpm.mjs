@@ -1,12 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,11 +61,7 @@ function parseArguments(argv) {
 
 function prepareHeaders(nodeExecutable, archive, destination) {
   if (archive === null) return join(dirname(destination), 'headers-required-for-native-build');
-  const result = spawnSync(nodeExecutable, [
-    join(REPO_ROOT, 'scripts', 'prepare-node-build-headers.mjs'),
-    '--archive', archive,
-    '--destination', destination,
-  ], {
+  const result = spawnSync(nodeExecutable, [join(REPO_ROOT, 'scripts', 'prepare-node-build-headers.mjs'), '--archive', archive, '--destination', destination], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024,
@@ -127,10 +116,7 @@ function main() {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        PATH: prependExecutableDirectory(
-          shimDirectory,
-          prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? ''),
-        ),
+        PATH: prependExecutableDirectory(shimDirectory, prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? '')),
         npm_config_node_gyp: nodeGypShimPath,
         npm_config_nodedir: headersRoot,
         npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),

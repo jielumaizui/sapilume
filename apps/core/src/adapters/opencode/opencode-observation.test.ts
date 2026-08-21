@@ -23,26 +23,28 @@ const binding = {
 
 describe('openCodeObservedState', () => {
   it('distinguishes unavailable, incompatible, repair, rebind, and active native TUI states', () => {
-    expect(openCodeObservedState(
-      { ...detected, cli: { version: null, error: null } }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null },
-    )).toMatchObject({ state: 'WAITING_FOR_AGENT', reason: { code: 'OPENCODE_NOT_FOUND' } });
-    expect(openCodeObservedState(
-      { ...detected, cli: { version: '1.18.17', error: null } }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null },
-    )).toMatchObject({ state: 'INCOMPATIBLE', reason: { code: 'OPENCODE_VERSION_UNSUPPORTED' } });
-    expect(openCodeObservedState(
-      detected, { configured: true, definitionDigest: null, error: null }, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null },
-    )).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
-    expect(openCodeObservedState(
-      detected, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null },
-    )).toMatchObject({ state: 'CONNECTING', reason: { code: 'OPENCODE_REBIND_REQUIRED' } });
-    expect(openCodeObservedState(
-      detected, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null },
-    )).toMatchObject({ state: 'DETACHED', reason: null });
-    expect(openCodeObservedState(
-      detected,
-      plugin,
-      OPENCODE_COMPATIBILITY_POLICY,
-      {
+    expect(
+      openCodeObservedState({ ...detected, cli: { version: null, error: null } }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null }),
+    ).toMatchObject({ state: 'WAITING_FOR_AGENT', reason: { code: 'OPENCODE_NOT_FOUND' } });
+    expect(
+      openCodeObservedState({ ...detected, cli: { version: '1.18.17', error: null } }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null }),
+    ).toMatchObject({ state: 'INCOMPATIBLE', reason: { code: 'OPENCODE_VERSION_UNSUPPORTED' } });
+    expect(
+      openCodeObservedState(detected, { configured: true, definitionDigest: null, error: null }, OPENCODE_COMPATIBILITY_POLICY, {
+        binding: null,
+        session: null,
+      }),
+    ).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
+    expect(openCodeObservedState(detected, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding: null, session: null })).toMatchObject({
+      state: 'CONNECTING',
+      reason: { code: 'OPENCODE_REBIND_REQUIRED' },
+    });
+    expect(openCodeObservedState(detected, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null })).toMatchObject({
+      state: 'DETACHED',
+      reason: null,
+    });
+    expect(
+      openCodeObservedState(detected, plugin, OPENCODE_COMPATIBILITY_POLICY, {
         binding,
         session: {
           agentSessionId: 'session-1',
@@ -52,25 +54,25 @@ describe('openCodeObservedState', () => {
           activeNativeSessionIds: ['native-session-1'],
           closed: false,
         },
-      },
-    )).toMatchObject({ state: 'CONNECTED', reason: null });
+      }),
+    ).toMatchObject({ state: 'CONNECTED', reason: null });
   });
 
   it('fails closed when the observed installation or plugin is inconsistent', () => {
-    expect(openCodeObservedState(
-      { ...detected, installationIdError: 'identity unreadable' }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null },
-    )).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PROBE_FAILED' } });
-    expect(openCodeObservedState(
-      { ...detected, installationId: 'other-installation' }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null },
-    )).toMatchObject({ state: 'REBIND_REQUIRED', reason: { code: 'BINDING_CONFLICT' } });
-    expect(openCodeObservedState(
-      { ...detected, installationId: null }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null },
-    )).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
-    expect(openCodeObservedState(
-      detected,
-      { ...plugin, definitionDigest: 'sha256:other-definition' },
-      OPENCODE_COMPATIBILITY_POLICY,
-      { binding, session: null },
-    )).toMatchObject({ state: 'CONNECTING', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
+    expect(
+      openCodeObservedState({ ...detected, installationIdError: 'identity unreadable' }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null }),
+    ).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PROBE_FAILED' } });
+    expect(
+      openCodeObservedState({ ...detected, installationId: 'other-installation' }, plugin, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null }),
+    ).toMatchObject({ state: 'REBIND_REQUIRED', reason: { code: 'BINDING_CONFLICT' } });
+    expect(
+      openCodeObservedState({ ...detected, installationId: null }, plugin, OPENCODE_COMPATIBILITY_POLICY, {
+        binding,
+        session: null,
+      }),
+    ).toMatchObject({ state: 'ERROR', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
+    expect(
+      openCodeObservedState(detected, { ...plugin, definitionDigest: 'sha256:other-definition' }, OPENCODE_COMPATIBILITY_POLICY, { binding, session: null }),
+    ).toMatchObject({ state: 'CONNECTING', reason: { code: 'OPENCODE_PLUGIN_DAMAGED' } });
   });
 });

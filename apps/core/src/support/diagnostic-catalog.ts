@@ -1,12 +1,7 @@
 import { z } from 'zod';
-import {
-  diagnosticResultSchema,
-  type DiagnosticCheck,
-  type DiagnosticCheckResult,
-} from './diagnostic-check.js';
+import { diagnosticResultSchema, type DiagnosticCheck, type DiagnosticCheckResult } from './diagnostic-check.js';
 import { DiagnosticRegistry } from './diagnostic-registry.js';
-import { OfflineReportFactsSchema, OnlineSummaryFactsSchema,
-  type OfflineReportFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
+import { OfflineReportFactsSchema, OnlineSummaryFactsSchema, type OfflineReportFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
 import {
   DiagnosticForeignKeyFactsSchema,
   DiagnosticOwnerFactsSchema,
@@ -14,11 +9,16 @@ import {
   type DiagnosticSqliteCheckId,
 } from './diagnostic-sqlite-child.js';
 
-const lifecycleFactsSchema = z.object({
-  storeVersion: z.number().int().min(3).max(3), operationActive: z.boolean(),
-  repairRequired: z.boolean(), barrierClosed: z.boolean(),
-  activePackageIdentityPresent: z.boolean(), trustHighwaterPresent: z.boolean(),
-}).strict();
+const lifecycleFactsSchema = z
+  .object({
+    storeVersion: z.number().int().min(3).max(3),
+    operationActive: z.boolean(),
+    repairRequired: z.boolean(),
+    barrierClosed: z.boolean(),
+    activePackageIdentityPresent: z.boolean(),
+    trustHighwaterPresent: z.boolean(),
+  })
+  .strict();
 const observedWatermark = z.number().int().nonnegative();
 const sqliteFactsSchemas = {
   QUICK_CHECK: DiagnosticQuickFactsSchema.extend({ observedWatermark }).strict(),
@@ -48,8 +48,11 @@ function online(context: DiagnosticCatalogContext): NonNullable<DiagnosticCatalo
 function sqliteCheck(checkId: DiagnosticSqliteCheckId): DiagnosticCheck<DiagnosticCatalogContext> {
   const budget = { deadlineMs: 30_000, maximumFactBytes: 16 * 1024, maximumRows: 10_000 } as const;
   return {
-    checkId, area: checkId === 'OWNER_INVARIANTS' ? 'PROJECTIONS' : 'STORAGE',
-    mode: 'ONLINE', cost: 'FULL', executionKind: 'SQLITE_CHILD',
+    checkId,
+    area: checkId === 'OWNER_INVARIANTS' ? 'PROJECTIONS' : 'STORAGE',
+    mode: 'ONLINE',
+    cost: 'FULL',
+    executionKind: 'SQLITE_CHILD',
     budget,
     resultSchema: diagnosticResultSchema(sqliteFactsSchemas[checkId]) as DiagnosticCheck<DiagnosticCatalogContext>['resultSchema'],
     run: (context) => online(context).runSqlite(checkId, budget),
@@ -59,41 +62,70 @@ function sqliteCheck(checkId: DiagnosticSqliteCheckId): DiagnosticCheck<Diagnost
 /** The sole immutable build-time list for every diagnostics mode and cost. */
 export const diagnosticRegistry = new DiagnosticRegistry<DiagnosticCatalogContext>([
   {
-    checkId: 'OFFLINE_STATE', area: 'INSTALLATION', mode: 'OFFLINE', cost: 'SUMMARY',
-    executionKind: 'ASYNC_OWNER_BOUNDED', budget: { deadlineMs: 30_000, maximumFactBytes: 128 * 1024, maximumRows: 16 },
+    checkId: 'OFFLINE_STATE',
+    area: 'INSTALLATION',
+    mode: 'OFFLINE',
+    cost: 'SUMMARY',
+    executionKind: 'ASYNC_OWNER_BOUNDED',
+    budget: { deadlineMs: 30_000, maximumFactBytes: 128 * 1024, maximumRows: 16 },
     resultSchema: diagnosticResultSchema(OfflineReportFactsSchema),
     run: async (context) => {
       const facts = await offline(context).readReport();
       if (facts.installation.storeStatus === 'INVALID' || facts.installation.identityStatus === 'INVALID') {
-        return { status: 'FAIL' as const, reasonCode: 'INSTALLATION_STATE_INVALID',
-          recoveryAction: 'CONTACT_SUPPORT' as const, facts };
+        return {
+          status: 'FAIL' as const,
+          reasonCode: 'INSTALLATION_STATE_INVALID',
+          recoveryAction: 'CONTACT_SUPPORT' as const,
+          facts,
+        };
       }
-      const attention = facts.service.definition === 'MISMATCH' || facts.service.errorCode !== null
-        || facts.coreError !== null || facts.gapMarkerError !== null
-        || (facts.installation.installationState === 'ACTIVE' && !facts.coreRunning);
-      return { status: attention ? 'WARN' as const : 'PASS' as const,
+      const attention =
+        facts.service.definition === 'MISMATCH' ||
+        facts.service.errorCode !== null ||
+        facts.coreError !== null ||
+        facts.gapMarkerError !== null ||
+        (facts.installation.installationState === 'ACTIVE' && !facts.coreRunning);
+      return {
+        status: attention ? ('WARN' as const) : ('PASS' as const),
         reasonCode: attention ? 'OFFLINE_ATTENTION_REQUIRED' : 'OK',
-        recoveryAction: attention ? 'OPEN_SYSTEM_DIAGNOSTICS' as const : 'NONE' as const, facts };
+        recoveryAction: attention ? ('OPEN_SYSTEM_DIAGNOSTICS' as const) : ('NONE' as const),
+        facts,
+      };
     },
   },
   {
-    checkId: 'ONLINE_SUMMARY', area: 'RUNTIME', mode: 'ONLINE', cost: 'SUMMARY',
-    executionKind: 'SYNC_BOUNDED', budget: { deadlineMs: 1_000, maximumFactBytes: 128 * 1024, maximumRows: 32 },
+    checkId: 'ONLINE_SUMMARY',
+    area: 'RUNTIME',
+    mode: 'ONLINE',
+    cost: 'SUMMARY',
+    executionKind: 'SYNC_BOUNDED',
+    budget: { deadlineMs: 1_000, maximumFactBytes: 128 * 1024, maximumRows: 32 },
     resultSchema: diagnosticResultSchema(OnlineSummaryFactsSchema),
-    run: (context) => ({ status: 'PASS', reasonCode: 'OK', recoveryAction: 'NONE',
-      facts: online(context).readSummary() }),
+    run: (context) => ({
+      status: 'PASS',
+      reasonCode: 'OK',
+      recoveryAction: 'NONE',
+      facts: online(context).readSummary(),
+    }),
   },
   {
-    checkId: 'LIFECYCLE_STATE', area: 'INSTALLATION', mode: 'ONLINE', cost: 'FULL',
-    executionKind: 'SYNC_BOUNDED', budget: { deadlineMs: 1_000, maximumFactBytes: 4 * 1024, maximumRows: 1 },
+    checkId: 'LIFECYCLE_STATE',
+    area: 'INSTALLATION',
+    mode: 'ONLINE',
+    cost: 'FULL',
+    executionKind: 'SYNC_BOUNDED',
+    budget: { deadlineMs: 1_000, maximumFactBytes: 4 * 1024, maximumRows: 1 },
     resultSchema: diagnosticResultSchema(lifecycleFactsSchema),
     run: (context) => {
       const facts = online(context).readLifecycle();
-      const attention = facts.operationActive || facts.repairRequired || facts.barrierClosed
-        || facts.activePackageIdentityPresent !== facts.trustHighwaterPresent;
-      return { status: attention ? 'WARN' as const : 'PASS' as const,
+      const attention =
+        facts.operationActive || facts.repairRequired || facts.barrierClosed || facts.activePackageIdentityPresent !== facts.trustHighwaterPresent;
+      return {
+        status: attention ? ('WARN' as const) : ('PASS' as const),
         reasonCode: attention ? 'LIFECYCLE_ATTENTION_REQUIRED' : 'OK',
-        recoveryAction: attention ? 'RETRY' as const : 'NONE' as const, facts };
+        recoveryAction: attention ? ('RETRY' as const) : ('NONE' as const),
+        facts,
+      };
     },
   },
   sqliteCheck('QUICK_CHECK'),

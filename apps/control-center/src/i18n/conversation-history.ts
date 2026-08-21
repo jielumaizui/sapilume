@@ -23,7 +23,10 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyPreviewTitle: { zh: '压缩历史导入确认', en: 'Confirm compressed history import' },
   historyConfirmContentHidden: {
     zh: '确认之前，Core 不会读取或展示这些范围的正文。确认后将按压缩内容导入，并始终如实标记为「压缩」，不会洗成原始记录。',
-    en: 'Core reads and shows no range content before you confirm. After confirmation the compressed content is imported and always labeled honestly as Compressed — never laundered into the original record.',
+    en: [
+      'Core reads and shows no range content before you confirm.',
+      'After confirmation the compressed content is imported and always labeled honestly as Compressed — never laundered into the original record.',
+    ].join(' '),
   },
   historyPreviewAgent: { zh: 'Agent 会话', en: 'Agent session' },
   historyPreviewMissing: { zh: '缺失原因', en: 'Missing reason' },

@@ -6,13 +6,7 @@ import { SqliteInstallationRepository } from '../adapters/sqlite/installation-re
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import {
-  directoryIdentity,
-  ownerOnlyDirectoryIdentity,
-  publishOwnerOnlyDirectory,
-  rootIdentityV1,
-  type DirectoryIdentity,
-} from './fs-target-discipline.js';
+import { directoryIdentity, ownerOnlyDirectoryIdentity, publishOwnerOnlyDirectory, rootIdentityV1, type DirectoryIdentity } from './fs-target-discipline.js';
 import { verifyLegacySnapshotEntry, type LegacySnapshotEntry } from './legacy-installation-snapshot.js';
 
 const invalid = (detail: string): Error => new Error(`LEGACY_DATA_GENERATION_INVALID: ${detail}`);
@@ -48,13 +42,18 @@ export async function materializeLegacyDataGeneration(input: {
       }
       const installation = new SqliteInstallationRepository(database).get();
       const unbound = installation?.dataGenerationId === null && installation.activePairBindingId === null;
-      const bound = installation?.dataGenerationId === input.dataGenerationId
-        && installation.activePairBindingId === input.activePairBindingId;
-      if (installation === null || installation.installationId !== input.installationId
-        || installation.controlCenterPort !== input.controlCenterPort || (!unbound && !bound)) {
+      const bound = installation?.dataGenerationId === input.dataGenerationId && installation.activePairBindingId === input.activePairBindingId;
+      if (
+        installation === null ||
+        installation.installationId !== input.installationId ||
+        installation.controlCenterPort !== input.controlCenterPort ||
+        (!unbound && !bound)
+      ) {
         throw invalid('existing data generation binding differs');
       }
-    } finally { database.close(); }
+    } finally {
+      database.close();
+    }
     return Object.freeze({
       dataDir: existing.path,
       dataDirIdentity: rootIdentityV1(existing.path, invalid, input.platform),
@@ -63,26 +62,30 @@ export async function materializeLegacyDataGeneration(input: {
       restoreEpoch: 0,
     });
   }
-  const stagedNative = secureNativeFiles.createOwnerOnlyDirectory(
-    parent.path, BigInt(parent.dev), BigInt(parent.ino), `staging-${input.dataGenerationId}`,
-  );
+  const stagedNative = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), `staging-${input.dataGenerationId}`);
   const staging: DirectoryIdentity = { path: stagedNative.path, dev: stagedNative.dev, ino: stagedNative.ino };
   let published = false;
   try {
     const databasePath = join(staging.path, 'sapilume.db');
     const source = openDatabase(input.legacyDatabase.path, 5_000);
-    try { await source.backup(databasePath); } finally { source.close(); }
+    try {
+      await source.backup(databasePath);
+    } finally {
+      source.close();
+    }
     verifyLegacySnapshotEntry(input.legacyDatabase);
     const target = openDatabase(databasePath, 5_000);
     try {
       runMigrations(target, input.migrationsDir);
-      if (target.pragmaValue<string>('quick_check') !== 'ok'
-        || target.all('PRAGMA foreign_key_check').length !== 0) throw invalid('copied database integrity checks failed');
+      if (target.pragmaValue<string>('quick_check') !== 'ok' || target.all('PRAGMA foreign_key_check').length !== 0)
+        throw invalid('copied database integrity checks failed');
       const installation = new SqliteInstallationRepository(target).get();
-      if (installation === null || installation.installationId !== input.installationId
-        || installation.controlCenterPort !== input.controlCenterPort) throw invalid('copied database installation identity differs');
+      if (installation === null || installation.installationId !== input.installationId || installation.controlCenterPort !== input.controlCenterPort)
+        throw invalid('copied database installation identity differs');
       target.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    } finally { target.close(); }
+    } finally {
+      target.close();
+    }
     if (process.platform !== 'win32') chmodSync(databasePath, 0o600);
     for (const suffix of ['-wal', '-shm', '-journal']) {
       if (existsSync(`${databasePath}${suffix}`)) throw invalid(`copied database retained ${suffix}`);
@@ -92,12 +95,18 @@ export async function materializeLegacyDataGeneration(input: {
     const reopened = openDatabase(join(publishedRoot.path, 'sapilume.db'), 5_000);
     try {
       const installation = new SqliteInstallationRepository(reopened).get();
-      if (installation === null || installation.installationId !== input.installationId
-        || installation.controlCenterPort !== input.controlCenterPort
-        || installation.dataGenerationId !== null || installation.activePairBindingId !== null) {
+      if (
+        installation === null ||
+        installation.installationId !== input.installationId ||
+        installation.controlCenterPort !== input.controlCenterPort ||
+        installation.dataGenerationId !== null ||
+        installation.activePairBindingId !== null
+      ) {
         throw invalid('published database is not the exact unbound legacy projection');
       }
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
     return Object.freeze({
       dataDir: publishedRoot.path,
       dataDirIdentity: rootIdentityV1(publishedRoot.path, invalid, input.platform),

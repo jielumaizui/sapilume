@@ -72,14 +72,58 @@ describe('WorkshopQualityPanel', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(container.querySelectorAll('[aria-label="Quality finding timeline"] [role="listitem"]'))
-      .toHaveLength(9);
+    expect(container.querySelectorAll('[aria-label="Quality finding timeline"] [role="listitem"]')).toHaveLength(9);
     expect(container.textContent).toContain('Unresolved cognition conflict · Cognition relation');
     expect(container.textContent).not.toContain('UNRESOLVED_CONFLICT');
-    const first = [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('Unresolved cognition conflict'));
+    const first = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Unresolved cognition conflict'));
     await act(async () => first?.click());
-    expect(container.querySelector('output')?.getAttribute('data-location'))
-      .toBe('/hive?inspect=cognition&cognitionId=cognition-0');
+    expect(container.querySelector('output')?.getAttribute('data-location')).toBe('/hive?inspect=cognition&cognitionId=cognition-0');
+  });
+
+  it('pages forward and back through the owner cursor without requiring a cognition link', async () => {
+    const finding = {
+      findingKey: 'a'.repeat(64),
+      findingVersion: 1,
+      findingKind: 'COVERAGE_GAP' as const,
+      objectKind: 'COVERAGE_SEGMENT' as const,
+      objectId: 'detached-finding',
+      cognitionIds: [],
+      detail: {},
+      status: 'OPEN' as const,
+      activeFromMs: 0,
+      evaluatedAtMs: 1,
+    };
+    const request = vi
+      .spyOn(workshopClient, 'cognitionQualityFindings')
+      .mockResolvedValueOnce({ rows: [finding], nextCursor: 'page-2', readModel })
+      .mockResolvedValueOnce({ rows: [finding], nextCursor: null, readModel })
+      .mockResolvedValueOnce({ rows: [finding], nextCursor: 'page-2', readModel });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <InspectorProvider>
+            <WorkshopQualityPanel locale="en" revision="one" />
+          </InspectorProvider>
+        </MemoryRouter>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const next = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Next page');
+    await act(async () => {
+      next?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(request).toHaveBeenNthCalledWith(2, { cursor: 'page-2', limit: 50, statuses: 'OPEN,RESOLVED' }, expect.any(AbortSignal));
+    expect(container.textContent).toContain('Previous page');
+    expect(container.querySelector('[role="listitem"] span')).not.toBeNull();
+
+    const previous = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Previous page');
+    await act(async () => {
+      previous?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(request).toHaveBeenNthCalledWith(3, { limit: 50, statuses: 'OPEN,RESOLVED' }, expect.any(AbortSignal));
   });
 });

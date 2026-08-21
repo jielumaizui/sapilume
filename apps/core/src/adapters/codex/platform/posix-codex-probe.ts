@@ -1,11 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  CodexInstallationProbe,
-  CodexProbeResult,
-  CodexSurfaceProbe,
-} from '../codex-observation.js';
+import type { CodexInstallationProbe, CodexProbeResult, CodexSurfaceProbe } from '../codex-observation.js';
 import {
   parseCodexVersionOutput,
   probeCodexIdeExtension,
@@ -48,7 +44,6 @@ function codexCliCandidates(homeDir: string, platform: PosixPlatform): string[] 
   ];
 }
 
-
 /**
  * POSIX read-only Codex probe. CLI, installation identity and IDE-extension
  * discovery are shared by macOS and Linux; only macOS inspects desktop bundles.
@@ -68,15 +63,15 @@ export class PosixCodexProbe implements CodexInstallationProbe {
   private readonly codexHome: string;
   private readonly cliCandidates: readonly string[];
 
-  constructor(private readonly timeoutMs: number, options: PosixCodexProbeOptions = {}) {
+  constructor(
+    private readonly timeoutMs: number,
+    options: PosixCodexProbeOptions = {},
+  ) {
     this.platform = options.platform ?? currentPosixPlatform();
     this.homeDir = options.homeDir ?? homedir();
     this.applicationsDir = options.applicationsDir ?? '/Applications';
-    this.codexHome = options.codexHome
-      ?? process.env['CODEX_HOME']
-      ?? join(this.homeDir, '.codex');
-    this.cliCandidates = options.cliCandidates
-      ?? codexCliCandidates(this.homeDir, this.platform);
+    this.codexHome = options.codexHome ?? process.env['CODEX_HOME'] ?? join(this.homeDir, '.codex');
+    this.cliCandidates = options.cliCandidates ?? codexCliCandidates(this.homeDir, this.platform);
   }
 
   async probeCodex(): Promise<CodexProbeResult> {
@@ -128,13 +123,9 @@ export class PosixCodexProbe implements CodexInstallationProbe {
     try {
       const output = await runVersionCommand(executable, args, this.timeoutMs);
       const version = parseCodexVersionOutput(output);
-      return version === null
-        ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` }
-        : { version, error: null };
+      return version === null ? { version: null, error: `unparseable codex --version output: ${JSON.stringify(output)}` } : { version, error: null };
     } catch (error) {
-      return processCommandNotFound(error)
-        ? { version: null, error: null }
-        : { version: null, error: processErrorMessage(error) };
+      return processCommandNotFound(error) ? { version: null, error: null } : { version: null, error: processErrorMessage(error) };
     }
   }
 
@@ -158,23 +149,13 @@ export class PosixCodexProbe implements CodexInstallationProbe {
     try {
       const output = await runVersionCommand(
         '/usr/bin/plutil',
-        [
-          '-extract',
-          'CFBundleShortVersionString',
-          'raw',
-          '-o',
-          '-',
-          join(bundle, 'Contents', 'Info.plist'),
-        ],
+        ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(bundle, 'Contents', 'Info.plist')],
         this.timeoutMs,
       );
       const version = parseCodexVersionOutput(output);
-      return version === null
-        ? { version: null, error: `unparseable desktop bundle version: ${JSON.stringify(output)}` }
-        : { version, error: null };
+      return version === null ? { version: null, error: `unparseable desktop bundle version: ${JSON.stringify(output)}` } : { version, error: null };
     } catch (error) {
       return { version: null, error: processErrorMessage(error) };
     }
   }
-
 }

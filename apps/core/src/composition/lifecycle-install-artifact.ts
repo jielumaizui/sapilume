@@ -2,26 +2,15 @@ import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
 import type { InstallLayout } from './install-layout.js';
-import {
-  InstallationLifecyclePayloadSchema,
-  type InstallationLifecyclePayload,
-} from './installation-lifecycle-contract.js';
-import {
-  buildLifecycleActionPlan,
-  credentialPresenceState,
-  lifecycleStateBytes,
-} from './lifecycle-action-plan.js';
+import { InstallationLifecyclePayloadSchema, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
 import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
-import {
-  publishLifecycleOperationArtifact,
-  type LifecycleOperationArtifactEntry,
-} from './lifecycle-operation-artifact.js';
+import { publishLifecycleOperationArtifact, type LifecycleOperationArtifactEntry } from './lifecycle-operation-artifact.js';
 import { lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
 
-type InstallArtifact = NonNullable<Extract<
-  NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>,
-  { kind: 'INSTALL' }
->['phasePayload']['operationArtifact']>;
+type InstallArtifact = NonNullable<
+  Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'INSTALL' }>['phasePayload']['operationArtifact']
+>;
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_INSTALL_ARTIFACT_INVALID: ${detail}`);
 const scj1 = (value: unknown): Buffer => scj1Bytes(value, invalid);
@@ -57,7 +46,12 @@ export function createInitialInstallationPayload(input: {
       stableLauncher: input.planned.stableLauncher,
       installationState: { mode: 'LIFECYCLE_PREPARING', activePair: null, retainedDataGeneration: null },
       launcherView: null,
-      operationControl: { operationId: input.operationId, kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: input.nowMs },
+      operationControl: {
+        operationId: input.operationId,
+        kindToken: 'INSTALL',
+        status: 'RUNNING',
+        updatedAtMs: input.nowMs,
+      },
     },
     coordinatorPayload: {
       schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2',
@@ -111,55 +105,88 @@ export function publishInstallOperationArtifact(input: {
   const launcherBytes = Buffer.from(readUtf8RegularFileNoFollow(input.prepared.stableLauncher.path, 192 * 1024).content, 'utf8');
   if (sha256Bytes(launcherBytes) !== input.prepared.stableLauncher.digest) throw invalid('stable launcher bytes differ from the prepared descriptor');
   const cleanup = buildLifecycleActionPlan('cleanup-plan.scj1', [
-    ...(input.sourceInstallationState === null ? [] : [{
-      ownerKind: 'IDENTITY' as const, actionKind: 'REPLACE' as const,
-      objectRef: `${input.layout.lifecycleStorePath}#installationState`,
-      before: lifecycleStateBytes(scj1(input.sourceInstallationState)),
-      after: lifecycleStateBytes(scj1({
-        mode: 'ACTIVE', activePair: input.prepared.pair, retainedDataGeneration: null,
-      })),
-    }]),
+    ...(input.sourceInstallationState === null
+      ? []
+      : [
+          {
+            ownerKind: 'IDENTITY' as const,
+            actionKind: 'REPLACE' as const,
+            objectRef: `${input.layout.lifecycleStorePath}#installationState`,
+            before: lifecycleStateBytes(scj1(input.sourceInstallationState)),
+            after: lifecycleStateBytes(
+              scj1({
+                mode: 'ACTIVE',
+                activePair: input.prepared.pair,
+                retainedDataGeneration: null,
+              }),
+            ),
+          },
+        ]),
     ...input.credentialRefs.map(({ service, account }) => ({
-      ownerKind: 'CREDENTIAL' as const, actionKind: 'CREATE' as const,
-      objectRef: `${service}\u0000${account}`, after: credentialPresenceState(service, account, 'PRESENT'),
+      ownerKind: 'CREDENTIAL' as const,
+      actionKind: 'CREATE' as const,
+      objectRef: `${service}\u0000${account}`,
+      after: credentialPresenceState(service, account, 'PRESENT'),
     })),
     ...input.plannedEffects.map((effect) => ({
-      ownerKind: 'EXTERNAL_EFFECT' as const, actionKind: 'REGISTER' as const,
-      objectRef: effect.objectRef, after: lifecycleStateBytes(scj1(effect)),
+      ownerKind: 'EXTERNAL_EFFECT' as const,
+      actionKind: 'REGISTER' as const,
+      objectRef: effect.objectRef,
+      after: lifecycleStateBytes(scj1(effect)),
     })),
     {
-      ownerKind: 'SERVICE', actionKind: 'CREATE', objectRef: input.serviceId,
+      ownerKind: 'SERVICE',
+      actionKind: 'CREATE',
+      objectRef: input.serviceId,
       after: lifecycleStateBytes(input.definitionBytes),
     },
     {
-      ownerKind: 'EXTERNAL_ASSET', actionKind: 'CREATE', objectRef: input.prepared.externalAssets.root,
+      ownerKind: 'EXTERNAL_ASSET',
+      actionKind: 'CREATE',
+      objectRef: input.prepared.externalAssets.root,
       after: lifecycleStateBytes(scj1(input.prepared.externalAssets)),
     },
     {
-      ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.prepared.pair.executableRoot,
+      ownerKind: 'EXECUTABLE',
+      actionKind: 'CREATE',
+      objectRef: input.prepared.pair.executableRoot,
       after: lifecycleStateBytes(input.prepared.executableInventoryBytes),
     },
-    ...(input.installMode === 'FRESH' ? [{
-      ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.prepared.stableRuntime.root,
-      after: lifecycleStateBytes(input.prepared.runtimeInventoryBytes),
-    } as const, {
-      ownerKind: 'EXECUTABLE', actionKind: 'CREATE', objectRef: input.prepared.stableLauncher.path,
-      after: lifecycleStateBytes(launcherBytes),
-    } as const] : []),
-    ...(input.removeDataOnRollback ? [{
-      ownerKind: 'DATA' as const, actionKind: 'CREATE' as const, objectRef: input.prepared.pair.dataDir,
-      after: lifecycleStateBytes(scj1({
-        dataDir: input.prepared.pair.dataDir,
-        dataDirIdentity: input.prepared.pair.dataDirIdentity,
-        activePairBindingId: input.prepared.pair.activePairBindingId,
-      })),
-    }] : []),
+    ...(input.installMode === 'FRESH'
+      ? [
+          {
+            ownerKind: 'EXECUTABLE',
+            actionKind: 'CREATE',
+            objectRef: input.prepared.stableRuntime.root,
+            after: lifecycleStateBytes(input.prepared.runtimeInventoryBytes),
+          } as const,
+          {
+            ownerKind: 'EXECUTABLE',
+            actionKind: 'CREATE',
+            objectRef: input.prepared.stableLauncher.path,
+            after: lifecycleStateBytes(launcherBytes),
+          } as const,
+        ]
+      : []),
+    ...(input.removeDataOnRollback
+      ? [
+          {
+            ownerKind: 'DATA' as const,
+            actionKind: 'CREATE' as const,
+            objectRef: input.prepared.pair.dataDir,
+            after: lifecycleStateBytes(
+              scj1({
+                dataDir: input.prepared.pair.dataDir,
+                dataDirIdentity: input.prepared.pair.dataDirIdentity,
+                activePairBindingId: input.prepared.pair.activePairBindingId,
+              }),
+            ),
+          },
+        ]
+      : []),
   ]);
-  const serviceOrdinal = (input.sourceInstallationState === null ? 0 : 1)
-    + input.credentialRefs.length + input.plannedEffects.length;
-  const serviceDefinition = cleanup.states.find(
-    ({ path }) => path === `action-states/${String(serviceOrdinal).padStart(3, '0')}/after.bin`,
-  );
+  const serviceOrdinal = (input.sourceInstallationState === null ? 0 : 1) + input.credentialRefs.length + input.plannedEffects.length;
+  const serviceDefinition = cleanup.states.find(({ path }) => path === `action-states/${String(serviceOrdinal).padStart(3, '0')}/after.bin`);
   if (serviceDefinition === undefined) throw invalid('service definition state is absent');
   const facts: LifecycleOperationArtifactEntry = Object.freeze({
     path: 'facts.scj1',

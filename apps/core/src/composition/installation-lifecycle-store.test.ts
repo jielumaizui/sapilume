@@ -12,11 +12,7 @@ import {
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import {
-  InstallationLifecycleStore,
-  InstallationLifecycleStoreConflict,
-  installationLifecycleStoreCodec,
-} from './installation-lifecycle-store.js';
+import { InstallationLifecycleStore, InstallationLifecycleStoreConflict, installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 
 const roots: string[] = [];
 
@@ -70,10 +66,12 @@ describe('InstallationLifecycleStore', () => {
     expect(changed.launcherControl).toMatchObject({ storeRevision: 1, operationalHealth: 'REPAIR_REQUIRED' });
     expect(() => store.compareAndSwap(0, baton, (current) => current)).toThrow(InstallationLifecycleStoreConflict);
     baton.release();
-    expect(() => store.compareAndSwap(1, baton, (current) => ({
-      ...current,
-      launcherControl: { ...current.launcherControl, storeRevision: 2 },
-    }))).toThrow('matching held lifecycle lock baton');
+    expect(() =>
+      store.compareAndSwap(1, baton, (current) => ({
+        ...current,
+        launcherControl: { ...current.launcherControl, storeRevision: 2 },
+      })),
+    ).toThrow('matching held lifecycle lock baton');
   });
 
   it('rejects unknown fields, digest drift, noncanonical bytes and skipped revisions', () => {
@@ -85,10 +83,12 @@ describe('InstallationLifecycleStore', () => {
     store.create(initial, baton);
 
     expect(() => installationLifecycleStoreCodec.encode({ ...initial, extra: true } as InstallationLifecyclePayload)).toThrow('contract failed');
-    expect(() => store.compareAndSwap(0, baton, (current) => ({
-      ...current,
-      launcherControl: { ...current.launcherControl, storeRevision: 2 },
-    }))).toThrow('advance store revision exactly once');
+    expect(() =>
+      store.compareAndSwap(0, baton, (current) => ({
+        ...current,
+        launcherControl: { ...current.launcherControl, storeRevision: 2 },
+      })),
+    ).toThrow('advance store revision exactly once');
 
     const bytes = readFileSync(path, 'utf8');
     const envelope = JSON.parse(bytes) as { payloadSha256: string };
@@ -104,13 +104,15 @@ describe('InstallationLifecycleStore', () => {
   it('rejects operation-control disagreement instead of preserving a second status owner', () => {
     const root = temporaryRoot();
     const initial = payload(root);
-    expect(() => installationLifecycleStoreCodec.encode({
-      ...initial,
-      launcherControl: {
-        ...initial.launcherControl,
-        operationControl: { operationId: randomUUID(), kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: 1 },
-      },
-    })).toThrow('operation control and coordinator operation disagree');
+    expect(() =>
+      installationLifecycleStoreCodec.encode({
+        ...initial,
+        launcherControl: {
+          ...initial.launcherControl,
+          operationControl: { operationId: randomUUID(), kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: 1 },
+        },
+      }),
+    ).toThrow('operation control and coordinator operation disagree');
   });
 
   it('migrates a fully valid idle v1 store to v2 with one revision CAS and no dual reader', () => {
@@ -183,11 +185,19 @@ describe('InstallationLifecycleStore', () => {
           operationId,
           kind: 'INSTALL',
           phasePayload: {
-            schema: 'INSTALL_PHASE_V1', phase: 'PREPARING', installMode: 'FRESH', baseStoreRevision: 0,
-            operationArtifact: null, sourceStateRef: null, targetPairRef: null,
-            serviceDefinitionDigest: null, activationReceipt: null,
+            schema: 'INSTALL_PHASE_V1',
+            phase: 'PREPARING',
+            installMode: 'FRESH',
+            baseStoreRevision: 0,
+            operationArtifact: null,
+            sourceStateRef: null,
+            targetPairRef: null,
+            serviceDefinitionDigest: null,
+            activationReceipt: null,
             plannedIdentities: {
-              pairId: randomUUID(), executableGenerationId: randomUUID(), dataGenerationId: randomUUID(),
+              pairId: randomUUID(),
+              executableGenerationId: randomUUID(),
+              dataGenerationId: randomUUID(),
               activePairBindingId: 'binding',
             },
           },
@@ -228,11 +238,13 @@ describe('InstallationLifecycleStore', () => {
           operationId,
           kind: 'REPAIR',
           phasePayload: {
-            schema: 'REPAIR_PHASE_V1', phase: 'PREPARING', baseStoreRevision: 0,
-            operationArtifact: null, repairScope: ['SERVICE'],
+            schema: 'REPAIR_PHASE_V1',
+            phase: 'PREPARING',
+            baseStoreRevision: 0,
+            operationArtifact: null,
+            repairScope: ['SERVICE'],
             expectedPairRef: {
-              pairId: value.launcherControl.installationState.mode === 'ACTIVE'
-                ? value.launcherControl.installationState.activePair.pairId : randomUUID(),
+              pairId: value.launcherControl.installationState.mode === 'ACTIVE' ? value.launcherControl.installationState.activePair.pairId : randomUUID(),
               pairSha256: 'a'.repeat(64),
             },
           },

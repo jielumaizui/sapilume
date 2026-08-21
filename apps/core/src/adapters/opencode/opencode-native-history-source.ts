@@ -1,5 +1,10 @@
 import { execFile } from 'node:child_process';
-import { openCodeTurnsFromExport, type OpenCodeHistorySession, type OpenCodeHistorySnapshot, type OpenCodeHistorySource } from './opencode-conversation-history-reader.js';
+import {
+  openCodeTurnsFromExport,
+  type OpenCodeHistorySession,
+  type OpenCodeHistorySnapshot,
+  type OpenCodeHistorySource,
+} from './opencode-conversation-history-reader.js';
 
 const MAX_CLI_OUTPUT_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 20_000;
@@ -7,12 +12,7 @@ const MAX_NATIVE_SESSION_ID_BYTES = 1_024;
 const CLI_TIMEOUT_MS = 30_000;
 
 export interface OpenCodeCliRunner {
-  run(input: {
-    readonly executable: string;
-    readonly args: readonly string[];
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<string>;
+  run(input: { readonly executable: string; readonly args: readonly string[]; readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<string>;
 }
 
 function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): void {
@@ -21,11 +21,7 @@ function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs
 }
 
 function assertSessionId(nativeSessionId: string): void {
-  if (
-    nativeSessionId.length === 0 ||
-    nativeSessionId.startsWith('-') ||
-    Buffer.byteLength(nativeSessionId, 'utf8') > MAX_NATIVE_SESSION_ID_BYTES
-  ) {
+  if (nativeSessionId.length === 0 || nativeSessionId.startsWith('-') || Buffer.byteLength(nativeSessionId, 'utf8') > MAX_NATIVE_SESSION_ID_BYTES) {
     throw new Error('OPENCODE_HISTORY_SESSION_INVALID');
   }
 }
@@ -35,22 +31,27 @@ const defaultRunner: OpenCodeCliRunner = {
     assertLive(input);
     const timeoutMs = Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now()));
     return new Promise((resolveRun, rejectRun) => {
-      execFile(input.executable, [...input.args], {
-        timeout: timeoutMs,
-        maxBuffer: MAX_CLI_OUTPUT_BYTES,
-        windowsHide: true,
-        signal: input.signal,
-      }, (error, stdout) => {
-        if (error) {
-          rejectRun(input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error);
-          return;
-        }
-        if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) {
-          rejectRun(new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE'));
-          return;
-        }
-        resolveRun(stdout);
-      });
+      execFile(
+        input.executable,
+        [...input.args],
+        {
+          timeout: timeoutMs,
+          maxBuffer: MAX_CLI_OUTPUT_BYTES,
+          windowsHide: true,
+          signal: input.signal,
+        },
+        (error, stdout) => {
+          if (error) {
+            rejectRun(input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error);
+            return;
+          }
+          if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) {
+            rejectRun(new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE'));
+            return;
+          }
+          resolveRun(stdout);
+        },
+      );
     });
   },
 };
@@ -89,12 +90,7 @@ export class OpenCodeNativeHistorySource implements OpenCodeHistorySource {
       const entry = value as Record<string, unknown>;
       const id = entry['id'];
       const updated = entry['updated'];
-      if (
-        typeof id !== 'string' ||
-        !Number.isSafeInteger(updated) ||
-        (updated as number) < 0 ||
-        ids.has(id)
-      ) {
+      if (typeof id !== 'string' || !Number.isSafeInteger(updated) || (updated as number) < 0 || ids.has(id)) {
         throw new Error('OPENCODE_SESSION_LIST_INVALID');
       }
       try {
@@ -105,8 +101,9 @@ export class OpenCodeNativeHistorySource implements OpenCodeHistorySource {
       ids.add(id);
       return { nativeSessionId: id, updatedAtMs: updated as number };
     });
-    return sessions.sort((left, right) =>
-      (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
+    return sessions.sort(
+      (left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'),
+    );
   }
 
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<OpenCodeHistorySnapshot> {

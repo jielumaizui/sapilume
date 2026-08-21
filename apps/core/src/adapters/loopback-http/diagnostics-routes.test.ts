@@ -22,20 +22,41 @@ async function fixture() {
   const outputDir = mkdtempSync(join(tmpdir(), 'sapilume-diagnostics-support-'));
   directories.push(outputDir);
   const uiDir = join(dataDir, 'ui');
-  mkdirSync(uiDir); writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+  mkdirSync(uiDir);
+  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const core = await startCore({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  const core = await startCore({
+    dataDir,
+    uiDir,
+    platform,
+    port: await freePort(),
+    autoOpen: false,
+    ...ISOLATED_AGENT_PROBES,
+  });
   cores.push(core);
   const canonical = new URL(core.url);
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
   if (ticket === null) throw new Error('missing ticket');
-  const bootstrap = await http({ port: core.port, path: '/api/v1/session/bootstrap', method: 'POST',
+  const bootstrap = await http({
+    port: core.port,
+    path: '/api/v1/session/bootstrap',
+    method: 'POST',
     headers: { host: canonical.host, origin: canonical.origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ ticket }) });
+    body: JSON.stringify({ ticket }),
+  });
   const session = JSON.parse(bootstrap.body) as { sessionToken: string; csrfToken: string };
-  const readHeaders = { host: canonical.host, origin: canonical.origin, 'x-sapilume-web-session': session.sessionToken };
-  return { core, outputDir, readHeaders, commandHeaders: { ...readHeaders, 'content-type': 'application/json', 'x-sapilume-csrf': session.csrfToken } };
+  const readHeaders = {
+    host: canonical.host,
+    origin: canonical.origin,
+    'x-sapilume-web-session': session.sessionToken,
+  };
+  return {
+    core,
+    outputDir,
+    readHeaders,
+    commandHeaders: { ...readHeaders, 'content-type': 'application/json', 'x-sapilume-csrf': session.csrfToken },
+  };
 }
 
 describe('unique diagnostics routes', () => {
@@ -45,26 +66,47 @@ describe('unique diagnostics routes', () => {
     expect(summary.status).toBe(200);
     expect(JSON.parse(summary.body)).toHaveProperty('readModels');
 
-    const full = await http({ port: core.port, path: '/api/v1/diagnostics/recheck', method: 'POST', headers: commandHeaders, body: '{}' });
+    const full = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/recheck',
+      method: 'POST',
+      headers: commandHeaders,
+      body: '{}',
+    });
     expect(full.status).toBe(200);
-    expect(JSON.parse(full.body)).toMatchObject({ status: 'WARN', checks: [
-      { checkId: 'ONLINE_SUMMARY', status: 'PASS' },
-      { reasonCode: 'ACTIVE_PAIR_REQUIRED' },
-    ] });
+    expect(JSON.parse(full.body)).toMatchObject({
+      status: 'WARN',
+      checks: [{ checkId: 'ONLINE_SUMMARY', status: 'PASS' }, { reasonCode: 'ACTIVE_PAIR_REQUIRED' }],
+    });
 
-    const preview = await http({ port: core.port, path: '/api/v1/diagnostics/support/preview', method: 'POST',
-      headers: commandHeaders, body: '{}' });
+    const preview = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/support/preview',
+      method: 'POST',
+      headers: commandHeaders,
+      body: '{}',
+    });
     expect(preview.status).toBe(200);
     const previewBody = JSON.parse(preview.body) as { previewId: string; maximumBytes: number };
     expect(previewBody).toMatchObject({ maximumBytes: 4 * 1024 * 1024 });
 
-    const missingDestination = await http({ port: core.port, path: '/api/v1/diagnostics/support/create',
-      method: 'POST', headers: commandHeaders, body: JSON.stringify({ previewId: previewBody.previewId }) });
+    const missingDestination = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/support/create',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ previewId: previewBody.previewId }),
+    });
     expect(missingDestination.status).toBe(400);
 
     const destinationPath = join(outputDir, 'support.json');
-    const created = await http({ port: core.port, path: '/api/v1/diagnostics/support/create', method: 'POST', headers: commandHeaders,
-      body: JSON.stringify({ previewId: previewBody.previewId, destinationPath }) });
+    const created = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/support/create',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ previewId: previewBody.previewId, destinationPath }),
+    });
     expect(created.status).toBe(200);
     const result = JSON.parse(created.body) as { path: string; bytes: number };
     const bytes = readFileSync(result.path);
@@ -74,9 +116,19 @@ describe('unique diagnostics routes', () => {
 
   it('rejects unauthenticated reads and commands', async () => {
     const { core } = await fixture();
-    const preview = await http({ port: core.port, path: '/api/v1/diagnostics/support/preview', method: 'POST', body: '{}' });
+    const preview = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/support/preview',
+      method: 'POST',
+      body: '{}',
+    });
     expect(preview.status).not.toBe(200);
-    const create = await http({ port: core.port, path: '/api/v1/diagnostics/support/create', method: 'POST', body: '{}' });
+    const create = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/support/create',
+      method: 'POST',
+      body: '{}',
+    });
     expect(create.status).not.toBe(200);
   });
 });

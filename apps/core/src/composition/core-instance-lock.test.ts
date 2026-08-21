@@ -1,22 +1,8 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  acquireCoreInstanceLock,
-  CoreAlreadyRunning,
-  CoreInstanceLockInvalid,
-} from './core-instance-lock.js';
+import { acquireCoreInstanceLock, CoreAlreadyRunning, CoreInstanceLockInvalid } from './core-instance-lock.js';
 
 const tempDirs: string[] = [];
 
@@ -79,11 +65,15 @@ describe('core instance lock', () => {
     const lockPath = join(dataDir, '.sapilume-core.lock');
     mkdirSync(lockPath, { mode: 0o700 });
     const ownerPath = join(lockPath, 'owner.json');
-    writeFileSync(ownerPath, JSON.stringify({
-      pid: 16_777_200,
-      token: '00000000-0000-4000-8000-000000000001',
-      acquiredAtMs: 1,
-    }), { mode: 0o600 });
+    writeFileSync(
+      ownerPath,
+      JSON.stringify({
+        pid: 16_777_200,
+        token: '00000000-0000-4000-8000-000000000001',
+        acquiredAtMs: 1,
+      }),
+      { mode: 0o600 },
+    );
     chmodSync(lockPath, 0o700);
     chmodSync(ownerPath, 0o600);
 
@@ -101,9 +91,7 @@ describe('core instance lock', () => {
     expect(existsSync(join(dataDir, '.sapilume-core.lock'))).toBe(false);
     const residue = readdirSync(dataDir).find((name) => name.includes('.releasing-'));
     expect(residue).toBeDefined();
-    expect(readFileSync(join(dataDir, residue as string, 'unexpected.txt'), 'utf8')).toBe(
-      'do not delete',
-    );
+    expect(readFileSync(join(dataDir, residue as string, 'unexpected.txt'), 'utf8')).toBe('do not delete');
 
     const second = acquireCoreInstanceLock(dataDir);
     second.release();

@@ -1,14 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { lstat, open, stat } from 'node:fs/promises';
 import { z } from 'zod';
-import {
-  SecureCredentialAlreadyExists,
-  type SecureCredentialStore,
-} from '../platform/platform-adapter.js';
-import {
-  GLOBAL_SCHEMA_FAMILY,
-  GLOBAL_SCHEMA_PAYLOAD_KIND,
-} from '../adapters/sqlite/migrations.js';
+import { SecureCredentialAlreadyExists, type SecureCredentialStore } from '../platform/platform-adapter.js';
+import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from '../adapters/sqlite/migrations.js';
 import { canonicalJson as canonicalJsonShared } from '../support/canonical-json.js';
 
 export const BACKUP_KEY_SERVICE = 'com.sapilume.backup';
@@ -65,15 +59,7 @@ export type BackupManifest = z.infer<typeof BackupManifestSchema>;
 
 export type BackupManifestInput = Omit<
   BackupManifest,
-  | 'formatVersion'
-  | 'payloadKind'
-  | 'schemaFamily'
-  | 'cipherKeySlot'
-  | 'cipherSuite'
-  | 'chunkSizeBytes'
-  | 'chunkCount'
-  | 'databaseByteLength'
-  | 'databaseSha256'
+  'formatVersion' | 'payloadKind' | 'schemaFamily' | 'cipherKeySlot' | 'cipherSuite' | 'chunkSizeBytes' | 'chunkCount' | 'databaseByteLength' | 'databaseSha256'
 >;
 
 export class BackupKeyMissing extends Error {
@@ -108,9 +94,7 @@ export class BackupAuthenticationFailed extends Error {
   }
 }
 
-export type BackupArchiveIncompatibleCode =
-  | 'BACKUP_SCHEMA_FAMILY_UNSUPPORTED'
-  | 'BACKUP_SCHEMA_VERSION_UNSUPPORTED';
+export type BackupArchiveIncompatibleCode = 'BACKUP_SCHEMA_FAMILY_UNSUPPORTED' | 'BACKUP_SCHEMA_VERSION_UNSUPPORTED';
 
 export class BackupArchiveIncompatible extends Error {
   constructor(
@@ -175,10 +159,7 @@ function buildHeader(archiveId = randomBytes(16)): Buffer {
 
 function parseHeader(header: Buffer): void {
   if (header.subarray(0, LEGACY_MAGIC.length).equals(LEGACY_MAGIC)) {
-    throw new BackupArchiveIncompatible(
-      'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
-      'SAPBK01 archives are not runtime-restorable',
-    );
+    throw new BackupArchiveIncompatible('BACKUP_SCHEMA_FAMILY_UNSUPPORTED', 'SAPBK01 archives are not runtime-restorable');
   }
   if (
     header.length !== HEADER_BYTES ||
@@ -202,14 +183,7 @@ function recordMetadata(kind: number, index: bigint, ciphertextLength: number): 
   return metadata;
 }
 
-function encryptRecord(
-  key: Buffer,
-  header: Buffer,
-  kind: number,
-  index: bigint,
-  plaintext: Buffer,
-  nonce: Buffer,
-): readonly Buffer[] {
+function encryptRecord(key: Buffer, header: Buffer, kind: number, index: bigint, plaintext: Buffer, nonce: Buffer): readonly Buffer[] {
   const metadata = recordMetadata(kind, index, plaintext.length);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
   cipher.setAAD(Buffer.concat([header, metadata]));
@@ -218,15 +192,10 @@ function encryptRecord(
   if (ciphertext.length + final.length !== plaintext.length) {
     throw new BackupArchiveInvalid('ciphertext length is not canonical');
   }
-  return final.length === 0
-    ? [metadata, nonce, cipher.getAuthTag(), ciphertext]
-    : [metadata, nonce, cipher.getAuthTag(), ciphertext, final];
+  return final.length === 0 ? [metadata, nonce, cipher.getAuthTag(), ciphertext] : [metadata, nonce, cipher.getAuthTag(), ciphertext, final];
 }
 
-async function writeExactly(
-  handle: Awaited<ReturnType<typeof open>>,
-  buffer: Buffer,
-): Promise<void> {
+async function writeExactly(handle: Awaited<ReturnType<typeof open>>, buffer: Buffer): Promise<void> {
   let offset = 0;
   while (offset < buffer.length) {
     const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
@@ -235,19 +204,11 @@ async function writeExactly(
   }
 }
 
-async function writeRecord(
-  handle: Awaited<ReturnType<typeof open>>,
-  buffers: readonly Buffer[],
-): Promise<void> {
+async function writeRecord(handle: Awaited<ReturnType<typeof open>>, buffers: readonly Buffer[]): Promise<void> {
   for (const buffer of buffers) await writeExactly(handle, buffer);
 }
 
-async function readExactly(
-  handle: Awaited<ReturnType<typeof open>>,
-  buffer: Buffer,
-  position: number,
-  allowEof = false,
-): Promise<boolean> {
+async function readExactly(handle: Awaited<ReturnType<typeof open>>, buffer: Buffer, position: number, allowEof = false): Promise<boolean> {
   let offset = 0;
   while (offset < buffer.length) {
     const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
@@ -300,10 +261,7 @@ export async function writeBackupArchive(input: {
       if (bytesRead === 0) break;
       const plaintext = chunk.subarray(0, bytesRead);
       hash.update(plaintext);
-      await writeRecord(
-        destination,
-        encryptRecord(input.key, header, DATABASE_CHUNK, BigInt(chunkCount), plaintext, nextNonce()),
-      );
+      await writeRecord(destination, encryptRecord(input.key, header, DATABASE_CHUNK, BigInt(chunkCount), plaintext, nextNonce()));
       databaseByteLength += bytesRead;
       chunkCount += 1;
       input.onProgress?.(databaseByteLength, databaseStat.size);
@@ -324,10 +282,7 @@ export async function writeBackupArchive(input: {
     if (manifestBytes.length === 0 || manifestBytes.length > FINAL_MANIFEST_MAX_BYTES) {
       throw new BackupArchiveInvalid('manifest exceeds the fixed record budget');
     }
-    await writeRecord(
-      destination,
-      encryptRecord(input.key, header, FINAL_MANIFEST, BigInt(chunkCount), manifestBytes, nextNonce()),
-    );
+    await writeRecord(destination, encryptRecord(input.key, header, FINAL_MANIFEST, BigInt(chunkCount), manifestBytes, nextNonce()));
     await destination.sync();
     return manifest;
   } finally {
@@ -427,22 +382,12 @@ async function consumeBackupArchive(input: {
       if (!result.success) throw new BackupArchiveInvalid('manifest failed validation');
       const manifest = result.data;
       if (manifest.schemaFamily !== GLOBAL_SCHEMA_FAMILY || manifest.payloadKind !== GLOBAL_SCHEMA_PAYLOAD_KIND) {
-        throw new BackupArchiveIncompatible(
-          'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
-          `${manifest.schemaFamily}/${manifest.payloadKind} is not runtime-restorable`,
-        );
+        throw new BackupArchiveIncompatible('BACKUP_SCHEMA_FAMILY_UNSUPPORTED', `${manifest.schemaFamily}/${manifest.payloadKind} is not runtime-restorable`);
       }
       if (manifest.schemaVersion > input.maxSchemaVersion) {
-        throw new BackupArchiveIncompatible(
-          'BACKUP_SCHEMA_VERSION_UNSUPPORTED',
-          `schema v${manifest.schemaVersion} is newer than this build`,
-        );
+        throw new BackupArchiveIncompatible('BACKUP_SCHEMA_VERSION_UNSUPPORTED', `schema v${manifest.schemaVersion} is newer than this build`);
       }
-      if (
-        manifest.chunkCount !== expectedIndex ||
-        manifest.databaseByteLength !== databaseByteLength ||
-        manifest.databaseSha256 !== hash.digest('hex')
-      ) {
+      if (manifest.chunkCount !== expectedIndex || manifest.databaseByteLength !== databaseByteLength || manifest.databaseSha256 !== hash.digest('hex')) {
         throw new BackupAuthenticationFailed();
       }
       const trailing = Buffer.alloc(1);

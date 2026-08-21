@@ -40,7 +40,7 @@ export async function selectAvailableControlCenterPort(ports: readonly number[])
         else reject(error);
       });
       server.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
-        server.close((error) => error === undefined ? resolve(true) : reject(error));
+        server.close((error) => (error === undefined ? resolve(true) : reject(error)));
       });
     });
     if (available) return port;

@@ -1,9 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useInspector } from '../../inspector/InspectorProvider';
 
-const InspectorPanel = lazy(() =>
-  import('./InspectorPanel').then((module) => ({ default: module.InspectorPanel })),
-);
+const InspectorPanel = lazy(() => import('./InspectorPanel').then((module) => ({ default: module.InspectorPanel })));
 
 /** Keeps every Inspector implementation outside startup until one is requested. */
 export function InspectorOutlet() {

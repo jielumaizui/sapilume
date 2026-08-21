@@ -8,21 +8,10 @@ import {
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
 import type { PortableScratchLeaf } from './portable-scratch-discipline.js';
-import type {
-  PortableArchiveInventoryEntry,
-  PortableArchiveInventoryJournal,
-} from './portable-archive-semantic.js';
-import {
-  PORTABLE_INVENTORY_ENTRY_MAX_BYTES,
-} from './portable-archive-semantic.js';
+import type { PortableArchiveInventoryEntry, PortableArchiveInventoryJournal } from './portable-archive-semantic.js';
+import { PORTABLE_INVENTORY_ENTRY_MAX_BYTES } from './portable-archive-semantic.js';
 
-const INVENTORY_FILES = [
-  'inventory-owner-0.bin',
-  'inventory-owner-1.bin',
-  'inventory-owner-2.bin',
-  'inventory-content.bin',
-  'inventory-owner-3.bin',
-] as const;
+const INVENTORY_FILES = ['inventory-owner-0.bin', 'inventory-owner-1.bin', 'inventory-owner-2.bin', 'inventory-content.bin', 'inventory-owner-3.bin'] as const;
 const SORT_BUFFER_MAX_BYTES = 64 * 1024 * 1024;
 const MAX_SORT_RUNS_PER_GROUP = 64;
 
@@ -34,30 +23,43 @@ export function portableArchiveInventoryLeafNames(prefix: string): readonly stri
 /** The complete, finite physical denominator for both external-sort journals. */
 export function portableArchiveInventorySortLeafNames(prefixes: readonly string[] = ['write', 'verify']): readonly string[] {
   if (prefixes.some((prefix) => !/^[a-z0-9-]{1,32}$/u.test(prefix))) throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
-  return prefixes.flatMap((prefix) => Array.from(
-    { length: 5 * MAX_SORT_RUNS_PER_GROUP },
-    (_, index) => `${prefix}-sort-${Math.floor(index / MAX_SORT_RUNS_PER_GROUP)}-${index % MAX_SORT_RUNS_PER_GROUP}.bin`,
-  ));
+  return prefixes.flatMap((prefix) =>
+    Array.from(
+      { length: 5 * MAX_SORT_RUNS_PER_GROUP },
+      (_, index) => `${prefix}-sort-${Math.floor(index / MAX_SORT_RUNS_PER_GROUP)}-${index % MAX_SORT_RUNS_PER_GROUP}.bin`,
+    ),
+  );
 }
 
 function group(entry: PortableArchiveInventoryEntry): number {
   if (entry.kind === 'CONTENT') return 3;
-  const owner = entry.ownerId === 'user-control' ? 0 : entry.ownerId === 'data-lifecycle' ? 1
-    : entry.ownerId === 'source-evidence' ? 2 : entry.ownerId === 'cognition' ? 4 : -1;
+  const owner =
+    entry.ownerId === 'user-control'
+      ? 0
+      : entry.ownerId === 'data-lifecycle'
+        ? 1
+        : entry.ownerId === 'source-evidence'
+          ? 2
+          : entry.ownerId === 'cognition'
+            ? 4
+            : -1;
   if (owner < 0) throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
   return owner;
 }
 
 function encode(entry: PortableArchiveInventoryEntry): Buffer {
-  const bytes = Buffer.from(canonicalJsonScj1({
-    firstGlobalSequence: entry.firstGlobalSequence,
-    fullDigest: entry.fullDigest,
-    id: entry.id,
-    kind: entry.kind,
-    ownerId: entry.ownerId,
-    partCount: entry.partCount,
-    totalBytes: entry.totalBytes,
-  }), 'utf8');
+  const bytes = Buffer.from(
+    canonicalJsonScj1({
+      firstGlobalSequence: entry.firstGlobalSequence,
+      fullDigest: entry.fullDigest,
+      id: entry.id,
+      kind: entry.kind,
+      ownerId: entry.ownerId,
+      partCount: entry.partCount,
+      totalBytes: entry.totalBytes,
+    }),
+    'utf8',
+  );
   if (bytes.length === 0 || bytes.length > PORTABLE_INVENTORY_ENTRY_MAX_BYTES) throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
   const prefix = Buffer.allocUnsafe(4);
   prefix.writeUInt32BE(bytes.length, 0);
@@ -76,15 +78,23 @@ function decode(bytes: Buffer): PortableArchiveInventoryEntry {
   const totalBytes = entry.totalBytes;
   const firstGlobalSequence = entry.firstGlobalSequence;
   const partCount = entry.partCount;
-  if (Object.keys(entry).sort().join('\0') !== [
-    'firstGlobalSequence', 'fullDigest', 'id', 'kind', 'ownerId', 'partCount', 'totalBytes',
-  ].join('\0')
-    || (entry.kind !== 'OWNER_RECORD' && entry.kind !== 'CONTENT')
-    || (entry.ownerId !== 'user-control' && entry.ownerId !== 'data-lifecycle' && entry.ownerId !== 'source-evidence' && entry.ownerId !== 'cognition')
-    || typeof entry.id !== 'string' || typeof entry.fullDigest !== 'string'
-    || typeof totalBytes !== 'number' || !Number.isSafeInteger(totalBytes) || totalBytes < 0
-    || typeof firstGlobalSequence !== 'number' || !Number.isSafeInteger(firstGlobalSequence) || firstGlobalSequence < 0
-    || typeof partCount !== 'number' || !Number.isSafeInteger(partCount) || partCount < 1) throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
+  if (
+    Object.keys(entry).sort().join('\0') !== ['firstGlobalSequence', 'fullDigest', 'id', 'kind', 'ownerId', 'partCount', 'totalBytes'].join('\0') ||
+    (entry.kind !== 'OWNER_RECORD' && entry.kind !== 'CONTENT') ||
+    (entry.ownerId !== 'user-control' && entry.ownerId !== 'data-lifecycle' && entry.ownerId !== 'source-evidence' && entry.ownerId !== 'cognition') ||
+    typeof entry.id !== 'string' ||
+    typeof entry.fullDigest !== 'string' ||
+    typeof totalBytes !== 'number' ||
+    !Number.isSafeInteger(totalBytes) ||
+    totalBytes < 0 ||
+    typeof firstGlobalSequence !== 'number' ||
+    !Number.isSafeInteger(firstGlobalSequence) ||
+    firstGlobalSequence < 0 ||
+    typeof partCount !== 'number' ||
+    !Number.isSafeInteger(partCount) ||
+    partCount < 1
+  )
+    throw new Error('PORTABLE_ARCHIVE_INVENTORY_INVALID');
   return entry as unknown as PortableArchiveInventoryEntry;
 }
 
@@ -161,9 +171,7 @@ function heapPop(heap: HeapNode[]): HeapNode {
     const left = index * 2 + 1;
     if (left >= heap.length) break;
     const right = left + 1;
-    const child = right < heap.length && compareOrder(heap[right]!.value.order, heap[left]!.value.order) < 0
-      ? right
-      : left;
+    const child = right < heap.length && compareOrder(heap[right]!.value.order, heap[left]!.value.order) < 0 ? right : left;
     if (compareOrder(tail.value.order, heap[child]!.value.order) <= 0) break;
     heap[index] = heap[child]!;
     index = child;
@@ -196,7 +204,11 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
       }
     } catch (error) {
       for (const writer of writers.reverse()) {
-        try { writer.discard(); } catch { /* the operation cleanup path records a failed discard */ }
+        try {
+          writer.discard();
+        } catch {
+          /* the operation cleanup path records a failed discard */
+        }
       }
       throw error;
     }
@@ -257,7 +269,11 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
         runs.push(identity);
         this.sortRuns.push(identity);
       } catch (error) {
-        try { writer.discard(); } catch { /* operation cleanup verifies the scratch denominator */ }
+        try {
+          writer.discard();
+        } catch {
+          /* operation cleanup verifies the scratch denominator */
+        }
         throw error;
       } finally {
         for (const value of values) {

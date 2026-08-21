@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
-import {
-  CognitionMocCursorInvalid,
-  CognitionMocReadModel,
-} from '../../support/read-models/cognition-moc-read-model.js';
+import { CognitionMocCursorInvalid, CognitionMocReadModel } from '../../support/read-models/cognition-moc-read-model.js';
 import {
   createGlobalCognitionTestHarness,
   broadApplicability,
@@ -14,7 +11,7 @@ import {
   contextWatermark,
   insertFinalRevision,
   isStrictApplicabilityNarrowing,
-} from './global-cognition-test-support.js';
+} from '../../test-support/global-cognition-test-support.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
@@ -31,32 +28,23 @@ describe('global Cognition organization', () => {
       BEGIN SELECT RAISE(ABORT, 'synthetic MOC receipt failure'); END;
     `);
 
-    expect(() => organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1'))
-      .toThrow('synthetic MOC receipt failure');
+    expect(() => organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1')).toThrow('synthetic MOC receipt failure');
     expect(organization.inspect('atomic-cognition')).toMatchObject({ topics: [] });
 
     database.exec('DROP TRIGGER reject_moc_receipt');
-    expect(organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1'))
-      .toMatchObject({ displayName: 'atomic topic' });
+    expect(organization.createTopic('atomic topic', 'atomic-cognition', 'atomic-topic-1')).toMatchObject({
+      displayName: 'atomic topic',
+    });
     expect(organization.inspect('atomic-cognition')).toMatchObject({
       topics: [expect.objectContaining({ displayName: 'atomic topic' })],
     });
   });
 
   it('accepts NARROWS only for a strict typed applicability subset', () => {
-    expect(isStrictApplicabilityNarrowing(
-      { ...broadApplicability, activities: ['coding'] },
-      broadApplicability,
-    )).toBe(true);
+    expect(isStrictApplicabilityNarrowing({ ...broadApplicability, activities: ['coding'] }, broadApplicability)).toBe(true);
     expect(isStrictApplicabilityNarrowing(broadApplicability, broadApplicability)).toBe(false);
-    expect(isStrictApplicabilityNarrowing(
-      { ...broadApplicability, activities: ['deploy'] },
-      broadApplicability,
-    )).toBe(false);
-    expect(isStrictApplicabilityNarrowing(
-      { ...broadApplicability, activities: [] },
-      broadApplicability,
-    )).toBe(false);
+    expect(isStrictApplicabilityNarrowing({ ...broadApplicability, activities: ['deploy'] }, broadApplicability)).toBe(false);
+    expect(isStrictApplicabilityNarrowing({ ...broadApplicability, activities: [] }, broadApplicability)).toBe(false);
   });
 
   it('keeps Topic and Collection organization separate from cognition authority', () => {
@@ -81,57 +69,50 @@ describe('global Cognition organization', () => {
     const userTopic = organization.createTopic('architecture', 'organized-cognition', 'topic-create-1');
     expect(userTopic).toMatchObject({ state: 'CONFIRMED', authorizedByUserId: 'user-1' });
     const watermarkAfterTopic = contextWatermark(database);
-    expect(organization.createTopic(' architecture ', 'organized-cognition', 'topic-create-1'))
-      .toEqual(userTopic);
+    expect(organization.createTopic(' architecture ', 'organized-cognition', 'topic-create-1')).toEqual(userTopic);
     expect(contextWatermark(database)).toBe(watermarkAfterTopic);
-    expect(() => organization.createTopic('different', 'organized-cognition', 'topic-create-1'))
-      .toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.createTopic('different', 'organized-cognition', 'topic-create-1')).toThrowError(CognitionOrganizationConflict);
 
     const parent = organization.createCollection('parent', null, 'collection-create-parent-1');
     expect(organization.createCollection('parent', null, 'collection-create-parent-1')).toEqual(parent);
-    expect(() => organization.createCollection(
-      'parent',
-      'organized-cognition',
-      'collection-create-parent-1',
-    )).toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.createCollection('parent', 'organized-cognition', 'collection-create-parent-1')).toThrowError(CognitionOrganizationConflict);
     const child = organization.createCollection('child', null, 'collection-create-child-1');
     const grandchild = organization.createCollection('grandchild', null, 'collection-create-grandchild-1');
     organization.nestCollection(parent.collectionId, child.collectionId);
     organization.nestCollection(child.collectionId, grandchild.collectionId);
-    expect(() => organization.nestCollection(grandchild.collectionId, parent.collectionId))
-      .toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.nestCollection(grandchild.collectionId, parent.collectionId)).toThrowError(CognitionOrganizationConflict);
     organization.addCollectionItem(parent.collectionId, 'organized-cognition');
     organization.addCollectionItem(child.collectionId, 'organized-cognition');
     expect(organization.inspect('organized-cognition')).toMatchObject({
       cognitionId: 'organized-cognition',
-      topics: [
-        expect.objectContaining({ displayName: 'systems' }),
-        expect.objectContaining({ displayName: 'architecture' }),
-      ],
-      collections: [
-        expect.objectContaining({ displayName: 'parent' }),
-        expect.objectContaining({ displayName: 'child' }),
-      ],
+      topics: [expect.objectContaining({ displayName: 'systems' }), expect.objectContaining({ displayName: 'architecture' })],
+      collections: [expect.objectContaining({ displayName: 'parent' }), expect.objectContaining({ displayName: 'child' })],
       nextCursor: null,
     });
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM cg_collection_items
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM cg_collection_items
        WHERE cognition_id = 'organized-cognition'`,
-    )?.count).toBe(2);
+      )?.count,
+    ).toBe(2);
 
     organization.deleteCollection(parent.collectionId);
-    expect(database.get(
-      `SELECT cognition_id, current_revision_id, lifecycle_state
+    expect(
+      database.get(
+        `SELECT cognition_id, current_revision_id, lifecycle_state
        FROM cg_cognitions WHERE cognition_id = 'organized-cognition'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       cognition_id: 'organized-cognition',
       current_revision_id: 'organized-r1',
       lifecycle_state: 'ACTIVE',
     });
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM cg_collection_items
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM cg_collection_items
        WHERE cognition_id = 'organized-cognition'`,
-    )?.count).toBe(1);
+      )?.count,
+    ).toBe(1);
     expect(repository.cognitionHeadIdentity()).toEqual(headBefore);
     expect(contextWatermark(database)).toBeGreaterThan(contextBefore);
   });
@@ -148,10 +129,12 @@ describe('global Cognition organization', () => {
     const first = organization.inspect('organized-cognition', { cursor: null, limit: 1 });
     expect(first).toMatchObject({ topics: [{ displayName: 'one' }] });
     expect(first?.nextCursor).not.toBeNull();
-    expect(() => organization.inspect('other-cognition', {
-      cursor: first!.nextCursor!,
-      limit: 1,
-    })).toThrowError(CognitionOrganizationCursorInvalid);
+    expect(() =>
+      organization.inspect('other-cognition', {
+        cursor: first!.nextCursor!,
+        limit: 1,
+      }),
+    ).toThrowError(CognitionOrganizationCursorInvalid);
 
     organization.createTopic('after-snapshot', 'organized-cognition', 'topic-page-late');
     const snapshotNames = [...first!.topics.map((topic) => topic.displayName)];
@@ -198,11 +181,7 @@ describe('global Cognition organization', () => {
     });
     expect(contextWatermark(database)).toBe(afterConfirmation);
 
-    const parent = organization.createCollection(
-      'parent',
-      'organized-cognition',
-      'collection-create-parent-2',
-    );
+    const parent = organization.createCollection('parent', 'organized-cognition', 'collection-create-parent-2');
     const child = organization.createCollection('child', null, 'collection-create-child-2');
     const afterCollections = contextWatermark(database);
     organization.addCollectionItem(parent.collectionId, 'organized-cognition');
@@ -223,10 +202,8 @@ describe('global Cognition organization', () => {
     const renamed = organization.renameCollection(parent.collectionId, 'parent');
     expect(renamed.displayName).toBe('parent');
     expect(contextWatermark(database)).toBe(afterNesting + 1);
-    expect(() => organization.removeCollectionItem('missing', 'organized-cognition'))
-      .toThrowError(CognitionOrganizationConflict);
-    expect(() => organization.removeTopicMembership(topic.topicId, 'missing'))
-      .toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.removeCollectionItem('missing', 'organized-cognition')).toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.removeTopicMembership(topic.topicId, 'missing')).toThrowError(CognitionOrganizationConflict);
     expect(contextWatermark(database)).toBe(afterNesting + 1);
   });
 
@@ -253,13 +230,10 @@ describe('global Cognition organization', () => {
       head: repository.cognitionHeadIdentity(),
     };
 
-    expect(() => organization.createCollection('界'.repeat(171), null, 'oversize-collection'))
-      .toThrowError(CognitionOrganizationInvalid);
-    expect(() => organization.setDeliveryException('exception-cognition', 'agent-1', 'ALLOW'))
-      .toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.createCollection('界'.repeat(171), null, 'oversize-collection')).toThrowError(CognitionOrganizationInvalid);
+    expect(() => organization.setDeliveryException('exception-cognition', 'agent-1', 'ALLOW')).toThrowError(CognitionOrganizationConflict);
     const contextBeforeInvalidAgent = contextWatermark(database);
-    expect(() => organization.setDeliveryException('exception-cognition', 'missing-agent', 'DENY'))
-      .toThrowError(CognitionOrganizationConflict);
+    expect(() => organization.setDeliveryException('exception-cognition', 'missing-agent', 'DENY')).toThrowError(CognitionOrganizationConflict);
     expect(contextWatermark(database)).toBe(contextBeforeInvalidAgent);
     organization.setDeliveryException('exception-cognition', 'agent-1', 'DENY');
     expect(organizationRepository.deliveryException('exception-cognition', 'agent-1')).toBe('DENY');
@@ -291,11 +265,13 @@ describe('global Cognition organization', () => {
     const child = organization.createCollection('child', null, 'moc-child');
     organization.nestCollection(parent.collectionId, child.collectionId);
 
-    expect(database.all<{ owner_kind: string }>(
-      `SELECT DISTINCT owner_kind FROM app_projection_work_receipts
+    expect(
+      database.all<{ owner_kind: string }>(
+        `SELECT DISTINCT owner_kind FROM app_projection_work_receipts
        WHERE projection_kind = 'HIVE' AND owner_kind LIKE 'MOC_%'
        ORDER BY owner_kind`,
-    )).toEqual([{ owner_kind: 'MOC_COLLECTION' }, { owner_kind: 'MOC_TOPIC' }]);
+      ),
+    ).toEqual([{ owner_kind: 'MOC_COLLECTION' }, { owner_kind: 'MOC_TOPIC' }]);
 
     const hive = new CognitionHiveReadModel(database);
     hive.applyCognitions(['moc-cognition']);
@@ -310,13 +286,15 @@ describe('global Cognition organization', () => {
         expect.objectContaining({ nodeKind: 'COLLECTION', displayName: 'child', directCognitionCount: 0 }),
       ]),
     });
-    expect(moc.detail({
-      nodeKind: 'COLLECTION',
-      nodeId: parent.collectionId,
-      limit: 100,
-      membershipCursor: null,
-      collectionRelationCursor: null,
-    })).toMatchObject({
+    expect(
+      moc.detail({
+        nodeKind: 'COLLECTION',
+        nodeId: parent.collectionId,
+        limit: 100,
+        membershipCursor: null,
+        collectionRelationCursor: null,
+      }),
+    ).toMatchObject({
       memberships: { rows: [expect.objectContaining({ cognitionId: 'moc-cognition' })] },
       collectionRelations: {
         rows: [{ direction: 'CHILD', collectionId: child.collectionId, displayName: 'child' }],
@@ -332,14 +310,10 @@ describe('global Cognition organization', () => {
 
     organization.removeCollectionItem(parent.collectionId, 'moc-cognition');
     moc.applyCollections([parent.collectionId]);
-    expect(moc.nodes({ limit: 100, cursor: null }).nodes.find(
-      (node) => node.nodeId === parent.collectionId,
-    )?.directCognitionCount).toBe(0);
+    expect(moc.nodes({ limit: 100, cursor: null }).nodes.find((node) => node.nodeId === parent.collectionId)?.directCognitionCount).toBe(0);
     organization.deleteCollection(child.collectionId);
     moc.applyCollections([child.collectionId, parent.collectionId]);
-    expect(moc.nodes({ limit: 100, cursor: null }).nodes.some(
-      (node) => node.nodeId === child.collectionId,
-    )).toBe(false);
+    expect(moc.nodes({ limit: 100, cursor: null }).nodes.some((node) => node.nodeId === child.collectionId)).toBe(false);
   });
 
   it('keeps MOC membership pages snapshot-bounded, cursor-bound and current-only', () => {
@@ -359,77 +333,94 @@ describe('global Cognition organization', () => {
     moc.applyCollections([collection.collectionId]);
 
     const first = moc.detail({
-      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
-      membershipCursor: null, collectionRelationCursor: null,
+      nodeKind: 'COLLECTION',
+      nodeId: collection.collectionId,
+      limit: 100,
+      membershipCursor: null,
+      collectionRelationCursor: null,
     })!;
     const second = moc.detail({
-      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
-      membershipCursor: first.memberships.nextCursor, collectionRelationCursor: null,
+      nodeKind: 'COLLECTION',
+      nodeId: collection.collectionId,
+      limit: 100,
+      membershipCursor: first.memberships.nextCursor,
+      collectionRelationCursor: null,
     })!;
-    const forgedMembership = Buffer.from(JSON.stringify({
-      ...JSON.parse(Buffer.from(first.memberships.nextCursor!, 'base64url').toString('utf8')),
-      highSeq: Number.MAX_SAFE_INTEGER,
-    }), 'utf8').toString('base64url');
-    expect(() => moc.detail({
-      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
-      membershipCursor: forgedMembership, collectionRelationCursor: null,
-    })).toThrow(CognitionMocCursorInvalid);
+    const forgedMembership = Buffer.from(
+      JSON.stringify({
+        ...JSON.parse(Buffer.from(first.memberships.nextCursor!, 'base64url').toString('utf8')),
+        highSeq: Number.MAX_SAFE_INTEGER,
+      }),
+      'utf8',
+    ).toString('base64url');
+    expect(() =>
+      moc.detail({
+        nodeKind: 'COLLECTION',
+        nodeId: collection.collectionId,
+        limit: 100,
+        membershipCursor: forgedMembership,
+        collectionRelationCursor: null,
+      }),
+    ).toThrow(CognitionMocCursorInvalid);
     const third = moc.detail({
-      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
-      membershipCursor: second.memberships.nextCursor, collectionRelationCursor: null,
+      nodeKind: 'COLLECTION',
+      nodeId: collection.collectionId,
+      limit: 100,
+      membershipCursor: second.memberships.nextCursor,
+      collectionRelationCursor: null,
     })!;
-    const pagedIds = [...first.memberships.rows, ...second.memberships.rows, ...third.memberships.rows]
-      .map((membership) => membership.cognitionId);
-    expect([first.memberships.rows.length, second.memberships.rows.length, third.memberships.rows.length])
-      .toEqual([100, 100, 5]);
+    const pagedIds = [...first.memberships.rows, ...second.memberships.rows, ...third.memberships.rows].map((membership) => membership.cognitionId);
+    expect([first.memberships.rows.length, second.memberships.rows.length, third.memberships.rows.length]).toEqual([100, 100, 5]);
     expect(new Set(pagedIds).size).toBe(205);
     expect(third.memberships.nextCursor).toBeNull();
     const other = organization.createCollection('other collection', null, 'other-collection');
     moc.applyCollections([other.collectionId]);
-    expect(() => moc.detail({
-      nodeKind: 'COLLECTION', nodeId: other.collectionId, limit: 100,
-      membershipCursor: first.memberships.nextCursor, collectionRelationCursor: null,
-    })).toThrow(CognitionMocCursorInvalid);
+    expect(() =>
+      moc.detail({
+        nodeKind: 'COLLECTION',
+        nodeId: other.collectionId,
+        limit: 100,
+        membershipCursor: first.memberships.nextCursor,
+        collectionRelationCursor: null,
+      }),
+    ).toThrow(CognitionMocCursorInvalid);
 
-    database.run(
-      `UPDATE cg_cognitions SET lifecycle_state='WITHDRAWN' WHERE cognition_id=?`,
-      cognitionIds[0]!,
-    );
+    database.run(`UPDATE cg_cognitions SET lifecycle_state='WITHDRAWN' WHERE cognition_id=?`, cognitionIds[0]!);
     hive.applyCognitions([cognitionIds[0]!]);
     moc.applyCognitionVisibility([cognitionIds[0]!]);
     const refreshed = moc.detail({
-      nodeKind: 'COLLECTION', nodeId: collection.collectionId, limit: 100,
-      membershipCursor: null, collectionRelationCursor: null,
+      nodeKind: 'COLLECTION',
+      nodeId: collection.collectionId,
+      limit: 100,
+      membershipCursor: null,
+      collectionRelationCursor: null,
     })!;
     expect(refreshed.node.directCognitionCount).toBe(204);
-    expect(refreshed.memberships.rows.some(
-      (membership) => membership.cognitionId === cognitionIds[0],
-    )).toBe(false);
+    expect(refreshed.memberships.rows.some((membership) => membership.cognitionId === cognitionIds[0])).toBe(false);
   });
 
   it('keeps MOC node pagination on one stable sequence snapshot', () => {
     const { database, repository, organizationRepository } = setup();
     insertFinalRevision(repository, 'node-page-cognition', 'node-page-r1', 'WorldClaim');
     const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
-    const topics = Array.from({ length: 101 }, (_, index) => organization.createTopic(
-      `topic ${String(index).padStart(3, '0')}`,
-      'node-page-cognition',
-      `node-page-topic-${index}`,
-    ));
+    const topics = Array.from({ length: 101 }, (_, index) =>
+      organization.createTopic(`topic ${String(index).padStart(3, '0')}`, 'node-page-cognition', `node-page-topic-${index}`),
+    );
     const moc = new CognitionMocReadModel(database);
     moc.applyTopics(topics.map((topic) => topic.topicId));
 
     const first = moc.nodes({ limit: 100, cursor: null });
-    const forged = Buffer.from(JSON.stringify({
-      ...JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8')),
-      highSeq: Number.MAX_SAFE_INTEGER,
-    }), 'utf8').toString('base64url');
+    const forged = Buffer.from(
+      JSON.stringify({
+        ...JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8')),
+        highSeq: Number.MAX_SAFE_INTEGER,
+      }),
+      'utf8',
+    ).toString('base64url');
     expect(() => moc.nodes({ limit: 100, cursor: forged })).toThrow(CognitionMocCursorInvalid);
     expect(first.nodes).toHaveLength(100);
     expect(first.nextCursor).not.toBeNull();
-    const late = organization.createTopic(
-      'late topic', 'node-page-cognition', 'node-page-late-topic',
-    );
+    const late = organization.createTopic('late topic', 'node-page-cognition', 'node-page-late-topic');
     moc.applyTopics([late.topicId]);
     const second = moc.nodes({ limit: 100, cursor: first.nextCursor });
     expect(second.nodes.map((node) => node.displayName)).toEqual(['topic 100']);

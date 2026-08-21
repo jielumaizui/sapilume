@@ -22,9 +22,7 @@ export class InMemoryAgentSessionStore {
   private readonly open = new Map<string, MutableSession>();
   private readonly lastGeneration = new Map<string, number>();
 
-  constructor(
-    private readonly maxTrackedNativeSessions = config.agentNativeSessionMaxTracked.value,
-  ) {}
+  constructor(private readonly maxTrackedNativeSessions = config.agentNativeSessionMaxTracked.value) {}
 
   closeAllOpen(): void {
     this.open.clear();
@@ -39,12 +37,7 @@ export class InMemoryAgentSessionStore {
     return session === undefined ? null : this.view(session);
   }
 
-  openNext(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    agentSessionId: string,
-    nativeSessionId: string,
-  ): AgentSessionRecord {
+  openNext(agentRegistrationId: string, connectorInstallationId: string, agentSessionId: string, nativeSessionId: string): AgentSessionRecord {
     const generation = (this.lastGeneration.get(agentRegistrationId) ?? 0) + 1;
     this.lastGeneration.set(agentRegistrationId, generation);
     const session: MutableSession = {
@@ -63,8 +56,7 @@ export class InMemoryAgentSessionStore {
     if (session === undefined) throw new Error('AGENT_SESSION_STATE_CORRUPT');
     session.nativeSessionsLastSeen.set(nativeSessionId, Date.now());
     const bounded = [...session.nativeSessionsLastSeen.entries()]
-      .sort(([leftId, leftSeen], [rightId, rightSeen]) =>
-        rightSeen - leftSeen || leftId.localeCompare(rightId))
+      .sort(([leftId, leftSeen], [rightId, rightSeen]) => rightSeen - leftSeen || leftId.localeCompare(rightId))
       .slice(0, this.maxTrackedNativeSessions);
     session.nativeSessionsLastSeen = new Map(bounded);
     return this.view(session);

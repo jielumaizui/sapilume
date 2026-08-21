@@ -7,20 +7,15 @@ import { afterEach, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
-import {
-  canonicalDataUseScopeJson,
-  exactDataUseScope,
-} from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
-import {
-  freezeModelDestination,
-} from '../src/modules/user-control/user-control-contract.js';
+import { canonicalDataUseScopeJson, exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelDestination } from '../src/modules/user-control/user-control-contract.js';
 import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
-import {
-  CONTEXT_WORKER_IPC_MAX_BYTES,
-  ipcBytes,
-  type ContextWorkerRequest,
-} from '../src/modules/context/worker/context-worker-protocol.js';
+import { CONTEXT_WORKER_IPC_MAX_BYTES, ipcBytes, type ContextWorkerRequest } from '../src/modules/context/worker/context-worker-protocol.js';
 import { modelDestinationFingerprint } from '../src/support/model-destination-fingerprint.js';
+import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
+import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
+import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
+import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 
 const roots: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -33,7 +28,7 @@ afterEach(async () => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-function createCorpus(size: number): { db: SqliteDatabase; path: string } {
+async function createCorpus(size: number): Promise<{ db: SqliteDatabase; path: string }> {
   const root = mkdtempSync(join(tmpdir(), `sapilume-p2-retrieval-${size}-`));
   roots.push(root);
   const path = join(root, 'sapilume.db');
@@ -82,10 +77,13 @@ function createCorpus(size: number): { db: SqliteDatabase; path: string } {
            cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
            applicability_json, allowed_influence_json, temporal_validity, uncertainty,
            assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
-         ) VALUES (?, ?, 1, ?, 'WorldClaim', '{"summary":"retrieval"}', '["RETRIEVAL"]',
+         ) VALUES (?, ?, 1, ?, 'WorldClaim',
+                   '{"summary":"retrieval","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}',
+                   '["RETRIEVAL"]',
                    'STANDING', 0.1, 'USER_CONFIRMED', 'operation-performance', 'ACTIVE', ?)`,
         identities.map((entry) => [
-          entry.revisionId, entry.cognitionId,
+          entry.revisionId,
+          entry.cognitionId,
           entry.ordinal % 97 === 0 ? `needle exact ${entry.ordinal}` : `corpus statement ${entry.ordinal}`,
           entry.ordinal + 1,
         ]),
@@ -94,15 +92,6 @@ function createCorpus(size: number): { db: SqliteDatabase; path: string } {
         `UPDATE cg_cognitions SET current_revision_id = ? WHERE cognition_id = ?`,
         identities.map((entry) => [entry.revisionId, entry.cognitionId]),
       );
-      db.runMany(
-        `INSERT INTO app_cognition_fts (statement, revision_id, cognition_id, cognition_type)
-         VALUES (?, ?, ?, 'WorldClaim')`,
-        identities.map((entry) => [
-          entry.ordinal % 97 === 0 ? `needle exact ${entry.ordinal}` : `corpus statement ${entry.ordinal}`,
-          entry.revisionId,
-          entry.cognitionId,
-        ]),
-      );
     }
   });
   db.run(
@@ -110,18 +99,20 @@ function createCorpus(size: number): { db: SqliteDatabase; path: string } {
        cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
      ) VALUES ('cognition-000000', 'agent-1', 'DENY', 'user-1', 1, 1)`,
   );
-  db.run(
-    `UPDATE cg_owner_state SET watermark = ?, context_watermark = 1 WHERE owner_id = 1`,
-    size,
-  );
-  db.run(
-    `UPDATE app_cognition_fts_watermark
-     SET owner_watermark = ?, latest_written_owner_watermark = ?, readiness = 'CURRENT',
-         backlog_count = 0, pending_count = 0, processing_count = 0, failed_count = 0
-     WHERE metadata_id = 1`,
-    size,
-    size,
-  );
+  db.run(`UPDATE cg_owner_state SET watermark = ?, context_watermark = 1 WHERE owner_id = 1`, size);
+  const repository = new SqliteCognitionRepository(db, new ReadModelStore(db));
+  const lexicalStore = new SqliteCognitionLexicalStore(db);
+  const lexicalIndex = new CognitionLexicalIndex({
+    store: lexicalStore,
+    projectionSource: () => repository,
+    retryPolicy: { maxAttempts: 3, delayMs: () => 0 },
+    claimLeaseMs: 30_000,
+  });
+  lexicalStore.rebuild(repository.listCurrentRevisionRefs(), 1);
+  await lexicalIndex.drainRebuild(2, new AbortController().signal);
+  if (!lexicalIndex.projectionStatus().isCurrent) {
+    throw new Error('the production lexical projection owner did not converge');
+  }
   return { db, path };
 }
 
@@ -136,12 +127,15 @@ function installVectors(db: SqliteDatabase, size: number) {
        generation, created_at_ms, updated_at_ms
      ) VALUES ('embedding-1', 'EMBEDDING', 'OPENAI_COMPATIBLE', ?, 'embed-1',
                ?, ?, ?, 'active', 1, 1, 1)`,
-    'https://models.example.com/v1/embeddings', JSON.stringify(destination),
-    JSON.stringify({ kind: 'EMBEDDING', dimension: 2, timeoutMs: 1_000 }), capabilityFingerprint,
+    'https://models.example.com/v1/embeddings',
+    JSON.stringify(destination),
+    JSON.stringify({ kind: 'EMBEDDING', dimension: 2, timeoutMs: 1_000 }),
+    capabilityFingerprint,
   );
   db.run(`UPDATE dl_data_use_generations SET current_generation = 2 WHERE use_kind = 'MODEL_PROCESSING'`);
   for (const [permissionId, purpose, generation] of [
-    ['index-grant', 'EMBEDDING_INDEX', 1], ['query-grant', 'EMBEDDING_QUERY', 2],
+    ['index-grant', 'EMBEDDING_INDEX', 1],
+    ['query-grant', 'EMBEDDING_QUERY', 2],
   ] as const) {
     db.run(
       `INSERT INTO dl_data_use_grants (
@@ -150,10 +144,16 @@ function installVectors(db: SqliteDatabase, size: number) {
        ) VALUES (?, 'MODEL_PROCESSING', 'user-1', ?, 'granted', ?,
                  'KEEP_UNTIL_USER_DELETES', 1, 1)`,
       permissionId,
-      canonicalDataUseScopeJson(exactDataUseScope({
-        processingLocation: 'REMOTE', provider: 'embedding-1', profileGeneration: 1,
-        modelRole: 'EMBEDDING', modelPurpose: purpose, destinationFingerprint,
-      })),
+      canonicalDataUseScopeJson(
+        exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: 'embedding-1',
+          profileGeneration: 1,
+          modelRole: 'EMBEDDING',
+          modelPurpose: purpose,
+          destinationFingerprint,
+        }),
+      ),
       generation,
     );
   }
@@ -165,7 +165,11 @@ function installVectors(db: SqliteDatabase, size: number) {
        current_head_digest, expected_item_count, status, created_at_ms, activated_at_ms
      ) VALUES ('vector-1', 'embedding-1', 1, ?, ?, 'embed-1', 2, 'L2',
                'index-grant', 1, 0, ?, ?, ?, 'ACTIVE', 1, 1)`,
-    destinationFingerprint, capabilityFingerprint, size, 'a'.repeat(64), size,
+    destinationFingerprint,
+    capabilityFingerprint,
+    size,
+    'a'.repeat(64),
+    size,
   );
   db.transaction(() => {
     const vector = Buffer.from(Float32Array.from([1, 0]).buffer);
@@ -187,12 +191,21 @@ function installVectors(db: SqliteDatabase, size: number) {
   return {
     vector: Float32Array.from([1, 0]),
     admission: {
-      generationId: 'vector-1', profileId: 'embedding-1', profileGeneration: 1,
-      destinationFingerprint, capabilityFingerprint, modelId: 'embed-1', dimension: 2,
-      indexPermissionId: 'index-grant', indexPermissionGeneration: 1,
-      deletionGeneration: 0, cognitionWatermark: size, currentHeadDigest: 'a'.repeat(64),
+      generationId: 'vector-1',
+      profileId: 'embedding-1',
+      profileGeneration: 1,
+      destinationFingerprint,
+      capabilityFingerprint,
+      modelId: 'embed-1',
+      dimension: 2,
+      indexPermissionId: 'index-grant',
+      indexPermissionGeneration: 1,
+      deletionGeneration: 0,
+      cognitionWatermark: size,
+      currentHeadDigest: 'a'.repeat(64),
     },
-    queryPermissionId: 'query-grant', queryPermissionGeneration: 2,
+    queryPermissionId: 'query-grant',
+    queryPermissionGeneration: 2,
   };
 }
 
@@ -225,14 +238,14 @@ function childRssBytes(): number {
   if (result.status !== 0) throw new Error(result.stderr || 'ps failed');
   return result.stdout.split('\n').reduce((total, line) => {
     const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/u);
-    return match !== null && Number(match[1]) === process.pid && match[3]!.includes('context-worker-entry.js')
-      ? total + Number(match[2]) * 1024
-      : total;
+    return match !== null && Number(match[1]) === process.pid && match[3]!.includes('context-worker-entry.js') ? total + Number(match[2]) * 1024 : total;
   }, 0);
 }
 
 async function measuredSelection<T>(operation: () => Promise<T>): Promise<{
-  result: T; durationMs: number; maxEventLoopLagMs: number;
+  result: T;
+  durationMs: number;
+  maxEventLoopLagMs: number;
 }> {
   let maximumLag = 0;
   let expected = performance.now() + 5;
@@ -260,31 +273,48 @@ function poolFor(path: string): ContextWorkerPool {
 }
 
 it('scores a 10k exact eligible vector relation inside IPC, RSS and event-loop bounds', async () => {
-  const { db, path } = createCorpus(10_000);
+  const { db, path } = await createCorpus(10_000);
   const vectorQuery = installVectors(db, 10_000);
   installRelationFanout(db, 320);
   const pool = poolFor(path);
-  const measured = await measuredSelection(() => pool.select({
-    consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-    contextPermissionGeneration: 1, terms: ['needle'], evaluatedAtMs: Date.now(),
-    limit: 80, deadlineMs: performance.now() + 5_000,
-    vectorState: 'USED', vectorQuery,
-  }));
+  const measured = await measuredSelection(() =>
+    pool.select({
+      consumer: 'CONTEXT',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      terms: ['needle'],
+      evaluatedAtMs: Date.now(),
+      limit: 80,
+      deadlineMs: performance.now() + 5_000,
+      vectorState: 'USED',
+      vectorQuery,
+    }),
+  );
   expect(measured.result.retrievalTrace).toMatchObject({
-    eligibleCount: 9_999, vectorState: 'USED', vectorCandidateCount: 320,
+    eligibleCount: 9_999,
+    vectorState: 'USED',
+    vectorCandidateCount: 320,
     relationState: 'USED',
   });
   expect(measured.result.retrievalTrace.relationCandidateCount).toBeGreaterThanOrEqual(300);
-  expect(measured.result.candidateRefs.some((candidate) => candidate.cognitionId === 'cognition-000000'))
-    .toBe(false);
+  expect(measured.result.candidateRefs.some((candidate) => candidate.cognitionId === 'cognition-000000')).toBe(false);
   expect(measured.durationMs).toBeLessThan(1_500);
   expect(measured.maxEventLoopLagMs).toBeLessThan(100);
   expect(childRssBytes()).toBeGreaterThan(0);
   expect(childRssBytes()).toBeLessThanOrEqual(CHILD_RSS_MAX_BYTES);
   const wire: ContextWorkerRequest = {
-    kind: 'SELECT', consumer: 'CONTEXT', requestId: 'byte-proof', generation: 1,
-    userId: 'user-1', agentRegistrationId: 'agent-1', contextPermissionGeneration: 1,
-    terms: ['needle'], evaluatedAtMs: 1, limit: 80, vectorState: 'USED',
+    kind: 'SELECT',
+    consumer: 'CONTEXT',
+    requestId: 'byte-proof',
+    generation: 1,
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    contextPermissionGeneration: 1,
+    terms: ['needle'],
+    evaluatedAtMs: 1,
+    limit: 80,
+    vectorState: 'USED',
     vectorQuery: {
       vectorBase64: Buffer.from(vectorQuery.vector.buffer).toString('base64'),
       ...vectorQuery.admission,
@@ -298,16 +328,26 @@ it('scores a 10k exact eligible vector relation inside IPC, RSS and event-loop b
 
 it('keeps 100k filter-first lexical selection off the main event loop', async () => {
   const beforeRss = process.memoryUsage().rss;
-  const { path } = createCorpus(100_000);
+  const { path } = await createCorpus(100_000);
   const pool = poolFor(path);
-  const measured = await measuredSelection(() => pool.select({
-    consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-    contextPermissionGeneration: 1, terms: ['needle'], evaluatedAtMs: Date.now(),
-    limit: 80, deadlineMs: performance.now() + 5_000,
-    vectorState: 'DISABLED_PERMISSION', vectorQuery: null,
-  }));
+  const measured = await measuredSelection(() =>
+    pool.select({
+      consumer: 'CONTEXT',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      terms: ['needle'],
+      evaluatedAtMs: Date.now(),
+      limit: 80,
+      deadlineMs: performance.now() + 5_000,
+      vectorState: 'DISABLED_PERMISSION',
+      vectorQuery: null,
+    }),
+  );
   expect(measured.result.retrievalTrace).toMatchObject({
-    eligibleCount: 99_999, vectorState: 'DISABLED_PERMISSION', vectorCandidateCount: 0,
+    eligibleCount: 99_999,
+    vectorState: 'DISABLED_PERMISSION',
+    vectorCandidateCount: 0,
   });
   expect(measured.durationMs).toBeLessThan(1_500);
   expect(measured.maxEventLoopLagMs).toBeLessThan(100);
@@ -317,14 +357,22 @@ it('keeps 100k filter-first lexical selection off the main event loop', async ()
 
   const rechecks = await measuredSelection(async () => {
     const first = await pool.recheck({
-      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-      contextPermissionGeneration: 1, selection: measured.result,
-      recheckedAtMs: Date.now(), deadlineMs: performance.now() + 1_500,
+      consumer: 'CONTEXT',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      selection: measured.result,
+      recheckedAtMs: Date.now(),
+      deadlineMs: performance.now() + 1_500,
     });
     const second = await pool.recheck({
-      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-      contextPermissionGeneration: 1, selection: measured.result,
-      recheckedAtMs: Date.now(), deadlineMs: performance.now() + 1_500,
+      consumer: 'CONTEXT',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      selection: measured.result,
+      recheckedAtMs: Date.now(),
+      deadlineMs: performance.now() + 1_500,
     });
     return [first, second];
   });

@@ -48,9 +48,7 @@ export interface ForegroundWorkScheduler {
 }
 
 /** The fixed next-action guidance of the non-success finals (bilingual). */
-const FINAL_RESULT_USER_ACTIONS: Partial<
-  Record<ExplicitCommandResult, { readonly zh: string; readonly en: string }>
-> = {
+const FINAL_RESULT_USER_ACTIONS: Partial<Record<ExplicitCommandResult, { readonly zh: string; readonly en: string }>> = {
   MODEL_SETUP_REQUIRED: {
     zh: '打开「设置」完成模型验证与激活，然后重试这条命令。',
     en: 'Open Settings to verify and activate a model, then retry the command.',
@@ -84,10 +82,7 @@ export class ApplicationCommandRouter {
       interactiveBudgetMs: number;
     },
   ) {
-    if (
-      !Number.isSafeInteger(dependencies.interactiveBudgetMs) ||
-      dependencies.interactiveBudgetMs < 1
-    ) {
+    if (!Number.isSafeInteger(dependencies.interactiveBudgetMs) || dependencies.interactiveBudgetMs < 1) {
       throw new Error('the cognition interactive budget must be a positive safe integer');
     }
   }
@@ -95,14 +90,16 @@ export class ApplicationCommandRouter {
   /** Browser entry into the one UserCognitionSpace. */
   async submitBrowserCommand(input: BrowserCognitionCommandInput): Promise<CognitionCommandOutcome> {
     return this.dependencies.foregroundWork.withForegroundPriority(async () => {
-      const receipt = await this.admit(() => this.dependencies.cognition.submit({
-        kind: input.kind,
-        channel: 'BROWSER',
-        commandText: input.commandText,
-        callerIdempotencyKey: input.callerIdempotencyKey,
-        agentRegistrationId: null,
-        targetHint: input.targetHint,
-      }));
+      const receipt = await this.admit(() =>
+        this.dependencies.cognition.submit({
+          kind: input.kind,
+          channel: 'BROWSER',
+          commandText: input.commandText,
+          callerIdempotencyKey: input.callerIdempotencyKey,
+          agentRegistrationId: null,
+          targetHint: input.targetHint,
+        }),
+      );
       return this.driveAndProject(receipt.operationId);
     });
   }
@@ -111,18 +108,18 @@ export class ApplicationCommandRouter {
    * MCP entry: explicit EvidenceRef or exact quote targets content globally;
    * the MCP never guesses a native session or creates another scope owner.
    */
-  async submitConnectorCommand(
-    input: ConnectorCognitionCommandInput,
-  ): Promise<CognitionCommandOutcome> {
+  async submitConnectorCommand(input: ConnectorCognitionCommandInput): Promise<CognitionCommandOutcome> {
     return this.dependencies.foregroundWork.withForegroundPriority(async () => {
-      const receipt = await this.admit(() => this.dependencies.cognition.submit({
-        kind: input.kind,
-        channel: 'MCP',
-        commandText: input.commandText,
-        callerIdempotencyKey: input.callerIdempotencyKey,
-        agentRegistrationId: input.agentRegistrationId,
-        targetHint: input.targetHint,
-      }));
+      const receipt = await this.admit(() =>
+        this.dependencies.cognition.submit({
+          kind: input.kind,
+          channel: 'MCP',
+          commandText: input.commandText,
+          callerIdempotencyKey: input.callerIdempotencyKey,
+          agentRegistrationId: input.agentRegistrationId,
+          targetHint: input.targetHint,
+        }),
+      );
       return this.driveAndProject(receipt.operationId);
     });
   }
@@ -131,26 +128,16 @@ export class ApplicationCommandRouter {
    * MCP status: the operation must belong to a command of the calling Agent
    * registration; anything else is indistinguishable from unknown.
    */
-  connectorCommandStatus(
-    operationId: string,
-    agentRegistrationId: string,
-  ): CognitionCommandOutcome | null {
+  connectorCommandStatus(operationId: string, agentRegistrationId: string): CognitionCommandOutcome | null {
     const view = this.dependencies.cognition.commandView(operationId);
-    if (
-      view === null ||
-      view.channel === 'BROWSER' ||
-      this.commandAgentRegistrationId(view.commandId) !== agentRegistrationId
-    ) {
+    if (view === null || view.channel === 'BROWSER' || this.commandAgentRegistrationId(view.commandId) !== agentRegistrationId) {
       return null;
     }
     return this.toOutcome(view);
   }
 
   browserCommandReceipt(callerIdempotencyKey: string): CognitionCommandOutcome | null {
-    const view = this.dependencies.cognition.commandViewByIdempotency(
-      'BROWSER',
-      callerIdempotencyKey,
-    );
+    const view = this.dependencies.cognition.commandViewByIdempotency('BROWSER', callerIdempotencyKey);
     return view === null ? null : this.toOutcome(view);
   }
 
@@ -159,18 +146,16 @@ export class ApplicationCommandRouter {
   }
 
   private admit<T>(operation: () => T): Promise<T> {
-    const admitted = this.admissionTail
-      .then(() => scheduler.yield())
-      .then(operation);
-    this.admissionTail = admitted.then(() => undefined, () => undefined);
+    const admitted = this.admissionTail.then(() => scheduler.yield()).then(operation);
+    this.admissionTail = admitted.then(
+      () => undefined,
+      () => undefined,
+    );
     return admitted;
   }
 
   private async driveAndProject(operationId: string): Promise<CognitionCommandOutcome> {
-    const view = await this.dependencies.cognition.driveInteractive(
-      operationId,
-      Date.now() + this.dependencies.interactiveBudgetMs,
-    );
+    const view = await this.dependencies.cognition.driveInteractive(operationId, Date.now() + this.dependencies.interactiveBudgetMs);
     if (view === null) {
       throw new CognitionCommandInvalid('the submitted operation has no command record');
     }
@@ -182,8 +167,7 @@ export class ApplicationCommandRouter {
   }
 
   private toOutcome(view: CognitionCommandView): CognitionCommandOutcome {
-    const userAction =
-      view.finalResult === null ? null : (FINAL_RESULT_USER_ACTIONS[view.finalResult] ?? null);
+    const userAction = view.finalResult === null ? null : (FINAL_RESULT_USER_ACTIONS[view.finalResult] ?? null);
     return {
       outcome: view.finalResult === null ? 'PROCESSING' : 'FINAL',
       operationId: view.operationId,

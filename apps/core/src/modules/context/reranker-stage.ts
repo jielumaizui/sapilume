@@ -2,19 +2,9 @@ import { createHash } from 'node:crypto';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { canonicalJson } from '../../support/canonical-json.js';
-import type {
-  CognitionReadPort,
-  CurrentCognitionRevision,
-} from '../cognition/cognition-contract.js';
-import {
-  CognitionModelCallAborted,
-  CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-} from '../cognition/cognition-model-port.js';
-import {
-  exactEligibleDataUseGrant,
-  type DataEligibilityPort,
-} from '../data-lifecycle/data-lifecycle.js';
+import type { CognitionReadPort, CurrentCognitionRevision } from '../cognition/cognition-contract.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
@@ -26,10 +16,7 @@ import {
   type RetrievalRerankState,
 } from './context-contract.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
-import {
-  RERANK_MODEL_PURPOSE,
-  type RerankerModelPort,
-} from './reranker-model-port.js';
+import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from './reranker-model-port.js';
 
 const FINAL_RECHECK_RESERVE_MS = 100;
 
@@ -59,17 +46,19 @@ interface RerankAccess {
  * reorder only the exact eligible cut and never owns eligibility or another
  * ranking path. Every canonical identity and InputCut hash remains local. */
 export class RerankerStage {
-  constructor(private readonly dependencies: {
-    readonly cognition: CognitionReadPort;
-    readonly dataLifecycle: DataEligibilityPort;
-    readonly profiles: () => readonly CognitionModelProfile[];
-    readonly userId: () => string;
-    readonly credentials: SecureCredentialStore;
-    readonly credentialService: string;
-    readonly adapterFactory: RerankerAdapterFactory;
-    readonly deadlineNowMs: () => number;
-    readonly wallNowMs: () => number;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly cognition: CognitionReadPort;
+      readonly dataLifecycle: DataEligibilityPort;
+      readonly profiles: () => readonly CognitionModelProfile[];
+      readonly userId: () => string;
+      readonly credentials: SecureCredentialStore;
+      readonly credentialService: string;
+      readonly adapterFactory: RerankerAdapterFactory;
+      readonly deadlineNowMs: () => number;
+      readonly wallNowMs: () => number;
+    },
+  ) {}
 
   async rerank(input: {
     readonly selection: PreRerankCandidateSelection;
@@ -100,9 +89,8 @@ export class RerankerStage {
     const candidateDigest = digestCandidateCut(input.selection, candidates);
     let credentialSecret: string | null;
     try {
-      credentialSecret = profile.credentialRef === null
-        ? null
-        : await this.dependencies.credentials.read(this.dependencies.credentialService, profile.credentialRef);
+      credentialSecret =
+        profile.credentialRef === null ? null : await this.dependencies.credentials.read(this.dependencies.credentialService, profile.credentialRef);
     } catch {
       return this.preserveLocalOrder(input.selection, 'DISABLED_FAILURE');
     }
@@ -130,24 +118,26 @@ export class RerankerStage {
     let aliases: readonly string[];
     try {
       aliases = createOpaqueModelRequestAliases(candidates.length);
-      const order = await this.dependencies.adapterFactory({
-        endpointUrl: profile.endpointUrl,
-        modelId: profile.modelId,
-        credentialSecret,
-        destination: profile.destination,
-      }).rerank({
-        query: input.queryText,
-        candidates: candidates.map((candidate, index) => ({
-          alias: aliases[index]!,
-          text: candidate.statement,
-        })),
-      }, {
-        signal: input.signal,
-        deadlineMs: this.dependencies.wallNowMs() + Math.min(
-          profile.limits.timeoutMs,
-          remainingMs - FINAL_RECHECK_RESERVE_MS,
-        ),
-      });
+      const order = await this.dependencies
+        .adapterFactory({
+          endpointUrl: profile.endpointUrl,
+          modelId: profile.modelId,
+          credentialSecret,
+          destination: profile.destination,
+        })
+        .rerank(
+          {
+            query: input.queryText,
+            candidates: candidates.map((candidate, index) => ({
+              alias: aliases[index]!,
+              text: candidate.statement,
+            })),
+          },
+          {
+            signal: input.signal,
+            deadlineMs: this.dependencies.wallNowMs() + Math.min(profile.limits.timeoutMs, remainingMs - FINAL_RECHECK_RESERVE_MS),
+          },
+        );
       const postEgress = await this.recheck(input.recheckEligibility);
       if (postEgress !== 'CURRENT') {
         return this.preserveLocalOrder(input.selection, postEgress, candidates.length, receipt);
@@ -168,11 +158,7 @@ export class RerankerStage {
         },
       };
     } catch (error) {
-      if (
-        error instanceof CognitionModelCallAborted ||
-        error instanceof CognitionModelPermanentFailure ||
-        error instanceof CognitionModelTransientFailure
-      ) {
+      if (error instanceof CognitionModelCallAborted || error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure) {
         return this.preserveLocalOrder(input.selection, 'DISABLED_FAILURE', candidates.length, receipt);
       }
       throw error;
@@ -180,11 +166,8 @@ export class RerankerStage {
   }
 
   private profile(): ActiveRerankerProfile | null {
-    const profile = this.dependencies.profiles().find((candidate) =>
-      candidate.role === 'RERANKER' && candidate.state === 'active');
-    return profile?.limits.kind === 'RERANKER' && profile.capabilityFingerprint !== null
-      ? profile as ActiveRerankerProfile
-      : null;
+    const profile = this.dependencies.profiles().find((candidate) => candidate.role === 'RERANKER' && candidate.state === 'active');
+    return profile?.limits.kind === 'RERANKER' && profile.capabilityFingerprint !== null ? (profile as ActiveRerankerProfile) : null;
   }
 
   private access(profile: ActiveRerankerProfile): RerankAccess | null {
@@ -201,46 +184,42 @@ export class RerankerStage {
       }),
     });
     const grant = exactEligibleDataUseGrant(eligibility);
-    return grant === null ? null : {
-      profile,
-      permissionId: grant.permissionId,
-      permissionGeneration: grant.generation,
-    };
+    return grant === null
+      ? null
+      : {
+          profile,
+          permissionId: grant.permissionId,
+          permissionGeneration: grant.generation,
+        };
   }
 
   private sameAccess(expected: RerankAccess): boolean {
     const profile = this.profile();
     const current = profile === null ? null : this.access(profile);
-    return current?.profile.profileId === expected.profile.profileId &&
+    return (
+      current?.profile.profileId === expected.profile.profileId &&
       current.profile.generation === expected.profile.generation &&
       current.profile.capabilityFingerprint === expected.profile.capabilityFingerprint &&
       current.permissionId === expected.permissionId &&
-      current.permissionGeneration === expected.permissionGeneration;
+      current.permissionGeneration === expected.permissionGeneration
+    );
   }
 
-  private readExactCut(
-    refs: PreRerankCandidateSelection['candidateRefs'],
-  ): readonly CurrentCognitionRevision[] | null {
+  private readExactCut(refs: PreRerankCandidateSelection['candidateRefs']): readonly CurrentCognitionRevision[] | null {
     const current = this.dependencies.cognition.readCurrent(refs.map(({ revisionId }) => revisionId));
     const byRevision = new Map(current.map((candidate) => [candidate.revisionId, candidate]));
     const ordered = refs.map(({ revisionId, cognitionId }) => {
       const candidate = byRevision.get(revisionId);
       return candidate?.cognitionId === cognitionId ? candidate : null;
     });
-    return ordered.some((candidate) => candidate === null)
-      ? null
-      : ordered as readonly CurrentCognitionRevision[];
+    return ordered.some((candidate) => candidate === null) ? null : (ordered as readonly CurrentCognitionRevision[]);
   }
 
-  private sameCut(
-    refs: PreRerankCandidateSelection['candidateRefs'],
-    expectedDigest: string,
-    selection: PreRerankCandidateSelection,
-  ): boolean {
+  private sameCut(refs: PreRerankCandidateSelection['candidateRefs'], expectedDigest: string, selection: PreRerankCandidateSelection): boolean {
     const current = this.readExactCut(refs);
-    return current !== null &&
-      current.every(({ provenanceHealth }) => provenanceHealth === 'HEALTHY') &&
-      digestCandidateCut(selection, current) === expectedDigest;
+    return (
+      current !== null && current.every(({ provenanceHealth }) => provenanceHealth === 'HEALTHY') && digestCandidateCut(selection, current) === expectedDigest
+    );
   }
 
   private preserveLocalOrder(
@@ -260,11 +239,9 @@ export class RerankerStage {
     };
   }
 
-  private async recheck(
-    operation: () => Promise<boolean>,
-  ): Promise<'CURRENT' | 'DISABLED_STALE' | 'DISABLED_DEADLINE' | 'DISABLED_FAILURE'> {
+  private async recheck(operation: () => Promise<boolean>): Promise<'CURRENT' | 'DISABLED_STALE' | 'DISABLED_DEADLINE' | 'DISABLED_FAILURE'> {
     try {
-      return await operation() ? 'CURRENT' : 'DISABLED_STALE';
+      return (await operation()) ? 'CURRENT' : 'DISABLED_STALE';
     } catch (error) {
       if (error instanceof ContextDeadlineExceeded) return 'DISABLED_DEADLINE';
       if (error instanceof ContextSelectionUnavailable) return 'DISABLED_FAILURE';
@@ -273,20 +250,22 @@ export class RerankerStage {
   }
 }
 
-function digestCandidateCut(
-  selection: PreRerankCandidateSelection,
-  candidates: readonly CurrentCognitionRevision[],
-): string {
-  return createHash('sha256').update(canonicalJson({
-    cognitionWatermark: selection.cognitionWatermark,
-    contextWatermark: selection.contextWatermark,
-    deletionGeneration: selection.retrievalTrace.deletionGeneration,
-    candidates: candidates.map((candidate) => ({
-      cognitionId: candidate.cognitionId,
-      revisionId: candidate.revisionId,
-      statementSha256: createHash('sha256').update(candidate.statement, 'utf8').digest('hex'),
-      provenanceHealth: candidate.provenanceHealth,
-      sourceIds: [...candidate.sourceIds].sort(),
-    })),
-  }), 'utf8').digest('hex');
+function digestCandidateCut(selection: PreRerankCandidateSelection, candidates: readonly CurrentCognitionRevision[]): string {
+  return createHash('sha256')
+    .update(
+      canonicalJson({
+        cognitionWatermark: selection.cognitionWatermark,
+        contextWatermark: selection.contextWatermark,
+        deletionGeneration: selection.retrievalTrace.deletionGeneration,
+        candidates: candidates.map((candidate) => ({
+          cognitionId: candidate.cognitionId,
+          revisionId: candidate.revisionId,
+          statementSha256: createHash('sha256').update(candidate.statement, 'utf8').digest('hex'),
+          provenanceHealth: candidate.provenanceHealth,
+          sourceIds: [...candidate.sourceIds].sort(),
+        })),
+      }),
+      'utf8',
+    )
+    .digest('hex');
 }

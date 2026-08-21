@@ -5,7 +5,9 @@ function clock() {
   let nowMs = 0;
   return {
     now: () => nowMs,
-    wait: async (delayMs: number) => { nowMs += delayMs; },
+    wait: async (delayMs: number) => {
+      nowMs += delayMs;
+    },
   };
 }
 
@@ -15,9 +17,7 @@ describe('bounded durable-operation observation', () => {
     let reads = 0;
     const result = await observeDurableOperation({
       signal: new AbortController().signal,
-      readReceipt: async () => (++reads <= 22
-        ? { outcome: 'PROCESSING' as const }
-        : { outcome: 'FINAL' as const }),
+      readReceipt: async () => (++reads <= 22 ? { outcome: 'PROCESSING' as const } : { outcome: 'FINAL' as const }),
       onTransientError: vi.fn(),
       now: time.now,
       wait: time.wait,
@@ -31,13 +31,18 @@ describe('bounded durable-operation observation', () => {
   it('pauses perpetual processing and permanent transient failures at the total-time boundary', async () => {
     for (const readReceipt of [
       async () => ({ outcome: 'PROCESSING' as const }),
-      async () => { throw new Error('unavailable'); },
+      async () => {
+        throw new Error('unavailable');
+      },
     ]) {
       const time = clock();
       let reads = 0;
       const result = await observeDurableOperation({
         signal: new AbortController().signal,
-        readReceipt: async () => { reads += 1; return readReceipt(); },
+        readReceipt: async () => {
+          reads += 1;
+          return readReceipt();
+        },
         onTransientError: vi.fn(),
         automaticWindowMs: 5_000,
         now: time.now,
@@ -67,7 +72,9 @@ describe('bounded durable-operation observation', () => {
     const time = clock();
     const result = await observeDurableOperation({
       signal: new AbortController().signal,
-      readReceipt: async () => { throw rejection; },
+      readReceipt: async () => {
+        throw rejection;
+      },
       rejectWhen: (error) => error === rejection,
       onTransientError: vi.fn(),
       now: time.now,

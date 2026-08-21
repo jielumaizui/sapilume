@@ -142,38 +142,54 @@ describe('global Context repository', () => {
       },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
       rendererVersion: 'test-v1',
-      items: [{
-        cognitionId: 'cognition-1',
-        revisionId: 'cognition-revision-1',
-        type: 'UserDirective',
-        applicabilitySummary: 'global',
-        statement: 'Canonical owner',
-        allowedInfluence: ['RETRIEVAL'],
-        temporalSummary: '{"kind":"STANDING"}',
-        uncertainty: 0,
-        conflictNotice: null,
-        provenanceHealth: 'HEALTHY',
-        evidenceState: 'PACKAGED',
-        evidenceSpans: [{
-          evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1',
-          revisionSeq: 1, fragmentOrdinal: 0, role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
-          startUtf8Byte: 0, endUtf8Byte: 1, quoteSha256: 'a'.repeat(64), lineStart: 1, lineEnd: 1,
-        }],
-        inclusionCodes: ['INCLUDED_APPLICABILITY_MATCH'],
-      }],
+      items: [
+        {
+          cognitionId: 'cognition-1',
+          revisionId: 'cognition-revision-1',
+          type: 'UserDirective',
+          applicabilitySummary: 'global',
+          statement: 'Canonical owner',
+          allowedInfluence: ['RETRIEVAL'],
+          temporalSummary: '{"kind":"STANDING"}',
+          uncertainty: 0,
+          conflictNotice: null,
+          provenanceHealth: 'HEALTHY',
+          evidenceState: 'PACKAGED',
+          evidenceSpans: [
+            {
+              evidenceSpanId: 'span-1',
+              sourceRevisionId: 'source-revision-1',
+              sourceId: 'source-1',
+              revisionSeq: 1,
+              fragmentOrdinal: 0,
+              role: 'DOCUMENT',
+              linkRole: 'BASIS',
+              linkOrdinal: 0,
+              startUtf8Byte: 0,
+              endUtf8Byte: 1,
+              quoteSha256: 'a'.repeat(64),
+              lineStart: 1,
+              lineEnd: 1,
+            },
+          ],
+          inclusionCodes: ['INCLUDED_APPLICABILITY_MATCH'],
+        },
+      ],
       decisions: [],
       renderedContent: '',
       truncated: false,
     };
-    expect(() => repository.persist({
-      ...prepared,
-      packId: 'pack-invalid',
-      items: prepared.items.map((item) => ({
-        ...item,
-        evidenceState: 'UNAVAILABLE_HISTORICAL',
-        evidenceSpans: [],
-      })),
-    })).toThrow(ContextStateCorrupt);
+    expect(() =>
+      repository.persist({
+        ...prepared,
+        packId: 'pack-invalid',
+        items: prepared.items.map((item) => ({
+          ...item,
+          evidenceState: 'UNAVAILABLE_HISTORICAL',
+          evidenceSpans: [],
+        })),
+      }),
+    ).toThrow(ContextStateCorrupt);
     repository.persist(prepared);
 
     database.exec(`
@@ -191,9 +207,9 @@ describe('global Context repository', () => {
       INSERT INTO ct_context_evidence_answer_citations VALUES ('pack-1', 1, 2, 'span-1');
     `);
     expect(() => repository.readExplanation('pack-1')).toThrow(ContextStateCorrupt);
-    expect(() => database.run(
-      `INSERT INTO ct_context_evidence_answer_citations VALUES ('pack-1', 1, 0, 'span-2')`,
-    )).toThrow(/not packaged in the same Context pack/u);
+    expect(() => database.run(`INSERT INTO ct_context_evidence_answer_citations VALUES ('pack-1', 1, 0, 'span-2')`)).toThrow(
+      /not packaged in the same Context pack/u,
+    );
     database.exec(`
       DELETE FROM ct_context_evidence_answer_claims WHERE pack_id = 'pack-1';
       UPDATE ct_context_packs SET
@@ -205,11 +221,13 @@ describe('global Context repository', () => {
       WHERE pack_id = 'pack-1';
     `);
 
-    expect(repository.readFrozen({
-      runId: 'run-1',
-      nativeTurnId: 'turn-1',
-      packIdentity: 'pack-identity-1',
-    })).toEqual({ packIdentity: 'pack-identity-1', content: '', truncated: false });
+    expect(
+      repository.readFrozen({
+        runId: 'run-1',
+        nativeTurnId: 'turn-1',
+        packIdentity: 'pack-identity-1',
+      }),
+    ).toEqual({ packIdentity: 'pack-identity-1', content: '', truncated: false });
     expect(repository.readExplanation('pack-1')?.retrievalTrace).toMatchObject({
       rerankCandidateCount: 2,
       rerankState: 'USED',
@@ -221,22 +239,26 @@ describe('global Context repository', () => {
     });
     expect(repository.readExplanation('pack-1')?.decisions).toEqual([]);
     expect(database.get('SELECT source_id FROM ct_context_pack_evidence_spans')).toEqual({ source_id: 'source-1' });
-    expect(() => database.run(
-      `INSERT INTO ct_context_pack_evidence_spans
+    expect(() =>
+      database.run(
+        `INSERT INTO ct_context_pack_evidence_spans
        SELECT pack_id, item_ordinal, 100, evidence_span_id, source_revision_id,
               source_id, revision_seq, fragment_ordinal, evidence_role, link_role,
               link_ordinal, start_utf8_byte, end_utf8_byte, quote_sha256,
               line_start, line_end
        FROM ct_context_pack_evidence_spans WHERE pack_id = 'pack-1'`,
-    )).toThrow();
+      ),
+    ).toThrow();
     database.run(`DELETE FROM ct_context_pack_evidence_spans WHERE pack_id = 'pack-1'`);
     expect(() => repository.readExplanation('pack-1')).toThrow(ContextStateCorrupt);
     expect(repository.invalidateSource('source-1', 2)).toBe(1);
-    expect(repository.readFrozen({
-      runId: 'run-1',
-      nativeTurnId: 'turn-1',
-      packIdentity: 'pack-identity-1',
-    })).toBeNull();
+    expect(
+      repository.readFrozen({
+        runId: 'run-1',
+        nativeTurnId: 'turn-1',
+        packIdentity: 'pack-identity-1',
+      }),
+    ).toBeNull();
     expect(database.get(`SELECT state FROM ct_work_receipts`)).toEqual({ state: 'completed' });
   });
 });

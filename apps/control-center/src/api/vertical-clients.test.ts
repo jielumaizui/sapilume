@@ -5,12 +5,7 @@ import { DataLifecycleClient } from './data-lifecycle-client';
 import { HiveClient } from './hive-client';
 import { SourcesClient } from './sources-client';
 import { SystemClient } from './system-client';
-import {
-  BrowserSessionTransport,
-  ApiRequestTimeout,
-  classifySessionLoadFailure,
-  SessionLoadError,
-} from './transport';
+import { BrowserSessionTransport, ApiRequestTimeout, classifySessionLoadFailure, SessionLoadError } from './transport';
 import { UserControlClient } from './user-control-client';
 import { WorkshopClient } from './workshop-client';
 
@@ -94,12 +89,15 @@ describe('vertical clients session authentication', () => {
 
     await makeClients().system.loadSession();
 
-    expect(request).toHaveBeenCalledWith('/api/v1/session/bootstrap', expect.objectContaining({
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ticket: 'one-time-ticket' }),
-      signal: expect.any(AbortSignal),
-    }));
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/session/bootstrap',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: 'one-time-ticket' }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
     expect(replaceState).toHaveBeenCalledWith(null, '', '/agents?inspect=agent');
     expect(localStorage.getItem('sapilume.web-session.v1')).toMatch(/session-token/);
     expect(sessionStorage.getItem('sapilume.web-session.v1')).toBeNull();
@@ -140,18 +138,26 @@ describe('vertical clients session authentication', () => {
     await expect(client.loadSession()).rejects.toThrow('network unavailable');
     await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
 
-    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/session/bootstrap', expect.objectContaining({
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ticket: 'one-time-ticket' }),
-      signal: expect.any(AbortSignal),
-    }));
-    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/session/bootstrap', expect.objectContaining({
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ticket: 'one-time-ticket' }),
-      signal: expect.any(AbortSignal),
-    }));
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/session/bootstrap',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: 'one-time-ticket' }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/session/bootstrap',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: 'one-time-ticket' }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
     expect(replaceState).toHaveBeenCalledTimes(1);
   });
 
@@ -168,14 +174,16 @@ describe('vertical clients session authentication', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({ error: { code: 'WEB_SESSION_INVALID' } }),
-          { status: 401, headers: { 'content-type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ error: { code: 'WEB_SESSION_INVALID' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
       ),
     );
 
-    const failure = await makeClients().system.loadSession().catch((error: unknown) => error);
+    const failure = await makeClients()
+      .system.loadSession()
+      .catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(SessionLoadError);
     if (!(failure instanceof SessionLoadError)) throw failure;
@@ -194,19 +202,25 @@ describe('vertical clients session authentication', () => {
       sessionStorage,
     });
     const request = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({ error: { code: 'WEB_SESSION_BOOTSTRAP_REQUIRED' } }),
-        { status: 401, headers: { 'content-type': 'application/json' } },
-      ),
+      new Response(JSON.stringify({ error: { code: 'WEB_SESSION_BOOTSTRAP_REQUIRED' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      }),
     );
     vi.stubGlobal('fetch', request);
 
-    const failure = await makeClients().system.loadSession().catch((error: unknown) => error);
+    const failure = await makeClients()
+      .system.loadSession()
+      .catch((error: unknown) => error);
 
     expect(failure).toMatchObject({ code: 'WEB_SESSION_BOOTSTRAP_REQUIRED', status: 401 });
-    expect(request).toHaveBeenCalledWith('/api/v1/session', expect.objectContaining({
-      headers: {}, signal: expect.any(AbortSignal),
-    }));
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/session',
+      expect.objectContaining({
+        headers: {},
+        signal: expect.any(AbortSignal),
+      }),
+    );
     expect(localStorage.getItem('sapilume.web-session.v1')).toBeNull();
   });
 
@@ -264,16 +278,29 @@ describe('vertical clients session authentication', () => {
     let sessionRequests = 0;
     const request = vi.fn((url: string) => {
       if (url === '/api/v1/user-control/locale') {
-        return Promise.resolve(new Response(JSON.stringify({
-          userControl: { userId: 'user-1', locale: 'zh', onboardingStep: 'done' },
-        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userControl: { userId: 'user-1', locale: 'zh', onboardingStep: 'done' },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        );
       }
       sessionRequests += 1;
       if (sessionRequests === 1) return initialLoad;
-      return Promise.resolve(new Response(JSON.stringify({ ...sessionFixture(), userControl: {
-        ...sessionFixture().userControl,
-        locale: 'zh',
-      } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ...sessionFixture(),
+            userControl: {
+              ...sessionFixture().userControl,
+              locale: 'zh',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
     });
     vi.stubGlobal('fetch', request);
     const clients = makeClients();
@@ -298,7 +325,9 @@ describe('vertical clients session authentication', () => {
   it('serializes only the same command resource and never freezes unrelated work', async () => {
     const transport = new BrowserSessionTransport();
     let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
     const order: string[] = [];
     const first = transport.enqueueCommand('source:one', async () => {
       order.push('first-start');
@@ -336,9 +365,15 @@ describe('vertical clients session authentication', () => {
 
   it('bounds a hung command and preserves the unknown commit outcome', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-    })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          }),
+      ),
+    );
     const pending = new BrowserSessionTransport().command('/api/v1/cognition-commands', {});
     const observedFailure = pending.catch((error: unknown) => error);
 
@@ -418,32 +453,33 @@ describe('vertical clients session authentication', () => {
       sessionStorage,
     });
     const request = vi.fn().mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            restored: true,
-            backup: {
-              createdAtMs: 1_760_000_000_000,
-              schemaFamily: 'sapilume-global-v1',
-              schemaVersion: 1,
-              installationId: 'installation-1',
-              inventory: {
-                sources: 2,
-                sourceRevisions: 5,
-                cognitions: 3,
-                pendingOwnerWork: 0,
-                deletionTombstones: 1,
-                dataUseGrants: 2,
-              },
+      new Response(
+        JSON.stringify({
+          restored: true,
+          backup: {
+            createdAtMs: 1_760_000_000_000,
+            schemaFamily: 'sapilume-global-v1',
+            schemaVersion: 1,
+            installationId: 'installation-1',
+            inventory: {
+              sources: 2,
+              sourceRevisions: 5,
+              cognitions: 3,
+              pendingOwnerWork: 0,
+              deletionTombstones: 1,
+              dataUseGrants: 2,
             },
-            session: {
-              ...sessionFixture(),
-              sessionId: 'restored-session',
-              csrfToken: 'restored-csrf',
-              sessionToken: 'restored-session-token-with-more-than-thirty-two-characters',
-            },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ));
+          },
+          session: {
+            ...sessionFixture(),
+            sessionId: 'restored-session',
+            csrfToken: 'restored-csrf',
+            sessionToken: 'restored-session-token-with-more-than-thirty-two-characters',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
     vi.stubGlobal('fetch', request);
     const client = makeClients().system;
 
@@ -471,22 +507,27 @@ describe('vertical clients F1-09 reads', () => {
       sessionStorage: new MemoryStorage(),
     });
     const controller = new AbortController();
-    const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-    }));
+    const request = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+    );
     vi.stubGlobal('fetch', request);
 
     const pending = makeClients().sources.sources({}, controller.signal);
     await Promise.resolve();
-    expect(request).toHaveBeenCalledWith('/api/v1/sources', expect.objectContaining({
-      headers: { 'x-sapilume-web-session': 'session-token-abc' },
-      signal: expect.any(AbortSignal),
-    }));
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/sources',
+      expect.objectContaining({
+        headers: { 'x-sapilume-web-session': 'session-token-abc' },
+        signal: expect.any(AbortSignal),
+      }),
+    );
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
-
 
 describe('vertical clients F1-02 commands', () => {
   afterEach(() => {
@@ -569,10 +610,7 @@ describe('vertical clients F1-02 commands', () => {
 
     const revoked = await client.revokeDataUse('grant-1');
     expect(revoked).toHaveLength(1);
-    expect(request).toHaveBeenLastCalledWith(
-      '/api/v1/data-use-grants/revoke',
-      expect.objectContaining({ body: JSON.stringify({ permissionId: 'grant-1' }) }),
-    );
+    expect(request).toHaveBeenLastCalledWith('/api/v1/data-use-grants/revoke', expect.objectContaining({ body: JSON.stringify({ permissionId: 'grant-1' }) }));
   });
 
   it('sends a real multipart import without hand-building the body', async () => {
@@ -626,40 +664,50 @@ describe('vertical clients F1-02 commands', () => {
 
   it('keeps path identities out of strict Source command bodies', async () => {
     stubWindow();
-    const json = (body: unknown) => new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-    const request = vi.fn()
-      .mockResolvedValueOnce(json({
-        folderId: 'folder-1',
-        parentFolderId: null,
-        displayName: 'Research',
-        folderRevision: 2,
-      }))
-      .mockResolvedValueOnce(json({
-        sourceId: 'source-1',
-        displayName: 'Evidence',
-        folderId: 'folder-1',
-        organizationRevision: 2,
-      }))
-      .mockResolvedValueOnce(json({
-        mode: 'DELETE_SOURCE_KEEP_COGNITION',
-        sourceId: 'source-1',
-        sourceGeneration: 1,
-        cognitionPolicy: 'KEEP_COGNITION',
-        provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
-        physicalCleanup: 'BACKGROUND',
-      }))
-      .mockResolvedValueOnce(json({
-        sourceId: 'source-1',
-        operationId: 'delete-1',
-        deletionGeneration: 1,
-        sourceGeneration: 1,
-        status: 'completed',
-        completed: true,
-        warningCode: null,
-      }));
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({
+          folderId: 'folder-1',
+          parentFolderId: null,
+          displayName: 'Research',
+          folderRevision: 2,
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({
+          sourceId: 'source-1',
+          displayName: 'Evidence',
+          folderId: 'folder-1',
+          organizationRevision: 2,
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({
+          mode: 'DELETE_SOURCE_KEEP_COGNITION',
+          sourceId: 'source-1',
+          sourceGeneration: 1,
+          cognitionPolicy: 'KEEP_COGNITION',
+          provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
+          physicalCleanup: 'BACKGROUND',
+        }),
+      )
+      .mockResolvedValueOnce(
+        json({
+          sourceId: 'source-1',
+          operationId: 'delete-1',
+          deletionGeneration: 1,
+          sourceGeneration: 1,
+          status: 'completed',
+          completed: true,
+          warningCode: null,
+        }),
+      );
     vi.stubGlobal('fetch', request);
     const client = makeClients().sources;
 
@@ -687,25 +735,37 @@ describe('vertical clients F1-02 commands', () => {
     });
 
     expect(request.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
-      ['/api/v1/source-folders/folder-1', {
-        parentFolderId: null,
-        displayName: 'Research',
-        expectedFolderRevision: 1,
-      }],
-      ['/api/v1/sources/source-1/organization', {
-        displayName: 'Evidence',
-        folderId: 'folder-1',
-        expectedOrganizationRevision: 1,
-      }],
-      ['/api/v1/sources/source-1/deletion-previews', {
-        expectedSourceGeneration: 1,
-        mode: 'DELETE_SOURCE_KEEP_COGNITION',
-      }],
-      ['/api/v1/sources/source-1', {
-        expectedSourceGeneration: 1,
-        mode: 'DELETE_SOURCE_KEEP_COGNITION',
-        confirm: true,
-      }],
+      [
+        '/api/v1/source-folders/folder-1',
+        {
+          parentFolderId: null,
+          displayName: 'Research',
+          expectedFolderRevision: 1,
+        },
+      ],
+      [
+        '/api/v1/sources/source-1/organization',
+        {
+          displayName: 'Evidence',
+          folderId: 'folder-1',
+          expectedOrganizationRevision: 1,
+        },
+      ],
+      [
+        '/api/v1/sources/source-1/deletion-previews',
+        {
+          expectedSourceGeneration: 1,
+          mode: 'DELETE_SOURCE_KEEP_COGNITION',
+        },
+      ],
+      [
+        '/api/v1/sources/source-1',
+        {
+          expectedSourceGeneration: 1,
+          mode: 'DELETE_SOURCE_KEEP_COGNITION',
+          confirm: true,
+        },
+      ],
     ]);
   });
 
@@ -741,9 +801,7 @@ describe('vertical clients F1-02 commands', () => {
     vi.stubGlobal('fetch', request);
     const client = makeClients().userControl;
 
-    const entries = await client.changeConfiguration([
-      { key: 'file.max_size_mib', value: 5, expectedRevision: 0 },
-    ]);
+    const entries = await client.changeConfiguration([{ key: 'file.max_size_mib', value: 5, expectedRevision: 0 }]);
     expect(entries[0]).toMatchObject({ savedValue: 5, effectiveValue: 5, revision: 1 });
     expect(request).toHaveBeenCalledWith(
       '/api/v1/configuration/changes',
@@ -797,7 +855,8 @@ describe('vertical clients F1-02 commands', () => {
     const client = makeClients().userControl;
 
     const profile = await client.saveModelProfile({
-      role: 'LLM', profileId: 'profile-1',
+      role: 'LLM',
+      profileId: 'profile-1',
       expectedGeneration: 1,
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3',
@@ -911,36 +970,41 @@ describe('vertical clients F1-02 commands', () => {
       localStorage,
       sessionStorage: new MemoryStorage(),
     });
-    const request = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      operationId: 'operation-1',
-      trigger: {
-        triggerId: 'trigger-1',
-        triggerKind: 'EXPLICIT_COMMAND',
-        sourceId: null,
-        sourceRevisionId: null,
-        createdAtMs: 1,
-        requestIdFingerprint: null,
-      },
-      operation: {
-        kind: 'INTERPRETATION',
-        state: 'completed',
-        attempt: 1,
-        createdAtMs: 1,
-        startedAtMs: 1,
-        finishedAtMs: 2,
-        deadlineMs: null,
-        terminalReasonCode: null,
-      },
-      failure: null,
-      artifacts: [],
-      nextCursor: null,
-    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          operationId: 'operation-1',
+          trigger: {
+            triggerId: 'trigger-1',
+            triggerKind: 'EXPLICIT_COMMAND',
+            sourceId: null,
+            sourceRevisionId: null,
+            createdAtMs: 1,
+            requestIdFingerprint: null,
+          },
+          operation: {
+            kind: 'INTERPRETATION',
+            state: 'completed',
+            attempt: 1,
+            createdAtMs: 1,
+            startedAtMs: 1,
+            finishedAtMs: 2,
+            deadlineMs: null,
+            terminalReasonCode: null,
+          },
+          failure: null,
+          artifacts: [],
+          nextCursor: null,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
     vi.stubGlobal('fetch', request);
 
-    const detail = await makeClients().workshop.cognitionOperationDetail(
-      'operation-1',
-      { cursor: 'cursor-1', limit: 5 },
-    );
+    const detail = await makeClients().workshop.cognitionOperationDetail('operation-1', {
+      cursor: 'cursor-1',
+      limit: 5,
+    });
 
     expect(detail.artifacts).toEqual([]);
     expect(request).toHaveBeenCalledWith(
@@ -969,10 +1033,9 @@ describe('vertical clients F1-02 commands', () => {
       deliveryExceptions: [],
       nextCursor: null,
     };
-    const request = vi.fn().mockImplementation(() => Promise.resolve(new Response(
-      JSON.stringify(organization),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    )));
+    const request = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response(JSON.stringify(organization), { status: 200, headers: { 'content-type': 'application/json' } })));
     vi.stubGlobal('fetch', request);
     const client = makeClients().workshop;
 
@@ -982,23 +1045,19 @@ describe('vertical clients F1-02 commands', () => {
     await client.removeCollection('cognition-1', 'collection-1');
     await client.setDeliveryException('cognition-1', 'agent-1', 'DENY');
 
-    expect(request.mock.calls.map(([path, init]) => [
-      path,
-      (init as RequestInit).method ?? 'GET',
-      (init as RequestInit).body,
-    ])).toEqual([
+    expect(request.mock.calls.map(([path, init]) => [path, (init as RequestInit).method ?? 'GET', (init as RequestInit).body])).toEqual([
       ['/api/v1/cognitions/cognition-1/organization', 'GET', undefined],
       ['/api/v1/cognitions/cognition-1/organization?cursor=cursor-1&limit=25', 'GET', undefined],
-      ['/api/v1/cognitions/cognition-1/topics', 'POST', JSON.stringify({
-        displayName: 'Systems',
-        idempotencyKey: 'topic-request-1',
-      })],
-      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', JSON.stringify({})],
       [
-        '/api/v1/cognitions/cognition-1/delivery-exceptions/agent-1',
-        'PATCH',
-        JSON.stringify({ decision: 'DENY' }),
+        '/api/v1/cognitions/cognition-1/topics',
+        'POST',
+        JSON.stringify({
+          displayName: 'Systems',
+          idempotencyKey: 'topic-request-1',
+        }),
       ],
+      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', JSON.stringify({})],
+      ['/api/v1/cognitions/cognition-1/delivery-exceptions/agent-1', 'PATCH', JSON.stringify({ decision: 'DENY' })],
     ]);
   });
 
@@ -1049,31 +1108,45 @@ describe('vertical clients F1-02 commands', () => {
           status: 'FROZEN',
           truncated: false,
           retrievalTrace: {
-            evaluatedAtMs: 1_700_000_000_000, cognitionWatermark: '7', contextWatermark: 1, eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+            evaluatedAtMs: 1_700_000_000_000,
+            cognitionWatermark: '7',
+            contextWatermark: 1,
+            eligibilityDigest: '0'.repeat(64),
+            deletionGeneration: 0,
             rejectionCounts: {
-              DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0, NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+              DELIVERY_DENIED: 0,
+              INFLUENCE_NOT_RETRIEVAL: 0,
+              NOT_YET_EFFECTIVE: 0,
+              TEMPORALLY_EXPIRED: 0,
             },
-            eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
-            vectorCandidateCount: 0, vectorState: 'DISABLED_INDEX', vectorReceipt: null,
-            relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES', rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
+            eligibleCount: 1,
+            lexicalCandidateCount: 1,
+            lexicalState: 'USED',
+            vectorCandidateCount: 0,
+            vectorState: 'DISABLED_INDEX',
+            vectorReceipt: null,
+            relationCandidateCount: 0,
+            relationState: 'NOT_USED_NO_MATCHES',
+            rerankCandidateCount: 0,
+            rerankState: 'DISABLED_PROFILE',
+            rerankReceipt: null,
           },
           evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PROFILE_UNAVAILABLE' },
-          decisions: [{
-            cognitionId: 'cognition-1',
-            cognitiveRevisionId: 'revision-1',
-            outcome: 'EXCLUDED',
-            reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
-            item: null,
-          }],
+          decisions: [
+            {
+              cognitionId: 'cognition-1',
+              cognitiveRevisionId: 'revision-1',
+              outcome: 'EXCLUDED',
+              reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
+              item: null,
+            },
+          ],
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
     vi.stubGlobal('fetch', request);
-    const explanation = await makeClients().context.contextPackExplanation(
-      'pack-1',
-      'cognition-1',
-    );
+    const explanation = await makeClients().context.contextPackExplanation('pack-1', 'cognition-1');
 
     expect(explanation).toMatchObject({
       status: 'FROZEN',

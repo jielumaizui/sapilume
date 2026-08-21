@@ -1,25 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import {
-  COGNITION_CONSOLIDATION_PRIORITY,
-  CognitionStateCorrupt,
-  type CognitionTargetSpanRef,
-} from './cognition-contract.js';
+import { COGNITION_CONSOLIDATION_PRIORITY, CognitionStateCorrupt, type CognitionTargetSpanRef } from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import { COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS } from './cognition-consolidation-contract.js';
-import {
-  type AdmittedInterpretation,
-  type ProposalDecisionBatch,
-} from './cognition-orchestration-internals.js';
+import type { AdmittedInterpretation, ProposalDecisionBatch } from './cognition-orchestration-internals.js';
 import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
 import { CognitionLexicalIndexStale } from './cognition-contract.js';
 
 class CognitionConsolidationCutStale extends Error {
-  constructor(readonly code: string) { super(code); }
+  constructor(readonly code: string) {
+    super(code);
+  }
 }
 
 export function scheduleConsolidationCuts(
@@ -132,9 +127,7 @@ export class CognitionConsolidationWorker {
   cutFenceStillValid(operation: CognitionOperationRecord, claimToken: string): boolean {
     const cut = this.requireCut(operation);
     try {
-      this.requireCommitCutFacts(
-        cut.inputRevisionIds, cut.evidenceSpanRefs, operation.observedDeletionGeneration,
-      );
+      this.requireCommitCutFacts(cut.inputRevisionIds, cut.evidenceSpanRefs, operation.observedDeletionGeneration);
       this.currentDenyUnion(cut);
       return true;
     } catch (error) {
@@ -147,10 +140,7 @@ export class CognitionConsolidationWorker {
   applyPhase(claim: OwnerWorkClaim, operation: CognitionOperationRecord): void {
     const cut = this.requireCut(operation);
     const modelOutput = this.dependencies.repository.successfulModelOutput(operation.operationId);
-    if (
-      modelOutput?.consolidationJudgment === null ||
-      modelOutput?.consolidationJudgment === undefined
-    ) {
+    if (modelOutput?.consolidationJudgment === null || modelOutput?.consolidationJudgment === undefined) {
       throw new CognitionStateCorrupt();
     }
     const interpretations = modelOutput.interpretations;
@@ -165,14 +155,8 @@ export class CognitionConsolidationWorker {
       return;
     }
     const refsById = new Map(cut.evidenceSpanRefs.map((ref) => [ref.evidenceSpanId, ref]));
-    const spanRoles = new Map(
-      this.readSpans(cut.evidenceSpanRefs).map((span) => [span.evidenceSpanId, span.role] as const),
-    );
-    const candidates = this.admission.admitAutomaticInterpretations(
-      interpretations,
-      refsById,
-      spanRoles,
-    );
+    const spanRoles = new Map(this.readSpans(cut.evidenceSpanRefs).map((span) => [span.evidenceSpanId, span.role] as const));
+    const candidates = this.admission.admitAutomaticInterpretations(interpretations, refsById, spanRoles);
     const restrict = (candidate: AdmittedInterpretation): AdmittedInterpretation | null => {
       const influence = candidate.influence.filter((value) => cut.allowedInfluence.includes(value));
       return influence.length === 0 ? null : { ...candidate, influence };
@@ -210,14 +194,17 @@ export class CognitionConsolidationWorker {
       if (current?.claimToken !== claim.claimToken || current.state !== 'applying') return;
       this.requireCommitCut(cut, current);
       const batch: ProposalDecisionBatch = { byIdentity: new Map(), byDigest: new Map() };
-      const decisions = admitted.map((candidate) => this.relations.decideProposalCommit({
-        operation,
-        admitted: candidate,
-        assertion: candidate.interpretation.proposedType === 'WorldClaim'
-          ? 'SOURCE_ASSERTED_UNVERIFIED'
-          : 'AUTO_DERIVED',
-        refsById: new Map(cut.evidenceSpanRefs.map((ref) => [ref.evidenceSpanId, ref])),
-      }, batch));
+      const decisions = admitted.map((candidate) =>
+        this.relations.decideProposalCommit(
+          {
+            operation,
+            admitted: candidate,
+            assertion: candidate.interpretation.proposedType === 'WorldClaim' ? 'SOURCE_ASSERTED_UNVERIFIED' : 'AUTO_DERIVED',
+            refsById: new Map(cut.evidenceSpanRefs.map((ref) => [ref.evidenceSpanId, ref])),
+          },
+          batch,
+        ),
+      );
       const denyUnion = this.currentDenyUnion(cut);
       const rebaseBudget = {
         spent: 0,
@@ -225,18 +212,8 @@ export class CognitionConsolidationWorker {
       };
       let resultRevisionId: string | null = null;
       for (const decision of decisions) {
-        resultRevisionId = this.admission.applyProposalDecision(
-          operation,
-          decision,
-          Date.now(),
-          rebaseBudget,
-        ) ?? resultRevisionId;
-        this.dependencies.repository.applyConsolidationDeniedAgents(
-          decision.cognitionId,
-          denyUnion,
-          this.dependencies.userId(),
-          Date.now(),
-        );
+        resultRevisionId = this.admission.applyProposalDecision(operation, decision, Date.now(), rebaseBudget) ?? resultRevisionId;
+        this.dependencies.repository.applyConsolidationDeniedAgents(decision.cognitionId, denyUnion, this.dependencies.userId(), Date.now());
       }
       for (const candidate of workshop) {
         this.admission.deferWorkshopProposal(operation, candidate, Date.now());
@@ -272,14 +249,10 @@ export class CognitionConsolidationWorker {
     cut: NonNullable<ReturnType<CognitionDependencies['repository']['getConsolidationCut']>>,
     operation: CognitionOperationRecord,
   ): void {
-    this.requireCommitCutFacts(
-      cut.inputRevisionIds, cut.evidenceSpanRefs, operation.observedDeletionGeneration,
-    );
+    this.requireCommitCutFacts(cut.inputRevisionIds, cut.evidenceSpanRefs, operation.observedDeletionGeneration);
   }
 
-  private requireCommitCutFacts(
-    revisionIds: readonly string[], refs: readonly CognitionTargetSpanRef[], generation: number,
-  ): void {
+  private requireCommitCutFacts(revisionIds: readonly string[], refs: readonly CognitionTargetSpanRef[], generation: number): void {
     if (!this.cutStillCurrent(revisionIds)) {
       throw new CognitionConsolidationCutStale('CONSOLIDATION_HEAD_CUT_STALE');
     }
@@ -296,13 +269,8 @@ export class CognitionConsolidationWorker {
     return spans.length === refs.length && spans.every((span) => span.eligibleForCognition);
   }
 
-  private currentDenyUnion(
-    cut: NonNullable<ReturnType<CognitionDependencies['repository']['getConsolidationCut']>>,
-  ): readonly string[] {
-    const union = [...new Set([
-      ...cut.deniedAgentIds,
-      ...this.dependencies.repository.currentConsolidationDeniedAgentIds(cut.inputRevisionIds),
-    ])];
+  private currentDenyUnion(cut: NonNullable<ReturnType<CognitionDependencies['repository']['getConsolidationCut']>>): readonly string[] {
+    const union = [...new Set([...cut.deniedAgentIds, ...this.dependencies.repository.currentConsolidationDeniedAgentIds(cut.inputRevisionIds)])];
     if (union.length > COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS) {
       throw new CognitionConsolidationCutStale('CONSOLIDATION_DENY_CUT_UNBOUNDED');
     }
@@ -319,9 +287,7 @@ export class CognitionConsolidationWorker {
 
   private cutStillCurrent(revisionIds: readonly string[]): boolean {
     const heads = this.dependencies.repository.listRevisionHeads(revisionIds);
-    return heads.length === revisionIds.length && heads.every((head) =>
-      head.isCurrentHead && head.lifecycle === 'ACTIVE' && !head.deleted,
-    );
+    return heads.length === revisionIds.length && heads.every((head) => head.isCurrentHead && head.lifecycle === 'ACTIVE' && !head.deleted);
   }
 
   private requireCut(operation: CognitionOperationRecord) {
@@ -333,12 +299,8 @@ export class CognitionConsolidationWorker {
 
   private terminateStale(operation: CognitionOperationRecord, claimToken: string, code: string): void {
     this.admission.terminate(operation, claimToken, {
-      state: code === 'DISCARDED_DELETED_GENERATION'
-        ? 'discarded_deleted_generation'
-        : 'conflict',
-      finalResult: code === 'DISCARDED_DELETED_GENERATION'
-        ? 'REFUSED'
-        : 'CONFLICT_RETRY_REQUIRED',
+      state: code === 'DISCARDED_DELETED_GENERATION' ? 'discarded_deleted_generation' : 'conflict',
+      finalResult: code === 'DISCARDED_DELETED_GENERATION' ? 'REFUSED' : 'CONFLICT_RETRY_REQUIRED',
       detailCode: code,
     });
   }

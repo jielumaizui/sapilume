@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { processCliVersionRunner, type CliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ClaudeCodeInstallationProbe as ClaudeCodeInstallationProbePort, ClaudeCodeProbeResult } from '../claude-code-observation.js';
@@ -6,23 +6,7 @@ import { probeClaudeCodeInstallationId } from '../claude-code-installation-ident
 
 const VERSION_PATTERN = /(\d+\.\d+\.\d+)/;
 
-export type ClaudeCodeVersionRunner = (input: {
-  readonly executable: string;
-  readonly timeoutMs: number;
-}) => Promise<{ readonly output: string | null; readonly error: string | null }>;
-
-function defaultVersionRunner(input: { executable: string; timeoutMs: number }): Promise<{ output: string | null; error: string | null }> {
-  return new Promise((resolveRun) => {
-    execFile(input.executable, ['--version'], { timeout: input.timeoutMs, windowsHide: true }, (error, stdout) => {
-      if (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        resolveRun(code === 'ENOENT' ? { output: null, error: null } : { output: null, error: error.message });
-        return;
-      }
-      resolveRun({ output: stdout, error: null });
-    });
-  });
-}
+export type ClaudeCodeVersionRunner = CliVersionRunner;
 
 /**
  * The CLI's documented `--version` command works on both native macOS and
@@ -40,24 +24,30 @@ export class ClaudeCodeInstallationProbe implements ClaudeCodeInstallationProbeP
   ) {}
 
   async probeClaudeCode(): Promise<ClaudeCodeProbeResult> {
-    const version = await (this.options.versionRunner ?? defaultVersionRunner)({
+    const version = await (this.options.versionRunner ?? processCliVersionRunner)({
       executable: this.options.executable ?? 'claude',
       timeoutMs: this.timeoutMs,
+      environment: process.env,
     });
-    const installation = probeClaudeCodeInstallationId(
-      this.options.claudeDir ?? process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'),
-    );
+    const installation = probeClaudeCodeInstallationId(this.options.claudeDir ?? process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'));
     if (version.error !== null) {
-      return { cli: { version: null, error: version.error }, installationId: installation.value, installationIdError: installation.error };
+      return {
+        cli: { version: null, error: version.error },
+        installationId: installation.value,
+        installationIdError: installation.error,
+      };
     }
     if (version.output === null) {
-      return { cli: { version: null, error: null }, installationId: installation.value, installationIdError: installation.error };
+      return {
+        cli: { version: null, error: null },
+        installationId: installation.value,
+        installationIdError: installation.error,
+      };
     }
     const parsed = VERSION_PATTERN.exec(version.output)?.[1] ?? null;
     return {
-      cli: parsed === null
-        ? { version: null, error: `unparseable claude --version output: ${JSON.stringify(version.output)}` }
-        : { version: parsed, error: null },
+      cli:
+        parsed === null ? { version: null, error: `unparseable claude --version output: ${JSON.stringify(version.output)}` } : { version: parsed, error: null },
       installationId: installation.value,
       installationIdError: installation.error,
     };

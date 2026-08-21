@@ -34,55 +34,53 @@ export interface IsolatedCore {
   close(): Promise<void>;
 }
 
-function bootstrapSession(
-  port: number,
-  canonicalHost: string,
-  origin: string,
-  ticket: string,
-): Promise<{ sessionToken: string; csrfToken: string }> {
+function bootstrapSession(port: number, canonicalHost: string, origin: string, ticket: string): Promise<{ sessionToken: string; csrfToken: string }> {
   const payload = Buffer.from(JSON.stringify({ ticket }), 'utf8');
   return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      hostname: '127.0.0.1',
-      port,
-      path: '/api/v1/session/bootstrap',
-      method: 'POST',
-      headers: {
-        host: canonicalHost,
-        origin,
-        'content-type': 'application/json',
-        'content-length': payload.byteLength,
+    const request = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/v1/session/bootstrap',
+        method: 'POST',
+        headers: {
+          host: canonicalHost,
+          origin,
+          'content-type': 'application/json',
+          'content-length': payload.byteLength,
+        },
+        timeout: 5_000,
       },
-      timeout: 5_000,
-    }, (response) => {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      response.on('data', (chunk: Buffer) => {
-        bytes += chunk.byteLength;
-        if (bytes > 64 * 1024) {
-          response.destroy(new Error('isolated Core bootstrap response exceeded 64 KiB'));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      response.once('error', reject);
-      response.once('end', () => {
-        const body = Buffer.concat(chunks).toString('utf8');
-        if (response.statusCode !== 200) {
-          reject(new Error(`isolated Core bootstrap failed: ${response.statusCode} ${body.slice(0, 256)}`));
-          return;
-        }
-        try {
-          const session = JSON.parse(body) as Record<string, unknown>;
-          if (typeof session['sessionToken'] !== 'string' || typeof session['csrfToken'] !== 'string') {
-            throw new Error('isolated Core bootstrap returned an invalid session');
+      (response) => {
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        response.on('data', (chunk: Buffer) => {
+          bytes += chunk.byteLength;
+          if (bytes > 64 * 1024) {
+            response.destroy(new Error('isolated Core bootstrap response exceeded 64 KiB'));
+            return;
           }
-          resolve({ sessionToken: session['sessionToken'], csrfToken: session['csrfToken'] });
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
+          chunks.push(chunk);
+        });
+        response.once('error', reject);
+        response.once('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (response.statusCode !== 200) {
+            reject(new Error(`isolated Core bootstrap failed: ${response.statusCode} ${body.slice(0, 256)}`));
+            return;
+          }
+          try {
+            const session = JSON.parse(body) as Record<string, unknown>;
+            if (typeof session['sessionToken'] !== 'string' || typeof session['csrfToken'] !== 'string') {
+              throw new Error('isolated Core bootstrap returned an invalid session');
+            }
+            resolve({ sessionToken: session['sessionToken'], csrfToken: session['csrfToken'] });
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
     request.once('timeout', () => request.destroy(new Error('isolated Core bootstrap timed out')));
     request.once('error', reject);
     request.end(payload);
@@ -109,9 +107,7 @@ function closeIsolatedChild(child: ChildProcess, stderr: readonly Buffer[]): Pro
     child.once('error', reject);
     child.once('exit', (code) => {
       clearTimeout(force);
-      code === 0 ? resolve() : reject(new Error(
-        `isolated Core shutdown failed (${code}): ${Buffer.concat(stderr).toString('utf8')}`,
-      ));
+      code === 0 ? resolve() : reject(new Error(`isolated Core shutdown failed (${code}): ${Buffer.concat(stderr).toString('utf8')}`));
     });
     child.send('close', (error) => {
       if (error !== null) child.kill('SIGTERM');
@@ -164,14 +160,11 @@ async function finishIsolatedCoreStartup(
       cleanup();
       reject(error);
     };
-    const exited = (code: number | null) => fail(new Error(
-      `isolated Core exited during startup (${code}): ${Buffer.concat(stderr).toString('utf8')}`,
-    ));
+    const exited = (code: number | null) => fail(new Error(`isolated Core exited during startup (${code}): ${Buffer.concat(stderr).toString('utf8')}`));
     const receive = (message: unknown) => {
       if (typeof message !== 'object' || message === null || !('kind' in message)) return;
       if ((message as { kind: unknown }).kind !== 'ready') return;
-      if (!('canonicalUrl' in message) || typeof message.canonicalUrl !== 'string'
-          || !('openUrl' in message) || typeof message.openUrl !== 'string') return;
+      if (!('canonicalUrl' in message) || typeof message.canonicalUrl !== 'string' || !('openUrl' in message) || typeof message.openUrl !== 'string') return;
       cleanup();
       resolve({ canonicalUrl: message.canonicalUrl, openUrl: message.openUrl });
     };
@@ -197,11 +190,12 @@ async function finishIsolatedCoreStartup(
     startedAtMs,
     bindMs,
     startLagMeasurement: () => childRequest(child, { kind: 'start-lag' }, 'lag-started', () => undefined),
-    readLagP99Ms: () => childRequest(child, { kind: 'read-lag' }, 'lag-result', (message) => {
-      const value = message['p99Ms'];
-      if (typeof value !== 'number') throw new Error('isolated Core returned invalid lag');
-      return value;
-    }),
+    readLagP99Ms: () =>
+      childRequest(child, { kind: 'read-lag' }, 'lag-result', (message) => {
+        const value = message['p99Ms'];
+        if (typeof value !== 'number') throw new Error('isolated Core returned invalid lag');
+        return value;
+      }),
     close: () => closeIsolatedChild(child, stderr),
   };
 }
@@ -236,9 +230,7 @@ export async function residentBytes(pid: number): Promise<number> {
     ps.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
     ps.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     ps.once('error', reject);
-    ps.once('exit', (code) => code === 0
-      ? resolve(Buffer.concat(stdout).toString('utf8'))
-      : reject(new Error(Buffer.concat(stderr).toString('utf8'))));
+    ps.once('exit', (code) => (code === 0 ? resolve(Buffer.concat(stdout).toString('utf8')) : reject(new Error(Buffer.concat(stderr).toString('utf8')))));
   });
   const kib = Number(output.trim());
   if (!Number.isFinite(kib)) throw new Error(`invalid Core RSS sample: ${output}`);
@@ -261,15 +253,17 @@ export async function measureConcurrentHttp(
 ): Promise<Metrics> {
   let ordinal = 0;
   const runGroup = async (record: boolean, samples: number[]): Promise<number> => {
-    const measurements = await Promise.all(Array.from({ length: concurrency }, async () => {
-      const current = ordinal;
-      ordinal += 1;
-      const started = performance.now();
-      const responseBytes = await operation(current);
-      const elapsedMs = performance.now() - started;
-      if (record) samples.push(elapsedMs);
-      return responseBytes;
-    }));
+    const measurements = await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        const current = ordinal;
+        ordinal += 1;
+        const started = performance.now();
+        const responseBytes = await operation(current);
+        const elapsedMs = performance.now() - started;
+        if (record) samples.push(elapsedMs);
+        return responseBytes;
+      }),
+    );
     return Math.max(...measurements);
   };
   for (let index = 0; index < warmupGroups; index += 1) await runGroup(false, []);

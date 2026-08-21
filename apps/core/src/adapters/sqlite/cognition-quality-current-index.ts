@@ -17,21 +17,26 @@ export class SqliteCognitionQualityCurrentIndex {
       cognitionIds: finding.cognitionIds,
     }));
     const findingPayload = JSON.stringify(findingRows);
-    const priorCognitionIds = this.db.all<{ cognition_id: string }>(
-      `SELECT DISTINCT cognition_id FROM cg_quality_current_finding_cognitions
+    const priorCognitionIds = this.db
+      .all<{ cognition_id: string }>(
+        `SELECT DISTINCT cognition_id FROM cg_quality_current_finding_cognitions
        WHERE finding_key IN (
          SELECT value ->> '$.findingKey' FROM json_each(?)
        )`,
-      findingPayload,
-    ).map((row) => row.cognition_id);
+        findingPayload,
+      )
+      .map((row) => row.cognition_id);
 
-    if (this.db.run(
-      `INSERT INTO cg_quality_finding_heads (finding_key, finding_version)
+    if (
+      this.db.run(
+        `INSERT INTO cg_quality_finding_heads (finding_key, finding_version)
        SELECT value ->> '$.findingKey', CAST(value ->> '$.version' AS INTEGER)
        FROM json_each(?) WHERE 1
        ON CONFLICT(finding_key) DO UPDATE SET finding_version=excluded.finding_version`,
-      findingPayload,
-    ).changes !== findings.length) throw new CognitionQualityStateCorrupt();
+        findingPayload,
+      ).changes !== findings.length
+    )
+      throw new CognitionQualityStateCorrupt();
     this.db.run(
       `DELETE FROM cg_quality_current_finding_cognitions
        WHERE finding_key IN (
@@ -40,24 +45,23 @@ export class SqliteCognitionQualityCurrentIndex {
       findingPayload,
     );
 
-    const memberships = findingRows.flatMap((finding) => finding.cognitionIds.map(
-      (cognitionId) => ({ ...finding, cognitionId, cognitionIds: undefined }),
-    ));
-    if (memberships.length > 0 && this.db.run(
-      `INSERT INTO cg_quality_current_finding_cognitions (
+    const memberships = findingRows.flatMap((finding) => finding.cognitionIds.map((cognitionId) => ({ ...finding, cognitionId, cognitionIds: undefined })));
+    if (
+      memberships.length > 0 &&
+      this.db.run(
+        `INSERT INTO cg_quality_current_finding_cognitions (
          cognition_id, finding_key, finding_version, finding_kind, status, active_from_ms
        )
        SELECT value ->> '$.cognitionId', value ->> '$.findingKey',
               CAST(value ->> '$.version' AS INTEGER), value ->> '$.kind',
               value ->> '$.status', CAST(value ->> '$.activeFromMs' AS INTEGER)
        FROM json_each(?)`,
-      JSON.stringify(memberships),
-    ).changes !== memberships.length) throw new CognitionQualityStateCorrupt();
+        JSON.stringify(memberships),
+      ).changes !== memberships.length
+    )
+      throw new CognitionQualityStateCorrupt();
 
-    const cognitionIds = [...new Set([
-      ...priorCognitionIds,
-      ...memberships.map((row) => row.cognitionId),
-    ])];
+    const cognitionIds = [...new Set([...priorCognitionIds, ...memberships.map((row) => row.cognitionId)])];
     if (cognitionIds.length === 0) return;
     const cognitionPayload = JSON.stringify(cognitionIds);
     this.db.run(

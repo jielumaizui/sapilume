@@ -1,0 +1,121 @@
+#pragma once
+
+#include "secure_files_common.h"
+
+#ifdef _WIN32
+
+namespace sapilume::secure_files {
+
+inline constexpr ULONG kFileOpen = 0x00000001;
+inline constexpr ULONG kFileCreate = 0x00000002;
+inline constexpr ULONG kFileOpenIf = 0x00000003;
+inline constexpr ULONG_PTR kFileCreated = 0x00000002;
+inline constexpr ULONG kFileDirectoryFile = 0x00000001;
+inline constexpr ULONG kFileNonDirectoryFile = 0x00000040;
+inline constexpr ULONG kFileOpenReparsePoint = 0x00200000;
+inline constexpr ULONG kFileSynchronousIoNonAlert = 0x00000020;
+
+using NtCreateFileFunction = NTSTATUS(NTAPI*)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
+                                              PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+using RtlNtStatusToDosErrorFunction = ULONG(WINAPI*)(NTSTATUS);
+
+void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error);
+
+class WindowsHandle {
+public:
+  explicit WindowsHandle(HANDLE value = INVALID_HANDLE_VALUE) : value_(value) {}
+  ~WindowsHandle() {
+    if (value_ != INVALID_HANDLE_VALUE)
+      CloseHandle(value_);
+  }
+  WindowsHandle(const WindowsHandle&) = delete;
+  WindowsHandle& operator=(const WindowsHandle&) = delete;
+  WindowsHandle(WindowsHandle&& other) noexcept : value_(other.release()) {}
+  WindowsHandle& operator=(WindowsHandle&& other) noexcept {
+    if (this != &other) {
+      if (value_ != INVALID_HANDLE_VALUE)
+        CloseHandle(value_);
+      value_ = other.release();
+    }
+    return *this;
+  }
+  HANDLE get() const { return value_; }
+  HANDLE release() {
+    const HANDLE value = value_;
+    value_ = INVALID_HANDLE_VALUE;
+    return value;
+  }
+
+private:
+  HANDLE value_;
+};
+
+class WindowsMutexLock {
+public:
+  WindowsMutexLock() = default;
+  ~WindowsMutexLock() {
+    if (acquired_)
+      ReleaseMutex(handle_);
+    if (handle_ != nullptr)
+      CloseHandle(handle_);
+  }
+  WindowsMutexLock(const WindowsMutexLock&) = delete;
+  WindowsMutexLock& operator=(const WindowsMutexLock&) = delete;
+  bool acquire(napi_env env, const wchar_t* name, const char* code, const char* scope) {
+    handle_ = CreateMutexW(nullptr, FALSE, name);
+    if (handle_ == nullptr) {
+      throw_windows_error(env, code, scope, GetLastError());
+      return false;
+    }
+    const DWORD result = WaitForSingleObject(handle_, 10'000);
+    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
+      throw_windows_error(env, code, scope, result == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT);
+      return false;
+    }
+    acquired_ = true;
+    return true;
+  }
+
+private:
+  HANDLE handle_ = nullptr;
+  bool acquired_ = false;
+};
+
+struct WindowsFileSnapshot {
+  uint64_t dev;
+  uint64_t ino;
+  uint64_t size;
+  uint64_t mtime_ms;
+  uint64_t mtime_ns;
+  uint32_t links;
+};
+
+bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
+NtCreateFileFunction nt_create_file();
+bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const char* code);
+bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
+             ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output);
+bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf);
+bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, WindowsFileSnapshot* output);
+bool bool_argument(napi_env env, napi_value value, bool* output);
+bool bigint_argument(napi_env env, napi_value value, uint64_t* output);
+bool windows_directory_snapshot(napi_env env, HANDLE directory, const std::string& path, WindowsFileSnapshot* output);
+napi_value windows_directory_identity_value(napi_env env, const std::string& path, const WindowsFileSnapshot& snapshot);
+napi_value windows_regular_file_identity_value(napi_env env, const std::string& path,
+                                               const WindowsFileSnapshot& snapshot);
+bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& snapshot, napi_value dev,
+                                       napi_value ino, napi_value size, napi_value mtime, const std::string& path);
+bool windows_native_descriptor(napi_env env, WindowsHandle* handle, bool writable, const std::string& path,
+                               napi_value* output);
+bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, bool directory);
+bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
+bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
+bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string& path, PSID current_user,
+                                    bool* output);
+bool verify_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
+bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
+bool verify_windows_inherited_scratch_file_dacl(napi_env env, HANDLE file, const std::string& path);
+
+} // namespace sapilume::secure_files
+
+#endif

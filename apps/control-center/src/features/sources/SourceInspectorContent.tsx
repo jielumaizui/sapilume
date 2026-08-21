@@ -6,21 +6,9 @@ import { useSession } from '../../session/SessionProvider';
 import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { observeDurableOperation } from '../durable-operation-observation';
 import { SourceDeletionStatus, SourceInspectorView } from './SourceInspectorView';
-import type {
-  DeleteDialogState,
-  DeleteOperation,
-  DeletePreview,
-  SourceDetail,
-  SourceFolders,
-} from './source-inspector-model';
+import type { DeleteDialogState, DeleteOperation, DeletePreview, SourceDetail, SourceFolders } from './source-inspector-model';
 
-export function SourceInspectorContent({
-  sourceId,
-  evidenceSpanId,
-}: {
-  sourceId: string;
-  evidenceSpanId?: string;
-}) {
+export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId: string; evidenceSpanId?: string }) {
   const { refresh, session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const [detail, setDetail] = useState<SourceDetail | null>(null);
@@ -44,8 +32,7 @@ export function SourceInspectorContent({
   const [deleteOperation, setDeleteOperation] = useState<DeleteOperation>(null);
   const [observationCycle, setObservationCycle] = useState(0);
   const [observation, setObservation] = useState<
-    | { readonly kind: 'IDLE' | 'POLLING' }
-    | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' }
+    { readonly kind: 'IDLE' | 'POLLING' } | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' }
   >({ kind: 'IDLE' });
   const [folders, setFolders] = useState<SourceFolders>([]);
   const [organizationName, setOrganizationName] = useState('');
@@ -79,11 +66,7 @@ export function SourceInspectorContent({
           setDeleteOperation(existing);
           return;
         }
-        const next = await sourcesClient.sourceDetail(
-          sourceId,
-          { evidenceSpanId },
-          controller.signal,
-        );
+        const next = await sourcesClient.sourceDetail(sourceId, { evidenceSpanId }, controller.signal);
         if (active) {
           setDetail(next);
           setOrganizationName(next.organization?.displayName ?? '');
@@ -116,6 +99,8 @@ export function SourceInspectorContent({
 
   useEffect(() => {
     if (deleteOperation?.status !== 'pending') return undefined;
+    void deleteOperation.operationId;
+    void observationCycle;
     const controller = new AbortController();
     let active = true;
     setObservation({ kind: 'POLLING' });
@@ -126,7 +111,7 @@ export function SourceInspectorContent({
           const next = await sourcesClient.sourceDeleteStatus(deleteOperation.sourceId, signal);
           if (next === null) throw new Error('the committed delete operation has no status receipt');
           return {
-            outcome: next.status === 'pending' ? 'PROCESSING' as const : 'FINAL' as const,
+            outcome: next.status === 'pending' ? ('PROCESSING' as const) : ('FINAL' as const),
             operation: next,
           };
         },
@@ -144,7 +129,7 @@ export function SourceInspectorContent({
       active = false;
       controller.abort();
     };
-  }, [deleteOperation?.operationId, deleteOperation?.status, observationCycle]);
+  }, [deleteOperation?.operationId, deleteOperation?.sourceId, deleteOperation?.status, observationCycle]);
 
   useEffect(() => {
     if (deleteOperation?.status !== 'pending' || observation.kind !== 'PAUSED' || observation.reason !== 'PAGE_HIDDEN') {
@@ -163,26 +148,26 @@ export function SourceInspectorContent({
     setCommandError(null);
     setDeleteDialog({ mode, preview: null, page: null, cursor: -1, history: [], error: null });
     try {
-      const preview = await sourcesClient.sourceDeletePreview(mode === 'DELETE_SOURCE_KEEP_COGNITION'
-        ? { sourceId, expectedSourceGeneration: detail.sourceGeneration, mode }
-        : {
-            sourceId,
-            expectedSourceGeneration: detail.sourceGeneration,
-            mode,
-            requestId: crypto.randomUUID(),
-          });
+      const preview = await sourcesClient.sourceDeletePreview(
+        mode === 'DELETE_SOURCE_KEEP_COGNITION'
+          ? { sourceId, expectedSourceGeneration: detail.sourceGeneration, mode }
+          : {
+              sourceId,
+              expectedSourceGeneration: detail.sourceGeneration,
+              mode,
+              requestId: crypto.randomUUID(),
+            },
+      );
       setDeleteDialog({
         mode,
         preview,
-        page: preview.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'
-          ? { items: preview.items, nextOrdinal: preview.nextOrdinal }
-          : null,
+        page: preview.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS' ? { items: preview.items, nextOrdinal: preview.nextOrdinal } : null,
         cursor: -1,
         history: [],
         error: null,
       });
     } catch (failure) {
-      setDeleteDialog((current) => current === null ? null : { ...current, error: failure });
+      setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
     } finally {
       setBusy(false);
     }
@@ -196,12 +181,12 @@ export function SourceInspectorContent({
     setBusy(true);
     setCommandError(null);
     try {
-      const result = await sourcesClient.deleteSource(preview.mode === 'DELETE_SOURCE_KEEP_COGNITION'
-        ? { sourceId, mode: preview.mode, expectedSourceGeneration: preview.sourceGeneration }
-        : { sourceId, mode: preview.mode, previewId: preview.previewId });
-      await invalidateCache('sources', ...(preview.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'
-        ? ['hive' as const]
-        : []));
+      const result = await sourcesClient.deleteSource(
+        preview.mode === 'DELETE_SOURCE_KEEP_COGNITION'
+          ? { sourceId, mode: preview.mode, expectedSourceGeneration: preview.sourceGeneration }
+          : { sourceId, mode: preview.mode, previewId: preview.previewId },
+      );
+      await invalidateCache('sources', ...(preview.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS' ? ['hive' as const] : []));
       setDeleteWarning(result.warningCode);
       setDeleteOperation({
         ...result,
@@ -228,10 +213,12 @@ export function SourceInspectorContent({
     setBusy(true);
     setCommandError(null);
     try {
-      setDeleteOperation(await sourcesClient.retrySourceDelete({
-        operationId: deleteOperation.operationId,
-        expectedDeletionGeneration: deleteOperation.deletionGeneration,
-      }));
+      setDeleteOperation(
+        await sourcesClient.retrySourceDelete({
+          operationId: deleteOperation.operationId,
+          expectedDeletionGeneration: deleteOperation.deletionGeneration,
+        }),
+      );
       await invalidateCache('sources', 'hive');
     } catch (failure) {
       setCommandError(() => failure);
@@ -294,10 +281,7 @@ export function SourceInspectorContent({
     }
   };
 
-  const loadSpanPage = async (
-    nextCursor: string | null,
-    nextHistory: Array<string | null>,
-  ) => {
+  const loadSpanPage = async (nextCursor: string | null, nextHistory: Array<string | null>) => {
     setBusy(true);
     setObservationError(null);
     try {
@@ -315,10 +299,7 @@ export function SourceInspectorContent({
     }
   };
 
-  const loadPreviewItemPage = async (
-    nextCursor: number,
-    nextHistory: number[],
-  ) => {
+  const loadPreviewItemPage = async (nextCursor: number, nextHistory: number[]) => {
     const preview = deleteDialog?.preview;
     if (preview?.mode !== 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS') return;
     setBusy(true);
@@ -327,11 +308,9 @@ export function SourceInspectorContent({
         previewId: preview.previewId,
         afterOrdinal: nextCursor,
       });
-      setDeleteDialog((current) => current === null
-        ? null
-        : { ...current, page, cursor: nextCursor, history: nextHistory, error: null });
+      setDeleteDialog((current) => (current === null ? null : { ...current, page, cursor: nextCursor, history: nextHistory, error: null }));
     } catch (failure) {
-      setDeleteDialog((current) => current === null ? null : { ...current, error: failure });
+      setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
     } finally {
       setBusy(false);
     }

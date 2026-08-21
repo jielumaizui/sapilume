@@ -23,10 +23,16 @@ export class SqliteDataLifecyclePortableRestoreRepository implements PortableOwn
       return;
     }
     if (record.recordType === 'DELETION_GENERATION') {
-      this.database.run(`
+      this.database.run(
+        `
         INSERT INTO dl_deletion_generations (target_type, target_key, generation, updated_at_ms)
         VALUES (?, ?, ?, ?)
-      `, body.targetType as string, body.targetKey as string, body.generation as number, body.updatedAtMs as number);
+      `,
+        body.targetType as string,
+        body.targetKey as string,
+        body.generation as number,
+        body.updatedAtMs as number,
+      );
       return;
     }
     if (record.recordType === 'DELETION_TOMBSTONE') {
@@ -40,14 +46,22 @@ export class SqliteDataLifecyclePortableRestoreRepository implements PortableOwn
         source_generation INTEGER NOT NULL,
         created_at_ms INTEGER NOT NULL
       ) STRICT`);
-      this.database.run(`
+      this.database.run(
+        `
         INSERT INTO temp.portable_restore_tombstones (
           ordinal, tombstone_id, target_type, target_key, generation,
           source_id, source_generation, created_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `, record.ordinal, body.tombstoneId as string, body.targetType as string, body.targetKey as string,
-      body.generation as number, body.sourceId as string, body.sourceGeneration as number,
-      body.createdAtMs as number);
+      `,
+        record.ordinal,
+        body.tombstoneId as string,
+        body.targetType as string,
+        body.targetKey as string,
+        body.generation as number,
+        body.sourceId as string,
+        body.sourceGeneration as number,
+        body.createdAtMs as number,
+      );
       return;
     }
     throw new Error('PORTABLE_DATA_LIFECYCLE_RECORD_UNSUPPORTED');
@@ -74,19 +88,27 @@ export class SqliteDataLifecyclePortableRestoreRepository implements PortableOwn
     const nextRestoreEpoch = Math.max(metadata.restore_epoch, this.targetRestoreEpoch, this.archiveRestoreEpoch) + 1;
     if (!Number.isSafeInteger(nextRestoreEpoch)) throw new Error('PORTABLE_RESTORE_EPOCH_OVERFLOW');
     this.database.run(`UPDATE sl_schema_metadata SET restore_epoch = ? WHERE metadata_id = 1`, nextRestoreEpoch);
-    this.database.run(`
+    this.database.run(
+      `
       UPDATE dl_owner_generation_watermarks
       SET permission_generation = COALESCE((SELECT SUM(current_generation) FROM dl_data_use_generations), 0),
           deletion_generation = COALESCE((SELECT SUM(generation) FROM dl_deletion_generations), 0),
           updated_at_ms = ?
       WHERE metadata_id = 1
-    `, this.restoredAtMs);
+    `,
+      this.restoredAtMs,
+    );
     const watermark = this.database.get<{ permission: number; deletion: number }>(`
       SELECT permission_generation AS permission, deletion_generation AS deletion
       FROM dl_owner_generation_watermarks WHERE metadata_id = 1
     `);
-    if (watermark === undefined || !Number.isSafeInteger(watermark.permission)
-      || !Number.isSafeInteger(watermark.deletion) || watermark.permission < 0 || watermark.deletion < 0) {
+    if (
+      watermark === undefined ||
+      !Number.isSafeInteger(watermark.permission) ||
+      !Number.isSafeInteger(watermark.deletion) ||
+      watermark.permission < 0 ||
+      watermark.deletion < 0
+    ) {
       throw new Error('PORTABLE_GENERATION_WATERMARK_INVALID');
     }
     return nextRestoreEpoch;

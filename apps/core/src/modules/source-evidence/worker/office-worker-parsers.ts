@@ -45,9 +45,7 @@ function normalizeBlockText(value: string): string {
     .trim();
 }
 
-const NESTED_ARCHIVE_EXTENSIONS = new Set([
-  'zip', 'docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'jar', 'war', 'apk', 'epub',
-]);
+const NESTED_ARCHIVE_EXTENSIONS = new Set(['zip', 'docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'jar', 'war', 'apk', 'epub']);
 
 interface ZipEntryFacts {
   readonly name: string;
@@ -82,9 +80,11 @@ async function openOoxmlZip(bytes: Buffer): Promise<{
     if (NESTED_ARCHIVE_EXTENSIONS.has(extension)) {
       throw new OfficeParseInvalid(`nested archive entries are rejected (${name})`);
     }
-    const data = (file as unknown as {
-      _data?: { compressedSize?: unknown; uncompressedSize?: unknown };
-    })._data;
+    const data = (
+      file as unknown as {
+        _data?: { compressedSize?: unknown; uncompressedSize?: unknown };
+      }
+    )._data;
     const compressedSize = typeof data?.compressedSize === 'number' ? data.compressedSize : 0;
     const uncompressedSize = typeof data?.uncompressedSize === 'number' ? data.uncompressedSize : 0;
     entries.push({ name, compressedSize, uncompressedSize });
@@ -98,8 +98,8 @@ async function openOoxmlZip(bytes: Buffer): Promise<{
     throw new OfficeParseInvalid('the archive exceeds the decompressed size budget');
   }
   if (
-    entries.some((entry) => entry.uncompressedSize > OFFICE_ZIP_MAX_DECOMPRESSED_BYTES)
-    || totalUncompressed > Math.max(1, totalCompressed) * OFFICE_ZIP_MAX_RATIO
+    entries.some((entry) => entry.uncompressedSize > OFFICE_ZIP_MAX_DECOMPRESSED_BYTES) ||
+    totalUncompressed > Math.max(1, totalCompressed) * OFFICE_ZIP_MAX_RATIO
   ) {
     throw new OfficeParseInvalid('the archive exceeds the decompression ratio budget');
   }
@@ -224,11 +224,7 @@ interface OoxmlRelationship {
   readonly external: boolean;
 }
 
-async function readRelationships(
-  readEntryText: (name: string) => Promise<string>,
-  names: readonly string[],
-  relsName: string,
-): Promise<OoxmlRelationship[]> {
+async function readRelationships(readEntryText: (name: string) => Promise<string>, names: readonly string[], relsName: string): Promise<OoxmlRelationship[]> {
   const found = names.find((name) => name === relsName || name.endsWith(`/${relsName}`));
   if (found === undefined) return [];
   const nodes = parseXml(await readEntryText(found), found);
@@ -292,8 +288,7 @@ async function parseXlsx(bytes: Buffer): Promise<OfficeParseBlocks> {
   const workbook = parseXml(await readEntryText(workbookName), workbookName);
   const relationships = await readRelationships(readEntryText, names, 'xl/_rels/workbook.xml.rels');
   const targetsById = new Map(
-    relationships.filter((relationship) => !relationship.external)
-      .map((relationship) => [relationship.id, resolvePart('xl', relationship.target)] as const),
+    relationships.filter((relationship) => !relationship.external).map((relationship) => [relationship.id, resolvePart('xl', relationship.target)] as const),
   );
 
   const sharedStrings: string[] = [];
@@ -318,7 +313,7 @@ async function parseXlsx(bytes: Buffer): Promise<OfficeParseBlocks> {
       let raw = '';
       if (kind === 's') {
         const index = Number(textOf(cell, 'v'));
-        raw = Number.isInteger(index) ? sharedStrings[index] ?? '' : '';
+        raw = Number.isInteger(index) ? (sharedStrings[index] ?? '') : '';
       } else if (kind === 'inlineStr') {
         raw = textOf(cell, 't');
       } else {
@@ -345,8 +340,7 @@ async function parsePptx(bytes: Buffer): Promise<OfficeParseBlocks> {
   const presentation = parseXml(await readEntryText(presentationName), presentationName);
   const relationships = await readRelationships(readEntryText, names, 'ppt/_rels/presentation.xml.rels');
   const targetsById = new Map(
-    relationships.filter((relationship) => !relationship.external)
-      .map((relationship) => [relationship.id, resolvePart('ppt', relationship.target)] as const),
+    relationships.filter((relationship) => !relationship.external).map((relationship) => [relationship.id, resolvePart('ppt', relationship.target)] as const),
   );
 
   const slideTargets: string[] = [];
@@ -375,10 +369,7 @@ async function parsePptx(bytes: Buffer): Promise<OfficeParseBlocks> {
   return { blocks, warnings };
 }
 
-async function collectExternalWarnings(
-  readEntryText: (name: string) => Promise<string>,
-  names: readonly string[],
-): Promise<OfficeParseWarning[]> {
+async function collectExternalWarnings(readEntryText: (name: string) => Promise<string>, names: readonly string[]): Promise<OfficeParseWarning[]> {
   for (const name of names) {
     if (!name.endsWith('.rels')) continue;
     const relationships = await readRelationships(readEntryText, names, name);
@@ -395,10 +386,40 @@ async function collectExternalWarnings(
 
 const HTML_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD']);
 const HTML_BLOCK_TAGS = new Set([
-  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIELDSET',
-  'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-  'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TD',
-  'TH', 'TR', 'UL', 'TITLE',
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'TD',
+  'TH',
+  'TR',
+  'UL',
+  'TITLE',
 ]);
 
 interface HtmlLikeElement {
@@ -544,15 +565,17 @@ async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
 }
 
 /** Parses the staged bytes into canonical text blocks with native locators. */
-export async function parseOfficeBlocks(
-  parserId: OfficeWorkerParserId,
-  bytes: Buffer,
-): Promise<OfficeParseBlocks> {
+export async function parseOfficeBlocks(parserId: OfficeWorkerParserId, bytes: Buffer): Promise<OfficeParseBlocks> {
   switch (parserId) {
-    case 'docx': return parseDocx(bytes);
-    case 'xlsx': return parseXlsx(bytes);
-    case 'pptx': return parsePptx(bytes);
-    case 'html': return parseHtmlDocument(bytes);
-    case 'pdf': return parsePdf(bytes);
+    case 'docx':
+      return parseDocx(bytes);
+    case 'xlsx':
+      return parseXlsx(bytes);
+    case 'pptx':
+      return parsePptx(bytes);
+    case 'html':
+      return parseHtmlDocument(bytes);
+    case 'pdf':
+      return parsePdf(bytes);
   }
 }

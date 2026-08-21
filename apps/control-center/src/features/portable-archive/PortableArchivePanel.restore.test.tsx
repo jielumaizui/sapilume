@@ -24,12 +24,18 @@ const preview: PortableRestorePreview = {
   contentBytes: 2_048,
   source: { platform: 'win32', arch: 'arm64' },
   compatibility: {
-    status: 'SUPPORTED', targetDatabaseSchemaVersion: 31, connectorVersion: 14, ownerSegmentVersion: 1,
+    status: 'SUPPORTED',
+    targetDatabaseSchemaVersion: 31,
+    connectorVersion: 14,
+    ownerSegmentVersion: 1,
   },
   resources: { archiveBytes: 4_096, authenticatedLogicalBytes: 3_072 },
   exclusions: {
-    agentNativeState: 'EXCLUDED', credentials: 'EXCLUDED', derivedState: 'REBUILD',
-    deviceLocalState: 'EXCLUDED', localModelArtifacts: 'ABSENT_BY_DESIGN',
+    agentNativeState: 'EXCLUDED',
+    credentials: 'EXCLUDED',
+    derivedState: 'REBUILD',
+    deviceLocalState: 'EXCLUDED',
+    localModelArtifacts: 'ABSENT_BY_DESIGN',
   },
   target: { bootstrapUserWillBeReplaced: true, discardedRows: 3, rebuildableRows: 5 },
 };
@@ -55,7 +61,9 @@ describe('PortableRestoreForm', () => {
     vi.clearAllMocks();
     mocks.previewRestore.mockResolvedValue({ preview });
     mocks.confirmRestore.mockResolvedValue({
-      operationId: preview.operationId, state: 'ACCEPTED_FOR_RESTART', reconnect: true,
+      operationId: preview.operationId,
+      state: 'ACCEPTED_FOR_RESTART',
+      reconnect: true,
     });
     mocks.cancelRestore.mockResolvedValue({ operationId: preview.operationId, state: 'CANCELLED' });
     container = document.createElement('div');
@@ -79,7 +87,8 @@ describe('PortableRestoreForm', () => {
     });
 
     expect(mocks.previewRestore).toHaveBeenCalledWith({
-      archivePath: '/safe/restore.sappa', passphrase: 'first restore passphrase',
+      archivePath: '/safe/restore.sappa',
+      passphrase: 'first restore passphrase',
     });
     current = fields(container);
     expect(current.passphrase.value).toBe('');
@@ -101,8 +110,7 @@ describe('PortableRestoreForm', () => {
       passphrase: 'second restore passphrase',
     });
     expect(container.querySelector('input[type="password"]')).toBeNull();
-    expect(container.querySelector('[data-testid="portable-restore-accepted"]')?.textContent)
-      .toContain('Sapilume is restarting');
+    expect(container.querySelector('[data-testid="portable-restore-accepted"]')?.textContent).toContain('Sapilume is restarting');
   });
 
   it('shows exact empty-target refusal without an override control', async () => {
@@ -129,8 +137,7 @@ describe('PortableRestoreForm', () => {
       container.querySelector<HTMLFormElement>('form')!.requestSubmit();
       await Promise.resolve();
     });
-    const reset = [...container.querySelectorAll('button')]
-      .find(({ textContent }) => textContent === 'Choose another archive');
+    const reset = [...container.querySelectorAll('button')].find(({ textContent }) => textContent === 'Choose another archive');
     expect(reset).toBeDefined();
     await act(async () => {
       reset!.click();

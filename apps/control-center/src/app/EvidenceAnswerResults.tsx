@@ -8,10 +8,7 @@ interface EvidenceTarget {
   readonly evidenceSpanId: string;
 }
 
-type EvidenceListReason = Extract<
-  GlobalSearchResponse['evidenceAnswer'],
-  { kind: 'EVIDENCE_LIST_ONLY' }
->['reasonCode'];
+type EvidenceListReason = Extract<GlobalSearchResponse['evidenceAnswer'], { kind: 'EVIDENCE_LIST_ONLY' }>['reasonCode'];
 
 const EVIDENCE_LIST_REASON_KEYS = {
   NO_EVIDENCE: 'searchEvidenceAnswerNoEvidence',
@@ -35,42 +32,45 @@ export function EvidenceAnswerResults({
   readonly onOpenEvidence: (target: EvidenceTarget) => void;
 }) {
   const answer = response.evidenceAnswer;
-  const targets = new Map(response.groups.cognitions.flatMap((result) =>
-    result.evidenceSpans.map((span) => [span.evidenceSpanId, {
-      sourceId: span.sourceId,
-      evidenceSpanId: span.evidenceSpanId,
-    }] as const)));
+  const targets = new Map(
+    response.groups.cognitions.flatMap((result) =>
+      result.evidenceSpans.map(
+        (span) =>
+          [
+            span.evidenceSpanId,
+            {
+              sourceId: span.sourceId,
+              evidenceSpanId: span.evidenceSpanId,
+            },
+          ] as const,
+      ),
+    ),
+  );
 
   return (
     <section className={styles.evidenceAnswer} aria-label={t('searchEvidenceAnswerTitle', locale)}>
       <p>{t('searchEvidenceAnswerTitle', locale)}</p>
-      {answer.kind === 'ANSWER' ? answer.claims.map((claim, claimIndex) => (
-        <article key={`${claimIndex}:${claim.text}`}>
-          <strong>{claim.text}</strong>
-          <span>
-            {claim.evidenceSpanIds.map((evidenceSpanId, citationIndex) => {
-              const target = targets.get(evidenceSpanId)!;
-              return (
-                <button
-                  type="button"
-                  key={evidenceSpanId}
-                  onClick={() => onOpenEvidence(target)}
-                >
-                  {t('searchEvidenceAnswerCitation', locale)
-                    .replace('{index}', String(citationIndex + 1))}
-                </button>
-              );
-            })}
-          </span>
-        </article>
-      )) : answer.kind === 'ABSTAIN' ? (
-        <p role="status">
-          {t('searchEvidenceAnswerAbstained', locale)}
-        </p>
+      {answer.kind === 'ANSWER' ? (
+        answer.claims.map((claim, claimIndex) => (
+          <article key={`${claimIndex}:${claim.text}`}>
+            <strong>{claim.text}</strong>
+            <span>
+              {claim.evidenceSpanIds.map((evidenceSpanId, citationIndex) => {
+                const target = targets.get(evidenceSpanId)!;
+                return (
+                  <button type="button" key={evidenceSpanId} onClick={() => onOpenEvidence(target)}>
+                    {t('searchEvidenceAnswerCitation', locale).replace('{index}', String(citationIndex + 1))}
+                  </button>
+                );
+              })}
+            </span>
+          </article>
+        ))
+      ) : answer.kind === 'ABSTAIN' ? (
+        <p role="status">{t('searchEvidenceAnswerAbstained', locale)}</p>
       ) : (
         <p role="status">
-          {t('searchEvidenceAnswerListOnly', locale)}{' '}
-          {t(EVIDENCE_LIST_REASON_KEYS[answer.reasonCode], locale)}
+          {t('searchEvidenceAnswerListOnly', locale)} {t(EVIDENCE_LIST_REASON_KEYS[answer.reasonCode], locale)}
         </p>
       )}
     </section>

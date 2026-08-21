@@ -30,8 +30,20 @@ describe('ClaudeCodeNativeHistorySource', () => {
   it('discovers and reads only official transcript JSONL with native UUIDs and fidelity loss intact', async () => {
     const files = fixture();
     files.write('session.jsonl', [
-      { type: 'user', sessionId: 'session-1', uuid: 'user-1', timestamp: '2026-08-17T00:00:00.000Z', message: { content: 'exact prompt' } },
-      { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', timestamp: '2026-08-17T00:00:01.000Z', message: { content: [{ type: 'text', text: 'visible answer' }, { type: 'tool_use' }] } },
+      {
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'user-1',
+        timestamp: '2026-08-17T00:00:00.000Z',
+        message: { content: 'exact prompt' },
+      },
+      {
+        type: 'assistant',
+        sessionId: 'session-1',
+        uuid: 'assistant-1',
+        timestamp: '2026-08-17T00:00:01.000Z',
+        message: { content: [{ type: 'text', text: 'visible answer' }, { type: 'tool_use' }] },
+      },
     ]);
     const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
 
@@ -40,9 +52,18 @@ describe('ClaudeCodeNativeHistorySource', () => {
       nativeSessionId: 'session-1',
       source: 'TRANSCRIPT_JSONL',
       turns: [
-        { turnId: 'user-1', role: 'USER', text: 'exact prompt', occurredAtMs: Date.parse('2026-08-17T00:00:00.000Z'), missingReason: null },
         {
-          turnId: 'assistant-1', role: 'ASSISTANT', text: 'visible answer', occurredAtMs: Date.parse('2026-08-17T00:00:01.000Z'),
+          turnId: 'user-1',
+          role: 'USER',
+          text: 'exact prompt',
+          occurredAtMs: Date.parse('2026-08-17T00:00:00.000Z'),
+          missingReason: null,
+        },
+        {
+          turnId: 'assistant-1',
+          role: 'ASSISTANT',
+          text: 'visible answer',
+          occurredAtMs: Date.parse('2026-08-17T00:00:01.000Z'),
           missingReason: 'CLAUDE_TRANSCRIPT_NON_TEXT_BLOCK_OMITTED',
         },
       ],

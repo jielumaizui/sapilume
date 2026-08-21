@@ -9,14 +9,12 @@ import { supportErrorCode } from '../../support/error-code.js';
 import { CODEX_SESSION_END_GAP_OBJECT_KEY } from './codex-support-identity.js';
 
 /** Observes host-process exit and commits it through the current post-restore stack. */
-export function buildSessionEndWatcher(
-  currentStack: () => CoreStack,
-  admissionGate: ApplicationAdmissionGate,
-): SessionEndWatcher {
+export function buildSessionEndWatcher(currentStack: () => CoreStack, admissionGate: ApplicationAdmissionGate): SessionEndWatcher {
   const reportedErrors = new Set<string>();
-  const processProbe = process.platform === 'win32'
-    ? new WindowsProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)
-    : new PosixProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value);
+  const processProbe =
+    process.platform === 'win32'
+      ? new WindowsProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)
+      : new PosixProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value);
   return new SessionEndWatcher(
     processProbe,
     config.codexHostProcessPollIntervalMs.value,
@@ -44,9 +42,7 @@ export function buildSessionEndWatcher(
         });
         reportedErrors.add(errorCode);
       } catch (reportingError) {
-        process.stderr.write(
-          `[sapilume] session-end watcher failure could not be persisted (${supportErrorCode(reportingError)})\n`,
-        );
+        process.stderr.write(`[sapilume] session-end watcher failure could not be persisted (${supportErrorCode(reportingError)})\n`);
       } finally {
         admissionGate.leave(leaseId);
       }
@@ -59,12 +55,7 @@ export function buildSessionEndWatcher(
         const stack = currentStack();
         stack.db.transaction(() => {
           stack.needsAttention.resolveFor('CONNECTOR_GAP', CODEX_SESSION_END_GAP_OBJECT_KEY);
-          stack.activityLog.record(
-            'SESSION_END_WATCH_RECOVERED',
-            'agent',
-            'codex',
-            'Codex host-exit observation recovered',
-          );
+          stack.activityLog.record('SESSION_END_WATCH_RECOVERED', 'agent', 'codex', 'Codex host-exit observation recovered');
         });
         reportedErrors.clear();
       } finally {

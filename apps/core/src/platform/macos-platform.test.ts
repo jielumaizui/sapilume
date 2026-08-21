@@ -25,26 +25,12 @@ describe('macOS SecureCredentialStore adapter', () => {
 
     expect(commands).toEqual([
       {
-        args: [
-          'add-generic-password',
-          '-s',
-          'com.sapilume.bootstrap',
-          '-a',
-          'installation-1',
-          '-w',
-        ],
+        args: ['add-generic-password', '-s', 'com.sapilume.bootstrap', '-a', 'installation-1', '-w'],
         // The platform runner supplies the CLI prompt pair: both values.
         stdin: 'top-secret\ntop-secret\n',
       },
       {
-        args: [
-          'find-generic-password',
-          '-s',
-          'com.sapilume.bootstrap',
-          '-a',
-          'installation-1',
-          '-w',
-        ],
+        args: ['find-generic-password', '-s', 'com.sapilume.bootstrap', '-a', 'installation-1', '-w'],
       },
     ]);
     for (const command of commands) {
@@ -61,14 +47,8 @@ describe('macOS SecureCredentialStore adapter', () => {
         return Promise.resolve({ stdout: '' });
       },
     };
-    await expect(
-      new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret'),
-    ).rejects.toBeInstanceOf(SecureCredentialVerificationFailed);
-    expect(commands.map((command) => command.args[0])).toEqual([
-      'add-generic-password',
-      'find-generic-password',
-      'delete-generic-password',
-    ]);
+    await expect(new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret')).rejects.toBeInstanceOf(SecureCredentialVerificationFailed);
+    expect(commands.map((command) => command.args[0])).toEqual(['add-generic-password', 'find-generic-password', 'delete-generic-password']);
   });
 
   it('preserves both verification and cleanup failures when a bad item cannot be removed', async () => {
@@ -84,20 +64,12 @@ describe('macOS SecureCredentialStore adapter', () => {
       },
     };
 
-    const result = new MacosSecureCredentialStore(runner).create(
-      'service',
-      'account',
-      'top-secret',
-    );
+    const result = new MacosSecureCredentialStore(runner).create('service', 'account', 'top-secret');
     await expect(result).rejects.toBeInstanceOf(AggregateError);
     await expect(result).rejects.toMatchObject({
       errors: [expect.any(SecureCredentialVerificationFailed), cleanupFailure],
     });
-    expect(commands.map((command) => command.args[0])).toEqual([
-      'add-generic-password',
-      'find-generic-password',
-      'delete-generic-password',
-    ]);
+    expect(commands.map((command) => command.args[0])).toEqual(['add-generic-password', 'find-generic-password', 'delete-generic-password']);
   });
 
   it('rejects secrets with line breaks before anything is stored', async () => {
@@ -108,26 +80,18 @@ describe('macOS SecureCredentialStore adapter', () => {
         return Promise.resolve({ stdout: '' });
       },
     };
-    await expect(
-      new MacosSecureCredentialStore(runner).create('service', 'account', 'line\nbreak'),
-    ).rejects.toThrow(SecurityCommandFailed);
+    await expect(new MacosSecureCredentialStore(runner).create('service', 'account', 'line\nbreak')).rejects.toThrow(SecurityCommandFailed);
     expect(commands).toEqual([]);
   });
 
   it('maps the native atomic duplicate result to create-only semantics', async () => {
     const runner: SecurityCommandRunner = {
-      run: () =>
-        Promise.reject(
-          new SecurityCommandFailed(
-            45,
-            'The specified item already exists in the keychain.',
-          ),
-        ),
+      run: () => Promise.reject(new SecurityCommandFailed(45, 'The specified item already exists in the keychain.')),
     };
 
-    await expect(
-      new MacosSecureCredentialStore(runner).create('service', 'account', 'secret'),
-    ).rejects.toMatchObject({ code: 'SECURE_CREDENTIAL_ALREADY_EXISTS' });
+    await expect(new MacosSecureCredentialStore(runner).create('service', 'account', 'secret')).rejects.toMatchObject({
+      code: 'SECURE_CREDENTIAL_ALREADY_EXISTS',
+    });
   });
 
   it('maps native missing-item results for read and idempotent delete', async () => {
@@ -135,22 +99,14 @@ describe('macOS SecureCredentialStore adapter', () => {
     const runner: SecurityCommandRunner = {
       run: (command) => {
         commands.push(command);
-        return Promise.reject(
-          new SecurityCommandFailed(
-            44,
-            'The specified item could not be found in the keychain.',
-          ),
-        );
+        return Promise.reject(new SecurityCommandFailed(44, 'The specified item could not be found in the keychain.'));
       },
     };
     const store = new MacosSecureCredentialStore(runner);
 
     await expect(store.read('service', 'account')).resolves.toBeNull();
     await expect(store.delete('service', 'account')).resolves.toBeUndefined();
-    expect(commands.map((command) => command.args[0])).toEqual([
-      'find-generic-password',
-      'delete-generic-password',
-    ]);
+    expect(commands.map((command) => command.args[0])).toEqual(['find-generic-password', 'delete-generic-password']);
   });
 
   it('does not turn an existing empty or whitespace-bearing credential into not-found', async () => {

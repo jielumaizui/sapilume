@@ -5,19 +5,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
-  agentConnectorCapabilityFingerprint,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION } from '@sapilume/contracts/codex-connector-extension-contract';
 import { CORE_UNINSTALL_MARKER_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
-import {
-  reportSessionEnd,
-  reportSessionStart,
-  watchSessionEndForObservation,
-  type HookBridgeEnvironment,
-} from './hook-main.js';
+import { reportSessionEnd, reportSessionStart, watchSessionEndForObservation, type HookBridgeEnvironment } from './hook-main.js';
 
 const TEST_CREDENTIAL = 'test-connector-credential-that-is-long-enough';
 
@@ -62,24 +54,24 @@ describe('hook bridge SessionStart handshake', () => {
         if (path === '/internal/v2/agents/codex/session-end-watch') {
           if (
             request.headers['x-sapilume-connector-bootstrap'] !== TEST_CREDENTIAL ||
-            request.headers['x-sapilume-codex-extension-version'] !==
-              String(CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION)
+            request.headers['x-sapilume-codex-extension-version'] !== String(CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION)
           ) {
             response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
             return;
           }
           response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({
-            extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
-            outcome: 'WATCHING',
-          }));
+          response.end(
+            JSON.stringify({
+              extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+              outcome: 'WATCHING',
+            }),
+          );
           return;
         }
         const expectedCredentialHeader =
-          path === '/internal/v2/connector/bootstrap' ||
-          path === '/internal/v2/connector/session-ended'
-          ? 'x-sapilume-connector-bootstrap'
-          : 'x-sapilume-agent-binding';
+          path === '/internal/v2/connector/bootstrap' || path === '/internal/v2/connector/session-ended'
+            ? 'x-sapilume-connector-bootstrap'
+            : 'x-sapilume-agent-binding';
         if (
           request.headers[expectedCredentialHeader] !== TEST_CREDENTIAL ||
           request.headers['x-sapilume-contract-version'] !== String(AGENT_CONNECTOR_CONTRACT_VERSION)
@@ -166,28 +158,18 @@ describe('hook bridge SessionStart handshake', () => {
   }
 
   function sessionStartEvent(source: 'startup' | 'compact' = 'startup') {
-    const fixture = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-start-startup.json'),
-      'utf8',
-    );
+    const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-start-startup.json'), 'utf8');
     const payload = JSON.parse(fixture) as Record<string, unknown>;
     payload['source'] = source;
     const event = parseCodexHookMetadata(JSON.stringify(payload));
-    if (
-      event.kind !== 'SESSION_STARTED' &&
-      event.kind !== 'SESSION_RESUMED' &&
-      event.kind !== 'SESSION_COMPACTED'
-    ) {
+    if (event.kind !== 'SESSION_STARTED' && event.kind !== 'SESSION_RESUMED' && event.kind !== 'SESSION_COMPACTED') {
       throw new Error('fixture mismatch');
     }
     return event;
   }
 
   function sessionEndEvent() {
-    const fixture = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-end.json'),
-      'utf8',
-    );
+    const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'session-end.json'), 'utf8');
     const event = parseCodexHookMetadata(fixture);
     if (event.kind !== 'SESSION_ENDED') {
       throw new Error('fixture mismatch');
@@ -196,10 +178,7 @@ describe('hook bridge SessionStart handshake', () => {
   }
 
   function stopEvent() {
-    const fixture = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'stop.json'),
-      'utf8',
-    );
+    const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures', 'stop.json'), 'utf8');
     const raw = fixture;
     const event = parseCodexHookMetadata(raw);
     if (event.kind !== 'ASSISTANT_STOP_OBSERVED') {
@@ -274,10 +253,7 @@ describe('hook bridge SessionStart handshake', () => {
     await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
     await expect(watchSessionEndForObservation(event, environment())).resolves.toBe(true);
 
-    expect(received.map((request) => request.path)).toEqual([
-      '/internal/v2/agents/codex/session-end-watch',
-      '/internal/v2/agents/codex/session-end-watch',
-    ]);
+    expect(received.map((request) => request.path)).toEqual(['/internal/v2/agents/codex/session-end-watch', '/internal/v2/agents/codex/session-end-watch']);
   });
 
   it('records a gap instead of watching an unidentified process', async () => {
@@ -295,10 +271,7 @@ describe('hook bridge SessionStart handshake', () => {
     const contextText = await reportSessionStart(sessionStartEvent('compact'), environment());
 
     expect(contextText).toBe('frozen compact context');
-    expect(received.map((request) => request.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/context/replay',
-    ]);
+    expect(received.map((request) => request.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/context/replay']);
     expect(received[1]?.body).toEqual({
       agentType: 'codex',
       surfaceId: 'tui',
@@ -433,11 +406,7 @@ server.listen(${port}, '127.0.0.1', () => {
     const binDir = join(dir, 'fake-bin');
     mkdirSync(binDir);
     const launchctlLog = join(dir, 'launchctl.log');
-    writeFileSync(
-      join(binDir, 'launchctl'),
-      `#!/bin/sh\necho "$@" >> ${launchctlLog}\nexit 1\n`,
-      { mode: 0o755 },
-    );
+    writeFileSync(join(binDir, 'launchctl'), `#!/bin/sh\necho "$@" >> ${launchctlLog}\nexit 1\n`, { mode: 0o755 });
     const plistPath = join(dir, 'com.sapilume.core.plist');
     writeFileSync(plistPath, '<plist/>');
     const originalPath = process.env['PATH'];

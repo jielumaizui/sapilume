@@ -26,15 +26,8 @@ import {
   ModelProfileVerificationStale,
   type ModelProfileService,
 } from '../../application/model-profiles.js';
-import {
-  CognitionModelCallAborted,
-  CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-} from '../../modules/cognition/cognition-model-port.js';
-import {
-  ConfigurationRevisionConflict,
-  ConfigurationValueInvalid,
-} from '../../application/configuration-store.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
+import { ConfigurationRevisionConflict, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 import {
   AgentRegistrationUnknown,
   ModelProfileEndpointInvalid,
@@ -51,15 +44,13 @@ import {
   UserControlLocaleCommandSchema,
   type ModelRole,
 } from '../../modules/user-control/user-control-contract.js';
-import {
-  VectorGenerationStale,
-  VectorGenerationUnavailable,
-  VectorRebuildInProgress,
-} from '../../modules/context/cognition-vector-generation.js';
+import { VectorGenerationStale, VectorGenerationUnavailable, VectorRebuildInProgress } from '../../modules/context/cognition-vector-generation.js';
+import { recordActivityAfterCommit, recordActivityWithAttention } from '../../support/activity-log-support.js';
 
 function userControlResponse(reply: FastifyReply, operation: () => UserControlState, sendError: SendError) {
-  try { return UserControlCommandResponseSchema.parse({ userControl: operation() }); }
-  catch (error) {
+  try {
+    return UserControlCommandResponseSchema.parse({ userControl: operation() });
+  } catch (error) {
     if (error instanceof UserControlTransitionInvalid) return sendError(reply, 409, error.code);
     if (error instanceof UserControlStateCorrupt) return sendError(reply, 500, error.code);
     throw error;
@@ -133,11 +124,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   app.post('/api/v1/user-control/locale', async (request, reply) => {
     const parsed = UserControlLocaleCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'LOCALE_INVALID');
-    return userControlResponse(
-      reply,
-      () => options.userControl.chooseLocale(parsed.data.locale),
-      sendError,
-    );
+    return userControlResponse(reply, () => options.userControl.chooseLocale(parsed.data.locale), sendError);
   });
 
   app.post('/api/v1/user-control/onboarding/bookmark', async (request, reply) => {
@@ -174,19 +161,11 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     if (!parsed.success) return sendError(reply, 400, 'AGENT_COMMAND_INVALID');
     try {
       options.transaction(() => {
-        const updated = options.userControl.setAgentConnectionPreference(
-          parsed.data.agentRegistrationId,
-          parsed.data.preference,
-        );
+        const updated = options.userControl.setAgentConnectionPreference(parsed.data.agentRegistrationId, parsed.data.preference);
         if (updated.preference === 'disabled') {
           options.agentGateway.handlePreferenceDisabled(updated.agentRegistrationId);
         }
-        options.activityLog.record(
-          'AGENT_PREFERENCE_CHANGED',
-          'agent_registration',
-          updated.agentRegistrationId,
-          `preference=${updated.preference}`,
-        );
+        options.activityLog.record('AGENT_PREFERENCE_CHANGED', 'agent_registration', updated.agentRegistrationId, `preference=${updated.preference}`);
       });
     } catch (error) {
       if (error instanceof AgentRegistrationUnknown) return sendError(reply, 404, error.code);
@@ -216,7 +195,10 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
 
   app.get('/api/v1/configuration/history', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({ key: z.string().min(1) }).strict().safeParse(request.query);
+    const parsed = z
+      .object({ key: z.string().min(1) })
+      .strict()
+      .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'CONFIGURATION_KEY_UNKNOWN');
     try {
       return ConfigurationHistoryResponseSchema.parse({
@@ -233,7 +215,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     if (!parsed.success) return sendError(reply, 400, 'CONFIGURATION_COMMAND_INVALID');
     try {
       const entries = options.configurationCatalog.change({ changes: parsed.data.changes });
-      options.activityLog.record(
+      await recordActivityAfterCommit(
+        options,
         'CONFIGURATION_CHANGED',
         'configuration',
         parsed.data.changes.map((change) => change.key).join(','),
@@ -255,12 +238,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     if (!parsed.success) return sendError(reply, 400, 'CONFIGURATION_COMMAND_INVALID');
     try {
       const entries = options.configurationCatalog.reset(parsed.data);
-      options.activityLog.record(
-        'CONFIGURATION_RESET',
-        'configuration',
-        parsed.data.key,
-        'restored default',
-      );
+      await recordActivityAfterCommit(options, 'CONFIGURATION_RESET', 'configuration', parsed.data.key, 'restored default');
       return ConfigurationCatalogResponseSchema.parse({ entries });
     } catch (error) {
       if (error instanceof ConfigurationKeyUnknown) return sendError(reply, 404, error.code);
@@ -296,8 +274,11 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       if (input === null) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
       try {
         const profile = await options.modelProfiles.saveModelProfile(input);
-        options.activityLog.record(
-          'MODEL_PROFILE_SAVED', 'model_profile', profile.profileId,
+        await recordActivityAfterCommit(
+          options,
+          'MODEL_PROFILE_SAVED',
+          'model_profile',
+          profile.profileId,
           `${descriptor.role} candidate saved (generation ${profile.generation})`,
         );
         return ModelProfileResponseSchema.parse({ profile });
@@ -319,8 +300,11 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
           ...parsed.data,
           role: descriptor.role,
         });
-        options.activityLog.record(
-          'MODEL_PROFILE_VERIFIED', 'model_profile', profile.profileId,
+        await recordActivityAfterCommit(
+          options,
+          'MODEL_PROFILE_VERIFIED',
+          'model_profile',
+          profile.profileId,
           `${descriptor.role} smoke passed (generation ${profile.generation})`,
         );
         return ModelProfileResponseSchema.parse({ profile });
@@ -333,13 +317,14 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
           error instanceof ModelProfileStateInvalid ||
           error instanceof ModelCredentialMissing ||
           error instanceof CognitionModelCallAborted
-        ) return sendError(reply, 409, error.code);
-        if (
-          error instanceof CognitionModelTransientFailure ||
-          error instanceof CognitionModelPermanentFailure
-        ) {
-          options.activityLog.record(
-            'MODEL_PROFILE_SMOKE_FAILED', 'model_profile', parsed.data.profileId,
+        )
+          return sendError(reply, 409, error.code);
+        if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelPermanentFailure) {
+          await recordActivityAfterCommit(
+            options,
+            'MODEL_PROFILE_SMOKE_FAILED',
+            'model_profile',
+            parsed.data.profileId,
             `${descriptor.role} smoke failed (${error.code})`,
           );
           return sendError(reply, 502, error.code);
@@ -356,8 +341,11 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
           ...parsed.data,
           role: descriptor.role,
         });
-        options.activityLog.record(
-          'MODEL_PROFILE_ACTIVATED', 'model_profile', profile.profileId,
+        await recordActivityAfterCommit(
+          options,
+          'MODEL_PROFILE_ACTIVATED',
+          'model_profile',
+          profile.profileId,
           `${descriptor.role} profile activated (generation ${profile.generation})`,
         );
         return ModelProfileResponseSchema.parse({ profile });
@@ -368,7 +356,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
           error instanceof ModelProfileVerificationStale ||
           error instanceof ModelProfileStateInvalid ||
           error instanceof ModelContextCapabilityInsufficient
-        ) return sendError(reply, 409, error.code);
+        )
+          return sendError(reply, 409, error.code);
         throw error;
       }
     });
@@ -385,7 +374,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     }
     try {
       options.cognitionVectorGeneration.requestRebuild();
-      options.activityLog.record(
+      await recordActivityAfterCommit(
+        options,
         'VECTOR_REBUILD_REQUESTED',
         'cognition_vector_generation',
         'active',
@@ -393,11 +383,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       );
       return VectorIndexStatusResponseSchema.parse(options.cognitionVectorGeneration.status());
     } catch (error) {
-      if (
-        error instanceof VectorGenerationUnavailable ||
-        error instanceof VectorGenerationStale ||
-        error instanceof VectorRebuildInProgress
-      ) return sendError(reply, 409, error.code);
+      if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale || error instanceof VectorRebuildInProgress)
+        return sendError(reply, 409, error.code);
       throw error;
     }
   });
@@ -411,7 +398,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       onCommit: (agentTypes) => {
         for (const agentType of agentTypes) {
           options.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
-          options.activityLog.record('AGENT_REPROBED', 'agent', agentType, 'catalog re-synced');
+          recordActivityWithAttention(options, 'AGENT_REPROBED', 'agent', agentType, 'catalog re-synced');
         }
       },
     });
@@ -425,14 +412,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       return sendError(reply, 404, 'AGENT_REGISTRATION_UNKNOWN');
     }
     await options.agentGateway.rebindAgent(parsed.data.agentRegistrationId, () => {
-      options.activityLog.record(
-        'AGENT_REBOUND',
-        'agent_registration',
-        parsed.data.agentRegistrationId,
-        'binding revoked by user',
-      );
+      recordActivityWithAttention(options, 'AGENT_REBOUND', 'agent_registration', parsed.data.agentRegistrationId, 'binding revoked by user');
     });
     return agentsCommandPayload();
   });
-
 }

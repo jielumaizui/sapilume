@@ -44,23 +44,25 @@ function sessionWith(input: {
         displayName: 'Codex',
         registrationId: 'agent-1',
         observed: {
-            state: agentState,
-            reason: null,
-            surfaces: [{
+          state: agentState,
+          reason: null,
+          surfaces: [
+            {
               surfaceId: 'cli',
               displayName: 'CLI',
               version: '0.142.0',
               detected: true,
               error: null,
-            }],
-            integration: {
-              kind: 'codex-plugin',
-              displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
-              configurationName: { zh: 'MCP', en: 'MCP' },
-              installed: true,
-              version: '0.0.0',
-              configured: true,
             },
+          ],
+          integration: {
+            kind: 'codex-plugin',
+            displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+            configurationName: { zh: 'MCP', en: 'MCP' },
+            installed: true,
+            version: '0.0.0',
+            configured: true,
+          },
         },
       }),
     ],
@@ -79,19 +81,9 @@ describe('deriveSystemHealth', () => {
   });
 
   it('uses the single documented priority order', () => {
-    expect(
-      deriveSystemHealth(
-        sessionWith({ failedJobs: 1, openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }),
-      ),
-    ).toBe('failed');
-    expect(
-      deriveSystemHealth(
-        sessionWith({ openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }),
-      ),
-    ).toBe('needs-attention');
-    expect(deriveSystemHealth(sessionWith({ pendingJobs: 1, agentState: 'INCOMPATIBLE' }))).toBe(
-      'limited',
-    );
+    expect(deriveSystemHealth(sessionWith({ failedJobs: 1, openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }))).toBe('failed');
+    expect(deriveSystemHealth(sessionWith({ openIssues: 1, pendingJobs: 1, agentState: 'INCOMPATIBLE' }))).toBe('needs-attention');
+    expect(deriveSystemHealth(sessionWith({ pendingJobs: 1, agentState: 'INCOMPATIBLE' }))).toBe('limited');
     expect(deriveSystemHealth(sessionWith({ pendingJobs: 1 }))).toBe('in-progress');
     expect(deriveSystemHealth(sessionWith({}))).toBe('healthy');
   });

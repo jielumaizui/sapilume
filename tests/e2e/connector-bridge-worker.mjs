@@ -8,12 +8,7 @@ const runtimeRoot = process.argv[3];
 const credentialSocketPath = process.argv[4];
 const codexHome = process.argv[5];
 
-if (
-  mode === undefined ||
-  runtimeRoot === undefined ||
-  credentialSocketPath === undefined ||
-  codexHome === undefined
-) {
+if (mode === undefined || runtimeRoot === undefined || credentialSocketPath === undefined || codexHome === undefined) {
   throw new Error('connector bridge worker requires mode, runtime root, credential socket and Codex home');
 }
 

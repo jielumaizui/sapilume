@@ -10,10 +10,7 @@ import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-eviden
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
-import {
-  DistillationConfiguration,
-  type ActiveModelBudgets,
-} from '../modules/cognition/distillation-configuration.js';
+import { DistillationConfiguration, type ActiveModelBudgets } from '../modules/cognition/distillation-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
@@ -32,11 +29,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     runMigrations(db, defaultMigrationsDir);
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const configurationStore = new SqliteConfigurationRepository(db);
-    sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
-      dataLifecycle,
-      configurationStore,
-    );
+    sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle, configurationStore);
     activeBudgets = null;
     catalog = new ConfigurationCatalog(
       sourceEvidence,
@@ -77,9 +70,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
   });
 
   it('serves the F1-07 cognition.semantic_rebase.max entry with its fixed default and bounds', () => {
-    const entry = catalog
-      .describe()
-      .find((candidate) => candidate.key === 'cognition.semantic_rebase.max');
+    const entry = catalog.describe().find((candidate) => candidate.key === 'cognition.semantic_rebase.max');
     expect(entry).toMatchObject({
       owner: 'cognition',
       applyMode: 'NEXT_OPERATION',
@@ -99,9 +90,11 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const changed = catalog.change({
       changes: [{ key: 'cognition.semantic_rebase.max', value: 0, expectedRevision: 0 }],
     });
-    expect(
-      changed.find((candidate) => candidate.key === 'cognition.semantic_rebase.max'),
-    ).toMatchObject({ savedValue: 0, effectiveValue: 0, revision: 1 });
+    expect(changed.find((candidate) => candidate.key === 'cognition.semantic_rebase.max')).toMatchObject({
+      savedValue: 0,
+      effectiveValue: 0,
+      revision: 1,
+    });
   });
 
   it('saves a typed change with an expected revision and bumps the revision', () => {
@@ -130,9 +123,9 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
   it('rejects a stale expected revision and keeps the old effective value', () => {
     catalog.change({ changes: [{ key: 'file.max_size_mib', value: 5, expectedRevision: 0 }] });
 
-    expect(() =>
-      catalog.change({ changes: [{ key: 'file.max_size_mib', value: 8, expectedRevision: 0 }] }),
-    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }));
+    expect(() => catalog.change({ changes: [{ key: 'file.max_size_mib', value: 8, expectedRevision: 0 }] })).toThrowError(
+      expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }),
+    );
     expect(catalog.describe()[0]).toMatchObject({
       savedValue: 5,
       effectiveValue: 5,
@@ -150,9 +143,9 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('rejects out-of-range values with the hard boundary', () => {
     for (const value of [0, 65, -1]) {
-      expect(() =>
-        catalog.change({ changes: [{ key: 'file.max_size_mib', value, expectedRevision: 0 }] }),
-      ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
+      expect(() => catalog.change({ changes: [{ key: 'file.max_size_mib', value, expectedRevision: 0 }] })).toThrowError(
+        expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }),
+      );
     }
     expect(catalog.describe()[0]).toMatchObject({ savedValue: null, effectiveValue: 10, revision: 0 });
   });
@@ -167,9 +160,9 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       'file.max_size_mib; DROP TABLE se_sources',
       '{"key": "file.max_size_mib"}',
     ]) {
-      expect(() =>
-        catalog.change({ changes: [{ key, value: 5, expectedRevision: 0 }] }),
-      ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }));
+      expect(() => catalog.change({ changes: [{ key, value: 5, expectedRevision: 0 }] })).toThrowError(
+        expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }),
+      );
     }
     expect(catalog.describe()[0]).toMatchObject({ savedValue: null, effectiveValue: 10 });
   });
@@ -205,11 +198,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     catalog.change({ changes: [{ key: 'file.max_size_mib', value: 3, expectedRevision: 0 }] });
     const reloadedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const reloadedStore = new SqliteConfigurationRepository(db);
-    const reloadedEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
-      reloadedLifecycle,
-      reloadedStore,
-    );
+    const reloadedEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), reloadedLifecycle, reloadedStore);
     const reloaded = new ConfigurationCatalog(
       reloadedEvidence,
       new CognitionConfiguration(reloadedStore),
@@ -299,15 +288,14 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
     // The failed attempts kept the old effective value and left rejected receipts.
-    expect(
-      entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds')?.effectiveValue,
-    ).toBe(1);
+    expect(entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds')?.effectiveValue).toBe(1);
     expect(catalog.history('cognition.interpretation.max_rounds')).toHaveLength(3);
 
     const reset = catalog.reset({ key: 'cognition.interpretation.max_rounds', expectedRevision: 1 });
-    expect(
-      reset.find((entry) => entry.key === 'cognition.interpretation.max_rounds'),
-    ).toMatchObject({ savedValue: null, effectiveValue: 3 });
+    expect(reset.find((entry) => entry.key === 'cognition.interpretation.max_rounds')).toMatchObject({
+      savedValue: null,
+      effectiveValue: 3,
+    });
   });
 
   it('exposes the adapter attempt budget and MODEL concurrency as consumed effective values', () => {
@@ -431,26 +419,45 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const target = changed.find((entry) => entry.key === 'distillation.target_input_tokens');
     expect(target).toMatchObject({ savedValue: 2048, effectiveValue: 2048, revision: 2 });
     // The overlap AUTO now resolves against the manual target: min(256, 256).
-    expect(catalog.describe().find((entry) => entry.key === 'distillation.overlap_tokens'))
-      .toMatchObject({ effectiveValue: 256 });
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.overlap_tokens')).toMatchObject({
+      effectiveValue: 256,
+    });
     const reset = catalog.reset({ key: 'distillation.target_input_tokens', expectedRevision: 2 });
-    expect(reset.find((entry) => entry.key === 'distillation.target_input_tokens'))
-      .toMatchObject({ savedValue: null, effectiveValue: 5120 });
+    expect(reset.find((entry) => entry.key === 'distillation.target_input_tokens')).toMatchObject({
+      savedValue: null,
+      effectiveValue: 5120,
+    });
   });
 
   it('registers and consumes all four Context keys with their fixed bounds and apply modes', () => {
     const byKey = new Map(catalog.describe().map((entry) => [entry.key, entry]));
     expect(byKey.get('context.hard_timeout_ms')).toMatchObject({
-      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 1500, hardMinimum: 250, hardMaximum: 1500,
+      owner: 'context',
+      applyMode: 'NEXT_RUN',
+      defaultValue: 1500,
+      hardMinimum: 250,
+      hardMaximum: 1500,
     });
     expect(byKey.get('context.output_budget_chars')).toMatchObject({
-      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 2200, hardMinimum: 256, hardMaximum: 2200,
+      owner: 'context',
+      applyMode: 'NEXT_RUN',
+      defaultValue: 2200,
+      hardMinimum: 256,
+      hardMaximum: 2200,
     });
     expect(byKey.get('context.max_items')).toMatchObject({
-      owner: 'context', applyMode: 'NEXT_RUN', defaultValue: 20, hardMinimum: 1, hardMaximum: 20,
+      owner: 'context',
+      applyMode: 'NEXT_RUN',
+      defaultValue: 20,
+      hardMinimum: 1,
+      hardMaximum: 20,
     });
     expect(byKey.get('context.pack_receipt_retention_days')).toMatchObject({
-      owner: 'context', applyMode: 'HOT', defaultValue: 30, hardMinimum: 1, hardMaximum: 30,
+      owner: 'context',
+      applyMode: 'HOT',
+      defaultValue: 30,
+      hardMinimum: 1,
+      hardMaximum: 30,
     });
 
     catalog.change({

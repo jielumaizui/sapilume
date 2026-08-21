@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  agentConnectorCapabilityFingerprint,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { OPENCODE_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
@@ -24,62 +21,74 @@ afterEach(async () => {
 });
 
 const CODEX_NOT_DETECTED = {
-  probeCodex: () => Promise.resolve({
-    cli: { version: null, error: null },
-    desktop: { version: null, error: null },
-    ideExtensionDetected: false,
-    ideExtensionError: null,
-    codexInstallationId: null,
-    codexInstallationIdError: null,
-  }),
+  probeCodex: () =>
+    Promise.resolve({
+      cli: { version: null, error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: null,
+      codexInstallationIdError: null,
+    }),
 };
 const CODEX_PLUGIN_ABSENT = {
-  probeCodexPlugin: () => Promise.resolve({
-    marketplaceRegistered: false,
-    marketplaceSource: null,
-    pluginRegistered: false,
-    cachePresent: false,
-    pluginInstalled: false,
-    pluginEnabled: false,
-    installedVersion: null,
-    mcpServerConfigured: false,
-    definitionDigest: null,
-    error: null,
-  }),
+  probeCodexPlugin: () =>
+    Promise.resolve({
+      marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      definitionDigest: null,
+      error: null,
+    }),
 };
 const CLAUDE_CODE_NOT_DETECTED = {
-  probeClaudeCode: () => Promise.resolve({
-    cli: { version: null, error: null },
-    installationId: null,
-    installationIdError: null,
-  }),
+  probeClaudeCode: () =>
+    Promise.resolve({
+      cli: { version: null, error: null },
+      installationId: null,
+      installationIdError: null,
+    }),
 };
 const CLAUDE_CODE_HOOK_ABSENT = {
   probeClaudeCodeHooks: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
 };
 const OPENCODE_DETECTED = {
-  probeOpenCode: () => Promise.resolve({
-    cli: { version: '1.18.18', error: null },
-    installationId: INSTALLATION_ID,
-    installationIdError: null,
-  }),
+  probeOpenCode: () =>
+    Promise.resolve({
+      cli: { version: '1.18.18', error: null },
+      installationId: INSTALLATION_ID,
+      installationIdError: null,
+    }),
 };
 const OPENCODE_PLUGIN_CONFIGURED = {
-  probeOpenCodePlugin: () => Promise.resolve({
-    configured: true,
-    definitionDigest: 'sha256:opencode-plugin-definition',
-    error: null,
-  }),
+  probeOpenCodePlugin: () =>
+    Promise.resolve({
+      configured: true,
+      definitionDigest: 'sha256:opencode-plugin-definition',
+      error: null,
+    }),
 };
 const HERMES_NOT_DETECTED = {
-  probeHermes: () => Promise.resolve({
-    cli: { version: null, error: null }, installationId: null, installationIdError: null,
-  }),
+  probeHermes: () =>
+    Promise.resolve({
+      cli: { version: null, error: null },
+      installationId: null,
+      installationIdError: null,
+    }),
 };
 const HERMES_PLUGIN_ABSENT = {
-  probeHermesPlugin: () => Promise.resolve({
-    configured: false, definitionDigest: null, damaged: false, error: null,
-  }),
+  probeHermesPlugin: () =>
+    Promise.resolve({
+      configured: false,
+      definitionDigest: null,
+      damaged: false,
+      error: null,
+    }),
 };
 
 describe('OpenCode plugin with the real isolated Core', () => {
@@ -151,16 +160,26 @@ describe('OpenCode plugin with the real isolated Core', () => {
             };
           },
         },
-        tui: { showToast: async (toast) => { toasts.push(toast); } },
+        tui: {
+          showToast: async (toast) => {
+            toasts.push(toast);
+          },
+        },
       },
     });
 
-    await plugin['chat.message']({ sessionID: 'native-session-1', messageID: 'user-message-1' }, {
-      message: {
-        id: 'user-message-1', sessionID: 'native-session-1', role: 'user', time: { created: 1_000 },
+    await plugin['chat.message'](
+      { sessionID: 'native-session-1', messageID: 'user-message-1' },
+      {
+        message: {
+          id: 'user-message-1',
+          sessionID: 'native-session-1',
+          role: 'user',
+          time: { created: 1_000 },
+        },
+        parts: [{ type: 'text', text: 'isolated user prompt' }],
       },
-      parts: [{ type: 'text', text: 'isolated user prompt' }],
-    });
+    );
     const system: string[] = [];
     await plugin['experimental.chat.system.transform']({ sessionID: 'native-session-1' }, { system });
     // This real isolated Core has no evidence to package. The bridge must not
@@ -168,33 +187,47 @@ describe('OpenCode plugin with the real isolated Core', () => {
     expect(system).toEqual([]);
     expect(toasts).toEqual([]);
 
-    await plugin.event({ event: {
-      type: 'message.updated',
-      properties: { info: {
-        id: 'assistant-message-1',
-        sessionID: 'native-session-1',
-        parentID: 'user-message-1',
-        role: 'assistant',
-        time: { created: 2_000, completed: 3_000 },
-      } },
-    } });
+    await plugin.event({
+      event: {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-message-1',
+            sessionID: 'native-session-1',
+            parentID: 'user-message-1',
+            role: 'assistant',
+            time: { created: 2_000, completed: 3_000 },
+          },
+        },
+      },
+    });
     expect(assistantMessageReads).toBe(1);
 
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-    await vi.waitFor(() => expect(core.stack.sourceEvidence.connectorCapture.findEvent({
-      agentRegistrationId: connection.agentRegistrationId,
-      connectorInstallationId: INSTALLATION_ID,
-      nativeSessionId: 'native-session-1',
-      nativeTurnId: 'user-message-1',
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-    })?.sourceRevisionId).toEqual(expect.any(String)));
+    await vi.waitFor(() =>
+      expect(
+        core.stack.sourceEvidence.connectorCapture.findEvent({
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: INSTALLATION_ID,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId: 'user-message-1',
+          eventKind: 'ASSISTANT_STOP_OBSERVED',
+        })?.sourceRevisionId,
+      ).toEqual(expect.any(String)),
+    );
 
-    await plugin['chat.message']({ sessionID: 'native-session-2', messageID: 'user-message-2' }, {
-      message: {
-        id: 'user-message-2', sessionID: 'native-session-2', role: 'user', time: { created: 4_000 },
+    await plugin['chat.message'](
+      { sessionID: 'native-session-2', messageID: 'user-message-2' },
+      {
+        message: {
+          id: 'user-message-2',
+          sessionID: 'native-session-2',
+          role: 'user',
+          time: { created: 4_000 },
+        },
+        parts: [{ type: 'text', text: 'isolated user prompt for deletion' }],
       },
-      parts: [{ type: 'text', text: 'isolated user prompt for deletion' }],
-    });
+    );
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     const sourceId = core.stack.sourceEvidence.connectorCapture.findConversationSourceId({
       userId: core.stack.userControl.getState().userId,
@@ -231,23 +264,32 @@ describe('OpenCode plugin with the real isolated Core', () => {
       const pending = core.stack.sourceEvidence.markSourceDeletePending(sourceId!, target.sourceGeneration);
       core.stack.dataLifecycle.beginSourceDeletion(sourceId!, pending.sourceGeneration);
     });
-    await expect(connector.exchangePreflight({
-      ...identity,
-      nativeSessionId: 'native-session-2',
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      nativeTurnId: 'user-message-2',
-      cwdHint: '/isolated-workspace',
-    }, bindingSecret)).resolves.toMatchObject({ outcome: 'STALE_AGENT_SESSION' });
-    await plugin.event({ event: {
-      type: 'message.updated',
-      properties: { info: {
-        id: 'assistant-message-2',
-        sessionID: 'native-session-2',
-        parentID: 'user-message-2',
-        role: 'assistant',
-        time: { created: 2_000, completed: 3_000 },
-      } },
-    } });
+    await expect(
+      connector.exchangePreflight(
+        {
+          ...identity,
+          nativeSessionId: 'native-session-2',
+          eventKind: 'ASSISTANT_STOP_OBSERVED',
+          nativeTurnId: 'user-message-2',
+          cwdHint: '/isolated-workspace',
+        },
+        bindingSecret,
+      ),
+    ).resolves.toMatchObject({ outcome: 'STALE_AGENT_SESSION' });
+    await plugin.event({
+      event: {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-message-2',
+            sessionID: 'native-session-2',
+            parentID: 'user-message-2',
+            role: 'assistant',
+            time: { created: 2_000, completed: 3_000 },
+          },
+        },
+      },
+    });
     expect(assistantMessageReads).toBe(1);
     expect(core.stack.dataLifecycle.dataUseGrant(captureGrant.permissionId)?.state).toBe('granted');
   });

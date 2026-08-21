@@ -4,11 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { defaultMigrationsDir } from './paths.js';
-import {
-  ResetTestDataRefused,
-  executeTestDataReset,
-  planTestDataReset,
-} from './test-data-reset.js';
+import { type ResetTestDataRefused, executeTestDataReset, planTestDataReset } from './test-data-reset.js';
 
 const directories: string[] = [];
 
@@ -69,9 +65,9 @@ describe('explicit test-data reset plan and execute', () => {
   it('refuses production paths and inventory drift before moving anything', () => {
     const parent = temporaryParent();
     const dataDir = createLegacyFixture(parent);
-    expect(() =>
-      planTestDataReset({ dataDir, defaultProductionDataDir: dataDir }),
-    ).toThrowError(expect.objectContaining<Partial<ResetTestDataRefused>>({ code: 'RESET_TARGET_REFUSED' }));
+    expect(() => planTestDataReset({ dataDir, defaultProductionDataDir: dataDir })).toThrowError(
+      expect.objectContaining<Partial<ResetTestDataRefused>>({ code: 'RESET_TARGET_REFUSED' }),
+    );
 
     const plan = planTestDataReset({ dataDir, defaultProductionDataDir: join(parent, 'production') });
     const database = openDatabase(join(dataDir, 'sapilume.db'), 1_000);
@@ -94,12 +90,14 @@ describe('explicit test-data reset plan and execute', () => {
     mkdirSync(invalidMigrations);
     const plan = planTestDataReset({ dataDir, defaultProductionDataDir: join(parent, 'production') });
 
-    expect(() => executeTestDataReset({
-      dataDir,
-      planDigest: plan.planDigest,
-      defaultProductionDataDir: join(parent, 'production'),
-      migrationsDir: invalidMigrations,
-    })).toThrow();
+    expect(() =>
+      executeTestDataReset({
+        dataDir,
+        planDigest: plan.planDigest,
+        defaultProductionDataDir: join(parent, 'production'),
+        migrationsDir: invalidMigrations,
+      }),
+    ).toThrow();
 
     const database = openDatabase(join(dataDir, 'sapilume.db'), 1_000);
     expect(database.get('SELECT installation_id FROM app_installations')).toEqual({

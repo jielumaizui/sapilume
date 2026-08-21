@@ -1,9 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import {
-  ConnectorPathRejected,
-  assertNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { ConnectorPathRejected, assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
@@ -73,9 +69,7 @@ export function resolveClaudeCodeUserPromptTurn(input: {
   try {
     content = readUtf8RegularFileNoFollow(path, MAX_TRANSCRIPT_BYTES).content;
   } catch (error) {
-    throw new ClaudeCodeTranscriptTurnUnavailable(
-      error instanceof ConnectorPathRejected ? error.code : 'transcript could not be read safely',
-    );
+    throw new ClaudeCodeTranscriptTurnUnavailable(error instanceof ConnectorPathRejected ? error.code : 'transcript could not be read safely');
   }
   let latestUser: { readonly uuid: string; readonly text: string | null } | null = null;
   for (const line of content.split('\n')) {
@@ -98,9 +92,8 @@ export function resolveClaudeCodeUserPromptTurn(input: {
       continue;
     }
     const message = entry['message'];
-    const text = typeof message === 'object' && message !== null && !Array.isArray(message)
-      ? visibleText((message as Record<string, unknown>)['content'])
-      : null;
+    const text =
+      typeof message === 'object' && message !== null && !Array.isArray(message) ? visibleText((message as Record<string, unknown>)['content']) : null;
     latestUser = { uuid: entry['uuid'], text };
   }
   if (latestUser === null || latestUser.text !== input.prompt) {

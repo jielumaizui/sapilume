@@ -21,31 +21,44 @@ const issue = (index: number) => ({
 });
 
 function Probe() {
-  const {
-    session,
-    loadMoreNeedsAttention,
-    refresh,
-    replaceUserControl,
-  } = useSession();
-  return <>
-    <output data-count={session?.needsAttention.issues.length ?? -1}
-      data-watermark={session?.readModels.hive.ownerWatermark ?? -1}
-      data-locale={session?.userControl.locale ?? 'none'}
-      data-activity={session?.diagnostics.recentActivity.length ?? -1} />
-    <button type="button" onClick={() => {
-      void loadMoreNeedsAttention();
-      void loadMoreNeedsAttention();
-    }}>load twice</button>
-    <button type="button" onClick={() => void refresh()}>refresh</button>
-    <button type="button" onClick={() => {
-      if (session !== null) replaceUserControl({ ...session.userControl, locale: 'zh' });
-    }}>replace locale</button>
-  </>;
+  const { session, loadMoreNeedsAttention, refresh, replaceUserControl } = useSession();
+  return (
+    <>
+      <output
+        data-count={session?.needsAttention.issues.length ?? -1}
+        data-watermark={session?.readModels.hive.ownerWatermark ?? -1}
+        data-locale={session?.userControl.locale ?? 'none'}
+        data-activity={session?.diagnostics.recentActivity.length ?? -1}
+      />
+      <button
+        type="button"
+        onClick={() => {
+          void loadMoreNeedsAttention();
+          void loadMoreNeedsAttention();
+        }}
+      >
+        load twice
+      </button>
+      <button type="button" onClick={() => void refresh()}>
+        refresh
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (session !== null) replaceUserControl({ ...session.userControl, locale: 'zh' });
+        }}
+      >
+        replace locale
+      </button>
+    </>
+  );
 }
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => { resolve = next; });
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
   return { promise, resolve };
 }
 
@@ -69,22 +82,27 @@ describe('SessionProvider attention and revalidation owner', () => {
   });
 
   it('deduplicates concurrent load-more and rejects its response after a refresh cut', async () => {
-    const first = { ...sessionFixture(), needsAttention: {
-      issues: Array.from({ length: 20 }, (_, index) => issue(index)),
-      totalCount: 25,
-      nextCursor: 'page-two',
-    } };
+    const first = {
+      ...sessionFixture(),
+      needsAttention: {
+        issues: Array.from({ length: 20 }, (_, index) => issue(index)),
+        totalCount: 25,
+        nextCursor: 'page-two',
+      },
+    };
     const refreshed = {
       ...sessionFixture(),
       needsAttention: { issues: [issue(100)], totalCount: 1, nextCursor: null },
     };
-    vi.spyOn(systemClient, 'loadSession')
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(refreshed);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValueOnce(refreshed);
     const nextPage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
     const loadMore = vi.spyOn(systemClient, 'needsAttention').mockReturnValue(nextPage.promise);
     await act(async () => {
-      root.render(<SessionProvider><Probe /></SessionProvider>);
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => {
@@ -108,11 +126,13 @@ describe('SessionProvider attention and revalidation owner', () => {
   it('does not let a refresh started before a command overwrite the command result', async () => {
     const initial = sessionFixture();
     const stale = deferred<Awaited<ReturnType<typeof systemClient.loadSession>>>();
-    vi.spyOn(systemClient, 'loadSession')
-      .mockResolvedValueOnce(initial)
-      .mockReturnValueOnce(stale.promise);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(initial).mockReturnValueOnce(stale.promise);
     await act(async () => {
-      root.render(<SessionProvider><Probe /></SessionProvider>);
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => {
@@ -140,11 +160,13 @@ describe('SessionProvider attention and revalidation owner', () => {
         hive: { ...baseline.readModels.hive, ownerWatermark: 7 },
       },
     };
-    vi.spyOn(systemClient, 'loadSession')
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(updated);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValueOnce(updated);
     await act(async () => {
-      root.render(<SessionProvider><Probe /></SessionProvider>);
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
       await Promise.resolve();
     });
     expect(container.querySelector('output')?.getAttribute('data-watermark')).toBe('0');
@@ -164,11 +186,13 @@ describe('SessionProvider attention and revalidation owner', () => {
         hive: { ...first.readModels.hive, ownerWatermark: 9 },
       },
     };
-    const loadSession = vi.spyOn(systemClient, 'loadSession')
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(updated);
+    const loadSession = vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValueOnce(updated);
     await act(async () => {
-      root.render(<SessionProvider><Probe /></SessionProvider>);
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
       await Promise.resolve();
     });
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });

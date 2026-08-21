@@ -156,37 +156,37 @@ export class SourceLibraryReadModel {
     );
   }
 
-  list(input: {
-    limit: number;
-    cursor: { receivedAtMs: number; sourceId: string } | null;
-  } & SourceListFilters): SourceLibraryRow[] {
+  list(
+    input: {
+      limit: number;
+      cursor: { receivedAtMs: number; sourceId: string } | null;
+    } & SourceListFilters,
+  ): SourceLibraryRow[] {
     const filters = sourceFilters(input);
     const parameters = [...filters.parameters];
-    const cursorPredicate = input.cursor === null
-      ? ''
-      : `${filters.sql === '' ? 'WHERE' : 'AND'} (received_at_ms < ? OR (received_at_ms = ? AND source_id < ?))`;
+    const cursorPredicate =
+      input.cursor === null ? '' : `${filters.sql === '' ? 'WHERE' : 'AND'} (received_at_ms < ? OR (received_at_ms = ? AND source_id < ?))`;
     if (input.cursor !== null) {
       parameters.push(input.cursor.receivedAtMs, input.cursor.receivedAtMs, input.cursor.sourceId);
     }
     parameters.push(input.limit);
-    return this.db.all<SourceRow>(
-      `SELECT source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
+    return this.db
+      .all<SourceRow>(
+        `SELECT source_id, source_kind, origin_agent_id, latest_revision_id, latest_revision_seq,
               latest_revision_kind, display_name, folder_id, folder_path,
               organization_revision, received_at_ms, source_generation,
               lifecycle_state, evidence_span_count, referenced_operation_count, coverage_state
        FROM app_source_library_rows
        ${filters.sql} ${cursorPredicate}
        ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
-      ...parameters,
-    ).map(toSourceRow);
+        ...parameters,
+      )
+      .map(toSourceRow);
   }
 
   count(filters: SourceListFilters): number {
     const query = sourceFilters(filters);
-    return this.db.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM app_source_library_rows ${query.sql}`,
-      ...query.parameters,
-    )?.count ?? 0;
+    return this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM app_source_library_rows ${query.sql}`, ...query.parameters)?.count ?? 0;
   }
 
   row(sourceId: string): SourceLibraryRow | null {

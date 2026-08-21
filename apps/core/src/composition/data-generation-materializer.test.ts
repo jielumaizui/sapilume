@@ -34,7 +34,10 @@ describe('data generation materializer', () => {
     expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(0o600);
     const database = openDatabase(join(result.dataDir, 'sapilume.db'), 5_000);
     expect(new SqliteInstallationRepository(database).get()).toMatchObject({
-      installationId, dataGenerationId, activePairBindingId, controlCenterPort: 43119,
+      installationId,
+      dataGenerationId,
+      activePairBindingId,
+      controlCenterPort: 43119,
     });
     database.close();
   });

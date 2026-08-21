@@ -15,14 +15,8 @@ import { UserControl } from '../../modules/user-control/user-control.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from '../sqlite/data-lifecycle-repository.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
-import {
-  SUPPORTED_AGENT_CATALOG,
-  createSupportedAgentCatalog,
-} from '../../modules/user-control/agent-catalog.js';
-import {
-  AgentProviderRegistry,
-  type AgentProvider,
-} from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import { SUPPORTED_AGENT_CATALOG, createSupportedAgentCatalog } from '../../modules/user-control/agent-catalog.js';
+import { AgentProviderRegistry, type AgentProvider } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { AgentCatalogService } from '../../gateway/local-agent-gateway/agent-catalog-service.js';
 import { agentTypeId } from '../../modules/user-control/user-control-contract.js';
 import { CodexAgentAdapter } from './codex-agent-adapter.js';
@@ -37,7 +31,6 @@ import {
   type CodexProbeResult,
   type CodexSurfaceProbe,
 } from './codex-observation.js';
-
 
 function probeReturning(result: CodexProbeResult): CodexInstallationProbe {
   return { probeCodex: () => Promise.resolve(result) };
@@ -145,21 +138,11 @@ describe('LocalAgentGateway catalog sync', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function gatewayWith(
-    probe: CodexInstallationProbe,
-    pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED),
-  ): LocalAgentGateway {
+  function gatewayWith(probe: CodexInstallationProbe, pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED)): LocalAgentGateway {
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)),
-      dataLifecycle,
-    );
+    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
     const sessions = new InMemoryAgentSessionStore();
-    const agentRuntime = new AgentRuntime(
-      new SqliteAgentRuntimeRepository(db),
-      new DeterministicContextPort(),
-      1500,
-    );
+    const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500);
     const adapter = new CodexAgentAdapter({
       probes: { installation: probe, plugin: pluginProbe },
       userControl,
@@ -235,11 +218,7 @@ describe('LocalAgentGateway catalog sync', () => {
       },
       rebindAgent: async () => {},
     };
-    const futureUserControl = new UserControl(
-      new SqliteUserControlRepository(db),
-      null,
-      futureCatalog,
-    );
+    const futureUserControl = new UserControl(new SqliteUserControlRepository(db), null, futureCatalog);
     const service = new AgentCatalogService({
       userControl: futureUserControl,
       providers: new AgentProviderRegistry([provider], futureCatalog),
@@ -281,9 +260,7 @@ describe('LocalAgentGateway catalog sync', () => {
         observed: {
           state: 'CONNECTING',
           reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' },
-          surfaces: expect.arrayContaining([
-            expect.objectContaining({ surfaceId: 'cli', version: '0.142.0', detected: true }),
-          ]),
+          surfaces: expect.arrayContaining([expect.objectContaining({ surfaceId: 'cli', version: '0.142.0', detected: true })]),
         },
       },
     });
@@ -374,9 +351,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('reports a desktop-only detection as an unsupported native surface', async () => {
-    const gateway = gatewayWith(
-      probeReturning({ ...NOT_FOUND, desktop: surface('0.142.0') }),
-    );
+    const gateway = gatewayWith(probeReturning({ ...NOT_FOUND, desktop: surface('0.142.0') }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway)).toMatchObject({
@@ -384,17 +359,13 @@ describe('LocalAgentGateway catalog sync', () => {
       observed: {
         state: 'INCOMPATIBLE',
         reason: { code: 'CODEX_SURFACE_UNSUPPORTED' },
-        surfaces: expect.arrayContaining([
-          expect.objectContaining({ surfaceId: 'desktop', version: '0.142.0', detected: true }),
-        ]),
+        surfaces: expect.arrayContaining([expect.objectContaining({ surfaceId: 'desktop', version: '0.142.0', detected: true })]),
       },
     });
   });
 
   it('reports CLI and desktop together without double counting', async () => {
-    const gateway = gatewayWith(
-      probeReturning({ ...CLI_COMPATIBLE, desktop: surface('0.143.1') }),
-    );
+    const gateway = gatewayWith(probeReturning({ ...CLI_COMPATIBLE, desktop: surface('0.143.1') }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     const agents = gateway.listAgents();
@@ -456,9 +427,7 @@ describe('LocalAgentGateway catalog sync', () => {
       observed: {
         state: 'ERROR',
         reason: { code: 'CODEX_PROBE_FAILED' },
-        surfaces: expect.arrayContaining([
-          expect.objectContaining({ surfaceId: 'desktop', version: '0.142.0', detected: true }),
-        ]),
+        surfaces: expect.arrayContaining([expect.objectContaining({ surfaceId: 'desktop', version: '0.142.0', detected: true })]),
       },
     });
   });
@@ -528,9 +497,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('reports an IDE metadata probe failure instead of claiming Codex is absent', async () => {
-    const gateway = gatewayWith(
-      probeReturning({ ...NOT_FOUND, ideExtensionError: 'ENOTDIR: extensions' }),
-    );
+    const gateway = gatewayWith(probeReturning({ ...NOT_FOUND, ideExtensionError: 'ENOTDIR: extensions' }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway)).toMatchObject({
@@ -562,9 +529,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('treats an unparseable probed version as a probe failure', async () => {
-    const gateway = gatewayWith(
-      probeReturning({ ...CLI_COMPATIBLE, cli: surface('not-a-version') }),
-    );
+    const gateway = gatewayWith(probeReturning({ ...CLI_COMPATIBLE, cli: surface('not-a-version') }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway).observed).toMatchObject({
@@ -577,9 +542,7 @@ describe('LocalAgentGateway catalog sync', () => {
     const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE));
 
     expect(gateway.hasPersistedRegistration()).toBe(false);
-    expect(gateway.listSessionCatalog()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ agentType: 'codex', provider: null }),
-    ]));
+    expect(gateway.listSessionCatalog()).toEqual(expect.arrayContaining([expect.objectContaining({ agentType: 'codex', provider: null })]));
     expect(thrownBy(() => gateway.listAgents())).toMatchObject({
       code: 'LOCAL_AGENT_GATEWAY_NOT_SYNCED',
     });
@@ -621,10 +584,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('reports a disabled plugin with its own reason instead of as missing', async () => {
-    const gateway = gatewayWith(
-      probeReturning(CLI_COMPATIBLE),
-      pluginProbeReturning({ ...PLUGIN_INSTALLED, pluginEnabled: false }),
-    );
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE), pluginProbeReturning({ ...PLUGIN_INSTALLED, pluginEnabled: false }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway).observed).toMatchObject({
@@ -652,10 +612,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('reports a plugin version mismatch as incompatible', async () => {
-    const gateway = gatewayWith(
-      probeReturning(CLI_COMPATIBLE),
-      pluginProbeReturning({ ...PLUGIN_INSTALLED, installedVersion: '0.0.9' }),
-    );
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE), pluginProbeReturning({ ...PLUGIN_INSTALLED, installedVersion: '0.0.9' }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway).observed).toMatchObject({
@@ -666,10 +623,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('asks for hook trust once a matching plugin is installed and enabled', async () => {
-    const gateway = gatewayWith(
-      probeReturning(CLI_COMPATIBLE),
-      pluginProbeReturning(PLUGIN_INSTALLED),
-    );
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE), pluginProbeReturning(PLUGIN_INSTALLED));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway).observed).toMatchObject({
@@ -685,10 +639,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   it('turns a plugin probe failure into ERROR instead of guessing installation state', async () => {
-    const gateway = gatewayWith(
-      probeReturning(CLI_COMPATIBLE),
-      pluginProbeReturning({ ...PLUGIN_NOT_INSTALLED, error: 'config.toml unreadable' }),
-    );
+    const gateway = gatewayWith(probeReturning(CLI_COMPATIBLE), pluginProbeReturning({ ...PLUGIN_NOT_INSTALLED, error: 'config.toml unreadable' }));
     await gateway.syncCatalog({ initialDeploymentSync: true });
 
     expect(codexProvider(gateway).observed).toMatchObject({
@@ -696,5 +647,4 @@ describe('LocalAgentGateway catalog sync', () => {
       reason: { code: 'CODEX_PROBE_FAILED' },
     });
   });
-
 });

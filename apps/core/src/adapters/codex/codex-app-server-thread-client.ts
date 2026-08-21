@@ -1,9 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { z } from 'zod';
-import {
-  CodexThreadReadUnavailable,
-  type CodexThreadReadClient,
-} from './codex-native-history-source.js';
+import { CodexThreadReadUnavailable, type CodexThreadReadClient } from './codex-native-history-source.js';
 import { codexProcessInvocation } from './codex-cli-process.js';
 import { terminateWindowsProcessTree } from './platform/windows-process-tree.js';
 
@@ -13,11 +10,13 @@ const CHILD_STDIN_CLOSE_GRACE_MS = 100;
 const CHILD_TERMINATION_GRACE_MS = 100;
 const CHILD_FORCE_EXIT_MAX_MS = 1_000;
 
-const responseSchema = z.object({
-  id: z.union([z.string(), z.number()]),
-  result: z.unknown().optional(),
-  error: z.object({ code: z.number().int(), message: z.string() }).passthrough().optional(),
-}).passthrough();
+const responseSchema = z
+  .object({
+    id: z.union([z.string(), z.number()]),
+    result: z.unknown().optional(),
+    error: z.object({ code: z.number().int(), message: z.string() }).passthrough().optional(),
+  })
+  .passthrough();
 
 interface PendingResponse {
   readonly resolve: (value: z.infer<typeof responseSchema>) => void;
@@ -58,10 +57,7 @@ function signalPosixProcessGroup(processGroupId: number, signal: NodeJS.Signals)
   }
 }
 
-async function waitForPosixProcessGroupExit(
-  processGroupId: number,
-  timeoutMs: number,
-): Promise<boolean> {
+async function waitForPosixProcessGroupExit(processGroupId: number, timeoutMs: number): Promise<boolean> {
   const deadlineAtMs = Date.now() + timeoutMs;
   while (posixProcessGroupAlive(processGroupId)) {
     if (Date.now() >= deadlineAtMs) return false;
@@ -70,10 +66,7 @@ async function waitForPosixProcessGroupExit(
   return true;
 }
 
-async function terminateChild(
-  child: ChildProcessWithoutNullStreams,
-  closed: Promise<void>,
-): Promise<void> {
+async function terminateChild(child: ChildProcessWithoutNullStreams, closed: Promise<void>): Promise<void> {
   child.stdin.end();
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -115,21 +108,11 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
     },
   ) {}
 
-  async read(input: {
-    nativeSessionId: string;
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<unknown> {
-    return this.run(input, (request) => request(
-      'thread/read',
-      { threadId: input.nativeSessionId, includeTurns: true },
-    ));
+  async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<unknown> {
+    return this.run(input, (request) => request('thread/read', { threadId: input.nativeSessionId, includeTurns: true }));
   }
 
-  async list(input: {
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<readonly { archived: boolean; page: unknown }[]> {
+  async list(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly { archived: boolean; page: unknown }[]> {
     return this.run(input, async (request) => {
       const pages: Array<{ archived: boolean; page: unknown }> = [];
       for (const archived of [false, true]) {
@@ -143,9 +126,7 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
             useStateDbOnly: true,
           });
           pages.push({ archived, page });
-          const nextCursor = z.object({ nextCursor: z.string().nullable() })
-            .passthrough()
-            .safeParse(page);
+          const nextCursor = z.object({ nextCursor: z.string().nullable() }).passthrough().safeParse(page);
           if (!nextCursor.success) throw new Error('CODEX_THREAD_LIST_INVALID');
           cursor = nextCursor.data.nextCursor;
           if (pages.length > 100) throw new Error('CODEX_THREAD_LIST_PAGE_LIMIT');
@@ -167,16 +148,12 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
       args: this.options.args ?? ['app-server', '--stdio'],
       codexHome: this.options.codexHome,
     });
-    const child = spawn(
-      invocation.executable,
-      invocation.args,
-      {
-        env: invocation.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-        detached: process.platform !== 'win32',
-      },
-    );
+    const child = spawn(invocation.executable, invocation.args, {
+      env: invocation.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let buffer = '';
@@ -234,8 +211,7 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
       }
     });
 
-    const waitFor = (id: number): Promise<z.infer<typeof responseSchema>> =>
-      new Promise((resolve, reject) => pending.set(String(id), { resolve, reject }));
+    const waitFor = (id: number): Promise<z.infer<typeof responseSchema>> => new Promise((resolve, reject) => pending.set(String(id), { resolve, reject }));
     const timer = setTimeout(() => fail(new Error('CODEX_THREAD_READ_DEADLINE')), remaining);
     const abort = (): void => fail(new Error('CODEX_THREAD_READ_CANCELLED'));
     input.signal.addEventListener('abort', abort, { once: true });
@@ -262,9 +238,7 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
         writeMessage(child, { id, method, params });
         const response = await pendingResponse;
         if (response.error !== undefined || response.result === undefined) {
-          throw new CodexThreadReadUnavailable(
-            response.error?.message ?? `${method} returned no result`,
-          );
+          throw new CodexThreadReadUnavailable(response.error?.message ?? `${method} returned no result`);
         }
         return response.result;
       };
@@ -282,10 +256,7 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
         await terminateChild(child, closed);
       } catch (cleanupError) {
         if (requestError !== null) {
-          throw new AggregateError(
-            [requestError, cleanupError],
-            'Codex app-server request and child cleanup both failed',
-          );
+          throw new AggregateError([requestError, cleanupError], 'Codex app-server request and child cleanup both failed');
         }
         throw cleanupError;
       }

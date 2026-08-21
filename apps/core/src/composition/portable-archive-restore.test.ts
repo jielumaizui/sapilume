@@ -23,10 +23,7 @@ function fixture(restoreEpoch = 0) {
   return value;
 }
 
-function operationStore(
-  store: PortableRestoreOperationStore,
-  overrides: Partial<PortableRestoreOperationStore>,
-): PortableRestoreOperationStore {
+function operationStore(store: PortableRestoreOperationStore, overrides: Partial<PortableRestoreOperationStore>): PortableRestoreOperationStore {
   return new Proxy(store, {
     get(target, property) {
       const override = overrides[property as keyof PortableRestoreOperationStore];
@@ -40,16 +37,21 @@ function operationStore(
 async function preview(value: ReturnType<typeof fixture>) {
   writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
   return value.coordinator.preview({
-    userId: value.userId, archivePath: value.archivePath,
-    passphrase: 'portable restore passphrase', nowMs: 10,
+    userId: value.userId,
+    archivePath: value.archivePath,
+    passphrase: 'portable restore passphrase',
+    nowMs: 10,
   });
 }
 
 function confirmInput(value: ReturnType<typeof fixture>, result: Awaited<ReturnType<typeof preview>>) {
   return {
-    userId: value.userId, operationId: result.operationId,
+    userId: value.userId,
+    operationId: result.operationId,
     previewBindingDigest: result.previewBindingDigest,
-    archivePath: value.archivePath, passphrase: 'portable restore passphrase', nowMs: 11,
+    archivePath: value.archivePath,
+    passphrase: 'portable restore passphrase',
+    nowMs: 11,
   };
 }
 
@@ -62,8 +64,10 @@ describe('portable archive restore coordinator', () => {
 
     const second = await preview(value);
     const third = await value.coordinator.preview({
-      userId: value.userId, archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase', nowMs: 12,
+      userId: value.userId,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 12,
     });
     expect(value.operations.find(second.operationId)).toBeNull();
     expect(value.operations.findForUser(value.userId)?.operationId).toBe(third.operationId);
@@ -74,14 +78,19 @@ describe('portable archive restore coordinator', () => {
     const value = fixture();
     writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
     const preview = await value.coordinator.preview({
-      userId: value.userId, archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase', nowMs: 10,
+      userId: value.userId,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 10,
     });
     expect(preview.archive.restoreEpoch).toBe(4);
     const accepted = await value.coordinator.confirm({
-      userId: value.userId, operationId: preview.operationId,
+      userId: value.userId,
+      operationId: preview.operationId,
       previewBindingDigest: preview.previewBindingDigest,
-      archivePath: value.archivePath, passphrase: 'portable restore passphrase', nowMs: 11,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 11,
     });
     expect(accepted).toEqual({ operationId: preview.operationId, state: 'ACCEPTED_FOR_RESTART', reconnect: true });
     expect(value.gracefulExit()).toBe(false);
@@ -113,15 +122,25 @@ describe('portable archive restore coordinator', () => {
     const value = fixture();
     writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
     const preview = await value.coordinator.preview({
-      userId: value.userId, archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase', nowMs: 10,
+      userId: value.userId,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 10,
     });
-    writeFileSync(value.archivePath, await portableTestArchive('another valid portable passphrase'), { flag: 'w', mode: 0o600 });
-    await expect(value.coordinator.confirm({
-      userId: value.userId, operationId: preview.operationId,
-      previewBindingDigest: preview.previewBindingDigest,
-      archivePath: value.archivePath, passphrase: 'another valid portable passphrase', nowMs: 11,
-    })).rejects.toThrow();
+    writeFileSync(value.archivePath, await portableTestArchive('another valid portable passphrase'), {
+      flag: 'w',
+      mode: 0o600,
+    });
+    await expect(
+      value.coordinator.confirm({
+        userId: value.userId,
+        operationId: preview.operationId,
+        previewBindingDigest: preview.previewBindingDigest,
+        archivePath: value.archivePath,
+        passphrase: 'another valid portable passphrase',
+        nowMs: 11,
+      }),
+    ).rejects.toThrow();
     expect(value.operations.find(preview.operationId)?.state).toBe('PREVIEWED');
     value.database.close();
   });
@@ -130,83 +149,90 @@ describe('portable archive restore coordinator', () => {
     const value = fixture(8);
     writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
     const preview = await value.coordinator.preview({
-      userId: value.userId, archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase', nowMs: 10,
+      userId: value.userId,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 10,
     });
     await value.coordinator.confirm({
-      userId: value.userId, operationId: preview.operationId,
+      userId: value.userId,
+      operationId: preview.operationId,
       previewBindingDigest: preview.previewBindingDigest,
-      archivePath: value.archivePath, passphrase: 'portable restore passphrase', nowMs: 11,
+      archivePath: value.archivePath,
+      passphrase: 'portable restore passphrase',
+      nowMs: 11,
     });
     expect(value.lifecycleStore.read()!.launcherControl.launcherView?.targetPair.restoreEpoch).toBe(9);
     value.database.close();
   });
 
-  it.each(['CONFIRMED', 'STAGING'] as const)(
-    'recovers the durable %s phase without a second target owner',
-    async (state) => {
-      const value = fixture();
-      const result = await preview(value);
-      const operation = value.operations.find(result.operationId)!;
-      value.sessions.revokeAll();
-      expect(value.operations.confirm({
+  it.each(['CONFIRMED', 'STAGING'] as const)('recovers the durable %s phase without a second target owner', async (state) => {
+    const value = fixture();
+    const result = await preview(value);
+    const operation = value.operations.find(result.operationId)!;
+    value.sessions.revokeAll();
+    expect(
+      value.operations.confirm({
         operationId: operation.operationId,
         expectedPreviewBindingDigest: operation.previewBindingDigest,
         archiveFileIdentity: operation.archiveFileIdentity,
         targetEmptyStateDigest: operation.targetEmptyStateDigest,
         confirmedAtMs: 11,
-      })).toBe(true);
-      if (state === 'STAGING') {
-        const staging = portableRestoreStagingIdentity(operation.operationId);
-        expect(value.operations.beginStaging({
+      }),
+    ).toBe(true);
+    if (state === 'STAGING') {
+      const staging = portableRestoreStagingIdentity(operation.operationId);
+      expect(
+        value.operations.beginStaging({
           operationId: operation.operationId,
           stagingDataGenerationId: staging.dataGenerationId,
           stagingGenerationPathToken: staging.generationPathToken,
           nowMs: 12,
-        })).toBe(true);
-        const root = prepareDataGenerationRoot({
-          generationsRoot: join(value.pair.dataDir, '..', '..'),
-          dataGenerationId: staging.dataGenerationId,
-          activePairBindingId: staging.activePairBindingId,
-          installationId: value.lifecycleStore.read()!.launcherControl.installationId,
-          controlCenterPort: value.lifecycleStore.read()!.launcherControl.controlCenterPort,
-          platform: value.pair.platform,
-        });
-        writeFileSync(join(root.dataDir, 'sapilume.db'), 'partial-crash-bytes', { mode: 0o600 });
-      }
-      await expect(value.makeCoordinator().confirm({
-        ...confirmInput(value, result), nowMs: state === 'STAGING' ? 13 : 11,
-      })).resolves.toMatchObject({
-        state: 'ACCEPTED_FOR_RESTART', reconnect: true,
+        }),
+      ).toBe(true);
+      const root = prepareDataGenerationRoot({
+        generationsRoot: join(value.pair.dataDir, '..', '..'),
+        dataGenerationId: staging.dataGenerationId,
+        activePairBindingId: staging.activePairBindingId,
+        installationId: value.lifecycleStore.read()!.launcherControl.installationId,
+        controlCenterPort: value.lifecycleStore.read()!.launcherControl.controlCenterPort,
+        platform: value.pair.platform,
       });
-      expect(value.operations.find(result.operationId)?.state).toBe('HANDED_OFF');
-      value.database.close();
-    },
-  );
+      writeFileSync(join(root.dataDir, 'sapilume.db'), 'partial-crash-bytes', { mode: 0o600 });
+    }
+    await expect(
+      value.makeCoordinator().confirm({
+        ...confirmInput(value, result),
+        nowMs: state === 'STAGING' ? 13 : 11,
+      }),
+    ).resolves.toMatchObject({
+      state: 'ACCEPTED_FOR_RESTART',
+      reconnect: true,
+    });
+    expect(value.operations.find(result.operationId)?.state).toBe('HANDED_OFF');
+    value.database.close();
+  });
 
-  it.each(['VALIDATED', 'HANDOFF_PREPARED'] as const)(
-    'reattests the %s crash state before accepting the same baton',
-    async (crashState) => {
-      const value = fixture();
-      const result = await preview(value);
-      const crash = new Error(`simulated hard crash at ${crashState}`);
-      const originalPrepare = value.operations.prepareHandoff.bind(value.operations);
-      const crashingStore = operationStore(value.operations, {
-        prepareHandoff: (...args) => {
-          if (crashState === 'HANDOFF_PREPARED') originalPrepare(...args);
-          throw crash;
-        },
-      });
-      await expect(value.makeCoordinator({ operations: crashingStore }).confirm(confirmInput(value, result)))
-        .rejects.toBe(crash);
-      expect(value.operations.find(result.operationId)?.state).toBe(crashState);
-      await expect(value.makeCoordinator().confirm(confirmInput(value, result))).resolves.toMatchObject({
-        state: 'ACCEPTED_FOR_RESTART', reconnect: true,
-      });
-      expect(value.operations.find(result.operationId)?.state).toBe('HANDED_OFF');
-      value.database.close();
-    },
-  );
+  it.each(['VALIDATED', 'HANDOFF_PREPARED'] as const)('reattests the %s crash state before accepting the same baton', async (crashState) => {
+    const value = fixture();
+    const result = await preview(value);
+    const crash = new Error(`simulated hard crash at ${crashState}`);
+    const originalPrepare = value.operations.prepareHandoff.bind(value.operations);
+    const crashingStore = operationStore(value.operations, {
+      prepareHandoff: (...args) => {
+        if (crashState === 'HANDOFF_PREPARED') originalPrepare(...args);
+        throw crash;
+      },
+    });
+    await expect(value.makeCoordinator({ operations: crashingStore }).confirm(confirmInput(value, result))).rejects.toBe(crash);
+    expect(value.operations.find(result.operationId)?.state).toBe(crashState);
+    await expect(value.makeCoordinator().confirm(confirmInput(value, result))).resolves.toMatchObject({
+      state: 'ACCEPTED_FOR_RESTART',
+      reconnect: true,
+    });
+    expect(value.operations.find(result.operationId)?.state).toBe('HANDED_OFF');
+    value.database.close();
+  });
 
   it('keeps a session-revoke crash PREVIEWED and resumes only after a new authenticated confirmation', async () => {
     const value = fixture();
@@ -214,24 +240,25 @@ describe('portable archive restore coordinator', () => {
     let crashOnce = true;
     const sessions = new Proxy<WebSessions>(value.sessions, {
       get(target, property) {
-        if (property === 'revokeAll') return () => {
-          const revoked = target.revokeAll();
-          if (crashOnce) {
-            crashOnce = false;
-            throw new Error('simulated crash after session revoke');
-          }
-          return revoked;
-        };
+        if (property === 'revokeAll')
+          return () => {
+            const revoked = target.revokeAll();
+            if (crashOnce) {
+              crashOnce = false;
+              throw new Error('simulated crash after session revoke');
+            }
+            return revoked;
+          };
         const member = Reflect.get(target, property);
         return typeof member === 'function' ? member.bind(target) : member;
       },
     });
-    await expect(value.makeCoordinator({ sessions }).confirm(confirmInput(value, result)))
-      .rejects.toThrow('simulated crash after session revoke');
+    await expect(value.makeCoordinator({ sessions }).confirm(confirmInput(value, result))).rejects.toThrow('simulated crash after session revoke');
     expect(value.operations.find(result.operationId)?.state).toBe('PREVIEWED');
     expect(value.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_web_sessions')?.count).toBe(0);
     await expect(value.makeCoordinator({ sessions }).confirm(confirmInput(value, result))).resolves.toMatchObject({
-      state: 'ACCEPTED_FOR_RESTART', reconnect: true,
+      state: 'ACCEPTED_FOR_RESTART',
+      reconnect: true,
     });
     value.database.close();
   });
@@ -244,18 +271,18 @@ describe('portable archive restore coordinator', () => {
       prepareHandoff: (...args) => {
         const prepared = originalPrepare(...args);
         const stagingId = value.operations.find(result.operationId)!.stagingDataGenerationId!;
-        writeFileSync(
-          join(value.pair.dataDir, '..', stagingId, 'sapilume.db'),
-          'drifted-after-validation',
-          { flag: 'w', mode: 0o600 },
-        );
+        writeFileSync(join(value.pair.dataDir, '..', stagingId, 'sapilume.db'), 'drifted-after-validation', {
+          flag: 'w',
+          mode: 0o600,
+        });
         return prepared;
       },
     });
-    await expect(value.makeCoordinator({ operations: driftingStore }).confirm(confirmInput(value, result)))
-      .rejects.toThrow('receipt no longer attests');
+    await expect(value.makeCoordinator({ operations: driftingStore }).confirm(confirmInput(value, result))).rejects.toThrow('receipt no longer attests');
     expect(value.operations.find(result.operationId)).toMatchObject({
-      state: 'FAILED', failureCode: 'HANDOFF_PREPARATION_FAILED', stagingDataGenerationId: null,
+      state: 'FAILED',
+      failureCode: 'HANDOFF_PREPARATION_FAILED',
+      stagingDataGenerationId: null,
     });
     expect(value.lifecycleStore.read()!).toMatchObject({
       launcherControl: { applicationBarrier: { mode: 'OPEN' }, operationControl: null },

@@ -1,10 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
-import {
-  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH } from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 
 export const HERMES_PLUGIN_MANIFEST_FILENAME = 'plugin.yaml';
@@ -216,11 +213,13 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
 }
 
 export function isHermesPluginExpectationAbsolute(expectation: HermesPluginExpectation): boolean {
-  return isAbsolute(expectation.nodePath) &&
+  return (
+    isAbsolute(expectation.nodePath) &&
     isAbsolute(expectation.bridgeMainPath) &&
     isAbsolute(expectation.dataDir) &&
     isAbsolute(expectation.installationIdPath) &&
-    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId);
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId)
+  );
 }
 
 /** A data-dir scoped, non-secret installation identity; it is written once by the installer. */

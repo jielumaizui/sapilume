@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import {
-  developmentExecutableContract,
-  DevelopmentExecutableInvalid,
-} from './development-executable-contract.js';
+import { developmentExecutableContract, DevelopmentExecutableInvalid } from './development-executable-contract.js';
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 const files = [
@@ -39,8 +36,7 @@ describe('development executable contract', () => {
       [files[1]!, files[0]!, { ...files[0]!, path: 'CONTROL-CENTER/index.html' }],
     ];
     for (const candidate of candidates) {
-      expect(() => developmentExecutableContract({ platform: 'darwin', arch: 'arm64', files: candidate }))
-        .toThrow(DevelopmentExecutableInvalid);
+      expect(() => developmentExecutableContract({ platform: 'darwin', arch: 'arm64', files: candidate })).toThrow(DevelopmentExecutableInvalid);
     }
   });
 });

@@ -7,9 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { canonicalStandingFromManifest, validateP2Standing } from './p2-standing-consistency-lib.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT
-  ? resolve(process.env.SAPILUME_BLUEPRINT_ROOT)
-  : resolve(repoRoot, '../Desktop/sapilume系统蓝图');
+const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT ? resolve(process.env.SAPILUME_BLUEPRINT_ROOT) : resolve(repoRoot, '../Desktop/sapilume系统蓝图');
 const readProduct = (path) => readFileSync(resolve(repoRoot, path), 'utf8');
 const readBlueprint = (path) => readFileSync(resolve(blueprintRoot, path), 'utf8');
 const restoreSchemaClassificationBytes = readProduct('scripts/p2-restore-schema-classification.v1.json');

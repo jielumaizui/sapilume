@@ -1,7 +1,8 @@
 import type { ControlCenterServerOptions } from '../adapters/loopback-http/server.js';
 import type { CoreStack } from './core-stack.js';
 
-type StackBoundServerOptions = Pick<ControlCenterServerOptions,
+type StackBoundServerOptions = Pick<
+  ControlCenterServerOptions,
   | 'sessions'
   | 'userControl'
   | 'dataLifecycle'
@@ -77,9 +78,6 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
 }
 
 /** Rebinds every database-owned HTTP port after an online restore. */
-export function bindCoreStackToServerOptions(
-  target: ControlCenterServerOptions,
-  stack: CoreStack,
-): void {
+export function bindCoreStackToServerOptions(target: ControlCenterServerOptions, stack: CoreStack): void {
   Object.assign(target, coreStackServerOptions(stack));
 }

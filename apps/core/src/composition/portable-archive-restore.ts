@@ -11,7 +11,7 @@ import type { WebSessions } from './web-sessions.js';
 import { dataGenerationDatabasePath, prepareDataGenerationRoot } from './data-generation-materializer.js';
 import type { ActivePair } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import type { InstallLayout } from './install-layout.js';
 import { removeLifecycleDataGeneration } from './lifecycle-owned-artifact-cleanup.js';
 import { readPortableArchive, type PortableArchiveSemanticReadReceipt } from './portable-archive-reader.js';
@@ -61,8 +61,7 @@ export function portableRestoreStagingIdentity(operationId: string): {
 }
 
 function validateArchive(receipt: PortableArchiveSemanticReadReceipt): void {
-  if (receipt.databaseSchemaVersion < 29 || receipt.databaseSchemaVersion > 31
-    || !Number.isSafeInteger(receipt.restoreEpoch) || receipt.restoreEpoch < 0) {
+  if (receipt.databaseSchemaVersion < 29 || receipt.databaseSchemaVersion > 31 || !Number.isSafeInteger(receipt.restoreEpoch) || receipt.restoreEpoch < 0) {
     throw invalid('archive schema or restore epoch is unsupported');
   }
 }
@@ -104,25 +103,27 @@ export interface PortableRestoreAccepted {
 export class PortableArchiveRestoreCoordinator {
   private readonly activation: PortableRestoreActivationCoordinator;
 
-  constructor(private readonly dependencies: {
-    readonly database: import('../adapters/sqlite/database.js').SqliteDatabase;
-    readonly operations: PortableRestoreOperationStore;
-    readonly lifecycleStore: InstallationLifecycleStore;
-    readonly lifecycleBaton: InstallationLifecycleLockBaton;
-    readonly lifecyclePair: ActivePair;
-    readonly layout: Pick<InstallLayout, 'generationsRoot'>;
-    readonly migrationsDir: string;
-    readonly installationId: string;
-    readonly controlCenterPort: number;
-    readonly dataDir: string;
-    readonly sqliteBusyTimeoutMs: number;
-    readonly sessions: WebSessions;
-    readonly sessionBootstrap: WebSessionBootstrap;
-    readonly admissionGate: ApplicationAdmissionGate;
-    readonly drainOwnerWrites: () => Promise<void>;
-    readonly resumeOwnerWrites: () => void;
-    readonly scheduleGracefulExit: () => void;
-  }) {
+  constructor(
+    private readonly dependencies: {
+      readonly database: import('../adapters/sqlite/database.js').SqliteDatabase;
+      readonly operations: PortableRestoreOperationStore;
+      readonly lifecycleStore: InstallationLifecycleStore;
+      readonly lifecycleBaton: InstallationLifecycleLockBaton;
+      readonly lifecyclePair: ActivePair;
+      readonly layout: Pick<InstallLayout, 'generationsRoot'>;
+      readonly migrationsDir: string;
+      readonly installationId: string;
+      readonly controlCenterPort: number;
+      readonly dataDir: string;
+      readonly sqliteBusyTimeoutMs: number;
+      readonly sessions: WebSessions;
+      readonly sessionBootstrap: WebSessionBootstrap;
+      readonly admissionGate: ApplicationAdmissionGate;
+      readonly drainOwnerWrites: () => Promise<void>;
+      readonly resumeOwnerWrites: () => void;
+      readonly scheduleGracefulExit: () => void;
+    },
+  ) {
     this.activation = new PortableRestoreActivationCoordinator(dependencies.lifecycleStore, dependencies.operations);
   }
 
@@ -140,13 +141,20 @@ export class PortableArchiveRestoreCoordinator {
       pass: 'restore-preview',
       requestedPath: input.archivePath,
       sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
-      consume: ({ chunks, inventory, relationships }) => readPortableArchive({
-        chunks, passphrase: input.passphrase, inventory, relationships,
-      }),
+      consume: ({ chunks, inventory, relationships }) =>
+        readPortableArchive({
+          chunks,
+          passphrase: input.passphrase,
+          inventory,
+          relationships,
+        }),
     });
     validateArchive(inspected.result);
     this.discardExistingOperation(input.userId, input.nowMs);
-    const target = inspectPortableRestoreTarget({ database: this.dependencies.database, currentRestoreOperationId: null });
+    const target = inspectPortableRestoreTarget({
+      database: this.dependencies.database,
+      currentRestoreOperationId: null,
+    });
     if (target.bootstrapUserId !== input.userId) throw invalid('request user is not the exact empty bootstrap user');
     const nextRestoreEpoch = Math.max(this.dependencies.lifecyclePair.restoreEpoch, inspected.result.restoreEpoch) + 1;
     if (!Number.isSafeInteger(nextRestoreEpoch)) throw invalid('next restore epoch is unsafe');
@@ -172,8 +180,12 @@ export class PortableArchiveRestoreCoordinator {
 
   cancel(input: { readonly userId: string; readonly operationId: string; readonly nowMs: number }): void {
     const operation = this.dependencies.operations.find(input.operationId);
-    if (operation === null || operation.userId !== input.userId || operation.state !== 'PREVIEWED'
-      || !this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)) {
+    if (
+      operation === null ||
+      operation.userId !== input.userId ||
+      operation.state !== 'PREVIEWED' ||
+      !this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)
+    ) {
       throw invalid('restore preview is absent or no longer cancellable');
     }
   }
@@ -196,13 +208,16 @@ export class PortableArchiveRestoreCoordinator {
       this.dependencies.sessions.revokeAll();
       this.dependencies.sessionBootstrap.invalidateTickets();
       const target = this.inspectTarget(operation.operationId);
-      if (!this.dependencies.operations.confirm({
-        operationId: operation.operationId,
-        expectedPreviewBindingDigest: input.previewBindingDigest,
-        archiveFileIdentity: operation.archiveFileIdentity,
-        targetEmptyStateDigest: target.targetEmptyDigest,
-        confirmedAtMs: input.nowMs,
-      })) throw invalid('preview confirmation binding changed');
+      if (
+        !this.dependencies.operations.confirm({
+          operationId: operation.operationId,
+          expectedPreviewBindingDigest: input.previewBindingDigest,
+          archiveFileIdentity: operation.archiveFileIdentity,
+          targetEmptyStateDigest: target.targetEmptyDigest,
+          confirmedAtMs: input.nowMs,
+        })
+      )
+        throw invalid('preview confirmation binding changed');
       operation = this.requireOperation(input);
     }
     const pair = await this.ensureValidatedTarget(operation, input, confirmation);
@@ -215,13 +230,21 @@ export class PortableArchiveRestoreCoordinator {
         archive: confirmation,
         restoreEpoch: operation.nextRestoreEpoch,
         checks: {
-          quickCheck: 'PASSED', foreignKeyCheck: 'PASSED', ownerReferentialCheck: 'PASSED',
-          portableRoundTripCheck: 'PASSED', dbBindingCheck: 'PASSED',
+          quickCheck: 'PASSED',
+          foreignKeyCheck: 'PASSED',
+          ownerReferentialCheck: 'PASSED',
+          portableRoundTripCheck: 'PASSED',
+          dbBindingCheck: 'PASSED',
         },
       },
       validatedAtMs: operation.confirmedAtMs!,
     });
-    const handoff = portableRestoreHandoffDigest({ operation, previousPair: this.dependencies.lifecyclePair, targetPair: pair, stagingValidationReceipt: staging });
+    const handoff = portableRestoreHandoffDigest({
+      operation,
+      previousPair: this.dependencies.lifecyclePair,
+      targetPair: pair,
+      stagingValidationReceipt: staging,
+    });
     if (operation.state === 'VALIDATED') {
       if (!this.dependencies.operations.prepareHandoff(operation.operationId, handoff, input.nowMs)) throw invalid('handoff preparation changed');
       operation = this.dependencies.operations.find(operation.operationId)!;
@@ -268,12 +291,15 @@ export class PortableArchiveRestoreCoordinator {
 
   private failUnacceptedHandoff(operationId: string, pair: ActivePair, nowMs: number): void {
     const lifecycle = this.dependencies.lifecycleStore.read();
-    if (lifecycle === null || lifecycle.coordinatorPayload.currentOperation !== null
-      || lifecycle.coordinatorPayload.terminalReceipts.some((receipt) => receipt.operationId === operationId)
-      || lifecycle.launcherControl.operationControl !== null
-      || lifecycle.launcherControl.applicationBarrier.mode !== 'OPEN'
-      || lifecycle.launcherControl.installationState.mode !== 'ACTIVE'
-      || lifecycle.launcherControl.installationState.activePair.pairId !== this.dependencies.lifecyclePair.pairId) {
+    if (
+      lifecycle === null ||
+      lifecycle.coordinatorPayload.currentOperation !== null ||
+      lifecycle.coordinatorPayload.terminalReceipts.some((receipt) => receipt.operationId === operationId) ||
+      lifecycle.launcherControl.operationControl !== null ||
+      lifecycle.launcherControl.applicationBarrier.mode !== 'OPEN' ||
+      lifecycle.launcherControl.installationState.mode !== 'ACTIVE' ||
+      lifecycle.launcherControl.installationState.activePair.pairId !== this.dependencies.lifecyclePair.pairId
+    ) {
       throw invalid('cannot prove that lifecycle declined the restore baton');
     }
     if (!this.dependencies.operations.markCleanupPending(operationId, 'HANDOFF_PREPARATION_FAILED', nowMs)) {
@@ -318,13 +344,16 @@ export class PortableArchiveRestoreCoordinator {
           controlCenterPort: this.dependencies.controlCenterPort,
           platform: this.dependencies.lifecyclePair.platform,
         });
-        removeLifecycleDataGeneration(targetPair({
-          previous: this.dependencies.lifecyclePair,
-          operationId: operation.operationId,
-          ...root,
-          restoreEpoch: operation.nextRestoreEpoch,
-          schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
-        }), this.dependencies.layout);
+        removeLifecycleDataGeneration(
+          targetPair({
+            previous: this.dependencies.lifecyclePair,
+            operationId: operation.operationId,
+            ...root,
+            restoreEpoch: operation.nextRestoreEpoch,
+            schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
+          }),
+          this.dependencies.layout,
+        );
       }
     }
     if (!this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)) {
@@ -334,29 +363,44 @@ export class PortableArchiveRestoreCoordinator {
 
   private requirePreviewLifecycle() {
     const current = this.dependencies.lifecycleStore.read();
-    if (current === null || current.launcherControl.installationState.mode !== 'ACTIVE'
-      || current.launcherControl.applicationBarrier.mode !== 'OPEN'
-      || current.launcherControl.operationControl !== null || current.coordinatorPayload.currentOperation !== null
-      || current.launcherControl.installationState.activePair.pairId !== this.dependencies.lifecyclePair.pairId) {
+    if (
+      current === null ||
+      current.launcherControl.installationState.mode !== 'ACTIVE' ||
+      current.launcherControl.applicationBarrier.mode !== 'OPEN' ||
+      current.launcherControl.operationControl !== null ||
+      current.coordinatorPayload.currentOperation !== null ||
+      current.launcherControl.installationState.activePair.pairId !== this.dependencies.lifecyclePair.pairId
+    ) {
       throw invalid('installation lifecycle is not available for restore preview');
     }
     return current;
   }
 
-  private requireOperation(input: { readonly operationId: string; readonly userId: string; readonly previewBindingDigest: string }): PortableRestoreOperationView {
+  private requireOperation(input: {
+    readonly operationId: string;
+    readonly userId: string;
+    readonly previewBindingDigest: string;
+  }): PortableRestoreOperationView {
     const operation = this.dependencies.operations.find(input.operationId);
-    if (operation === null || operation.userId !== input.userId || operation.previewBindingDigest !== input.previewBindingDigest
-      || !['PREVIEWED', 'CONFIRMED', 'STAGING', 'VALIDATED', 'HANDOFF_PREPARED', 'HANDED_OFF'].includes(operation.state)) {
+    if (
+      operation === null ||
+      operation.userId !== input.userId ||
+      operation.previewBindingDigest !== input.previewBindingDigest ||
+      !['PREVIEWED', 'CONFIRMED', 'STAGING', 'VALIDATED', 'HANDOFF_PREPARED', 'HANDED_OFF'].includes(operation.state)
+    ) {
       throw invalid('restore operation is absent or unavailable');
     }
     return operation;
   }
 
   private inspectTarget(operationId: string): PortableRestoreTargetInspection {
-    const target = inspectPortableRestoreTarget({ database: this.dependencies.database, currentRestoreOperationId: operationId });
+    const target = inspectPortableRestoreTarget({
+      database: this.dependencies.database,
+      currentRestoreOperationId: operationId,
+    });
     const operation = this.dependencies.operations.find(operationId);
-    if (operation === null || target.targetEmptyDigest !== operation.targetEmptyStateDigest
-      || target.bootstrapUserId !== operation.userId) throw invalid('empty target changed');
+    if (operation === null || target.targetEmptyDigest !== operation.targetEmptyStateDigest || target.bootstrapUserId !== operation.userId)
+      throw invalid('empty target changed');
     return target;
   }
 
@@ -371,25 +415,39 @@ export class PortableArchiveRestoreCoordinator {
       requestedPath: input.archivePath,
       expectedIdentity: operation.archiveFileIdentity,
       sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
-      consume: ({ chunks, inventory, relationships }) => readPortableArchive({
-        chunks, passphrase: input.passphrase, inventory, relationships,
-      }),
+      consume: ({ chunks, inventory, relationships }) =>
+        readPortableArchive({
+          chunks,
+          passphrase: input.passphrase,
+          inventory,
+          relationships,
+        }),
     });
     return inspected.result;
   }
 
   private async ensureValidatedTarget(
     operation: PortableRestoreOperationView,
-    input: { readonly operationId: string; readonly archivePath: string; readonly passphrase: string; readonly nowMs: number },
+    input: {
+      readonly operationId: string;
+      readonly archivePath: string;
+      readonly passphrase: string;
+      readonly nowMs: number;
+    },
     confirmation: PortableArchiveSemanticReadReceipt,
   ): Promise<ActivePair> {
     const staging = portableRestoreStagingIdentity(operation.operationId);
     const { dataGenerationId, activePairBindingId, generationPathToken: pathToken } = staging;
     if (operation.state === 'CONFIRMED') {
-      if (!this.dependencies.operations.beginStaging({
-        operationId: operation.operationId, stagingDataGenerationId: dataGenerationId,
-        stagingGenerationPathToken: pathToken, nowMs: input.nowMs,
-      })) throw invalid('staging allocation changed');
+      if (
+        !this.dependencies.operations.beginStaging({
+          operationId: operation.operationId,
+          stagingDataGenerationId: dataGenerationId,
+          stagingGenerationPathToken: pathToken,
+          nowMs: input.nowMs,
+        })
+      )
+        throw invalid('staging allocation changed');
       operation = this.dependencies.operations.find(operation.operationId)!;
     }
     if (operation.stagingDataGenerationId !== dataGenerationId || operation.stagingGenerationPathToken !== pathToken) {
@@ -400,14 +458,17 @@ export class PortableArchiveRestoreCoordinator {
       if (!existsSync(expectedDataDir)) throw invalid('handoff-prepared staging generation is absent');
       const root = prepareDataGenerationRoot({
         generationsRoot: this.dependencies.layout.generationsRoot,
-        dataGenerationId, activePairBindingId,
+        dataGenerationId,
+        activePairBindingId,
         installationId: this.dependencies.installationId,
         controlCenterPort: this.dependencies.controlCenterPort,
         platform: this.dependencies.lifecyclePair.platform,
       });
       return targetPair({
-        previous: this.dependencies.lifecyclePair, operationId: operation.operationId,
-        ...root, restoreEpoch: operation.nextRestoreEpoch,
+        previous: this.dependencies.lifecyclePair,
+        operationId: operation.operationId,
+        ...root,
+        restoreEpoch: operation.nextRestoreEpoch,
         schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
       });
     }
@@ -415,24 +476,37 @@ export class PortableArchiveRestoreCoordinator {
     const expectedDataDir = join(this.dependencies.layout.generationsRoot, 'data', dataGenerationId);
     if (existsSync(expectedDataDir)) {
       const existingRoot = prepareDataGenerationRoot({
-        generationsRoot: this.dependencies.layout.generationsRoot, dataGenerationId, activePairBindingId,
-        installationId: this.dependencies.installationId, controlCenterPort: this.dependencies.controlCenterPort,
+        generationsRoot: this.dependencies.layout.generationsRoot,
+        dataGenerationId,
+        activePairBindingId,
+        installationId: this.dependencies.installationId,
+        controlCenterPort: this.dependencies.controlCenterPort,
         platform: this.dependencies.lifecyclePair.platform,
       });
-      removeLifecycleDataGeneration(targetPair({
-        previous: this.dependencies.lifecyclePair, operationId: operation.operationId,
-        ...existingRoot, restoreEpoch: operation.nextRestoreEpoch,
-        schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
-      }), this.dependencies.layout);
+      removeLifecycleDataGeneration(
+        targetPair({
+          previous: this.dependencies.lifecyclePair,
+          operationId: operation.operationId,
+          ...existingRoot,
+          restoreEpoch: operation.nextRestoreEpoch,
+          schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
+        }),
+        this.dependencies.layout,
+      );
     }
     const root = prepareDataGenerationRoot({
-      generationsRoot: this.dependencies.layout.generationsRoot, dataGenerationId, activePairBindingId,
-      installationId: this.dependencies.installationId, controlCenterPort: this.dependencies.controlCenterPort,
+      generationsRoot: this.dependencies.layout.generationsRoot,
+      dataGenerationId,
+      activePairBindingId,
+      installationId: this.dependencies.installationId,
+      controlCenterPort: this.dependencies.controlCenterPort,
       platform: this.dependencies.lifecyclePair.platform,
     });
     const pair = targetPair({
-      previous: this.dependencies.lifecyclePair, operationId: operation.operationId,
-      ...root, restoreEpoch: operation.nextRestoreEpoch,
+      previous: this.dependencies.lifecyclePair,
+      operationId: operation.operationId,
+      ...root,
+      restoreEpoch: operation.nextRestoreEpoch,
       schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
     });
     let database: ReturnType<typeof openDatabase> | null = null;
@@ -447,29 +521,38 @@ export class PortableArchiveRestoreCoordinator {
         requestedPath: input.archivePath,
         expectedIdentity: operation.archiveFileIdentity,
         sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
-        consume: ({ chunks, inventory, relationships }) => restorePortableArchiveToStaging({
-          database: database!, chunks, passphrase: input.passphrase, inventory, relationships,
-          restoredAtMs: operation.confirmedAtMs!,
-          targetRestoreEpoch: operation.targetRestoreEpoch,
-          installation: {
-            installationId: this.dependencies.installationId,
-            controlCenterPort: this.dependencies.controlCenterPort,
-            dataGenerationId,
-            activePairBindingId,
-          },
-        }),
+        consume: ({ chunks, inventory, relationships }) =>
+          restorePortableArchiveToStaging({
+            database: database!,
+            chunks,
+            passphrase: input.passphrase,
+            inventory,
+            relationships,
+            restoredAtMs: operation.confirmedAtMs!,
+            targetRestoreEpoch: operation.targetRestoreEpoch,
+            installation: {
+              installationId: this.dependencies.installationId,
+              controlCenterPort: this.dependencies.controlCenterPort,
+              dataGenerationId,
+              activePairBindingId,
+            },
+          }),
       });
-      if (restored.result.restoreEpoch !== operation.nextRestoreEpoch
-        || restored.result.archive.publicHeader.archiveId !== confirmation.publicHeader.archiveId) {
+      if (
+        restored.result.restoreEpoch !== operation.nextRestoreEpoch ||
+        restored.result.archive.publicHeader.archiveId !== confirmation.publicHeader.archiveId
+      ) {
         throw invalid('staging restore differs from confirmed archive');
       }
       database.disableWriteAheadLog();
       database.close();
       database = null;
       const attested = attestPortableStagingGeneration({
-        pair, installationId: this.dependencies.installationId,
+        pair,
+        installationId: this.dependencies.installationId,
         controlCenterPort: this.dependencies.controlCenterPort,
-        restore: restored.result, validatedAtMs: operation.confirmedAtMs!,
+        restore: restored.result,
+        validatedAtMs: operation.confirmedAtMs!,
       });
       if (attested.restoreEpoch !== operation.nextRestoreEpoch) throw invalid('staging attestation restore epoch differs');
       if (operation.state === 'STAGING' && !this.dependencies.operations.markValidated(operation.operationId, input.nowMs)) {

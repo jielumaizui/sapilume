@@ -1,7 +1,4 @@
-import {
-  exactEligibleDataUseGrant,
-  type DataEligibility,
-} from '../data-lifecycle/data-lifecycle.js';
+import { exactEligibleDataUseGrant, type DataEligibility } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import {
   COGNITION_CONSOLIDATION_MODEL_PURPOSE,
@@ -12,10 +9,7 @@ import {
 import type { CognitionModelResolution } from './cognition-persistence-contract.js';
 
 /** Pure encoding of the exact DataLifecycle question for one LLM resolution. */
-export function cognitionModelPermissionScope(
-  model: CognitionModelResolution,
-  modelPurpose: CognitionModelPurpose = COGNITION_INTERPRETATION_MODEL_PURPOSE,
-) {
+export function cognitionModelPermissionScope(model: CognitionModelResolution, modelPurpose: CognitionModelPurpose = COGNITION_INTERPRETATION_MODEL_PURPOSE) {
   return exactDataUseScope({
     processingLocation: 'REMOTE',
     provider: model.profileId,
@@ -49,10 +43,6 @@ export function freezeCognitionModelPermission(
   };
 }
 
-export function cognitionModelPurposeFor(
-  operationKind: 'INTERPRETATION' | 'CONSOLIDATION',
-): CognitionModelPurpose {
-  return operationKind === 'CONSOLIDATION'
-    ? COGNITION_CONSOLIDATION_MODEL_PURPOSE
-    : COGNITION_INTERPRETATION_MODEL_PURPOSE;
+export function cognitionModelPurposeFor(operationKind: 'INTERPRETATION' | 'CONSOLIDATION'): CognitionModelPurpose {
+  return operationKind === 'CONSOLIDATION' ? COGNITION_CONSOLIDATION_MODEL_PURPOSE : COGNITION_INTERPRETATION_MODEL_PURPOSE;
 }

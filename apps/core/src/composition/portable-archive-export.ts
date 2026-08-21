@@ -6,15 +6,15 @@ import { openReadonlyDatabase, type SqliteDatabase } from '../adapters/sqlite/da
 import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/portable-archive-relationship-index.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { SqliteUserControlPortableExportRepository } from '../adapters/sqlite/user-control-portable-export-repository.js';
-import type { PortableArchiveOperationStore, PortableArchiveOperationView, PortableContentPin } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
-import {
-  PORTABLE_ARCHIVE_MAX_BYTES,
-  PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS,
-} from '../modules/data-lifecycle/portable-archive-limits.js';
+import type {
+  PortableArchiveOperationStore,
+  PortableArchiveOperationView,
+  PortableContentPin,
+} from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import {
   createPortableArchiveCutDescriptor,
   createPortableSnapshotIdentity,
-  parsePortableArchiveCutDescriptor,
   updatePortableContentPinDigest,
 } from '../modules/data-lifecycle/portable-archive-cut.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -32,17 +32,14 @@ import {
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
-import type { PortableArchiveCut, PortableArchiveLogicalItem } from './portable-archive-semantic.js';
+import type { PortableArchiveLogicalItem } from './portable-archive-semantic.js';
 import { portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
 import { readPortableArchive } from './portable-archive-reader.js';
 import { isPortableArchivePassphrase } from './portable-archive-format.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
-import {
-  createPortableOwnerCodecs,
-  type PortableOwnerId,
-} from './portable-owner-records.js';
+import { createPortableOwnerCodecs } from './portable-owner-records.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
-import { PortableArchiveExportError, portableArchiveInvalid } from './portable-archive-errors.js';
+import { PortableArchiveExportError } from './portable-archive-errors.js';
 import {
   cleanupPortableScratchLeaf,
   createPortableScratchLeaf,
@@ -67,124 +64,19 @@ const PIN_BATCH_SIZE = 1_000;
 export const PORTABLE_ARCHIVE_PREVIEW_TTL_MS = 10 * 60 * 1000;
 export { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 
-export interface PortableArchiveOwnerPreview {
-  readonly ownerId: PortableOwnerId;
-  readonly recordCount: number;
-  readonly contentRefCount: number;
-  readonly logicalBytes: number;
-}
-
-export interface PortableArchiveCutPreview {
-  readonly operationId: string;
-  readonly userId: string;
-  readonly cutCreatedAtMs: number;
-  readonly expiresAtMs: number;
-  readonly cutDescriptorSha256: string;
-  readonly snapshotSha256: string;
-  readonly snapshotBytes: number;
-  readonly pinCount: number;
-  readonly pinDigest: string;
-  readonly databaseSchemaVersion: number;
-  readonly restoreEpoch: number;
-  readonly ownerRecordCount: number;
-  readonly ownerRecordBytes: number;
-  readonly contentBytes: number;
-  readonly totalItems: number;
-  readonly totalBytes: number;
-  readonly owners: readonly PortableArchiveOwnerPreview[];
-}
-
-/** Safe durable state projection for the loopback/UI consumer. */
-export interface PortableArchiveOperationStatus {
-  readonly operationId: string;
-  readonly state: PortableArchiveOperationView['state'];
-  readonly completedItems: number;
-  readonly totalItems: number;
-  readonly completedBytes: number;
-  readonly totalBytes: number;
-  readonly cleanupState: PortableArchiveOperationView['cleanupState'];
-  readonly failureCode: string | null;
-  readonly createdAtMs: number;
-  readonly expiresAtMs: number;
-  readonly updatedAtMs: number;
-  readonly completedAtMs: number | null;
-  readonly archive: {
-    readonly sha256: string;
-    readonly bytes: number;
-  } | null;
-}
-
-interface PortableArchiveExportInput {
-  readonly operationId: string;
-  readonly passphrase: string;
-  readonly destinationPath: string;
-  readonly nowMs: number;
-  readonly signal?: AbortSignal | undefined;
-}
-
-function invalid(detail: string): Error {
-  return portableArchiveInvalid(detail);
-}
-
-function schemaVersion(snapshot: SqliteDatabase): number {
-  const metadata = snapshot.get<{ schema_family: string; payload_kind: string; schema_version: number }>(
-    'SELECT schema_family, payload_kind, schema_version FROM sl_schema_metadata WHERE metadata_id = 1',
-  );
-  if (metadata === undefined || metadata.schema_family !== 'sapilume-global-v1' || metadata.payload_kind !== 'RUNTIME'
-    || !Number.isSafeInteger(metadata.schema_version) || metadata.schema_version < 1) throw invalid('schema');
-  return metadata.schema_version;
-}
-
-function snapshotReservationBytes(database: SqliteDatabase): number {
-  const pageSize = database.get<{ page_size: number }>('PRAGMA page_size')?.page_size;
-  const pageCount = database.get<{ page_count: number }>('PRAGMA page_count')?.page_count;
-  if (pageSize === undefined || pageCount === undefined || !Number.isSafeInteger(pageSize) || pageSize < 512
-    || !Number.isSafeInteger(pageCount) || pageCount < 0) throw invalid('snapshot');
-  const bytes = pageSize * Math.max(1, pageCount);
-  if (!Number.isSafeInteger(bytes) || bytes > PORTABLE_ARCHIVE_MAX_BYTES) throw invalid('snapshot');
-  return bytes;
-}
-
-function cutFromOperation(operation: PortableArchiveOperationView): PortableArchiveCut {
-  // The descriptor becomes immutable at CUT_READY and remains the same
-  // operation-owned fact through ENCRYPTING and later recovery states. The
-  // caller owns the state transition; this decoder owns only cut integrity.
-  if (operation.cutDescriptorScj1 === null || operation.cutDescriptorSha256 === null) throw invalid('conflict');
-  try {
-    return parsePortableArchiveCutDescriptor({
-      descriptor: operation.cutDescriptorScj1,
-      expectedSha256: operation.cutDescriptorSha256,
-      expectedOperationId: operation.operationId,
-    });
-  } catch {
-    throw invalid('cut');
-  }
-}
-
-function operationStatus(operation: PortableArchiveOperationView): PortableArchiveOperationStatus {
-  return {
-    operationId: operation.operationId,
-    state: operation.state,
-    completedItems: operation.completedItems,
-    totalItems: operation.totalItems,
-    completedBytes: operation.completedBytes,
-    totalBytes: operation.totalBytes,
-    cleanupState: operation.cleanupState,
-    failureCode: operation.failureReason,
-    createdAtMs: operation.createdAtMs,
-    expiresAtMs: operation.expiresAtMs,
-    updatedAtMs: operation.updatedAtMs,
-    completedAtMs: operation.completedAtMs,
-    archive: operation.publishedFile === null ? null : {
-      sha256: operation.publishedFile.publishedSha256,
-      bytes: operation.publishedFile.publishedBytes,
-    },
-  };
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw invalid('cancelled');
-}
+import {
+  cutFromOperation,
+  invalid,
+  operationStatus,
+  schemaVersion,
+  snapshotReservationBytes,
+  throwIfAborted,
+  type PortableArchiveCutPreview,
+  type PortableArchiveExportInput,
+  type PortableArchiveOperationStatus,
+  type PortableArchiveOwnerPreview,
+} from './portable-archive-export-support.js';
+export type { PortableArchiveCutPreview, PortableArchiveOperationStatus, PortableArchiveOwnerPreview } from './portable-archive-export-support.js';
 
 /**
  * The C export cut owner. It writes only DataLifecycle's operation/pin state;
@@ -200,15 +92,17 @@ export class PortableArchiveExportCoordinator {
   private readonly idleWaiters = new Set<() => void>();
   private readonly recovery: PortableArchiveRecovery;
 
-  constructor(private readonly dependencies: {
-    readonly liveDatabase: SqliteDatabase;
-    readonly operationStore: PortableArchiveOperationStore;
-    readonly admissionGate: ApplicationAdmissionGate;
-    readonly durableWorkRunner: DurableWorkRunner;
-    readonly dataDir: string;
-    readonly sqliteBusyTimeoutMs: number;
-    readonly nowMs: () => number;
-  }) {
+  constructor(
+    private readonly dependencies: {
+      readonly liveDatabase: SqliteDatabase;
+      readonly operationStore: PortableArchiveOperationStore;
+      readonly admissionGate: ApplicationAdmissionGate;
+      readonly durableWorkRunner: DurableWorkRunner;
+      readonly dataDir: string;
+      readonly sqliteBusyTimeoutMs: number;
+      readonly nowMs: () => number;
+    },
+  ) {
     this.recovery = new PortableArchiveRecovery({
       operationStore: dependencies.operationStore,
       admissionGate: dependencies.admissionGate,
@@ -231,7 +125,12 @@ export class PortableArchiveExportCoordinator {
     const operationId = input.operationId ?? randomUUID();
     const user = new SqliteUserControlPortableExportRepository(this.dependencies.liveDatabase).user();
     if (input.userId !== undefined && input.userId !== user.userId) throw invalid('user');
-    this.dependencies.operationStore.createRequested({ operationId, userId: user.userId, createdAtMs: input.nowMs, expiresAtMs: input.expiresAtMs });
+    this.dependencies.operationStore.createRequested({
+      operationId,
+      userId: user.userId,
+      createdAtMs: input.nowMs,
+      expiresAtMs: input.expiresAtMs,
+    });
     this.activateOperation(operationId, null);
     let scratch: PortableScratchLeaf | null = null;
     try {
@@ -240,7 +139,12 @@ export class PortableArchiveExportCoordinator {
       if (!this.dependencies.operationStore.beginPreparingCut(operationId, operationId, input.nowMs)) throw invalid('conflict');
       scratch = createPortableScratchLeaf(this.dependencies.dataDir, operationId, invalid);
       ensureFreeSpace(scratch.path, snapshotReservationBytes(this.dependencies.liveDatabase), invalid);
-      const snapshotPath = reserveOwnerOnlyRegularFile({ parent: scratch.identity, leafName: SNAPSHOT_NAME, scratch: true, invalid }).path;
+      const snapshotPath = reserveOwnerOnlyRegularFile({
+        parent: scratch.identity,
+        leafName: SNAPSHOT_NAME,
+        scratch: true,
+        invalid,
+      }).path;
       await this.dependencies.liveDatabase.backup(snapshotPath);
       const reopenedScratch = openPortableScratchLeaf(this.dependencies.dataDir, operationId, invalid);
       if (!sameDirectory(reopenedScratch.root, scratch.root) || !sameDirectory(reopenedScratch.identity, scratch.identity)) {
@@ -283,7 +187,10 @@ export class PortableArchiveExportCoordinator {
         let ownerRecordBytes = 0;
         const owners: PortableArchiveOwnerPreview[] = [];
         try {
-          const origins = freezePortableExportOrigins({ originAliasKey: aliasKey, facts: collectPortableOriginFacts(codecs, sources) });
+          const origins = freezePortableExportOrigins({
+            originAliasKey: aliasKey,
+            facts: collectPortableOriginFacts(codecs, sources),
+          });
           for (const codec of codecs) {
             const estimate = codec.estimate(sources, origins);
             ownerRecordCount += estimate.recordCount;
@@ -298,8 +205,8 @@ export class PortableArchiveExportCoordinator {
         } finally {
           aliasKey.fill(0);
         }
-        if (!Number.isSafeInteger(ownerRecordCount) || !Number.isSafeInteger(ownerRecordBytes)
-          || ownerRecordCount > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS) throw invalid('estimate');
+        if (!Number.isSafeInteger(ownerRecordCount) || !Number.isSafeInteger(ownerRecordBytes) || ownerRecordCount > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS)
+          throw invalid('estimate');
         const digest = createHash('sha256');
         const pins: PortableContentPin[] = [];
         let pinCount = 0;
@@ -330,8 +237,14 @@ export class PortableArchiveExportCoordinator {
         const restoreEpoch = dataLifecycle.restoreEpoch().restoreEpoch;
         const totalItems = ownerRecordCount + pinCount;
         const totalBytes = ownerRecordBytes + contentBytes;
-        if (!Number.isSafeInteger(pinCount) || !Number.isSafeInteger(contentBytes) || !Number.isSafeInteger(totalItems)
-          || !Number.isSafeInteger(totalBytes) || totalItems > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS) throw invalid('estimate');
+        if (
+          !Number.isSafeInteger(pinCount) ||
+          !Number.isSafeInteger(contentBytes) ||
+          !Number.isSafeInteger(totalItems) ||
+          !Number.isSafeInteger(totalBytes) ||
+          totalItems > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS
+        )
+          throw invalid('estimate');
         // The SAPPA01 format owner is the only capacity estimator.  Reject
         // impossible cuts before a user can confirm a preview and before the
         // archive writer sees any public prefix.
@@ -347,14 +260,17 @@ export class PortableArchiveExportCoordinator {
           snapshotSha256,
         });
         const descriptorSha256 = createHash('sha256').update(descriptor).digest('hex');
-        if (!this.dependencies.operationStore.stageCut({
-          operationId,
-          cutDescriptorScj1: descriptor,
-          cutDescriptorSha256: descriptorSha256,
-          totalItems,
-          totalBytes,
-          nowMs: input.nowMs,
-        })) throw invalid('conflict');
+        if (
+          !this.dependencies.operationStore.stageCut({
+            operationId,
+            cutDescriptorScj1: descriptor,
+            cutDescriptorSha256: descriptorSha256,
+            totalItems,
+            totalBytes,
+            nowMs: input.nowMs,
+          })
+        )
+          throw invalid('conflict');
         const commitCut = async (): Promise<void> => {
           await this.dependencies.durableWorkRunner.withClaimsSuspended(async () => {
             if (!this.dependencies.operationStore.markCutReady(operationId, input.nowMs)) throw invalid('conflict');
@@ -429,10 +345,7 @@ export class PortableArchiveExportCoordinator {
     }
   }
 
-  private async exportWithLease(
-    input: PortableArchiveExportInput,
-    alreadyEncrypting: boolean,
-  ): Promise<{ readonly sha256: string; readonly bytes: number }> {
+  private async exportWithLease(input: PortableArchiveExportInput, alreadyEncrypting: boolean): Promise<{ readonly sha256: string; readonly bytes: number }> {
     const operation = this.dependencies.operationStore.find(input.operationId);
     if (operation === null) throw invalid('conflict');
     const cut = cutFromOperation(operation);
@@ -457,7 +370,7 @@ export class PortableArchiveExportCoordinator {
         stabilizeLeafNames: SNAPSHOT_SIDECARS.slice(1),
         invalid,
       }).get(SNAPSHOT_NAME)!;
-      if (snapshot.size !== cut.snapshotBytes || await sha256File(snapshot) !== cut.snapshotSha256) throw invalid('snapshot');
+      if (snapshot.size !== cut.snapshotBytes || (await sha256File(snapshot)) !== cut.snapshotSha256) throw invalid('snapshot');
       throwIfAborted(input.signal);
       const destination = createManagedDestination({
         dataDir: this.dependencies.dataDir,
@@ -466,20 +379,30 @@ export class PortableArchiveExportCoordinator {
         invalid,
         requiredExtension: '.sappa',
       });
-      ensureFreeSpace(destination.parent.path, portableArchiveWorstCaseBytes({
-        logicalItems: operation.totalItems,
-        logicalBytes: operation.totalBytes,
-      }), invalid);
+      ensureFreeSpace(
+        destination.parent.path,
+        portableArchiveWorstCaseBytes({
+          logicalItems: operation.totalItems,
+          logicalBytes: operation.totalBytes,
+        }),
+        invalid,
+      );
       // Persist the final-parent binding before the deterministic external
       // staging leaf exists.  Recovery can now release an interrupted write
       // without ever guessing a user-visible path.
       const initialTarget = portableTargetBinding(destination, invalid);
       try {
-        if (!this.dependencies.operationStore.recordTargetBinding(input.operationId, {
-          targetParentIdentityScj1: initialTarget.parentIdentityScj1,
-          targetLeafName: initialTarget.leafName,
-          targetPathToken: initialTarget.pathToken,
-        }, this.nowMs())) {
+        if (
+          !this.dependencies.operationStore.recordTargetBinding(
+            input.operationId,
+            {
+              targetParentIdentityScj1: initialTarget.parentIdentityScj1,
+              targetLeafName: initialTarget.leafName,
+              targetPathToken: initialTarget.pathToken,
+            },
+            this.nowMs(),
+          )
+        ) {
           throw invalid('conflict');
         }
       } finally {
@@ -487,7 +410,11 @@ export class PortableArchiveExportCoordinator {
       }
       const stagingLeafName = `.sapilume-${input.operationId}.sappa-staging`;
       if (Buffer.byteLength(stagingLeafName, 'utf8') > 255) throw invalid('staging');
-      const writer = createOwnerOnlyRegularFileWriter({ parent: destination.parent, leafName: stagingLeafName, invalid });
+      const writer = createOwnerOnlyRegularFileWriter({
+        parent: destination.parent,
+        leafName: stagingLeafName,
+        invalid,
+      });
       stagingWriter = writer;
       const writerInventory = new PortableArchiveFileInventoryJournal(scratch, invalid, 'write');
       writeInventory = writerInventory;
@@ -500,7 +427,9 @@ export class PortableArchiveExportCoordinator {
       writeRelationships = SqlitePortableArchiveRelationshipIndex.open({
         path: writeRelationshipFile.path,
         busyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
-        fail: () => { throw invalid('relationships'); },
+        fail: () => {
+          throw invalid('relationships');
+        },
       });
       const snapshotDatabase = openReadonlyDatabase(snapshot.path, this.dependencies.sqliteBusyTimeoutMs);
       try {
@@ -516,7 +445,10 @@ export class PortableArchiveExportCoordinator {
           relationships: writeRelationships,
           signal: input.signal,
           prepare: (context) => {
-            const origins = freezePortableExportOrigins({ originAliasKey: context.originAliasKey, facts: collectPortableOriginFacts(codecs, sources) });
+            const origins = freezePortableExportOrigins({
+              originAliasKey: context.originAliasKey,
+              facts: collectPortableOriginFacts(codecs, sources),
+            });
             const owners = codecs.map((codec) => ({
               ownerId: codec.ownerId,
               ownerOrdinal: codec.ownerOrdinal,
@@ -538,8 +470,11 @@ export class PortableArchiveExportCoordinator {
                   const chunks = sourceEvidence.contentPayloadChunks(content.contentId, content.byteLength);
                   if (chunks === null) throw invalid('content');
                   yield {
-                    kind: 'CONTENT', contentId: content.contentId, byteLength: content.byteLength,
-                    sha256: content.sha256, chunks,
+                    kind: 'CONTENT',
+                    contentId: content.contentId,
+                    byteLength: content.byteLength,
+                    sha256: content.sha256,
+                    chunks,
                   };
                 }
               },
@@ -558,13 +493,17 @@ export class PortableArchiveExportCoordinator {
       writeRelationships.close();
       writeRelationships = null;
       discardPortableRelationshipIndex(writeRelationshipFile.path);
-      if (!this.dependencies.operationStore.updateProgress({
-        operationId: input.operationId,
-        state: 'ENCRYPTING',
-        completedItems: operation.totalItems,
-        completedBytes: operation.totalBytes,
-        nowMs: this.nowMs(),
-      }) || !this.dependencies.operationStore.beginVerifying(input.operationId, this.nowMs())) throw invalid('conflict');
+      if (
+        !this.dependencies.operationStore.updateProgress({
+          operationId: input.operationId,
+          state: 'ENCRYPTING',
+          completedItems: operation.totalItems,
+          completedBytes: operation.totalBytes,
+          nowMs: this.nowMs(),
+        }) ||
+        !this.dependencies.operationStore.beginVerifying(input.operationId, this.nowMs())
+      )
+        throw invalid('conflict');
       const verifierInventory = new PortableArchiveFileInventoryJournal(scratch, invalid, 'verify');
       verifyInventory = verifierInventory;
       const verifyRelationshipFile = reserveOwnerOnlyRegularFile({
@@ -576,7 +515,9 @@ export class PortableArchiveExportCoordinator {
       verifyRelationships = SqlitePortableArchiveRelationshipIndex.open({
         path: verifyRelationshipFile.path,
         busyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
-        fail: () => { throw invalid('relationships'); },
+        fail: () => {
+          throw invalid('relationships');
+        },
       });
       await readPortableArchive({
         chunks: readOwnerOnlyRegularFileChunks({ expected: staged, invalid }),
@@ -588,39 +529,63 @@ export class PortableArchiveExportCoordinator {
       verifyRelationships.close();
       verifyRelationships = null;
       discardPortableRelationshipIndex(verifyRelationshipFile.path);
-      if (!this.dependencies.operationStore.updateProgress({
-        operationId: input.operationId,
-        state: 'VERIFYING',
-        completedItems: operation.totalItems,
-        completedBytes: operation.totalBytes,
-        nowMs: this.nowMs(),
-      })) throw invalid('conflict');
+      if (
+        !this.dependencies.operationStore.updateProgress({
+          operationId: input.operationId,
+          state: 'VERIFYING',
+          completedItems: operation.totalItems,
+          completedBytes: operation.totalBytes,
+          nowMs: this.nowMs(),
+        })
+      )
+        throw invalid('conflict');
       throwIfAborted(input.signal);
       const sha256 = await sha256File(staged);
       const target = portableTargetBinding(destination, invalid);
       const stagingIdentity = identityScj1(staged);
       try {
-        if (!this.dependencies.operationStore.recordPublishIntent(input.operationId, {
-          targetParentIdentityScj1: target.parentIdentityScj1,
-          targetLeafName: target.leafName,
-          targetPathToken: target.pathToken,
-          stagingIdentityScj1: stagingIdentity,
-          expectedSha256: sha256,
-          expectedBytes: staged.size,
-        }, this.nowMs())) throw invalid('conflict');
+        if (
+          !this.dependencies.operationStore.recordPublishIntent(
+            input.operationId,
+            {
+              targetParentIdentityScj1: target.parentIdentityScj1,
+              targetLeafName: target.leafName,
+              targetPathToken: target.pathToken,
+              stagingIdentityScj1: stagingIdentity,
+              expectedSha256: sha256,
+              expectedBytes: staged.size,
+            },
+            this.nowMs(),
+          )
+        )
+          throw invalid('conflict');
       } finally {
         target.parentIdentityScj1.fill(0);
         stagingIdentity.fill(0);
       }
       if (!this.dependencies.operationStore.beginPublishing(input.operationId, this.nowMs())) throw invalid('conflict');
       publishingStarted = true;
-      const publishedFile = publishRegularFileNoFollow({ stagingPath: staged.path, stagingIdentity: staged, destination, invalid });
-      if (publishedFile.size !== staged.size || await sha256File(publishedFile, false) !== sha256) throw invalid('publish');
+      const publishedFile = publishRegularFileNoFollow({
+        stagingPath: staged.path,
+        stagingIdentity: staged,
+        destination,
+        invalid,
+      });
+      if (publishedFile.size !== staged.size || (await sha256File(publishedFile, false)) !== sha256) throw invalid('publish');
       const publishedIdentity = identityScj1(publishedFile);
       try {
-        if (!this.dependencies.operationStore.recordPublishedFile(input.operationId, {
-          publishedIdentityScj1: publishedIdentity, publishedSha256: sha256, publishedBytes: publishedFile.size,
-        }, this.nowMs())) throw invalid('conflict');
+        if (
+          !this.dependencies.operationStore.recordPublishedFile(
+            input.operationId,
+            {
+              publishedIdentityScj1: publishedIdentity,
+              publishedSha256: sha256,
+              publishedBytes: publishedFile.size,
+            },
+            this.nowMs(),
+          )
+        )
+          throw invalid('conflict');
       } finally {
         publishedIdentity.fill(0);
       }
@@ -633,8 +598,11 @@ export class PortableArchiveExportCoordinator {
           invalid,
         });
         const completedAtMs = this.nowMs();
-        if (!this.dependencies.operationStore.markResourcesReleased(input.operationId, completedAtMs)
-          || !this.dependencies.operationStore.complete(input.operationId, completedAtMs)) throw invalid('cleanup');
+        if (
+          !this.dependencies.operationStore.markResourcesReleased(input.operationId, completedAtMs) ||
+          !this.dependencies.operationStore.complete(input.operationId, completedAtMs)
+        )
+          throw invalid('cleanup');
       } catch {
         this.dependencies.operationStore.markCleanupPending(input.operationId, this.nowMs());
         throw invalid('cleanup');
@@ -662,11 +630,27 @@ export class PortableArchiveExportCoordinator {
         if (error instanceof PortableArchiveExportError) throw error;
         throw invalid('archive');
       }
-      try { verifyInventory?.discard(); } catch { /* cleanup below records an unresolved owner path */ }
-      try { writeInventory?.discard(); } catch { /* cleanup below records an unresolved owner path */ }
-      try { stagingWriter?.discard(); } catch { /* a changed external leaf is never deleted by pathname */ }
+      try {
+        verifyInventory?.discard();
+      } catch {
+        /* cleanup below records an unresolved owner path */
+      }
+      try {
+        writeInventory?.discard();
+      } catch {
+        /* cleanup below records an unresolved owner path */
+      }
+      try {
+        stagingWriter?.discard();
+      } catch {
+        /* a changed external leaf is never deleted by pathname */
+      }
       if (staged !== null) {
-        try { unlinkRegularFileNoFollow(staged.path, staged, invalid); } catch { /* a changed external leaf is never deleted by pathname */ }
+        try {
+          unlinkRegularFileNoFollow(staged.path, staged, invalid);
+        } catch {
+          /* a changed external leaf is never deleted by pathname */
+        }
       }
       this.recovery.failAndCleanup(input.operationId, this.nowMs(), scratch);
       if (error instanceof PortableArchiveExportError) throw error;
@@ -704,16 +688,21 @@ export class PortableArchiveExportCoordinator {
     try {
       if (!this.dependencies.operationStore.beginEncrypting(operation.operationId, input.nowMs)) throw invalid('conflict');
       this.activateOperation(operation.operationId, controller);
-      void this.exportWithLease({
-        operationId: operation.operationId,
-        passphrase: input.passphrase,
-        destinationPath: input.destinationPath,
-        nowMs: input.nowMs,
-        signal: controller.signal,
-      }, true).catch(() => undefined).finally(() => {
-        this.deactivateOperation(operation.operationId);
-        this.dependencies.admissionGate.leave(leaseId);
-      });
+      void this.exportWithLease(
+        {
+          operationId: operation.operationId,
+          passphrase: input.passphrase,
+          destinationPath: input.destinationPath,
+          nowMs: input.nowMs,
+          signal: controller.signal,
+        },
+        true,
+      )
+        .catch(() => undefined)
+        .finally(() => {
+          this.deactivateOperation(operation.operationId);
+          this.dependencies.admissionGate.leave(leaseId);
+        });
       const started = this.dependencies.operationStore.find(operation.operationId);
       return started === null ? null : operationStatus(started);
     } catch (error) {
@@ -722,11 +711,7 @@ export class PortableArchiveExportCoordinator {
     }
   }
 
-  cancel(input: {
-    readonly userId: string;
-    readonly operationId: string;
-    readonly nowMs: number;
-  }): PortableArchiveOperationStatus | null {
+  cancel(input: { readonly userId: string; readonly operationId: string; readonly nowMs: number }): PortableArchiveOperationStatus | null {
     const operation = this.ownedOperation(input.userId, input.operationId);
     if (operation === null) return null;
     if (!this.dependencies.operationStore.cancel(operation.operationId, input.nowMs)) return operationStatus(operation);

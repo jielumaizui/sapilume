@@ -12,7 +12,7 @@ import {
   type CognitionDependencies,
   type CognitionOrchestrationOwnerPort,
   type CognitionSourceProvenancePolicy,
-} from './global-cognition-test-support.js';
+} from '../../test-support/global-cognition-test-support.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
 import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 
@@ -48,24 +48,46 @@ describe('global Cognition owner', () => {
     repository.insertExplicitCommand(command('command-1', 'operation-1'));
     expect(repository.findActiveCommandByTarget('target-cognition')?.commandId).toBe('command-1');
     repository.insertTrigger({
-      triggerId: 'trigger-2', kind: 'EXPLICIT_COMMAND', sourceRevisionId: null,
-      observedDeletionGeneration: 0, processorVersion: 'test', priority: 1,
-      createdAtMs: 4, requestIdFingerprint: null, subjectKey: null,
+      triggerId: 'trigger-2',
+      kind: 'EXPLICIT_COMMAND',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'test',
+      priority: 1,
+      createdAtMs: 4,
+      requestIdFingerprint: null,
+      subjectKey: null,
     });
     repository.insertOperation({
-      operationId: 'operation-2', operationKind: 'INTERPRETATION',
-      triggerId: 'trigger-2', state: 'received',
-      inputDigest: 'second', permissionSnapshot: null, interpretationRounds: 0,
-      retryCount: 0, nextRunAtMs: 4, waitingDeadlineMs: null, lastErrorCode: null,
-      claimToken: null, claimedAtMs: null, leaseUntilMs: null, resultRevisionId: null,
-      failureCode: null, createdAtMs: 4, updatedAtMs: 4, terminalAtMs: null,
+      operationId: 'operation-2',
+      operationKind: 'INTERPRETATION',
+      triggerId: 'trigger-2',
+      state: 'received',
+      inputDigest: 'second',
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: 4,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 4,
+      updatedAtMs: 4,
+      terminalAtMs: null,
     });
-    expect(() => repository.insertExplicitCommand(command('command-2', 'operation-2')))
-      .toThrow(/UNIQUE constraint failed/u);
-    expect(repository.finalizeCommand('command-1', {
-      finalResult: 'NO_CHANGE', finalCognitionId: 'target-cognition',
-      finalDetailCode: null, finalizedAtMs: 5,
-    })).toBe(true);
+    expect(() => repository.insertExplicitCommand(command('command-2', 'operation-2'))).toThrow(/UNIQUE constraint failed/u);
+    expect(
+      repository.finalizeCommand('command-1', {
+        finalResult: 'NO_CHANGE',
+        finalCognitionId: 'target-cognition',
+        finalDetailCode: null,
+        finalizedAtMs: 5,
+      }),
+    ).toBe(true);
     expect(() => repository.insertExplicitCommand(command('command-2', 'operation-2'))).not.toThrow();
   });
 
@@ -98,25 +120,19 @@ describe('global Cognition owner', () => {
       parentRevisionId: 'watermark-r1',
       parentRelation: 'REVISES',
       revisionLifecycle: 'ACTIVE',
-      basisSpanRefs: [{
-        evidenceSpanId: 'span-1',
-        sourceRevisionId: 'source-revision-1',
-        ordinal: 0,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: 'span-1',
+          sourceRevisionId: 'source-revision-1',
+          ordinal: 0,
+        },
+      ],
       createdAtMs: 3,
     });
     expect(repository.cognitionHeadIdentity().watermark).toBe(1);
-    expect(repository.compareAndSwapHead(
-      'watermark-cognition',
-      'not-the-current-head',
-      'watermark-r2',
-    )).toBe(false);
+    expect(repository.compareAndSwapHead('watermark-cognition', 'not-the-current-head', 'watermark-r2')).toBe(false);
     expect(repository.cognitionHeadIdentity()).toEqual(firstHead);
-    expect(repository.compareAndSwapHead(
-      'watermark-cognition',
-      'watermark-r1',
-      'watermark-r2',
-    )).toBe(true);
+    expect(repository.compareAndSwapHead('watermark-cognition', 'watermark-r1', 'watermark-r2')).toBe(true);
     const secondHead = repository.cognitionHeadIdentity();
     expect(secondHead).toMatchObject({ watermark: 2, activeHeadCount: 1 });
     expect(secondHead.currentHeadDigest).not.toBe(firstHead.currentHeadDigest);
@@ -127,34 +143,54 @@ describe('global Cognition owner', () => {
     insertFinalRevision(repository, 'merge-a', 'merge-a-r1', 'WorldClaim');
     insertFinalRevision(repository, 'merge-b', 'merge-b-r1', 'WorldClaim');
     repository.insertRevisionSuccessor({
-      revisionId: 'merge-b-r2', cognitionId: 'merge-b', revisionNo: 2,
-      statement: 'moved claim', type: 'WorldClaim', applicability: broadApplicability,
-      allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1, assertion: 'AUTO_DERIVED', createdByOperationId: 'operation-1',
-      parentRevisionId: 'merge-b-r1', parentRelation: 'REVISES', revisionLifecycle: 'ACTIVE',
+      revisionId: 'merge-b-r2',
+      cognitionId: 'merge-b',
+      revisionNo: 2,
+      statement: 'moved claim',
+      type: 'WorldClaim',
+      applicability: broadApplicability,
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'operation-1',
+      parentRevisionId: 'merge-b-r1',
+      parentRelation: 'REVISES',
+      revisionLifecycle: 'ACTIVE',
       basisSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0 }],
       createdAtMs: 3,
     });
     expect(repository.compareAndSwapHead('merge-b', 'merge-b-r1', 'merge-b-r2')).toBe(true);
-    expect(() => repository.transact(() => repository.commitMultiHeadMerge({
-      revisionId: 'merge-result', cognitionId: 'merge-a', revisionNo: 2,
-      statement: 'merged claim', type: 'WorldClaim', applicability: broadApplicability,
-      allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1, assertion: 'AUTO_DERIVED', createdByOperationId: 'operation-1',
-      parents: [
-        { cognitionId: 'merge-a', revisionId: 'merge-a-r1' },
-        { cognitionId: 'merge-b', revisionId: 'merge-b-r1' },
-      ],
-      basisSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0 }],
-      createdAtMs: 4,
-    }))).toThrow();
-    expect(database.get(
-      `SELECT COUNT(*) AS count FROM cg_revisions WHERE cognitive_revision_id='merge-result'`,
-    )).toEqual({ count: 0 });
-    expect(database.all(
-      `SELECT cognition_id AS id,lifecycle_state AS lifecycle,current_revision_id AS revision
+    expect(() =>
+      repository.transact(() =>
+        repository.commitMultiHeadMerge({
+          revisionId: 'merge-result',
+          cognitionId: 'merge-a',
+          revisionNo: 2,
+          statement: 'merged claim',
+          type: 'WorldClaim',
+          applicability: broadApplicability,
+          allowedInfluence: ['RETRIEVAL'],
+          temporalValidity: { kind: 'STANDING' },
+          uncertainty: 0.1,
+          assertion: 'AUTO_DERIVED',
+          createdByOperationId: 'operation-1',
+          parents: [
+            { cognitionId: 'merge-a', revisionId: 'merge-a-r1' },
+            { cognitionId: 'merge-b', revisionId: 'merge-b-r1' },
+          ],
+          basisSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', ordinal: 0 }],
+          createdAtMs: 4,
+        }),
+      ),
+    ).toThrow();
+    expect(database.get(`SELECT COUNT(*) AS count FROM cg_revisions WHERE cognitive_revision_id='merge-result'`)).toEqual({ count: 0 });
+    expect(
+      database.all(
+        `SELECT cognition_id AS id,lifecycle_state AS lifecycle,current_revision_id AS revision
        FROM cg_cognitions WHERE cognition_id LIKE 'merge-%' ORDER BY cognition_id`,
-    )).toEqual([
+      ),
+    ).toEqual([
       { id: 'merge-a', lifecycle: 'ACTIVE', revision: 'merge-a-r1' },
       { id: 'merge-b', lifecycle: 'ACTIVE', revision: 'merge-b-r2' },
     ]);
@@ -169,26 +205,32 @@ describe('global Cognition owner', () => {
     repository.updateTriggerTargetRefs(
       'trigger-1',
       'source-revision-1',
-      [{
-        evidenceSpanId: 'span-1',
-        sourceRevisionId: 'source-revision-1',
-        sourceId: 'source-1',
-      }],
+      [
+        {
+          evidenceSpanId: 'span-1',
+          sourceRevisionId: 'source-revision-1',
+          sourceId: 'source-1',
+        },
+      ],
       [],
       0,
     );
 
-    expect(database.get(
-      `SELECT source_id AS sourceId, target_span_refs_json AS targetRefs,
+    expect(
+      database.get(
+        `SELECT source_id AS sourceId, target_span_refs_json AS targetRefs,
               context_span_refs_json AS contextRefs
        FROM cg_triggers WHERE trigger_id = 'trigger-1'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       sourceId: 'source-1',
-      targetRefs: JSON.stringify([{
-        evidenceSpanId: 'span-1',
-        sourceRevisionId: 'source-revision-1',
-        sourceId: 'source-1',
-      }]),
+      targetRefs: JSON.stringify([
+        {
+          evidenceSpanId: 'span-1',
+          sourceRevisionId: 'source-revision-1',
+          sourceId: 'source-1',
+        },
+      ]),
       contextRefs: '[]',
     });
   });
@@ -197,12 +239,20 @@ describe('global Cognition owner', () => {
     const { database, repository } = setup();
     const subject = { kind: 'FILE_DISTILLATION' as const, sourceRevisionId: 'source-revision-1' };
     const owner = {
-      ensureSubject: () => repository.ensureDistillationState({
-        subjectKey: distillationSubjectKey(subject), subjectKind: subject.kind,
-        agentRegistrationId: null, connectorInstallationId: null, nativeSessionId: null,
-        sourceRevisionId: subject.sourceRevisionId, processorVersion: 'p2-test', nowMs: 2,
-      }),
-      insertAutomaticOperation: () => { throw new Error('not used'); },
+      ensureSubject: () =>
+        repository.ensureDistillationState({
+          subjectKey: distillationSubjectKey(subject),
+          subjectKind: subject.kind,
+          agentRegistrationId: null,
+          connectorInstallationId: null,
+          nativeSessionId: null,
+          sourceRevisionId: subject.sourceRevisionId,
+          processorVersion: 'p2-test',
+          nowMs: 2,
+        }),
+      insertAutomaticOperation: () => {
+        throw new Error('not used');
+      },
       scheduleConsolidation: () => [],
       readLexicalProjection: () => null,
       renewClaim: () => false,
@@ -217,24 +267,27 @@ describe('global Cognition owner', () => {
       owner,
       {} as CognitionSourceProvenancePolicy,
     );
-    policy.recordExplicitSegments(
-      [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }],
-      'operation-1', 3,
-      {
-        kind: 'EXPLICIT_HANDLED', committedCognitionIds: ['cognition-1'],
-        reinforcedCognitionIds: [], reviewCandidateCount: 2,
-      },
-    );
+    policy.recordExplicitSegments([{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }], 'operation-1', 3, {
+      kind: 'EXPLICIT_HANDLED',
+      committedCognitionIds: ['cognition-1'],
+      reinforcedCognitionIds: [],
+      reviewCandidateCount: 2,
+    });
 
-    expect(database.get(
-      `SELECT contract_version AS contractVersion, channel,
+    expect(
+      database.get(
+        `SELECT contract_version AS contractVersion, channel,
               json_extract(window_result_json, '$.kind') AS resultKind,
               json_extract(window_result_json, '$.committedCognitionIds[0]') AS cognitionId,
               json_extract(window_result_json, '$.reviewCandidateCount') AS reviewCount
        FROM cg_coverage_segments`,
-    )).toEqual({
-      contractVersion: 'P2_EXPLICIT_V1', channel: 'EXPLICIT',
-      resultKind: 'EXPLICIT_HANDLED', cognitionId: 'cognition-1', reviewCount: 2,
+      ),
+    ).toEqual({
+      contractVersion: 'P2_EXPLICIT_V1',
+      channel: 'EXPLICIT',
+      resultKind: 'EXPLICIT_HANDLED',
+      cognitionId: 'cognition-1',
+      reviewCount: 2,
     });
     expect(repository.getDistillationState(distillationSubjectKey(subject))).toMatchObject({
       contiguousCoveredThroughSeq: 0,
@@ -242,36 +295,53 @@ describe('global Cognition owner', () => {
   });
 
   it('rejects a multi-head SAME set outside the consolidation operation kind', () => {
-    const policy = new CognitionAdmissionPolicy(
-      {} as CognitionDependencies,
-      {} as CognitionOrchestrationOwnerPort,
-      {} as CognitionSourceProvenancePolicy,
-    );
-    expect(() => policy.validateModelBatch({
-      interpretations: [{
-        statement: 'one claim', type: 'WorldClaim', targetSpanIds: ['span-1'],
-        sourceRevisionIds: ['source-revision-1'], applicability: broadApplicability,
-        allowedInfluence: ['RETRIEVAL'], temporalValidity: { kind: 'STANDING' },
-        assertionStatus: 'AUTO_DERIVED', confidence: 0.9, rationaleSummary: 'test',
-        relations: [
-          { revisionId: 'head-a', kind: 'SAME', confidence: 0.9, explanation: null },
-          { revisionId: 'head-b', kind: 'SAME', confidence: 0.9, explanation: null },
-        ],
-      }],
-    }, {
-      requestId: 'explicit:1', referenceTimeMs: 1, triggerKind: 'EXPLICIT_COMMAND',
-      spans: [{
-        spanId: 'span-1', sourceRevisionId: 'source-revision-1', role: 'USER',
-        evidenceTime: { occurredAtMs: null, capturedAtMs: null, receivedAtMs: 1 },
-        bodyText: 'one claim',
-      }],
-      candidateRevisions: [
-        { revisionId: 'head-a', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
-        { revisionId: 'head-b', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
-      ],
-      allowedTypes: ['WorldClaim'], allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
-      explicitCommand: { operation: 'REMEMBER', commandText: 'remember' },
-    }, 1)).toThrow();
+    const policy = new CognitionAdmissionPolicy({} as CognitionDependencies, {} as CognitionOrchestrationOwnerPort, {} as CognitionSourceProvenancePolicy);
+    expect(() =>
+      policy.validateModelBatch(
+        {
+          interpretations: [
+            {
+              statement: 'one claim',
+              type: 'WorldClaim',
+              targetSpanIds: ['span-1'],
+              sourceRevisionIds: ['source-revision-1'],
+              applicability: broadApplicability,
+              allowedInfluence: ['RETRIEVAL'],
+              temporalValidity: { kind: 'STANDING' },
+              assertionStatus: 'AUTO_DERIVED',
+              confidence: 0.9,
+              rationaleSummary: 'test',
+              relations: [
+                { revisionId: 'head-a', kind: 'SAME', confidence: 0.9, explanation: null },
+                { revisionId: 'head-b', kind: 'SAME', confidence: 0.9, explanation: null },
+              ],
+            },
+          ],
+        },
+        {
+          requestId: 'explicit:1',
+          referenceTimeMs: 1,
+          triggerKind: 'EXPLICIT_COMMAND',
+          spans: [
+            {
+              spanId: 'span-1',
+              sourceRevisionId: 'source-revision-1',
+              role: 'USER',
+              evidenceTime: { occurredAtMs: null, capturedAtMs: null, receivedAtMs: 1 },
+              bodyText: 'one claim',
+            },
+          ],
+          candidateRevisions: [
+            { revisionId: 'head-a', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
+            { revisionId: 'head-b', statement: 'one claim', temporalValidity: { kind: 'STANDING' } },
+          ],
+          allowedTypes: ['WorldClaim'],
+          allowedInfluenceCaps: TYPE_ALLOWED_INFLUENCE,
+          explicitCommand: { operation: 'REMEMBER', commandText: 'remember' },
+        },
+        1,
+      ),
+    ).toThrow();
   });
 
   it('admits exactly six final types and keeps ProcedureHypothesis out of final truth', () => {
@@ -279,24 +349,25 @@ describe('global Cognition owner', () => {
     COGNITION_TYPES.forEach((type, index) => {
       insertFinalRevision(repository, `cognition-${index}`, `revision-${index}`, type);
     });
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_revisions')?.count)
-      .toBe(6);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_revisions')?.count).toBe(6);
 
     database.run(
       `INSERT INTO cg_cognitions (
          cognition_id, current_revision_id, lifecycle_state, created_at_ms
        ) VALUES ('procedure-cognition', NULL, 'ACTIVE', 3)`,
     );
-    expect(() => database.run(
-      `INSERT INTO cg_revisions
+    expect(() =>
+      database.run(
+        `INSERT INTO cg_revisions
          (cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
           applicability_json, allowed_influence_json, temporal_validity, uncertainty,
           assertion_status, created_by_operation_id, lifecycle_state, created_at_ms)
        VALUES ('procedure-revision', 'procedure-cognition', 1, 'draft procedure',
          'ProcedureHypothesis', ?, '["EVOLUTION_INPUT"]', 'STANDING', 0.2,
          'AUTO_DERIVED', 'operation-1', 'ACTIVE', 3)`,
-      JSON.stringify(broadApplicability),
-    )).toThrow();
+        JSON.stringify(broadApplicability),
+      ),
+    ).toThrow();
   });
 
   it('persists ProcedureHypothesis as one DEFERRED Workshop proposal and decision only', () => {
@@ -354,16 +425,13 @@ describe('global Cognition owner', () => {
     policy.deferWorkshopProposal(operation!, candidate, 2);
     policy.deferWorkshopProposal(operation!, candidate, 3);
 
-    expect(database.get('SELECT disposition, cognition_id, statement_digest FROM cg_proposals'))
-      .toEqual({
-        disposition: 'DEFERRED',
-        cognition_id: null,
-        statement_digest: digestOfStatement(candidate.interpretation.statement),
-      });
-    expect(database.all('SELECT decision FROM cg_admission_decisions ORDER BY created_at_ms'))
-      .toEqual([{ decision: 'DEFERRED' }, { decision: 'DUPLICATE' }]);
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count)
-      .toBe(0);
+    expect(database.get('SELECT disposition, cognition_id, statement_digest FROM cg_proposals')).toEqual({
+      disposition: 'DEFERRED',
+      cognition_id: null,
+      statement_digest: digestOfStatement(candidate.interpretation.statement),
+    });
+    expect(database.all('SELECT decision FROM cg_admission_decisions ORDER BY created_at_ms')).toEqual([{ decision: 'DEFERRED' }, { decision: 'DUPLICATE' }]);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count).toBe(0);
 
     insertFinalRevision(repository, 'committed-cognition', 'committed-revision', 'OperationalLearning');
     const operationReceiptCount = (projectionKind: 'WORKSHOP' | 'GARDEN') =>
@@ -376,11 +444,9 @@ describe('global Cognition owner', () => {
     const workshopBeforeCommit = operationReceiptCount('WORKSHOP');
     const gardenBeforeCommit = operationReceiptCount('GARDEN');
 
-    expect(repository.commitExistingProposal(
-      database.get<{ proposal_id: string }>('SELECT proposal_id FROM cg_proposals')!.proposal_id,
-      'committed-cognition',
-      4,
-    )).toBe(true);
+    expect(
+      repository.commitExistingProposal(database.get<{ proposal_id: string }>('SELECT proposal_id FROM cg_proposals')!.proposal_id, 'committed-cognition', 4),
+    ).toBe(true);
     expect(database.get('SELECT disposition, cognition_id FROM cg_proposals')).toEqual({
       disposition: 'COMMITTED',
       cognition_id: 'committed-cognition',
@@ -480,23 +546,31 @@ describe('global Cognition owner', () => {
     do {
       const process = workshopRepository.readWorkshopProcess('operation-1', cursor, 2);
       expect(process).not.toBeNull();
-      artifactIds.push(...process!.artifacts.map((artifact) => {
-        switch (artifact.kind) {
-          case 'EPISODE': return artifact.record.episodeId;
-          case 'COVERAGE_WINDOW': return artifact.record.segmentId;
-          case 'CONSOLIDATION_CUT': return artifact.record.cutId;
-          case 'MODEL_CALL': return artifact.record.modelCallId;
-          case 'INTERPRETATION': return artifact.record.interpretationId;
-          case 'PROPOSAL': return artifact.record.proposalId;
-          case 'RELATION_CANDIDATE': return artifact.record.candidateId;
-          case 'ADMISSION': return artifact.record.admissionId;
-        }
-      }));
+      artifactIds.push(
+        ...process!.artifacts.map((artifact) => {
+          switch (artifact.kind) {
+            case 'EPISODE':
+              return artifact.record.episodeId;
+            case 'COVERAGE_WINDOW':
+              return artifact.record.segmentId;
+            case 'CONSOLIDATION_CUT':
+              return artifact.record.cutId;
+            case 'MODEL_CALL':
+              return artifact.record.modelCallId;
+            case 'INTERPRETATION':
+              return artifact.record.interpretationId;
+            case 'PROPOSAL':
+              return artifact.record.proposalId;
+            case 'RELATION_CANDIDATE':
+              return artifact.record.candidateId;
+            case 'ADMISSION':
+              return artifact.record.admissionId;
+          }
+        }),
+      );
       const proposal = process!.artifacts.find((artifact) => artifact.kind === 'PROPOSAL');
       if (proposal?.kind === 'PROPOSAL') {
-        expect(proposal.record.evidenceSpans).toEqual([
-          { evidenceSpanId: 'span-1', sourceId: 'source-1' },
-        ]);
+        expect(proposal.record.evidenceSpans).toEqual([{ evidenceSpanId: 'span-1', sourceId: 'source-1' }]);
       }
       cursor = process!.nextCursor;
       if (cursor !== null && !appendedDuringPagination) {
@@ -523,24 +597,16 @@ describe('global Cognition owner', () => {
       }
     } while (cursor !== null);
 
-    const expectedIds = Array.from(
-      { length: 17 },
-      (_, index) => `model-call-${String(index + 1).padStart(2, '0')}`,
-    );
-    expectedIds.splice(
-      2,
-      0,
-      'interpretation-01',
-      'proposal-01',
-      'candidate-01',
-      'admission-01',
-    );
+    const expectedIds = Array.from({ length: 17 }, (_, index) => `model-call-${String(index + 1).padStart(2, '0')}`);
+    expectedIds.splice(2, 0, 'interpretation-01', 'proposal-01', 'candidate-01', 'admission-01');
     expect(artifactIds).toEqual(expectedIds);
     expect(new Set(artifactIds).size).toBe(21);
     expect(artifactIds).not.toContain('model-call-00');
-    expect(workshopRepository.readWorkshopProcess('operation-1', null, 2)?.artifacts.map(
-      (artifact) => artifact.kind === 'MODEL_CALL' ? artifact.record.modelCallId : artifact.kind,
-    )).toEqual(['model-call-00', 'model-call-01']);
+    expect(
+      workshopRepository
+        .readWorkshopProcess('operation-1', null, 2)
+        ?.artifacts.map((artifact) => (artifact.kind === 'MODEL_CALL' ? artifact.record.modelCallId : artifact.kind)),
+    ).toEqual(['model-call-00', 'model-call-01']);
     expect(() => workshopRepository.readWorkshopProcess('operation-1', null, 101)).toThrow();
   });
 
@@ -564,37 +630,44 @@ describe('global Cognition owner', () => {
        VALUES ('decision-1', 'operation-1', 'proposal-1', 'ACCEPT', 'TEST',
          'cognition-a', 'revision-a', 3)`,
     );
-    COGNITION_RELATION_TYPES.forEach((relation, index) => repository.insertSemanticRelation({
-      relationId: `relation-${index}`,
-      fromRevisionId: 'revision-b',
-      toRevisionId: 'revision-a',
-      relation,
-      explanation: `explanation-${relation}`,
-      admissionDecisionId: 'decision-1',
-      createdByOperationId: 'operation-1',
-      createdAtMs: 3,
-    }));
-    expect(database.all(
-      'SELECT relation_type FROM cg_relations ORDER BY relation_type',
-    ).map((row) => (row as { relation_type: string }).relation_type).sort())
-      .toEqual([...COGNITION_RELATION_TYPES].sort());
-    expect(database.all(
-      `SELECT relation_type, from_revision_id, to_revision_id FROM cg_relations
+    COGNITION_RELATION_TYPES.forEach((relation, index) =>
+      repository.insertSemanticRelation({
+        relationId: `relation-${index}`,
+        fromRevisionId: 'revision-b',
+        toRevisionId: 'revision-a',
+        relation,
+        explanation: `explanation-${relation}`,
+        admissionDecisionId: 'decision-1',
+        createdByOperationId: 'operation-1',
+        createdAtMs: 3,
+      }),
+    );
+    expect(
+      database
+        .all('SELECT relation_type FROM cg_relations ORDER BY relation_type')
+        .map((row) => (row as { relation_type: string }).relation_type)
+        .sort(),
+    ).toEqual([...COGNITION_RELATION_TYPES].sort());
+    expect(
+      database.all(
+        `SELECT relation_type, from_revision_id, to_revision_id FROM cg_relations
        WHERE relation_type IN ('CONTRADICTS', 'RELATED') ORDER BY relation_type`,
-    )).toEqual([
+      ),
+    ).toEqual([
       { relation_type: 'CONTRADICTS', from_revision_id: 'revision-a', to_revision_id: 'revision-b' },
       { relation_type: 'RELATED', from_revision_id: 'revision-a', to_revision_id: 'revision-b' },
     ]);
-    expect(() => repository.insertSemanticRelation({
-      relationId: 'relation-reverse-duplicate',
-      fromRevisionId: 'revision-a',
-      toRevisionId: 'revision-b',
-      relation: 'CONTRADICTS',
-      explanation: null,
-      admissionDecisionId: 'decision-1',
-      createdByOperationId: 'operation-1',
-      createdAtMs: 4,
-    })).toThrow();
+    expect(() =>
+      repository.insertSemanticRelation({
+        relationId: 'relation-reverse-duplicate',
+        fromRevisionId: 'revision-a',
+        toRevisionId: 'revision-b',
+        relation: 'CONTRADICTS',
+        explanation: null,
+        admissionDecisionId: 'decision-1',
+        createdByOperationId: 'operation-1',
+        createdAtMs: 4,
+      }),
+    ).toThrow();
   });
-
 });

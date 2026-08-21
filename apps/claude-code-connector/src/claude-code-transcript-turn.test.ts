@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  ClaudeCodeTranscriptTurnUnavailable,
-  resolveClaudeCodeUserPromptTurn,
-} from './claude-code-transcript-turn.js';
+import { ClaudeCodeTranscriptTurnUnavailable, resolveClaudeCodeUserPromptTurn } from './claude-code-transcript-turn.js';
 
 const directories: string[] = [];
 
@@ -28,21 +25,26 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     const fixture = fixtureTranscript([
       { type: 'user', sessionId: 'session-1', uuid: 'turn-older', message: { content: 'same prompt' } },
       { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', message: { content: 'answer' } },
-      { type: 'user', sessionId: 'session-1', uuid: 'turn-current', message: { content: [{ type: 'text', text: 'same prompt' }] } },
+      {
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'turn-current',
+        message: { content: [{ type: 'text', text: 'same prompt' }] },
+      },
     ]);
 
-    expect(resolveClaudeCodeUserPromptTurn({
-      claudeDir: fixture.claudeDir,
-      transcriptPath: fixture.path,
-      nativeSessionId: 'session-1',
-      prompt: 'same prompt',
-    })).toBe('turn-current');
+    expect(
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: fixture.claudeDir,
+        transcriptPath: fixture.path,
+        nativeSessionId: 'session-1',
+        prompt: 'same prompt',
+      }),
+    ).toBe('turn-current');
   });
 
   it('fails closed when transcript content, session, or path cannot prove the current turn', () => {
-    const fixture = fixtureTranscript([
-      { type: 'user', sessionId: 'session-1', uuid: 'turn-1', message: { content: [{ type: 'image', source: {} }] } },
-    ]);
+    const fixture = fixtureTranscript([{ type: 'user', sessionId: 'session-1', uuid: 'turn-1', message: { content: [{ type: 'image', source: {} }] } }]);
     const call = {
       claudeDir: fixture.claudeDir,
       transcriptPath: fixture.path,
@@ -51,7 +53,9 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     };
     expect(() => resolveClaudeCodeUserPromptTurn(call)).toThrow(ClaudeCodeTranscriptTurnUnavailable);
     expect(() => resolveClaudeCodeUserPromptTurn({ ...call, nativeSessionId: 'other-session' })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
-    expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: join(fixture.claudeDir, 'outside.jsonl') })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: join(fixture.claudeDir, 'outside.jsonl') })).toThrow(
+      ClaudeCodeTranscriptTurnUnavailable,
+    );
   });
 
   it('does not follow a symlinked transcript path', () => {
@@ -61,12 +65,14 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     const linked = join(fixture.claudeDir, 'projects', 'project', 'linked.jsonl');
     symlinkSync(actual, linked);
 
-    expect(() => resolveClaudeCodeUserPromptTurn({
-      claudeDir: fixture.claudeDir,
-      transcriptPath: linked,
-      nativeSessionId: 'session-1',
-      prompt: 'prompt',
-    })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() =>
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: fixture.claudeDir,
+        transcriptPath: linked,
+        nativeSessionId: 'session-1',
+        prompt: 'prompt',
+      }),
+    ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
   });
 
   it('does not accept a symlinked Claude root or projects root', () => {
@@ -76,42 +82,50 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     const linkedClaude = join(container, 'claude-link');
     symlinkSync(fixture.claudeDir, linkedClaude);
 
-    expect(() => resolveClaudeCodeUserPromptTurn({
-      claudeDir: linkedClaude,
-      transcriptPath: fixture.path,
-      nativeSessionId: 'session-1',
-      prompt: 'prompt',
-    })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() =>
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: linkedClaude,
+        transcriptPath: fixture.path,
+        nativeSessionId: 'session-1',
+        prompt: 'prompt',
+      }),
+    ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
 
     const projects = join(fixture.claudeDir, 'projects');
     const realProjects = join(fixture.claudeDir, 'projects-real');
     mkdirSync(realProjects);
     rmSync(projects, { recursive: true, force: true });
     symlinkSync(realProjects, projects);
-    expect(() => resolveClaudeCodeUserPromptTurn({
-      claudeDir: fixture.claudeDir,
-      transcriptPath: join(projects, 'project', 'session.jsonl'),
-      nativeSessionId: 'session-1',
-      prompt: 'prompt',
-    })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() =>
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: fixture.claudeDir,
+        transcriptPath: join(projects, 'project', 'session.jsonl'),
+        nativeSessionId: 'session-1',
+        prompt: 'prompt',
+      }),
+    ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
   });
 
   it('fails closed rather than skipping malformed or identity-less native user entries', () => {
     const malformed = fixtureTranscript([]);
     writeFileSync(malformed.path, '{not-json}\n');
-    expect(() => resolveClaudeCodeUserPromptTurn({
-      claudeDir: malformed.claudeDir,
-      transcriptPath: malformed.path,
-      nativeSessionId: 'session-1',
-      prompt: 'prompt',
-    })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() =>
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: malformed.claudeDir,
+        transcriptPath: malformed.path,
+        nativeSessionId: 'session-1',
+        prompt: 'prompt',
+      }),
+    ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
 
     const identityLess = fixtureTranscript([{ type: 'user', sessionId: 'session-1', message: { content: 'prompt' } }]);
-    expect(() => resolveClaudeCodeUserPromptTurn({
-      claudeDir: identityLess.claudeDir,
-      transcriptPath: identityLess.path,
-      nativeSessionId: 'session-1',
-      prompt: 'prompt',
-    })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() =>
+      resolveClaudeCodeUserPromptTurn({
+        claudeDir: identityLess.claudeDir,
+        transcriptPath: identityLess.path,
+        nativeSessionId: 'session-1',
+        prompt: 'prompt',
+      }),
+    ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
   });
 });

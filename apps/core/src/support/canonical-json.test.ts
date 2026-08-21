@@ -1,19 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import {
-  canonicalJson,
-  canonicalJsonScj1,
-  parseCanonicalJsonScj1,
-} from './canonical-json.js';
+import { canonicalJson, canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
 
 describe('canonical JSON versions', () => {
   it('preserves the legacy UTF-16 key ordering and number semantics byte-for-byte', () => {
-    expect(canonicalJson({ '\uE000': 1, '𐀀': 2, fraction: 1.5 })).toBe('{"fraction":1.5,"𐀀":2,"":1}');
+    expect(canonicalJson({ '\uE000': 1, 𐀀: 2, fraction: 1.5 })).toBe('{"fraction":1.5,"𐀀":2,"":1}');
   });
 
   it('uses UTF-8 key order and only nonnegative safe integers for SCJ1', () => {
-    expect(canonicalJsonScj1({ '\uE000': 1, '𐀀': 2, count: Number.MAX_SAFE_INTEGER })).toBe(
-      '{"count":9007199254740991,"":1,"𐀀":2}',
-    );
+    expect(canonicalJsonScj1({ '\uE000': 1, 𐀀: 2, count: Number.MAX_SAFE_INTEGER })).toBe('{"count":9007199254740991,"":1,"𐀀":2}');
     expect(() => canonicalJsonScj1({ fraction: 1.5 })).toThrow('SCJ1 contains an unsafe integer');
     expect(() => canonicalJsonScj1({ negative: -1 })).toThrow('SCJ1 contains an unsafe integer');
   });
@@ -36,10 +30,10 @@ describe('canonical JSON versions', () => {
     cyclic.self = cyclic;
     expect(() => canonicalJsonScj1(cyclic)).toThrow('cycle');
     expect(() => parseCanonicalJsonScj1(`${'['.repeat(257)}0${']'.repeat(257)}`)).toThrow('nesting');
-    expect(parseCanonicalJsonScj1(
-      Buffer.from(`{"payload":"${'x'.repeat(1024 * 1024 + 1)}"}`),
-      undefined,
-      { maximumBytes: 16 * 1024 * 1024 },
-    )).toMatchObject({ payload: expect.any(String) });
+    expect(
+      parseCanonicalJsonScj1(Buffer.from(`{"payload":"${'x'.repeat(1024 * 1024 + 1)}"}`), undefined, {
+        maximumBytes: 16 * 1024 * 1024,
+      }),
+    ).toMatchObject({ payload: expect.any(String) });
   });
 });

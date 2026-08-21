@@ -56,17 +56,11 @@ export function serializeUiPreferences(preferences: UiPreferences): string {
   });
 }
 
-export function resolveTheme(
-  preference: ThemePreference,
-  systemPrefersMoon: boolean,
-): ResolvedTheme {
+export function resolveTheme(preference: ThemePreference, systemPrefersMoon: boolean): ResolvedTheme {
   return preference === 'system' ? (systemPrefersMoon ? 'moon' : 'dawn') : preference;
 }
 
-export function resolveMotion(
-  preference: ReduceMotionPreference,
-  systemRequiresReducedMotion: boolean,
-): ResolvedMotion {
+export function resolveMotion(preference: ReduceMotionPreference, systemRequiresReducedMotion: boolean): ResolvedMotion {
   if (preference !== 'system') return preference;
   return systemRequiresReducedMotion ? 'reduced' : 'full';
 }

@@ -17,12 +17,12 @@ describe('Windows Codex probe', () => {
     mkdirSync(codexHome, { recursive: true });
     writeFileSync(join(codexHome, 'installation_id'), 'windows-installation\n');
 
-    await expect(new WindowsCodexProbe(
-      1_000,
-      home,
-      codexHome,
-      async () => ({ versionOutput: 'codex-cli 0.147.0', error: null }),
-    ).probeCodex()).resolves.toMatchObject({
+    await expect(
+      new WindowsCodexProbe(1_000, home, codexHome, async () => ({
+        versionOutput: 'codex-cli 0.147.0',
+        error: null,
+      })).probeCodex(),
+    ).resolves.toMatchObject({
       cli: { version: '0.147.0', error: null },
       desktop: { version: null, error: null },
       codexInstallationId: 'windows-installation',
@@ -32,20 +32,16 @@ describe('Windows Codex probe', () => {
   it('distinguishes a missing CLI from a failed or malformed probe', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sapilume-windows-codex-probe-'));
     directories.push(home);
-    const missing = new WindowsCodexProbe(
-      1_000,
-      home,
-      join(home, '.codex'),
-      async () => ({ versionOutput: null, error: null }),
-    );
+    const missing = new WindowsCodexProbe(1_000, home, join(home, '.codex'), async () => ({
+      versionOutput: null,
+      error: null,
+    }));
     expect((await missing.probeCodex()).cli).toEqual({ version: null, error: null });
 
-    const failed = new WindowsCodexProbe(
-      1_000,
-      home,
-      join(home, '.codex'),
-      async () => ({ versionOutput: null, error: 'PowerShell failed' }),
-    );
+    const failed = new WindowsCodexProbe(1_000, home, join(home, '.codex'), async () => ({
+      versionOutput: null,
+      error: 'PowerShell failed',
+    }));
     expect((await failed.probeCodex()).cli).toEqual({
       version: null,
       error: 'PowerShell failed',

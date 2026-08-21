@@ -10,12 +10,7 @@ import type {
 import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import { SqliteSourceHistoryRepository } from './source-history-repository.js';
-import {
-  connectorInboxFromRow,
-  connectorTurnFromRow,
-  type ConnectorInboxRow,
-  type ConnectorTurnRow,
-} from './source-evidence-row-codec.js';
+import { connectorInboxFromRow, connectorTurnFromRow, type ConnectorInboxRow, type ConnectorTurnRow } from './source-evidence-row-codec.js';
 import {
   COMPLETE_CONNECTOR_INBOX_SQL,
   CONNECTOR_HAS_EARLIER_SUFFIX,
@@ -33,8 +28,9 @@ import {
 /** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
 export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistoryRepository {
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
-    return this.db.get<ConnectorTurnSourceFacts>(
-      `SELECT connector_turn_id AS connectorTurnId,
+    return (
+      this.db.get<ConnectorTurnSourceFacts>(
+        `SELECT connector_turn_id AS connectorTurnId,
               acceptance_seq AS acceptanceSeq,
               stop_cycle AS stopCycle,
               origin,
@@ -42,13 +38,15 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
        FROM se_connector_turns AS turn
        JOIN se_connector_inbox AS inbox USING (connector_turn_id)
        WHERE connector_turn_id = ?`,
-      connectorTurnId,
-    ) ?? null;
+        connectorTurnId,
+      ) ?? null
+    );
   }
 
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
-    return connectorTurnFromRow(this.db.get<ConnectorTurnRow>(
-      `SELECT turn.connector_turn_id, inbox.inbox_id,
+    return connectorTurnFromRow(
+      this.db.get<ConnectorTurnRow>(
+        `SELECT turn.connector_turn_id, inbox.inbox_id,
               turn.agent_registration_id, turn.connector_installation_id,
               turn.native_session_id, turn.native_turn_id, turn.event_kind,
               turn.agent_session_generation_observed, turn.permission_generation_observed,
@@ -60,25 +58,28 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
        LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
        WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
          AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
-      identity.agentRegistrationId,
-      identity.connectorInstallationId,
-      identity.nativeSessionId,
-      identity.nativeTurnId,
-      identity.eventKind,
-    ));
+        identity.agentRegistrationId,
+        identity.connectorInstallationId,
+        identity.nativeSessionId,
+        identity.nativeTurnId,
+        identity.eventKind,
+      ),
+    );
   }
 
   findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null {
-    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
-      `${CONNECTOR_INBOX_SELECT}
+    return connectorInboxFromRow(
+      this.db.get<ConnectorInboxRow>(
+        `${CONNECTOR_INBOX_SELECT}
        WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
          AND turn.native_session_id = ? AND turn.native_turn_id = ? AND turn.event_kind = ?`,
-      identity.agentRegistrationId,
-      identity.connectorInstallationId,
-      identity.nativeSessionId,
-      identity.nativeTurnId,
-      identity.eventKind,
-    ));
+        identity.agentRegistrationId,
+        identity.connectorInstallationId,
+        identity.nativeSessionId,
+        identity.nativeTurnId,
+        identity.eventKind,
+      ),
+    );
   }
 
   insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord {
@@ -134,10 +135,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null {
-    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(
-      `${CONNECTOR_INBOX_SELECT} WHERE inbox.inbox_id = ?`,
-      inboxId,
-    ));
+    return connectorInboxFromRow(this.db.get<ConnectorInboxRow>(`${CONNECTOR_INBOX_SELECT} WHERE inbox.inbox_id = ?`, inboxId));
   }
 
   connectorInboxPendingVolume(): { rows: number; payloadBytes: number } {
@@ -150,21 +148,19 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[] {
-    return this.db.transaction(() => this.claimConnectorInboxIds(
-      this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit)
-        .map((row) => row.inbox_id),
-      leaseMs,
-    ));
+    return this.db.transaction(() =>
+      this.claimConnectorInboxIds(
+        this.db.all<{ inbox_id: string }>(DUE_CONNECTOR_INBOX_SQL, nowMs, limit).map((row) => row.inbox_id),
+        leaseMs,
+      ),
+    );
   }
 
   claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null {
     return this.db.transaction(() => this.claimConnectorInboxIds([inboxId], leaseMs)[0] ?? null);
   }
 
-  private claimConnectorInboxIds(
-    inboxIds: readonly string[],
-    leaseMs: number,
-  ): SourceConnectorInboxClaim[] {
+  private claimConnectorInboxIds(inboxIds: readonly string[], leaseMs: number): SourceConnectorInboxClaim[] {
     const assignments = [...new Set(inboxIds)].map((inboxId) => ({ inboxId, claimToken: randomUUID() }));
     if (assignments.length === 0) return [];
     const payload = JSON.stringify(assignments);
@@ -227,27 +223,12 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     return this.db.run(RENEW_CONNECTOR_INBOX_SQL, leaseUntilMs, inboxId, claimToken).changes === 1;
   }
 
-  releaseConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    restoreStatus: 'accepted' | 'retry_wait',
-  ): void {
-    this.requireTransition(this.db.run(
-      RELEASE_CONNECTOR_INBOX_SQL,
-      restoreStatus,
-      inboxId,
-      claimToken,
-    ).changes);
+  releaseConnectorInboxClaim(inboxId: string, claimToken: string, restoreStatus: 'accepted' | 'retry_wait'): void {
+    this.requireTransition(this.db.run(RELEASE_CONNECTOR_INBOX_SQL, restoreStatus, inboxId, claimToken).changes);
   }
 
   completeConnectorInboxClaim(inboxId: string, claimToken: string, sourceRevisionId: string): void {
-    this.requireTransition(this.db.run(
-      COMPLETE_CONNECTOR_INBOX_SQL,
-      Date.now(),
-      inboxId,
-      claimToken,
-      sourceRevisionId,
-    ).changes);
+    this.requireTransition(this.db.run(COMPLETE_CONNECTOR_INBOX_SQL, Date.now(), inboxId, claimToken, sourceRevisionId).changes);
   }
 
   discardConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
@@ -255,13 +236,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   retryConnectorInboxClaim(inboxId: string, claimToken: string, dueAtMs: number, errorCode: string): void {
-    this.requireTransition(this.db.run(
-      RETRY_CONNECTOR_INBOX_SQL,
-      dueAtMs,
-      errorCode,
-      inboxId,
-      claimToken,
-    ).changes);
+    this.requireTransition(this.db.run(RETRY_CONNECTOR_INBOX_SQL, dueAtMs, errorCode, inboxId, claimToken).changes);
   }
 
   failConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void {
@@ -294,9 +269,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     }>(LATEST_FAILED_CONNECTOR_SQL);
     if (latest === undefined) return null;
     return {
-      count: this.db.get<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM se_connector_inbox WHERE status = 'failed'`,
-      )?.count ?? 0,
+      count: this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_connector_inbox WHERE status = 'failed'`)?.count ?? 0,
       latestInboxId: latest.inbox_id,
       latestEventKind: latest.event_kind,
       latestErrorCode: latest.last_error_code,
@@ -305,32 +278,20 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   bindConnectorTurnRevision(connectorTurnId: string, sourceRevisionId: string, committedAtMs: number): boolean {
-    return this.db.run(
-      `UPDATE se_connector_turns
+    return (
+      this.db.run(
+        `UPDATE se_connector_turns
        SET source_revision_id = ?, committed_at_ms = ?
        WHERE connector_turn_id = ? AND source_revision_id IS NULL`,
-      sourceRevisionId,
-      committedAtMs,
-      connectorTurnId,
-    ).changes === 1;
+        sourceRevisionId,
+        committedAtMs,
+        connectorTurnId,
+      ).changes === 1
+    );
   }
 
-  private finish(
-    inboxId: string,
-    claimToken: string,
-    status: 'discarded' | 'failed',
-    errorCode: string,
-    incrementRetryCount: boolean,
-  ): void {
-    this.requireTransition(this.db.run(
-      FINISH_CONNECTOR_INBOX_SQL,
-      status,
-      Date.now(),
-      errorCode,
-      incrementRetryCount ? 1 : 0,
-      inboxId,
-      claimToken,
-    ).changes);
+  private finish(inboxId: string, claimToken: string, status: 'discarded' | 'failed', errorCode: string, incrementRetryCount: boolean): void {
+    this.requireTransition(this.db.run(FINISH_CONNECTOR_INBOX_SQL, status, Date.now(), errorCode, incrementRetryCount ? 1 : 0, inboxId, claimToken).changes);
   }
 
   private requireTransition(changes: number): void {

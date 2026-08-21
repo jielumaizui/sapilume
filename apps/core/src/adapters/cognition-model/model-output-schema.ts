@@ -7,11 +7,7 @@ import {
   CognitionInterpretationBatchSchema as CognitionInterpretationBatchOwnerSchema,
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
-import {
-  ALLOWED_INFLUENCES,
-  COGNITION_RELATION_JUDGMENT_KINDS,
-  COGNITION_TYPES,
-} from '../../modules/cognition/cognition-domain-contract.js';
+import { ALLOWED_INFLUENCES, COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES } from '../../modules/cognition/cognition-domain-contract.js';
 
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
@@ -150,10 +146,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
                 kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
                 confidence: { type: 'number', minimum: 0, maximum: 1 },
                 explanation: {
-                  anyOf: [
-                    { type: 'string', maxLength: 1024 },
-                    { type: 'null' },
-                  ],
+                  anyOf: [{ type: 'string', maxLength: 1024 }, { type: 'null' }],
                 },
               },
             },
@@ -164,18 +157,23 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
     windowContentResult: {
       oneOf: [
         {
-          type: 'object', additionalProperties: false, required: ['kind'],
+          type: 'object',
+          additionalProperties: false,
+          required: ['kind'],
           properties: { kind: { enum: ['PROPOSED'] } },
         },
         ...['EVIDENCE_ONLY', 'NO_DURABLE_VALUE', 'COVERED_NO_CANDIDATE'].map((kind) => ({
-          type: 'object', additionalProperties: false, required: ['kind', 'reasonCode'],
+          type: 'object',
+          additionalProperties: false,
+          required: ['kind', 'reasonCode'],
           properties: {
             kind: { enum: [kind] },
             reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
           },
         })),
         {
-          type: 'object', additionalProperties: false,
+          type: 'object',
+          additionalProperties: false,
           required: ['kind', 'reasonCode', 'revisitTrigger'],
           properties: {
             kind: { enum: ['DEFERRED'] },
@@ -190,12 +188,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
         {
           type: 'object',
           additionalProperties: false,
-          required: [
-            'decision',
-            'reasonCode',
-            'openClaimSpanIds',
-            'revisitTrigger',
-          ],
+          required: ['decision', 'reasonCode', 'openClaimSpanIds', 'revisitTrigger'],
           properties: {
             decision: { enum: ['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT'] },
             reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },
@@ -216,7 +209,8 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
     consolidationJudgment: {
       anyOf: [
         ...['NO_CHANGE', 'PROPOSE'].map((decision) => ({
-          type: 'object', additionalProperties: false,
+          type: 'object',
+          additionalProperties: false,
           required: ['decision', 'reasonCode'],
           properties: {
             decision: { enum: [decision] },
@@ -254,14 +248,9 @@ function narrowedStringItems(values: readonly string[]): JsonSchemaObject | null
  * before a costly repair round. Local validation remains mandatory.
  */
 export function createCognitionInterpretationBatchJsonSchema(
-  request: Pick<
-    CognitionModelRequest,
-    'triggerKind' | 'allowedTypes' | 'spans' | 'candidateRevisions' | 'windowBoundaryConstraint'
-  >,
+  request: Pick<CognitionModelRequest, 'triggerKind' | 'allowedTypes' | 'spans' | 'candidateRevisions' | 'windowBoundaryConstraint'>,
 ): JsonSchemaObject {
-  const schema = JSON.parse(
-    JSON.stringify(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA),
-  ) as JsonSchemaObject;
+  const schema = JSON.parse(JSON.stringify(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA)) as JsonSchemaObject;
   const properties = interpretationProperties(schema);
   const rootProperties = schema['properties'] as JsonSchemaObject;
   const required = schema['required'] as string[];
@@ -305,9 +294,7 @@ export function createCognitionInterpretationBatchJsonSchema(
     targetSpanIds['items'] = targetSpanItems;
   }
 
-  const sourceRevisionItems = narrowedStringItems(
-    request.spans.map((span) => span.sourceRevisionId),
-  );
+  const sourceRevisionItems = narrowedStringItems(request.spans.map((span) => span.sourceRevisionId));
   const sourceRevisionIds = properties['sourceRevisionIds'] as JsonSchemaObject;
   if (sourceRevisionItems === null) {
     sourceRevisionIds['maxItems'] = 0;
@@ -315,9 +302,7 @@ export function createCognitionInterpretationBatchJsonSchema(
     sourceRevisionIds['items'] = sourceRevisionItems;
   }
 
-  const candidateRevisionIds = uniqueStrings(
-    request.candidateRevisions.map((candidate) => candidate.revisionId),
-  );
+  const candidateRevisionIds = uniqueStrings(request.candidateRevisions.map((candidate) => candidate.revisionId));
   const relations = properties['relations'] as JsonSchemaObject;
   if (candidateRevisionIds.length === 0) {
     relations['maxItems'] = 0;
@@ -332,10 +317,7 @@ export function createCognitionInterpretationBatchJsonSchema(
         kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
         confidence: { type: 'number', minimum: 0, maximum: 1 },
         explanation: {
-          anyOf: [
-            { type: 'string', maxLength: 1024 },
-            { type: 'null' },
-          ],
+          anyOf: [{ type: 'string', maxLength: 1024 }, { type: 'null' }],
         },
       },
     };

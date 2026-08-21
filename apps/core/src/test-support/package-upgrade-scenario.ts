@@ -19,10 +19,13 @@ import { readSapkgTestFiles, writeSapkgTestPackage, type SapkgTestFile } from '.
 const invalid = (detail: string): Error => new Error(detail);
 
 /** Complete isolated v2 installation plus a real signed build-1 package for crash/adverse tests. */
-export function createPackageUpgradeScenario(createdRoot: string, options: {
-  readonly writePreviousEntrypoint?: ((path: string, installationRoot: string) => void) | undefined;
-  readonly packageFiles?: readonly SapkgTestFile[] | undefined;
-} = {}): {
+export function createPackageUpgradeScenario(
+  createdRoot: string,
+  options: {
+    readonly writePreviousEntrypoint?: ((path: string, installationRoot: string) => void) | undefined;
+    readonly packageFiles?: readonly SapkgTestFile[] | undefined;
+  } = {},
+): {
   readonly installationRoot: string;
   readonly store: InstallationLifecycleStore;
   readonly baton: InstallationLifecycleLockBaton;
@@ -38,8 +41,8 @@ export function createPackageUpgradeScenario(createdRoot: string, options: {
   readonly builtPackage: ReturnType<typeof writeSapkgTestPackage>;
   readonly input: Parameters<typeof prepareTrustedPackageUpgrade>[0];
 } {
-  if ((process.platform !== 'darwin' && process.platform !== 'win32')
-    || (process.arch !== 'arm64' && process.arch !== 'x64')) throw new Error('platform is outside the F contract');
+  if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64'))
+    throw new Error('platform is outside the F contract');
   const platform = process.platform;
   const arch = process.arch;
   const installationRoot = realpathSync.native(createdRoot);
@@ -54,14 +57,22 @@ export function createPackageUpgradeScenario(createdRoot: string, options: {
   if (options.writePreviousEntrypoint === undefined) writeFileSync(previousEntrypoint, 'export {}', { mode: 0o700 });
   else options.writePreviousEntrypoint(previousEntrypoint, installationRoot);
   chmodSync(join(previous.executableRoot, 'core', 'main.mjs'), 0o700);
-  writeFileSync(join(previous.executableRoot, 'control-center', 'index.html'), '<main>Sapilume</main>', { mode: 0o600 });
+  writeFileSync(join(previous.executableRoot, 'control-center', 'index.html'), '<main>Sapilume</main>', {
+    mode: 0o600,
+  });
   mkdirSync(previous.dataDir, { recursive: true, mode: 0o700 });
   const liveDatabase = openDatabase(join(previous.dataDir, 'sapilume.db'), 5_000);
   runMigrations(liveDatabase, defaultMigrationsDir);
-  liveDatabase.run(`INSERT INTO app_installations
+  liveDatabase.run(
+    `INSERT INTO app_installations
     (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
-    VALUES (?, ?, ?, ?, ?)`, payload.launcherControl.installationId, payload.launcherControl.controlCenterPort, 1,
-  previous.dataGenerationId, previous.activePairBindingId);
+    VALUES (?, ?, ?, ?, ?)`,
+    payload.launcherControl.installationId,
+    payload.launcherControl.controlCenterPort,
+    1,
+    previous.dataGenerationId,
+    previous.activePairBindingId,
+  );
   chmodSync(join(previous.dataDir, 'sapilume.db'), 0o600);
   const previousFiles = walkArtifactFilesV1({ root: previous.executableRoot, invalid });
   const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
@@ -72,7 +83,8 @@ export function createPackageUpgradeScenario(createdRoot: string, options: {
     launcherControl: {
       ...payload.launcherControl,
       installationState: {
-        mode: 'ACTIVE', retainedDataGeneration: null,
+        mode: 'ACTIVE',
+        retainedDataGeneration: null,
         activePair: {
           ...previous,
           executableRootIdentity: rootIdentityV1(previous.executableRoot, invalid, platform),
@@ -100,13 +112,15 @@ export function createPackageUpgradeScenario(createdRoot: string, options: {
   const baton = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
   store.create(payload, baton);
   const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-  const files = options.packageFiles
-    ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
+  const files = options.packageFiles ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
   const contract = developmentExecutableContract({
     platform,
     arch,
     files: files.map(({ path, content, modeClass }) => ({
-      path, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), modeClass,
+      path,
+      bytes: content.length,
+      sha256: createHash('sha256').update(content).digest('hex'),
+      modeClass,
     })),
   });
   const packageRoot = join(installationRoot, 'package-input');
@@ -155,8 +169,7 @@ export function createPackageUpgradeScenario(createdRoot: string, options: {
     previousDataGenerationId: previous.dataGenerationId,
     previousExecutableRoot: previous.executableRoot,
     previousDataDir: previous.dataDir,
-    previousPair: payload.launcherControl.installationState.mode === 'ACTIVE'
-      ? payload.launcherControl.installationState.activePair : previous,
+    previousPair: payload.launcherControl.installationState.mode === 'ACTIVE' ? payload.launcherControl.installationState.activePair : previous,
     packageRoot,
     packageFiles: files,
     builtPackage: built,

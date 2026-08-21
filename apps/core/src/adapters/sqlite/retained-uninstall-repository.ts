@@ -28,9 +28,7 @@ export class RetainedUninstallRepository {
 
   prepare(operationId: string, nowMs: number): readonly RetainedUninstallCredentialRef[] {
     return this.database.transaction(() => {
-      const marker = this.database.get<{ value: string }>(
-        `SELECT value FROM app_settings WHERE key = 'installation.retained_uninstall_operation_id'`,
-      )?.value;
+      const marker = this.database.get<{ value: string }>(`SELECT value FROM app_settings WHERE key = 'installation.retained_uninstall_operation_id'`)?.value;
       if (marker === operationId) {
         this.assertPrepared();
         return this.listCredentialCleanupRefs();
@@ -54,20 +52,24 @@ export class RetainedUninstallRepository {
          ORDER BY binding_id`,
       );
       const refs: RetainedUninstallCredentialRef[] = [
-        ...models.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null).map((row) => ({
-          service: modelProfileCredentialService(row.model_role),
-          account: row.credential_ref,
-          ownerKind: 'MODEL_PROFILE' as const,
-          ownerId: row.profile_id,
-        })),
+        ...models
+          .filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null)
+          .map((row) => ({
+            service: modelProfileCredentialService(row.model_role),
+            account: row.credential_ref,
+            ownerKind: 'MODEL_PROFILE' as const,
+            ownerId: row.profile_id,
+          })),
         ...bindings.map((row) => ({
           service: AGENT_BINDING_CREDENTIAL_SERVICE,
           account: row.keychain_account,
           ownerKind: 'AGENT_BINDING' as const,
           ownerId: row.binding_id,
         })),
-      ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service))
-        || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account)));
+      ].sort(
+        (left, right) =>
+          Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)) || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account)),
+      );
       for (const row of models) {
         const updated = this.database.run(
           `UPDATE uc_cognition_model_profiles
@@ -97,7 +99,13 @@ export class RetainedUninstallRepository {
           `INSERT INTO uc_credential_cleanup_operations (
              cleanup_id, service, account, owner_kind, owner_id, status, due_at_ms, created_at_ms
            ) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
-          randomUUID(), value.service, value.account, value.ownerKind, value.ownerId, nowMs, nowMs,
+          randomUUID(),
+          value.service,
+          value.account,
+          value.ownerKind,
+          value.ownerId,
+          nowMs,
+          nowMs,
         );
       }
       this.database.run(
@@ -112,27 +120,38 @@ export class RetainedUninstallRepository {
   }
 
   listCredentialCleanupRefs(): readonly RetainedUninstallCredentialRef[] {
-    return Object.freeze(this.database.all<{
-      service: string; account: string; owner_kind: 'MODEL_PROFILE' | 'AGENT_BINDING'; owner_id: string;
-    }>(
-      `SELECT service, account, owner_kind, owner_id
+    return Object.freeze(
+      this.database
+        .all<{
+          service: string;
+          account: string;
+          owner_kind: 'MODEL_PROFILE' | 'AGENT_BINDING';
+          owner_id: string;
+        }>(
+          `SELECT service, account, owner_kind, owner_id
        FROM uc_credential_cleanup_operations
        WHERE owner_kind IN ('MODEL_PROFILE', 'AGENT_BINDING')
        ORDER BY service, account`,
-    ).map((row) => Object.freeze({
-      service: row.service, account: row.account, ownerKind: row.owner_kind, ownerId: row.owner_id,
-    })));
+        )
+        .map((row) =>
+          Object.freeze({
+            service: row.service,
+            account: row.account,
+            ownerKind: row.owner_kind,
+            ownerId: row.owner_id,
+          }),
+        ),
+    );
   }
 
   assertPrepared(): void {
-    const models = this.database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM uc_cognition_model_profiles
+    const models =
+      this.database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM uc_cognition_model_profiles
        WHERE credential_ref IS NOT NULL OR credential_fingerprint IS NOT NULL
           OR capability_fingerprint IS NOT NULL OR state != 'candidate'`,
-    )?.count ?? 0;
-    const bindings = this.database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM uc_local_agent_bindings WHERE status = 'active'`,
-    )?.count ?? 0;
+      )?.count ?? 0;
+    const bindings = this.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM uc_local_agent_bindings WHERE status = 'active'`)?.count ?? 0;
     if (models !== 0 || bindings !== 0) throw new Error('RETAINED_UNINSTALL_DB_ATTESTATION_FAILED');
   }
 
@@ -156,10 +175,11 @@ export class RetainedUninstallRepository {
   }
 
   assertCredentialCleanupTerminal(): void {
-    const pending = this.database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM uc_credential_cleanup_operations
+    const pending =
+      this.database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM uc_credential_cleanup_operations
        WHERE owner_kind IN ('MODEL_PROFILE', 'AGENT_BINDING') AND status IN ('PENDING', 'CLAIMED')`,
-    )?.count ?? 0;
+      )?.count ?? 0;
     if (pending !== 0) throw new Error('RETAINED_UNINSTALL_CREDENTIAL_CLEANUP_PENDING');
   }
 }

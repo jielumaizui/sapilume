@@ -27,8 +27,7 @@ function lifecyclePlatform(platform: NodeJS.Platform, invalid: (detail: string) 
   return platform;
 }
 
-export function rootIdentityV1(path: string, invalid: (detail: string) => Error,
-  platform: NodeJS.Platform = process.platform): RootIdentityV1 {
+export function rootIdentityV1(path: string, invalid: (detail: string) => Error, platform: NodeJS.Platform = process.platform): RootIdentityV1 {
   if (!isAbsolute(path)) throw invalid('root identity path must be absolute');
   try {
     const link = lstatSync(path, { bigint: true });
@@ -37,7 +36,8 @@ export function rootIdentityV1(path: string, invalid: (detail: string) => Error,
     const found = statSync(canonicalPath, { bigint: true });
     if (!found.isDirectory() || found.dev === 0n || found.ino === 0n) throw invalid('root identity is not a stable directory');
     return Object.freeze({
-      schema: 'ROOT_IDENTITY_V1', platform: lifecyclePlatform(platform, invalid),
+      schema: 'ROOT_IDENTITY_V1',
+      platform: lifecyclePlatform(platform, invalid),
       canonicalPathSha256: createHash('sha256').update(Buffer.from(canonicalPath, 'utf8')).digest('hex'),
       deviceIdDecimal: canonicalUnsignedDecimal(found.dev, 'root device id', invalid),
       inodeDecimal: canonicalUnsignedDecimal(found.ino, 'root inode', invalid),
@@ -49,24 +49,37 @@ export function rootIdentityV1(path: string, invalid: (detail: string) => Error,
   }
 }
 
-export function verifyRootIdentityV1(path: string, value: unknown, invalid: (detail: string) => Error,
-  platform: NodeJS.Platform = process.platform): RootIdentityV1 {
+export function verifyRootIdentityV1(
+  path: string,
+  value: unknown,
+  invalid: (detail: string) => Error,
+  platform: NodeJS.Platform = process.platform,
+): RootIdentityV1 {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('root identity is not an object');
   const object = value as Record<string, unknown>;
   if (Object.keys(object).sort().join(',') !== 'canonicalPathSha256,deviceIdDecimal,inodeDecimal,platform,schema') {
     throw invalid('root identity keys are not exact');
   }
-  if (object['schema'] !== 'ROOT_IDENTITY_V1'
-    || object['platform'] !== lifecyclePlatform(platform, invalid)
-    || typeof object['canonicalPathSha256'] !== 'string' || !SHA256_LOWERCASE.test(object['canonicalPathSha256'])
-    || typeof object['deviceIdDecimal'] !== 'string' || !UNSIGNED_DECIMAL.test(object['deviceIdDecimal'])
-    || typeof object['inodeDecimal'] !== 'string' || !UNSIGNED_DECIMAL.test(object['inodeDecimal'])
-    || object['deviceIdDecimal'] === '0' || object['inodeDecimal'] === '0') {
+  if (
+    object['schema'] !== 'ROOT_IDENTITY_V1' ||
+    object['platform'] !== lifecyclePlatform(platform, invalid) ||
+    typeof object['canonicalPathSha256'] !== 'string' ||
+    !SHA256_LOWERCASE.test(object['canonicalPathSha256']) ||
+    typeof object['deviceIdDecimal'] !== 'string' ||
+    !UNSIGNED_DECIMAL.test(object['deviceIdDecimal']) ||
+    typeof object['inodeDecimal'] !== 'string' ||
+    !UNSIGNED_DECIMAL.test(object['inodeDecimal']) ||
+    object['deviceIdDecimal'] === '0' ||
+    object['inodeDecimal'] === '0'
+  ) {
     throw invalid('root identity fields are invalid');
   }
   const expected = rootIdentityV1(path, invalid, platform);
-  if (object['canonicalPathSha256'] !== expected.canonicalPathSha256 || object['deviceIdDecimal'] !== expected.deviceIdDecimal
-    || object['inodeDecimal'] !== expected.inodeDecimal) {
+  if (
+    object['canonicalPathSha256'] !== expected.canonicalPathSha256 ||
+    object['deviceIdDecimal'] !== expected.deviceIdDecimal ||
+    object['inodeDecimal'] !== expected.inodeDecimal
+  ) {
     throw invalid('root identity does not match the canonical directory');
   }
   return expected;

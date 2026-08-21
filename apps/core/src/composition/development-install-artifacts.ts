@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import {
-  createUtf8RegularFileIfMissingOrExact,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { materializeArtifactRoot, type ArtifactMaterializerFile } from './artifact-materializer.js';
@@ -75,33 +72,42 @@ export function materializeDevelopmentInstallArtifacts(input: {
     arch: input.arch,
     files: runtimeFiles,
   });
-  const runtime = input.existingStable === true ? (() => {
-    const actual = walkArtifactFilesV1({ root: input.layout.stableRuntimeRoot, invalid });
-    if (canonicalJsonScj1(actual, invalid) !== canonicalJsonScj1(runtimeFiles.map(({ sourcePath: _sourcePath, ...file }) => file), invalid)) {
-      throw invalid('existing stable runtime inventory differs');
-    }
-    const inventoryPaths = new Set(actual.map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey));
-    attestStableRuntime({
-      root: input.layout.stableRuntimeRoot,
-      entrypointRelative: runtimeContract.entrypointRelative,
-      nodeVersion: input.nodeVersion,
-      platform: input.platform,
-      inventoryPaths,
-    });
-    return {
-      root: input.layout.stableRuntimeRoot,
-      rootIdentity: rootIdentityV1(input.layout.stableRuntimeRoot, invalid, input.platform),
-      files: actual,
-      inventoryDigest: runtimeContract.inventoryDigest,
-    };
-  })() : materializeStableRuntime({
-      parentRoot: join(input.layout.controlRoot, 'runtime'),
-      destinationLeaf: input.layout.stableRuntimeRoot.split(/[\\/]/u).at(-1)!,
-      nodeVersion: input.nodeVersion,
-      platform: input.platform,
-      arch: input.arch,
-      files: runtimeFiles,
-    });
+  const runtime =
+    input.existingStable === true
+      ? (() => {
+          const actual = walkArtifactFilesV1({ root: input.layout.stableRuntimeRoot, invalid });
+          if (
+            canonicalJsonScj1(actual, invalid) !==
+            canonicalJsonScj1(
+              runtimeFiles.map(({ sourcePath: _sourcePath, ...file }) => file),
+              invalid,
+            )
+          ) {
+            throw invalid('existing stable runtime inventory differs');
+          }
+          const inventoryPaths = new Set(actual.map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey));
+          attestStableRuntime({
+            root: input.layout.stableRuntimeRoot,
+            entrypointRelative: runtimeContract.entrypointRelative,
+            nodeVersion: input.nodeVersion,
+            platform: input.platform,
+            inventoryPaths,
+          });
+          return {
+            root: input.layout.stableRuntimeRoot,
+            rootIdentity: rootIdentityV1(input.layout.stableRuntimeRoot, invalid, input.platform),
+            files: actual,
+            inventoryDigest: runtimeContract.inventoryDigest,
+          };
+        })()
+      : materializeStableRuntime({
+          parentRoot: join(input.layout.controlRoot, 'runtime'),
+          destinationLeaf: input.layout.stableRuntimeRoot.split(/[\\/]/u).at(-1)!,
+          nodeVersion: input.nodeVersion,
+          platform: input.platform,
+          arch: input.arch,
+          files: runtimeFiles,
+        });
   if (runtime.root !== input.layout.stableRuntimeRoot || runtime.inventoryDigest !== runtimeContract.inventoryDigest) {
     throw invalid('stable runtime destination or inventory diverged');
   }

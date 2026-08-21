@@ -10,18 +10,8 @@ export interface InstallationRepository {
   get(): Installation | null;
   create(controlCenterPort: number, installationId?: string, createdAtMs?: number): Installation;
   updateDevelopmentControlCenterPort(controlCenterPort: number): void;
-  bindActivePair(input: {
-    installationId: string;
-    controlCenterPort: number;
-    dataGenerationId: string;
-    activePairBindingId: string;
-  }): void;
-  assertActivePairBinding(input: {
-    installationId: string;
-    controlCenterPort: number;
-    dataGenerationId: string;
-    activePairBindingId: string;
-  }): void;
+  bindActivePair(input: { installationId: string; controlCenterPort: number; dataGenerationId: string; activePairBindingId: string }): void;
+  assertActivePairBinding(input: { installationId: string; controlCenterPort: number; dataGenerationId: string; activePairBindingId: string }): void;
 }
 
 export interface SettingsRepository {

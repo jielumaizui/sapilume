@@ -12,11 +12,13 @@ const filters = {
 
 describe('Source list cursor', () => {
   it('is byte-bounded and bound to every active filter', () => {
-    const encoded = Buffer.from(JSON.stringify({
-      receivedAtMs: 15,
-      sourceId: 'source-1',
-      filters,
-    })).toString('base64url');
+    const encoded = Buffer.from(
+      JSON.stringify({
+        receivedAtMs: 15,
+        sourceId: 'source-1',
+        filters,
+      }),
+    ).toString('base64url');
     const cursor = decodeSourceListCursor(encoded);
     expect(cursor).not.toBeNull();
     expect(sourceCursorMatchesFilters(cursor!, filters)).toBe(true);

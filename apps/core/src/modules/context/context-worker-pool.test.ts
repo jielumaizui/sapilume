@@ -1,14 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  ContextDeadlineExceeded,
-  ContextSelectionUnavailable,
-} from './context-contract.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-contract.js';
 import { ContextWorkerPool } from './context-worker-pool.js';
 
-const workerEntryPath = fileURLToPath(
-  new URL('../../../test-fixtures/context-worker-fixture.mjs', import.meta.url),
-);
+const workerEntryPath = fileURLToPath(new URL('../../../test-fixtures/context-worker-fixture.mjs', import.meta.url));
 const pools: ContextWorkerPool[] = [];
 
 afterEach(async () => {
@@ -43,7 +38,9 @@ function request(pool: ContextWorkerPool, mode: string, remainingMs = 1_000) {
 
 describe('Context worker pool', () => {
   it('terminates CPU-bound work at the absolute deadline', async () => {
-    await expect(request(createPool(), 'slow', 100)).rejects.toBeInstanceOf(ContextDeadlineExceeded);
+    const pool = createPool();
+    await expect(request(pool, 'slow', 100)).rejects.toBeInstanceOf(ContextDeadlineExceeded);
+    await expect(request(pool, 'ready')).resolves.toMatchObject({ cognitionWatermark: '7' });
   });
 
   it('rejects excess work instead of queueing or falling back to the main thread', async () => {
@@ -59,17 +56,25 @@ describe('Context worker pool', () => {
       contextWatermark: 11,
       candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
       retrievalTrace: {
-        evaluatedAtMs: expect.any(Number), cognitionWatermark: '7', contextWatermark: 11,
-        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        evaluatedAtMs: expect.any(Number),
+        cognitionWatermark: '7',
+        contextWatermark: 11,
+        eligibilityDigest: '0'.repeat(64),
+        deletionGeneration: 0,
         rejectionCounts: {
-          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
-          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+          DELIVERY_DENIED: 0,
+          INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0,
+          TEMPORALLY_EXPIRED: 0,
         },
-        eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
+        eligibleCount: 1,
+        lexicalCandidateCount: 1,
+        lexicalState: 'USED',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
         vectorReceipt: null,
-        relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES',
+        relationCandidateCount: 0,
+        relationState: 'NOT_USED_NO_MATCHES',
       },
     });
   });
@@ -92,16 +97,13 @@ describe('Context worker pool', () => {
   });
 
   it('rejects a child response that claims vector execution without its exact receipt', async () => {
-    await expect(request(createPool(), 'used-without-receipt'))
-      .rejects.toBeInstanceOf(ContextSelectionUnavailable);
+    await expect(request(createPool(), 'used-without-receipt')).rejects.toBeInstanceOf(ContextSelectionUnavailable);
   });
 
   it('stops replenishing after consecutive startup exits instead of entering a crash loop', async () => {
     const pool = new ContextWorkerPool({
       databasePath: 'fixture',
-      workerEntryPath: fileURLToPath(
-        new URL('../../../test-fixtures/missing-context-worker.mjs', import.meta.url),
-      ),
+      workerEntryPath: fileURLToPath(new URL('../../../test-fixtures/missing-context-worker.mjs', import.meta.url)),
       defaultSize: 1,
       maxSize: 1,
     });

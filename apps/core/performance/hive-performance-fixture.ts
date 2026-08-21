@@ -37,9 +37,7 @@ export async function canonicalHiveOwnerDigest(database: SqliteDatabase): Promis
   let rowCount = 0;
   for (const [table, orderBy] of HIVE_OWNER_TABLES) {
     digest.update(`${table}\n`);
-    for (const row of database.iterate<Record<string, unknown>>(
-      `SELECT * FROM ${table} ORDER BY ${orderBy}`,
-    )) {
+    for (const row of database.iterate<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY ${orderBy}`)) {
       digest.update(JSON.stringify(row));
       digest.update('\n');
       rowCount += 1;
@@ -159,24 +157,28 @@ export function appendCanonicalHiveComponent(input: {
     insertNodes(input.database, nodes);
     insertRelations(input.database, relations);
     for (let offset = 0; offset < nodes.length; offset += 10_000) {
-      input.store.recordOwnerChanges(nodes.slice(offset, offset + 10_000).map((node) => ({
-        space: 'hive',
-        ownerKind: 'COGNITION',
-        ownerObjectId: node.cognitionId,
-        dueAtMs: 0,
-        createdAtMs: node.ordinal,
-        summaryDelta: 0,
-      })));
+      input.store.recordOwnerChanges(
+        nodes.slice(offset, offset + 10_000).map((node) => ({
+          space: 'hive',
+          ownerKind: 'COGNITION',
+          ownerObjectId: node.cognitionId,
+          dueAtMs: 0,
+          createdAtMs: node.ordinal,
+          summaryDelta: 0,
+        })),
+      );
     }
     for (let offset = 0; offset < relations.length; offset += 10_000) {
-      input.store.recordOwnerChanges(relations.slice(offset, offset + 10_000).map((relation) => ({
-        space: 'hive',
-        ownerKind: 'RELATION',
-        ownerObjectId: relation.relationId,
-        dueAtMs: 0,
-        createdAtMs: relation.ordinal,
-        summaryDelta: 0,
-      })));
+      input.store.recordOwnerChanges(
+        relations.slice(offset, offset + 10_000).map((relation) => ({
+          space: 'hive',
+          ownerKind: 'RELATION',
+          ownerObjectId: relation.relationId,
+          dueAtMs: 0,
+          createdAtMs: relation.ordinal,
+          summaryDelta: 0,
+        })),
+      );
     }
     input.database.run(
       `UPDATE cg_owner_state
@@ -249,9 +251,7 @@ async function convergeQualityOwner(database: SqliteDatabase): Promise<void> {
        FROM cg_quality_evaluation_state WHERE state_id=1`,
     );
     const wallClockMs = Date.now();
-    const claimAtMs = state?.status === 'PENDING' && state.lease_until_ms === null
-      ? Math.max(wallClockMs, state.due_at_ms)
-      : wallClockMs;
+    const claimAtMs = state?.status === 'PENDING' && state.lease_until_ms === null ? Math.max(wallClockMs, state.due_at_ms) : wallClockMs;
     const claim = quality.claimDue(claimAtMs, 1)[0];
     if (claim === undefined) {
       throw new Error(
@@ -264,9 +264,7 @@ async function convergeQualityOwner(database: SqliteDatabase): Promise<void> {
       );
     }
     await quality.executeClaim(claim, new AbortController().signal);
-    if (database.get<{ sweep_stage: string }>(
-      'SELECT sweep_stage FROM cg_quality_evaluation_state WHERE state_id=1',
-    )?.sweep_stage === 'IDLE') return;
+    if (database.get<{ sweep_stage: string }>('SELECT sweep_stage FROM cg_quality_evaluation_state WHERE state_id=1')?.sweep_stage === 'IDLE') return;
     if (batch % 16 === 15) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }

@@ -1,37 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  installationBootstrapCredentialAccountV2,
-} from '@sapilume/contracts/credential-account';
+import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import {
-  buildControlCenterServer,
-  type ControlCenterServerOptions,
-} from '../adapters/loopback-http/server.js';
+import { buildControlCenterServer, type ControlCenterServerOptions } from '../adapters/loopback-http/server.js';
 import { config } from '../config.js';
-import type {
-  CodexInstallationProbe,
-  CodexPluginProbe,
-} from '../adapters/codex/codex-observation.js';
+import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
 import { createDefaultPlatformAdapter } from '../platform/default-platform.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { materializeAgentConnectorGapMarkers } from '../adapters/agent-connector/agent-connector-gap-projection.js';
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { supportErrorCode } from '../support/error-code.js';
 import { rotateCoreLogs } from './core-log-rotation.js';
-import {
-  recoverInterruptedSwitch,
-  sweepBackupScratchFiles,
-  type BackupCreateDeps,
-} from './backup-restore.js';
+import { recoverInterruptedSwitch, sweepBackupScratchFiles, type BackupCreateDeps } from './backup-restore.js';
 import { sweepExportStagingDirectories } from './export-composer.js';
-import {
-  defaultControlCenterUiDir,
-  defaultMigrationsDir,
-} from './paths.js';
+import { defaultControlCenterUiDir, defaultMigrationsDir } from './paths.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { assertLegacyAdoptionFenceAbsent } from './legacy-adoption-fence.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
@@ -46,33 +31,18 @@ import type { ClineHistorySource } from '../adapters/cline/cline-conversation-hi
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
 import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
-import {
-  buildCoreStack,
-  type CoreStack,
-} from './core-stack.js';
+import { buildCoreStack, type CoreStack } from './core-stack.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
-import {
-  CONTROL_CENTER_BOOTSTRAP_SERVICE,
-  CONNECTOR_BOOTSTRAP_SERVICE,
-} from './control-center-credential.js';
-import {
-  ControlCenterBrowserOpenFailed,
-  openControlCenter,
-} from './control-center-launcher.js';
+import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { ControlCenterBrowserOpenFailed, openControlCenter } from './control-center-launcher.js';
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 import { RegisteredSecureCredentialStore } from './registered-credentials.js';
 import { ensureOwnedBootstrapCredential, requireOwnedBootstrapCredential } from './credential-ownership.js';
-import {
-  bindCoreStackToServerOptions,
-  coreStackServerOptions,
-} from './control-center-stack-binding.js';
+import { bindCoreStackToServerOptions, coreStackServerOptions } from './control-center-stack-binding.js';
 import { buildSessionEndWatcher } from '../adapters/codex/codex-session-end-observation.js';
 import { createOnlineBackupRestore } from './online-backup-restore.js';
-import {
-  ControlCenterPortConflict,
-  controlCenterCandidatePorts,
-} from './control-center-port-selection.js';
+import { ControlCenterPortConflict, controlCenterCandidatePorts } from './control-center-port-selection.js';
 import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
 import type { ActivePair } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
@@ -115,19 +85,18 @@ export interface StartCoreOptions {
   openClawHistorySource?: OpenClawHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
-  lifecycle?: {
-    readonly installationRoot: string;
-    readonly controlRoot: string;
-    readonly storePath: string;
-    readonly installationId: string;
-    readonly controlCenterPort: number;
-    readonly pair: ActivePair;
-    readonly baton: InstallationLifecycleLockBaton;
-    readonly activate: (facts: {
-      readonly url: string;
-      readonly uiRoot: string;
-    }) => Promise<boolean>;
-  } | undefined;
+  lifecycle?:
+    | {
+        readonly installationRoot: string;
+        readonly controlRoot: string;
+        readonly storePath: string;
+        readonly installationId: string;
+        readonly controlCenterPort: number;
+        readonly pair: ActivePair;
+        readonly baton: InstallationLifecycleLockBaton;
+        readonly activate: (facts: { readonly url: string; readonly uiRoot: string }) => Promise<boolean>;
+      }
+    | undefined;
 }
 
 export interface RunningCore {
@@ -137,6 +106,126 @@ export interface RunningCore {
   /** The composition's own owner graph, for in-process harness wiring. */
   stack: CoreStack;
   close(): Promise<void>;
+}
+
+function createCoreStackBuilder(input: {
+  readonly dbPath: string;
+  readonly installationId: string;
+  readonly requestedDataDir: string;
+  readonly lifecycle: StartCoreOptions['lifecycle'];
+  readonly credentials: RegisteredSecureCredentialStore;
+  readonly admissionGate: ApplicationAdmissionGate;
+  readonly options: StartCoreOptions;
+}): (database: SqliteDatabase) => CoreStack {
+  const { lifecycle, options } = input;
+  return (database) =>
+    buildCoreStack({
+      database,
+      admissionGate: input.admissionGate,
+      databasePath: input.dbPath,
+      installationId: input.installationId,
+      requestedDataDir: input.requestedDataDir,
+      diagnosticsLifecycle:
+        lifecycle === undefined
+          ? undefined
+          : {
+              nodePath: process.execPath,
+              childEntrypoint: realpathSync.native(join(lifecycle.pair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs')),
+              executableRoot: realpathSync.native(lifecycle.pair.executableRoot),
+              temporaryRoot: join(lifecycle.controlRoot, 'diagnostics'),
+              readCut: () => {
+                const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
+                if (stored === null || stored.launcherControl.installationState.mode !== 'ACTIVE') {
+                  throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
+                }
+                const active = stored.launcherControl.installationState.activePair;
+                if (
+                  active === null ||
+                  active.pairId !== lifecycle.pair.pairId ||
+                  active.executableGenerationId !== lifecycle.pair.executableGenerationId ||
+                  active.dataGenerationId !== lifecycle.pair.dataGenerationId
+                ) {
+                  throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
+                }
+                return {
+                  storeRevision: stored.launcherControl.storeRevision,
+                  activePairRevision: stored.launcherControl.activePairRevision,
+                  activePairBindingId: active.activePairBindingId,
+                  dataRoot: realpathSync.native(active.dataDir),
+                  dataRootIdentity: active.dataDirIdentity,
+                  lifecycle: {
+                    storeVersion: stored.storeVersion,
+                    operationalHealth: stored.launcherControl.operationalHealth,
+                    applicationBarrierClosed: stored.launcherControl.applicationBarrier.mode === 'CLOSED',
+                    currentOperationKind: stored.coordinatorPayload.currentOperation?.kind ?? null,
+                    activePackageIdentityPresent: stored.storeVersion === 3 && stored.coordinatorPayload.activePackageIdentity !== null,
+                    trustHighwaterPresent: stored.storeVersion === 3 && stored.coordinatorPayload.trustHighwater !== null,
+                  },
+                };
+              },
+            },
+      credentials: input.credentials,
+      codexProbe: options.codexProbe,
+      codexPluginProbe: options.codexPluginProbe,
+      claudeCodeProbe: options.claudeCodeProbe,
+      claudeCodeHookProbe: options.claudeCodeHookProbe,
+      openCodeProbe: options.openCodeProbe,
+      openCodePluginProbe: options.openCodePluginProbe,
+      hermesProbe: options.hermesProbe,
+      hermesPluginProbe: options.hermesPluginProbe,
+      clineProbe: options.clineProbe,
+      clinePluginProbe: options.clinePluginProbe,
+      openClawProbe: options.openClawProbe,
+      openClawPluginProbe: options.openClawPluginProbe,
+      conversationHistoryReaders: options.conversationHistoryReaders,
+      codexHistorySource: options.codexHistorySource,
+      claudeCodeHistorySource: options.claudeCodeHistorySource,
+      openCodeHistorySource: options.openCodeHistorySource,
+      hermesHistorySource: options.hermesHistorySource,
+      clineHistorySource: options.clineHistorySource,
+      openClawHistorySource: options.openClawHistorySource,
+      modelTransport: options.modelTransport,
+    });
+}
+
+function createCanonicalOwnerControls(input: {
+  readonly live: { stack: CoreStack };
+  readonly dataDir: string;
+  readonly lifecycle: StartCoreOptions['lifecycle'];
+}): { readonly synchronizeAgentCatalog: () => Promise<void>; readonly startCanonicalOwners: () => Promise<void> } {
+  const synchronizeAgentCatalog = async (): Promise<void> => {
+    const initialCatalogSync = input.live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
+    await input.live.stack.agentGateway.syncCatalog({
+      initialDeploymentSync: initialCatalogSync,
+      onCommit: (agentTypes) => {
+        for (const agentType of agentTypes) input.live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
+      },
+    });
+    if (initialCatalogSync) input.live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
+  };
+  const startCanonicalOwners = async (): Promise<void> => {
+    await input.live.stack.portableArchive.recover(Date.now());
+    input.live.stack.agentGateway.beginCoreEpoch();
+    try {
+      input.live.stack.synchronizeFailureProjection();
+    } catch (error) {
+      process.stderr.write(`[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`);
+    }
+    await input.live.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
+    input.live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, { lanes: ['CAPTURE'] });
+    materializeAgentConnectorGapMarkers(input.dataDir, input.live.stack.db, input.live.stack.needsAttention, input.live.stack.activityLog);
+    if (
+      input.lifecycle === undefined ||
+      input.live.stack.userControl.getState().onboardingStep === 'done' ||
+      input.live.stack.agentGateway.hasPersistedRegistration()
+    ) {
+      await synchronizeAgentCatalog();
+    }
+    // Startup migrations, recovery and catalog synchronization must not make
+    // the first admitted user transaction pay their accumulated checkpoint.
+    input.live.stack.db.checkpointWriteAheadLog();
+  };
+  return { synchronizeAgentCatalog, startCanonicalOwners };
 }
 
 /**
@@ -153,21 +242,21 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   if (lifecycle !== undefined) {
     const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
     const invalid = (detail: string): Error => new Error(detail);
-    if (stored === null || stored.launcherControl.installationId !== lifecycle.installationId
-      || stored.launcherControl.controlCenterPort !== lifecycle.controlCenterPort
-      || stored.launcherControl.installationState.mode !== 'ACTIVE'
-      || canonicalJsonScj1(stored.launcherControl.installationState.activePair, invalid) !== canonicalJsonScj1(lifecycle.pair, invalid)
-      || stored.coordinatorPayload.roots.installationRoot !== lifecycle.installationRoot
-      || stored.coordinatorPayload.roots.controlRoot !== lifecycle.controlRoot) {
+    if (
+      stored === null ||
+      stored.launcherControl.installationId !== lifecycle.installationId ||
+      stored.launcherControl.controlCenterPort !== lifecycle.controlCenterPort ||
+      stored.launcherControl.installationState.mode !== 'ACTIVE' ||
+      canonicalJsonScj1(stored.launcherControl.installationState.activePair, invalid) !== canonicalJsonScj1(lifecycle.pair, invalid) ||
+      stored.coordinatorPayload.roots.installationRoot !== lifecycle.installationRoot ||
+      stored.coordinatorPayload.roots.controlRoot !== lifecycle.controlRoot
+    ) {
       throw new Error('INSTALLATION_LIFECYCLE_CORE_CONTEXT_STALE');
     }
   }
-  const requestedDataDir = lifecycle?.pair.dataDir
-    ?? options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
+  const requestedDataDir = lifecycle?.pair.dataDir ?? options.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
   if (lifecycle === undefined) assertLegacyAdoptionFenceAbsent(requestedDataDir);
-  const instanceLock = lifecycle === undefined
-    ? acquireCoreInstanceLock(requestedDataDir)
-    : { dataDir: lifecycle.pair.dataDir, release: () => undefined };
+  const instanceLock = lifecycle === undefined ? acquireCoreInstanceLock(requestedDataDir) : { dataDir: lifecycle.pair.dataDir, release: () => undefined };
   const dataDir = lifecycle?.pair.dataDir ?? instanceLock.dataDir;
   const operationalRoot = lifecycle?.controlRoot ?? dataDir;
   const dbPath = join(dataDir, 'sapilume.db');
@@ -186,20 +275,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     } catch (error) {
       // Every operation after lock acquisition belongs to the same startup
       // transaction. Pre-open filesystem failures must not leak the lock.
-      cleanupAndRethrow(error, 'core startup failed and its instance lock could not release', [
-        () => instanceLock.release(),
-      ]);
+      cleanupAndRethrow(error, 'core startup failed and its instance lock could not release', [() => instanceLock.release()]);
     }
   })();
   const runtimeRoot = lifecycle === undefined ? dataDir : join(lifecycle.controlRoot, 'runtime');
   const runtimeFiles = new ControlCenterRuntimeFiles(dataDir, runtimeRoot);
-  const credentialRegistry = lifecycle === undefined
-    ? runtimeFiles
-    : new LifecycleCredentialRegistry(new InstallationLifecycleStore(lifecycle.storePath), lifecycle.baton);
-  const registeredCredentials = new RegisteredSecureCredentialStore(
-    platform.credentials,
-    credentialRegistry,
-  );
+  const credentialRegistry =
+    lifecycle === undefined ? runtimeFiles : new LifecycleCredentialRegistry(new InstallationLifecycleStore(lifecycle.storePath), lifecycle.baton);
+  const registeredCredentials = new RegisteredSecureCredentialStore(platform.credentials, credentialRegistry);
   let publishedRuntimeId: string | null = null;
   const createdCredentialAccounts: Array<{ service: string; account: string }> = [];
   let installationPersisted = false;
@@ -219,9 +302,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // Credential ownership is derived from the stable requested path, not a
     // transient realpath alias (for example /var versus /private/var). The
     // same account must remain computable after the directory is deleted.
-    const scopedBootstrapAccount = lifecycle === undefined
-      ? legacyBootstrapCredentialAccount(requestedDataDir)
-      : installationBootstrapCredentialAccountV2(installationId);
+    const scopedBootstrapAccount =
+      lifecycle === undefined ? legacyBootstrapCredentialAccount(requestedDataDir) : installationBootstrapCredentialAccountV2(installationId);
     if (lifecycle === undefined) runtimeFiles.ensureInstallationIdentity(installationId);
     else {
       if (existing === null) throw new Error('INSTALLATION_ACTIVE_PAIR_BINDING_ABSENT');
@@ -238,141 +320,36 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // rebuild function lives in core-stack.ts and is shared with staging
     // reconciliation; activation stays here.
     const admissionGate = new ApplicationAdmissionGate(false);
-    const buildStack = (database: SqliteDatabase): CoreStack =>
-      buildCoreStack({
-        database,
-        admissionGate,
-        databasePath: dbPath,
-        installationId,
-        requestedDataDir,
-        diagnosticsLifecycle: lifecycle === undefined ? undefined : {
-          nodePath: process.execPath,
-          childEntrypoint: realpathSync.native(join(lifecycle.pair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs')),
-          executableRoot: realpathSync.native(lifecycle.pair.executableRoot),
-          temporaryRoot: join(lifecycle.controlRoot, 'diagnostics'),
-          readCut: () => {
-            const stored = new InstallationLifecycleStore(lifecycle.storePath).read();
-            if (stored === null || stored.launcherControl.installationState.mode !== 'ACTIVE') {
-              throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
-            }
-            const active = stored.launcherControl.installationState.activePair;
-            if (active === null
-              || active.pairId !== lifecycle.pair.pairId
-              || active.executableGenerationId !== lifecycle.pair.executableGenerationId
-              || active.dataGenerationId !== lifecycle.pair.dataGenerationId) {
-              throw new Error('DIAGNOSTIC_ACTIVE_PAIR_STALE');
-            }
-            return {
-              storeRevision: stored.launcherControl.storeRevision,
-              activePairRevision: stored.launcherControl.activePairRevision,
-              activePairBindingId: active.activePairBindingId,
-              dataRoot: realpathSync.native(active.dataDir),
-              dataRootIdentity: active.dataDirIdentity,
-              lifecycle: {
-                storeVersion: stored.storeVersion,
-                operationalHealth: stored.launcherControl.operationalHealth,
-                applicationBarrierClosed: stored.launcherControl.applicationBarrier.mode === 'CLOSED',
-                currentOperationKind: stored.coordinatorPayload.currentOperation?.kind ?? null,
-                activePackageIdentityPresent: stored.storeVersion === 3
-                  && stored.coordinatorPayload.activePackageIdentity !== null,
-                trustHighwaterPresent: stored.storeVersion === 3
-                  && stored.coordinatorPayload.trustHighwater !== null,
-              },
-            };
-          },
-        },
-        credentials: registeredCredentials,
-        codexProbe: options.codexProbe,
-        codexPluginProbe: options.codexPluginProbe,
-        claudeCodeProbe: options.claudeCodeProbe,
-        claudeCodeHookProbe: options.claudeCodeHookProbe,
-        openCodeProbe: options.openCodeProbe,
-        openCodePluginProbe: options.openCodePluginProbe,
-        hermesProbe: options.hermesProbe,
-        hermesPluginProbe: options.hermesPluginProbe,
-        clineProbe: options.clineProbe,
-        clinePluginProbe: options.clinePluginProbe,
-        openClawProbe: options.openClawProbe,
-        openClawPluginProbe: options.openClawPluginProbe,
-        conversationHistoryReaders: options.conversationHistoryReaders,
-        codexHistorySource: options.codexHistorySource,
-        claudeCodeHistorySource: options.claudeCodeHistorySource,
-        openCodeHistorySource: options.openCodeHistorySource,
-        hermesHistorySource: options.hermesHistorySource,
-        clineHistorySource: options.clineHistorySource,
-        openClawHistorySource: options.openClawHistorySource,
-        modelTransport: options.modelTransport,
-      });
+    const buildStack = createCoreStackBuilder({
+      dbPath,
+      installationId,
+      requestedDataDir,
+      lifecycle,
+      credentials: registeredCredentials,
+      admissionGate,
+      options,
+    });
 
     const live: { stack: CoreStack } = { stack: buildStack(db) };
     builtStack = live.stack;
-    const synchronizeAgentCatalog = async (): Promise<void> => {
-      const initialCatalogSync = live.stack.settings.get(AGENT_CATALOG_SYNC_SETTING_KEY) === null;
-      await live.stack.agentGateway.syncCatalog({
-        initialDeploymentSync: initialCatalogSync,
-        onCommit: (agentTypes) => {
-          for (const agentType of agentTypes) {
-            live.stack.needsAttention.resolveFor('AGENT_REPROBE_FAILED', agentType);
-          }
-        },
-      });
-      if (initialCatalogSync) {
-        live.stack.settings.set(AGENT_CATALOG_SYNC_SETTING_KEY, String(Date.now()));
-      }
-    };
-    const startCanonicalOwners = async (): Promise<void> => {
-    await live.stack.portableArchive.recover(Date.now());
-    // beginCoreEpoch closes every open AgentSession generation left by a
-    // previous core instance; the next handshake opens a fresh generation.
-    live.stack.agentGateway.beginCoreEpoch();
-    try {
-      live.stack.synchronizeFailureProjection();
-    } catch (error) {
-      process.stderr.write(
-        `[sapilume] durable failure projection failed (${supportErrorCode(error)})\n`,
-      );
-    }
-    // Capture may contain a just-accepted bridge event whose outcome needs to
-    // be observable before catalog probing. Support rebuilding is deliberately
-    // excluded: a large historical MAINTENANCE backlog must not delay binding
-    // the healthy Control Center surface.
-    await live.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
-    // Keep capture recovery observable while a catalog probe is awaiting I/O;
-    // the other two lanes begin only after the HTTP surface is bound below.
-    live.stack.durableWorkRunner.start(config.durableWorkPollIntervalMs.value, {
-      lanes: ['CAPTURE'],
-    });
-    // Materialize any bridge GapMarkers recorded while the core was down.
-    materializeAgentConnectorGapMarkers(
-      dataDir,
-      live.stack.db,
-      live.stack.needsAttention,
-      live.stack.activityLog,
-    );
-    // A lifecycle fresh install must remain an exact empty restore target.
-    // Its first catalog observation starts only after onboarding chooses the
-    // normal-install path. A rerun of onboarding already has registrations and
-    // must refresh their process-local observations before serving a session.
-    if (lifecycle === undefined
-      || live.stack.userControl.getState().onboardingStep === 'done'
-      || live.stack.agentGateway.hasPersistedRegistration()) {
-      await synchronizeAgentCatalog();
-    }
-    };
-    const ensuredCredential = lifecycle === undefined ? await ensureOwnedBootstrapCredential({
-      credentials: registeredCredentials,
-      registry: credentialRegistry,
-      service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
-      scopedAccount: scopedBootstrapAccount,
-    }) : {
-      secret: await requireOwnedBootstrapCredential({
-        credentials: registeredCredentials,
-        registry: credentialRegistry,
-        service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        scopedAccount: scopedBootstrapAccount,
-      }),
-      created: false,
-    };
+    const { synchronizeAgentCatalog, startCanonicalOwners } = createCanonicalOwnerControls({ live, dataDir, lifecycle });
+    const ensuredCredential =
+      lifecycle === undefined
+        ? await ensureOwnedBootstrapCredential({
+            credentials: registeredCredentials,
+            registry: credentialRegistry,
+            service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
+            scopedAccount: scopedBootstrapAccount,
+          })
+        : {
+            secret: await requireOwnedBootstrapCredential({
+              credentials: registeredCredentials,
+              registry: credentialRegistry,
+              service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
+              scopedAccount: scopedBootstrapAccount,
+            }),
+            created: false,
+          };
     if (ensuredCredential.created) {
       createdCredentialAccounts.push({
         service: CONTROL_CENTER_BOOTSTRAP_SERVICE,
@@ -380,39 +357,42 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       });
     }
     const bootstrapCredential = ensuredCredential.secret;
-    const ensuredConnectorCredential = lifecycle === undefined ? await ensureOwnedBootstrapCredential({
-      credentials: registeredCredentials,
-      registry: credentialRegistry,
-      service: CONNECTOR_BOOTSTRAP_SERVICE,
-      scopedAccount: scopedBootstrapAccount,
-    }) : {
-      secret: await requireOwnedBootstrapCredential({
-        credentials: registeredCredentials,
-        registry: credentialRegistry,
-        service: CONNECTOR_BOOTSTRAP_SERVICE,
-        scopedAccount: scopedBootstrapAccount,
-      }),
-      created: false,
-    };
+    const ensuredConnectorCredential =
+      lifecycle === undefined
+        ? await ensureOwnedBootstrapCredential({
+            credentials: registeredCredentials,
+            registry: credentialRegistry,
+            service: CONNECTOR_BOOTSTRAP_SERVICE,
+            scopedAccount: scopedBootstrapAccount,
+          })
+        : {
+            secret: await requireOwnedBootstrapCredential({
+              credentials: registeredCredentials,
+              registry: credentialRegistry,
+              service: CONNECTOR_BOOTSTRAP_SERVICE,
+              scopedAccount: scopedBootstrapAccount,
+            }),
+            created: false,
+          };
     if (ensuredConnectorCredential.created) {
       createdCredentialAccounts.push({
         service: CONNECTOR_BOOTSTRAP_SERVICE,
         account: scopedBootstrapAccount,
       });
     }
-    const sessionBootstrap = new WebSessionBootstrap(
-      bootstrapCredential,
-      config.webSessionOpenTicketTtlMs.value,
-    );
+    const sessionBootstrap = new WebSessionBootstrap(bootstrapCredential, config.webSessionOpenTicketTtlMs.value);
 
     const envPort = process.env['SAPILUME_PORT'];
     const explicitPort = options.port ?? (envPort ? Number(envPort) : undefined);
-    const candidatePorts = lifecycle === undefined ? controlCenterCandidatePorts({
-      explicitPort,
-      existingPort: existing?.controlCenterPort,
-      defaultPort: config.controlCenterDefaultPort.value,
-      probeLimit: config.controlCenterPortProbeLimit.value,
-    }) : [lifecycle.controlCenterPort];
+    const candidatePorts =
+      lifecycle === undefined
+        ? controlCenterCandidatePorts({
+            explicitPort,
+            existingPort: existing?.controlCenterPort,
+            defaultPort: config.controlCenterDefaultPort.value,
+            probeLimit: config.controlCenterPortProbeLimit.value,
+          })
+        : [lifecycle.controlCenterPort];
 
     const backupDeps: BackupCreateDeps = {
       dataDir,
@@ -428,26 +408,28 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // restore rebinds it to the post-switch stack in place.
     const liveServerOptions: { current: ControlCenterServerOptions | null } = { current: null };
     let currentGracefulExit: (() => void) | null = null;
-    const portableRestoreFor = (stack: CoreStack): PortableArchiveRestoreCoordinator | null => lifecycle === undefined ? null
-      : new PortableArchiveRestoreCoordinator({
-        database: stack.db,
-        operations: new SqlitePortableRestoreOperationRepository(stack.db),
-        lifecycleStore: new InstallationLifecycleStore(lifecycle.storePath),
-        lifecycleBaton: lifecycle.baton,
-        lifecyclePair: lifecycle.pair,
-        layout: { generationsRoot: join(lifecycle.installationRoot, 'generations') },
-        migrationsDir,
-        installationId,
-        controlCenterPort: lifecycle.controlCenterPort,
-        dataDir,
-        sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
-        sessions: stack.sessions,
-        sessionBootstrap,
-        admissionGate,
-        drainOwnerWrites: () => stack.stopBackgroundWork(),
-        resumeOwnerWrites: () => stack.startBackgroundWork(config.durableWorkPollIntervalMs.value),
-        scheduleGracefulExit: () => currentGracefulExit?.(),
-      });
+    const portableRestoreFor = (stack: CoreStack): PortableArchiveRestoreCoordinator | null =>
+      lifecycle === undefined
+        ? null
+        : new PortableArchiveRestoreCoordinator({
+            database: stack.db,
+            operations: new SqlitePortableRestoreOperationRepository(stack.db),
+            lifecycleStore: new InstallationLifecycleStore(lifecycle.storePath),
+            lifecycleBaton: lifecycle.baton,
+            lifecyclePair: lifecycle.pair,
+            layout: { generationsRoot: join(lifecycle.installationRoot, 'generations') },
+            migrationsDir,
+            installationId,
+            controlCenterPort: lifecycle.controlCenterPort,
+            dataDir,
+            sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
+            sessions: stack.sessions,
+            sessionBootstrap,
+            admissionGate,
+            drainOwnerWrites: () => stack.stopBackgroundWork(),
+            resumeOwnerWrites: () => stack.startBackgroundWork(config.durableWorkPollIntervalMs.value),
+            scheduleGracefulExit: () => currentGracefulExit?.(),
+          });
     const rewireServerStack = (stack: CoreStack): void => {
       const target = liveServerOptions.current;
       if (target !== null) {
@@ -481,9 +463,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         synchronizeAgentCatalog,
         portableRestore: portableRestoreFor(live.stack),
         connectorBootstrapCredential: ensuredConnectorCredential.secret,
-        uiDir: options.uiDir ?? (lifecycle === undefined
-          ? process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir
-          : join(lifecycle.pair.executableRoot, lifecycle.pair.uiRootRelative)),
+        uiDir:
+          options.uiDir ??
+          (lifecycle === undefined
+            ? (process.env['SAPILUME_UI_DIR'] ?? defaultControlCenterUiDir)
+            : join(lifecycle.pair.executableRoot, lifecycle.pair.uiRootRelative)),
         sessionBootstrap,
         backupRestore,
         sessionEndWatcher,
@@ -508,10 +492,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           cleanupErrors.push(closeError);
         }
         if (cleanupErrors.length > 0) {
-          throw new AggregateError(
-            [error, ...cleanupErrors],
-            'CONTROL_CENTER_LISTEN_AND_CLEANUP_FAILED',
-          );
+          throw new AggregateError([error, ...cleanupErrors], 'CONTROL_CENTER_LISTEN_AND_CLEANUP_FAILED');
         }
         if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
           continue;
@@ -547,10 +528,12 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         });
         publishedRuntimeId = runtime.runtimeId;
 
-        const admissionReady = lifecycle === undefined || await lifecycle.activate({
-          url,
-          uiRoot: serverOptions.uiDir,
-        });
+        const admissionReady =
+          lifecycle === undefined ||
+          (await lifecycle.activate({
+            url,
+            uiRoot: serverOptions.uiDir,
+          }));
         if (admissionReady) {
           await startCanonicalOwners();
           admissionGate.open();
@@ -648,25 +631,29 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
             }
           }
           if (cleanupFailures.length > 0) {
-            throw new AggregateError(
-              cleanupFailures,
-              'CORE_SHUTDOWN_CLEANUP_FAILED',
-            );
+            throw new AggregateError(cleanupFailures, 'CORE_SHUTDOWN_CLEANUP_FAILED');
           }
         };
         const close = (): Promise<void> => {
           if (fullyClosed) return Promise.resolve();
           if (closePromise !== null) return closePromise;
           closePromise = closeResources().then(
-            () => { fullyClosed = true; },
-            (error: unknown) => { closePromise = null; throw error; },
+            () => {
+              fullyClosed = true;
+            },
+            (error: unknown) => {
+              closePromise = null;
+              throw error;
+            },
           );
           return closePromise;
         };
         currentGracefulExit = () => {
-          setImmediate(() => { void close().catch((error) => {
-            process.stderr.write(`[sapilume] portable restore graceful exit failed (${supportErrorCode(error)})\n`);
-          }); });
+          setImmediate(() => {
+            void close().catch((error) => {
+              process.stderr.write(`[sapilume] portable restore graceful exit failed (${supportErrorCode(error)})\n`);
+            });
+          });
         };
         return {
           url,
@@ -694,10 +681,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
           cleanupErrors.push(closeError);
         }
         if (cleanupErrors.length > 0) {
-          throw new AggregateError(
-            [error, ...cleanupErrors],
-            'CONTROL_CENTER_START_AND_CLEANUP_FAILED',
-          );
+          throw new AggregateError([error, ...cleanupErrors], 'CONTROL_CENTER_START_AND_CLEANUP_FAILED');
         }
         throw error;
       }
@@ -741,10 +725,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       }
     }
     if (cleanupErrors.length > 0) {
-      throw new AggregateError(
-        [error, ...cleanupErrors],
-        'CORE_START_AND_RESOURCE_CLEANUP_FAILED',
-      );
+      throw new AggregateError([error, ...cleanupErrors], 'CORE_START_AND_RESOURCE_CLEANUP_FAILED');
     }
     throw error;
   }

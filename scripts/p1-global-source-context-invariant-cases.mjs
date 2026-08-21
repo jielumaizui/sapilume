@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  analyzeRepository,
-  failures,
-  p1r05Fixture,
-  p1r06Fixture,
-  validateAnalysis,
-} from './p1-global-invariants-test-support.mjs';
+import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
 test('history origin wiring requires the exact native and portable origin set', () => {
@@ -39,14 +33,11 @@ test('a Source wiring mutation fails only the Source domain and the aggregate ga
   assert.deepEqual(mutant.performance.p1r07, baseline.performance.p1r07);
   assert.deepEqual(
     Object.entries(mutant.performance.sourceContract)
-      .filter(([key, value]) =>
-        JSON.stringify(value) !== JSON.stringify(baseline.performance.sourceContract[key]))
+      .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(baseline.performance.sourceContract[key]))
       .map(([key]) => key),
     ['byteOwner'],
   );
-  assert.deepEqual(validateAnalysis(mutant), [
-    'source: P1R-05 byte owner or batched import path regressed',
-  ]);
+  assert.deepEqual(validateAnalysis(mutant), ['source: P1R-05 byte owner or batched import path regressed']);
 });
 
 test('P1R-05 source mutations fail for zero-case runners, corpus drift and replaced byte owners', () => {
@@ -59,20 +50,21 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   assert.match(failures(titleFiltered).join('\n'), /skip or select zero cases/);
 
   const missingCase = p1r05Fixture();
-  missingCase['apps/core/performance/p1-global-source.test.ts'] = missingCase[
-    'apps/core/performance/p1-global-source.test.ts'
-  ].replace("it.runIf(expectedPerformanceCase === 'cascade')", 'it');
+  missingCase['apps/core/performance/p1-global-source.test.ts'] = missingCase['apps/core/performance/p1-global-source.test.ts'].replace(
+    "it.runIf(expectedPerformanceCase === 'cascade')",
+    'it',
+  );
   assert.match(failures(missingCase).join('\n'), /skip or select zero cases/);
 
   const smallerCorpus = p1r05Fixture();
-  smallerCorpus['apps/core/performance/p1-global-source.test.ts'] = smallerCorpus[
-    'apps/core/performance/p1-global-source.test.ts'
-  ].replace('300_000', '299_999');
+  smallerCorpus['apps/core/performance/p1-global-source.test.ts'] = smallerCorpus['apps/core/performance/p1-global-source.test.ts'].replace(
+    '300_000',
+    '299_999',
+  );
   assert.match(failures(smallerCorpus).join('\n'), /corpus denominator/);
 
   const textOwner = p1r05Fixture();
-  textOwner['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] +=
-    '\nconst canonicalText = input.canonicalBytes.toString();\n';
+  textOwner['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] += '\nconst canonicalText = input.canonicalBytes.toString();\n';
   assert.match(failures(textOwner).join('\n'), /byte owner/);
 
   const perSpan = p1r05Fixture();
@@ -85,43 +77,44 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   assert.match(failures(perSpan).join('\n'), /batched import/);
 
   const scanOwner = p1r05Fixture();
-  scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] =
-    'export const resolveExactQuoteScan = () => [];\n';
+  scanOwner['apps/core/src/modules/source-evidence/source-evidence.ts'] = 'export const resolveExactQuoteScan = () => [];\n';
   assert.match(failures(scanOwner).join('\n'), /scan path/);
 
   const widenedOwnerQuantum = p1r05Fixture();
-  widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'] =
-    widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts']
-      .replace('SMALL_BATCH_RECEIPTS = 128', 'SMALL_BATCH_RECEIPTS = 384');
+  widenedOwnerQuantum['apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'] = widenedOwnerQuantum[
+    'apps/core/src/modules/source-evidence/source-exact-quote-index-work.ts'
+  ].replace('SMALL_BATCH_RECEIPTS = 64', 'SMALL_BATCH_RECEIPTS = 192');
   assert.match(failures(widenedOwnerQuantum).join('\n'), /exact-quote scan path/);
 
   const perReadYield = p1r05Fixture();
-  perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'] = perReadYield[
-    'apps/core/src/modules/source-evidence/source-evidence.ts'
-  ].replace('if (nowMs >= this.exactQuoteTimerTurnDeadlineMs)', 'if (nowMs < this.exactQuoteTimerTurnDeadlineMs)');
+  perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'] = perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'].replace(
+    'if (nowMs >= this.exactQuoteTimerTurnDeadlineMs)',
+    'if (nowMs < this.exactQuoteTimerTurnDeadlineMs)',
+  );
   assert.match(failures(perReadYield).join('\n'), /exact-quote scan path/);
 
   const maintenanceCompetition = p1r05Fixture();
-  maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts'] =
-    maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts']
-      .replace("if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;", '');
+  maintenanceCompetition['apps/core/src/support/durable-work/durable-work-runner.ts'] = maintenanceCompetition[
+    'apps/core/src/support/durable-work/durable-work-runner.ts'
+  ].replace("if (lane === 'MAINTENANCE' && this.foregroundPriorityHolders > 0) return 0;", '');
   assert.match(failures(maintenanceCompetition).join('\n'), /MAINTENANCE fairly/);
 
   const synchronousStartup = p1r05Fixture();
-  synchronousStartup['apps/core/src/composition/core-stack-lifecycle.ts'] =
-    'durableWorkRunner.start(intervalMs);\n';
+  synchronousStartup['apps/core/src/composition/core-stack-lifecycle.ts'] = 'durableWorkRunner.start(intervalMs);\n';
   assert.match(failures(synchronousStartup).join('\n'), /delay the bound Core surface/);
 
   const observationOnly = p1r05Fixture();
-  observationOnly['apps/core/performance/p1-global-source.test.ts'] = observationOnly[
-    'apps/core/performance/p1-global-source.test.ts'
-  ].replace("expectLatency('10k cascade confirm (production HTTP)'", "reportLatency('10k cascade confirm");
+  observationOnly['apps/core/performance/p1-global-source.test.ts'] = observationOnly['apps/core/performance/p1-global-source.test.ts'].replace(
+    "expectLatency('10k cascade confirm (production HTTP)'",
+    "reportLatency('10k cascade confirm",
+  );
   assert.match(failures(observationOnly).join('\n'), /cascade confirm gate/);
 
   const widenedConfirm = p1r05Fixture();
-  widenedConfirm['apps/core/performance/p1-global-source.test.ts'] = widenedConfirm[
-    'apps/core/performance/p1-global-source.test.ts'
-  ].replace('p95: 1_300', 'p95: 1_301');
+  widenedConfirm['apps/core/performance/p1-global-source.test.ts'] = widenedConfirm['apps/core/performance/p1-global-source.test.ts'].replace(
+    'p95: 1_300',
+    'p95: 1_301',
+  );
   assert.match(failures(widenedConfirm).join('\n'), /cascade confirm gate/);
 });
 
@@ -135,15 +128,17 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   assert.match(failures(filtered).join('\n'), /runner can skip/);
 
   const smallerDenominator = p1r06Fixture();
-  smallerDenominator['apps/core/performance/p1-global-context.test.ts'] = smallerDenominator[
-    'apps/core/performance/p1-global-context.test.ts'
-  ].replace('const NORMAL_SAMPLES = 30;', 'const NORMAL_SAMPLES = 29;');
+  smallerDenominator['apps/core/performance/p1-global-context.test.ts'] = smallerDenominator['apps/core/performance/p1-global-context.test.ts'].replace(
+    'const NORMAL_SAMPLES = 30;',
+    'const NORMAL_SAMPLES = 29;',
+  );
   assert.match(failures(smallerDenominator).join('\n'), /denominator/);
 
   const smallerCorpus = p1r06Fixture();
-  smallerCorpus['apps/core/performance/p1-global-context.test.ts'] = smallerCorpus[
-    'apps/core/performance/p1-global-context.test.ts'
-  ].replace('const CONTEXT_CORPUS_SIZE = 5_000;', 'const CONTEXT_CORPUS_SIZE = 200;');
+  smallerCorpus['apps/core/performance/p1-global-context.test.ts'] = smallerCorpus['apps/core/performance/p1-global-context.test.ts'].replace(
+    'const CONTEXT_CORPUS_SIZE = 5_000;',
+    'const CONTEXT_CORPUS_SIZE = 200;',
+  );
   assert.match(failures(smallerCorpus).join('\n'), /denominator/);
 
   const widerIpc = p1r06Fixture();
@@ -153,15 +148,17 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   assert.match(failures(widerIpc).join('\n'), /budgets/);
 
   const noKillProof = p1r06Fixture();
-  noKillProof['apps/core/performance/p1-global-context.test.ts'] = noKillProof[
-    'apps/core/performance/p1-global-context.test.ts'
-  ].replace("process.kill(worker.pid, 'SIGSTOP');", 'void worker.pid;');
+  noKillProof['apps/core/performance/p1-global-context.test.ts'] = noKillProof['apps/core/performance/p1-global-context.test.ts'].replace(
+    "process.kill(worker.pid, 'SIGSTOP');",
+    'void worker.pid;',
+  );
   assert.match(failures(noKillProof).join('\n'), /timeout or replacement proof/);
 
   const packOnlyFalseGreen = p1r06Fixture();
-  packOnlyFalseGreen['apps/core/performance/p1-global-context.test.ts'] = packOnlyFalseGreen[
-    'apps/core/performance/p1-global-context.test.ts'
-  ].replace('ar_context_delivery_results', 'ct_context_packs');
+  packOnlyFalseGreen['apps/core/performance/p1-global-context.test.ts'] = packOnlyFalseGreen['apps/core/performance/p1-global-context.test.ts'].replace(
+    'ar_context_delivery_results',
+    'ct_context_packs',
+  );
   assert.match(failures(packOnlyFalseGreen).join('\n'), /timeout or replacement proof/);
 
   const persistedTimeout = p1r06Fixture();
@@ -183,14 +180,14 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   }
 
   const contentReturningChild = p1r06Fixture();
-  contentReturningChild['apps/core/src/modules/context/worker/context-worker-protocol.ts'] +=
-    '\nconst leaked = { statement: z.string() };\n';
+  contentReturningChild['apps/core/src/modules/context/worker/context-worker-protocol.ts'] += '\nconst leaked = { statement: z.string() };\n';
   assert.match(failures(contentReturningChild).join('\n'), /reference-only/);
 
   const splitCommit = p1r06Fixture();
-  splitCommit['apps/core/src/modules/context/context.ts'] = splitCommit[
-    'apps/core/src/modules/context/context.ts'
-  ].replace('committer(current);', 'setImmediate(() => committer(current));');
+  splitCommit['apps/core/src/modules/context/context.ts'] = splitCommit['apps/core/src/modules/context/context.ts'].replace(
+    'committer(current);',
+    'setImmediate(() => committer(current));',
+  );
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
 
   for (const [ownerCall, mismatchedCall] of [
@@ -198,14 +195,11 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
     ['committer(current);', 'committer(prepared);'],
   ]) {
     const mismatchedCommit = p1r06Fixture();
-    mismatchedCommit['apps/core/src/modules/context/context.ts'] = mismatchedCommit[
-      'apps/core/src/modules/context/context.ts'
-    ].replace(ownerCall, mismatchedCall);
-    assert.match(
-      failures(mismatchedCommit).join('\n'),
-      /atomic final recheck/,
-      `atomic owner accepted mismatched value: ${ownerCall}`,
+    mismatchedCommit['apps/core/src/modules/context/context.ts'] = mismatchedCommit['apps/core/src/modules/context/context.ts'].replace(
+      ownerCall,
+      mismatchedCall,
     );
+    assert.match(failures(mismatchedCommit).join('\n'), /atomic final recheck/, `atomic owner accepted mismatched value: ${ownerCall}`);
   }
 
   const grantMutations = [
@@ -216,22 +210,21 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   ];
   for (const [ownerClause, mutantClause] of grantMutations) {
     const mutant = p1r06Fixture();
-    mutant['apps/core/src/adapters/sqlite/context-repository.ts'] = mutant[
-      'apps/core/src/adapters/sqlite/context-repository.ts'
-    ].replace(ownerClause, mutantClause);
-    assert.match(
-      failures(mutant).join('\n'),
-      /exact receiving-Agent grant recheck/,
-      `grant mutant survived: ${ownerClause}`,
+    mutant['apps/core/src/adapters/sqlite/context-repository.ts'] = mutant['apps/core/src/adapters/sqlite/context-repository.ts'].replace(
+      ownerClause,
+      mutantClause,
     );
+    assert.match(failures(mutant).join('\n'), /exact receiving-Agent grant recheck/, `grant mutant survived: ${ownerClause}`);
   }
 });
 
 test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale denominator', () => {
   const fixture = () => ({
-    'package.json': JSON.stringify({ scripts: {
-      'test:performance': 'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid',
-    } }),
+    'package.json': JSON.stringify({
+      scripts: {
+        'test:performance': 'pnpm test:performance:p1-global && pnpm test:performance:p2-hybrid',
+      },
+    }),
     'db/global-migrations/0017_hybrid_retrieval_trace.sql': [
       'CREATE TABLE ct_context_retrieval_traces (pack_id TEXT);',
       "SELECT 'UNAVAILABLE_HISTORICAL';",
@@ -245,18 +238,15 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'CREATE TRIGGER ct_context_retrieval_traces_immutable;',
       'UPDATE sl_schema_metadata SET schema_version = 23;',
     ].join('\n'),
-    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
-      'modelPurposesForProfileRole(profile.role);',
-    'apps/core/src/application/model-profiles.ts':
-      'EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE;',
+    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts': 'modelPurposesForProfileRole(profile.role);',
+    'apps/core/src/application/model-profiles.ts': 'EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE;',
     'apps/core/src/modules/context/embedding-query-stage.ts': [
       'const purpose = EMBEDDING_QUERY_MODEL_PURPOSE;',
       'this.sameAccess(admission);',
       'this.sameAccess(admission);',
       'sameVectorAdmission(current, admission);',
     ].join('\n'),
-    'apps/core/src/modules/context/worker/context-worker-protocol.ts':
-      "consumer: z.literal('CONTEXT'); consumer: z.literal('GLOBAL_SEARCH');",
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts': "consumer: z.literal('CONTEXT'); consumer: z.literal('GLOBAL_SEARCH');",
     'apps/core/src/modules/context/worker/context-worker-selection.ts': [
       'return db.transaction(() => selectFromSnapshot(db, request));',
       'captureEligibilitySnapshot(db, request);',
@@ -282,18 +272,16 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'owner.context_watermark !== selection.contextWatermark;',
       'cognitionRetrieval INDEX_STALE',
     ].join('\n'),
-    'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts':
-      'export const LiveRetrievalTraceResponseSchema = schema;',
+    'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts': 'export const LiveRetrievalTraceResponseSchema = schema;',
     'apps/control-center/src/app/AppShell.tsx': 'retrievalDegradationMessage',
-    'apps/control-center/src/app/retrieval-degradation.ts':
-      'DISABLED_CAPACITY DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
+    'apps/control-center/src/app/retrieval-degradation.ts': 'DISABLED_CAPACITY DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
     'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'one selector',
-      'apps/core/performance/p2-hybrid-retrieval.test.ts': [
-        'createCorpus(10_000); createCorpus(100_000);',
-        'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
-        'eligibleCount: 9_999; installRelationFanout(db, 320); relationCandidateCount;',
-        'pool.recheck(); pool.recheck(); expect(rechecks.durationMs).toBeLessThan(500);',
-      ].join('\n'),
+    'apps/core/performance/p2-hybrid-retrieval.test.ts': [
+      'createCorpus(10_000); createCorpus(100_000);',
+      'maxEventLoopLagMs; CHILD_RSS_MAX_BYTES; CONTEXT_WORKER_IPC_MAX_BYTES;',
+      'eligibleCount: 9_999; installRelationFanout(db, 320); relationCandidateCount;',
+      'pool.recheck(); pool.recheck(); expect(rechecks.durationMs).toBeLessThan(500);',
+    ].join('\n'),
   });
   const hybrid = (files) => analyzeSourceContract(files, () => true).hybridRetrievalContract;
   assert.deepEqual(hybrid(fixture()), {
@@ -317,19 +305,20 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   assert.equal(hybrid(noSnapshot).migration, false);
 
   const noPostEgressFence = fixture();
-  noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts'] =
-    noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts']
-      .replace('this.sameAccess(admission);\n', '');
+  noPostEgressFence['apps/core/src/modules/context/embedding-query-stage.ts'] = noPostEgressFence[
+    'apps/core/src/modules/context/embedding-query-stage.ts'
+  ].replace('this.sameAccess(admission);\n', '');
   assert.equal(hybrid(noPostEgressFence).exactQueryGrant, false);
 
   const noTraceOwner = fixture();
-  noTraceOwner['apps/core/src/adapters/sqlite/context-repository.ts'] =
-    'retrievalEligibilityPredicate(true);';
+  noTraceOwner['apps/core/src/adapters/sqlite/context-repository.ts'] = 'retrievalEligibilityPredicate(true);';
   assert.equal(hybrid(noTraceOwner).traceAndDegradation, false);
 
   const smallerCorpus = fixture();
-  smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'] =
-    smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'].replace('100_000', '99_999');
+  smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'] = smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'].replace(
+    '100_000',
+    '99_999',
+  );
   assert.equal(hybrid(smallerCorpus).performance, false);
 });
 
@@ -347,16 +336,14 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
       'this.recheck(input.recheckEligibility);',
       'canonicalJson({ candidateDigest });',
     ].join('\n'),
-    'apps/core/src/modules/context/worker/context-worker-protocol.ts':
-      "kind: z.literal('RECHECK');",
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts': "kind: z.literal('RECHECK');",
     'apps/core/src/modules/context/worker/context-worker-selection.ts': [
       'recheckContextCandidateSelection();',
       'owner.watermark !== request.cognitionWatermark;',
       'owner.context_watermark !== request.contextWatermark;',
       'exactCandidateRefsEligible();',
     ].join('\n'),
-    'apps/core/src/modules/context/hybrid-retrieval-selector.ts':
-      'recheckEligibility: () => worker.recheck();',
+    'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'recheckEligibility: () => worker.recheck();',
     'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts': [
       'postOpenAiCompatibleJson();',
       'MODEL_IDENTITY_DRIFT;',
@@ -365,11 +352,9 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
     ].join('\n'),
     'apps/core/src/modules/context/retrieval-rerank-receipt.ts': 'canonicalJson({ receipt });',
     'apps/core/src/adapters/loopback-http/user-control-routes.ts': "segment: 'reranker';",
-    'apps/control-center/src/features/settings/ModelRolesPanel.tsx':
-      '<ModelProfileCard role="RERANKER" />',
+    'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="RERANKER" />',
     'apps/control-center/src/i18n/messages.ts': 'settingsRerankerGrantRequired',
-    'apps/control-center/src/app/retrieval-degradation.ts':
-      'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
+    'apps/control-center/src/app/retrieval-degradation.ts': 'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
   });
   const reranker = (files) => analyzeSourceContract(files, () => true).rerankerContract;
   assert.deepEqual(reranker(fixture()), {
@@ -380,35 +365,33 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
   });
 
   const noSecondFence = fixture();
-  noSecondFence['apps/core/src/modules/context/reranker-stage.ts'] =
-    noSecondFence['apps/core/src/modules/context/reranker-stage.ts']
-      .replace('this.recheck(input.recheckEligibility);\n', '');
+  noSecondFence['apps/core/src/modules/context/reranker-stage.ts'] = noSecondFence['apps/core/src/modules/context/reranker-stage.ts'].replace(
+    'this.recheck(input.recheckEligibility);\n',
+    '',
+  );
   assert.equal(reranker(noSecondFence).exactGrantAndEligibilityFence, false);
 
   const fullSnapshotRecheck = fixture();
-  fullSnapshotRecheck['apps/core/src/modules/context/worker/context-worker-protocol.ts'] +=
-    '\nselectedAtMs: z.number();';
+  fullSnapshotRecheck['apps/core/src/modules/context/worker/context-worker-protocol.ts'] += '\nselectedAtMs: z.number();';
   assert.equal(reranker(fullSnapshotRecheck).exactGrantAndEligibilityFence, false);
 
   const noOwnerFence = fixture();
-  noOwnerFence['apps/core/src/modules/context/worker/context-worker-selection.ts'] =
-    noOwnerFence['apps/core/src/modules/context/worker/context-worker-selection.ts']
-      .replace('owner.context_watermark !== request.contextWatermark;', '');
+  noOwnerFence['apps/core/src/modules/context/worker/context-worker-selection.ts'] = noOwnerFence[
+    'apps/core/src/modules/context/worker/context-worker-selection.ts'
+  ].replace('owner.context_watermark !== request.contextWatermark;', '');
   assert.equal(reranker(noOwnerFence).exactGrantAndEligibilityFence, false);
 
   const providerOrder = fixture();
-  providerOrder['apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts'] =
-    providerOrder['apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts']
-      .replace('right.relevance_score - left.relevance_score;', '0;');
+  providerOrder['apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts'] = providerOrder[
+    'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts'
+  ].replace('right.relevance_score - left.relevance_score;', '0;');
   assert.equal(reranker(providerOrder).opaqueRemoteContract, false);
 
   const duplicateCanonicalOwner = fixture();
-  duplicateCanonicalOwner['apps/core/src/modules/context/retrieval-rerank-receipt.ts'] =
-    'JSON.stringify({ receipt });';
+  duplicateCanonicalOwner['apps/core/src/modules/context/retrieval-rerank-receipt.ts'] = 'JSON.stringify({ receipt });';
   assert.equal(reranker(duplicateCanonicalOwner).opaqueRemoteContract, false);
 
   const unavailableWrapper = fixture();
-  unavailableWrapper['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] +=
-    '\n<ModelRoleUnavailableCard />';
+  unavailableWrapper['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] += '\n<ModelRoleUnavailableCard />';
   assert.equal(reranker(unavailableWrapper).webAndNoFallback, false);
 });

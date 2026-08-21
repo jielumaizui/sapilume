@@ -17,14 +17,7 @@ describe('NeedsAttentionPanel', () => {
     const markup = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/system']}>
         <InspectorProvider>
-          <NeedsAttentionPanel
-            issues={issues}
-            totalCount={200_000}
-            hasMore
-            loadingMore={false}
-            onLoadMore={vi.fn()}
-            locale="en"
-          />
+          <NeedsAttentionPanel issues={issues} totalCount={200_000} hasMore loadingMore={false} onLoadMore={vi.fn()} locale="en" />
         </InspectorProvider>
       </MemoryRouter>,
     );

@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  type EvidenceRecord,
-  type EvidenceSpanJoin,
-  type EvidenceSpanRecord,
-  type FileImportReceipt,
-  type ImportFileMode,
-  type SourceRevisionRecord,
+import type {
+  EvidenceRecord,
+  EvidenceSpanJoin,
+  EvidenceSpanRecord,
+  FileImportReceipt,
+  ImportFileMode,
+  SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type {
   SourceEvidenceRepository,
@@ -46,9 +46,7 @@ import { SqliteSourceExactQuoteIndexRepository } from './source-exact-quote-inde
 const EVIDENCE_SPAN_INSERT_BATCH_SIZE = 1_000;
 
 /** SQLite SourceEvidence adapter. Every statement is confined to se_* tables. */
-export class SqliteSourceEvidenceRepository
-  extends SqliteSourceConnectorRepository
-  implements SourceEvidenceRepository {
+export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorRepository implements SourceEvidenceRepository {
   readonly exactQuoteIndex: SqliteSourceExactQuoteIndexRepository;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
@@ -60,12 +58,7 @@ export class SqliteSourceEvidenceRepository
     return this.db.transaction(operation);
   }
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {
-    return revisionFromRow(
-      this.db.get<RevisionRow>(
-        `SELECT ${REVISION_COLUMNS} FROM se_source_revisions WHERE source_revision_id = ?`,
-        sourceRevisionId,
-      ),
-    );
+    return revisionFromRow(this.db.get<RevisionRow>(`SELECT ${REVISION_COLUMNS} FROM se_source_revisions WHERE source_revision_id = ?`, sourceRevisionId));
   }
 
   findLatestRevision(sourceId: string): SourceRevisionRecord | null {
@@ -131,7 +124,9 @@ export class SqliteSourceEvidenceRepository
     descending: boolean,
   ): Array<SourceRevisionRecord & { acceptanceSeq: number; stopCycle: number | null }> {
     const rows = this.db.all<RevisionRow & { acceptance_seq: number; stop_cycle: number | null }>(
-      `SELECT ${REVISION_COLUMNS.split(',').map((column) => `revision.${column.trim()}`).join(', ')},
+      `SELECT ${REVISION_COLUMNS.split(',')
+        .map((column) => `revision.${column.trim()}`)
+        .join(', ')},
               inbox.acceptance_seq, turn.stop_cycle
        FROM se_connector_turns AS turn
        JOIN se_connector_inbox AS inbox USING (connector_turn_id)
@@ -217,10 +212,12 @@ export class SqliteSourceEvidenceRepository
   }
 
   readContentObject(contentId: string): { sha256: string; payload: Buffer } | null {
-    return this.db.get<{ sha256: string; payload: Buffer }>(
-      `SELECT sha256, payload FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
-      contentId,
-    ) ?? null;
+    return (
+      this.db.get<{ sha256: string; payload: Buffer }>(
+        `SELECT sha256, payload FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL`,
+        contentId,
+      ) ?? null
+    );
   }
 
   removeSourceContent(sourceId: string, removedAtMs: number): void {
@@ -252,23 +249,20 @@ export class SqliteSourceEvidenceRepository
   }
 
   findEvidenceByRevision(sourceRevisionId: string): EvidenceRecord | null {
-    return evidenceFromRow(
-      this.db.get<EvidenceRow>(
-        `SELECT ${EVIDENCE_COLUMNS} FROM se_evidence WHERE source_revision_id = ?`,
-        sourceRevisionId,
-      ),
-    );
+    return evidenceFromRow(this.db.get<EvidenceRow>(`SELECT ${EVIDENCE_COLUMNS} FROM se_evidence WHERE source_revision_id = ?`, sourceRevisionId));
   }
 
-  insertEvidenceSpans(inputs: readonly {
-    evidenceId: string;
-    startUtf8Byte: number;
-    endUtf8Byte: number;
-    quoteSha256: string;
-    lineStart: number | null;
-    lineEnd: number | null;
-    createdAtMs: number;
-  }[]): EvidenceSpanRecord[] {
+  insertEvidenceSpans(
+    inputs: readonly {
+      evidenceId: string;
+      startUtf8Byte: number;
+      endUtf8Byte: number;
+      quoteSha256: string;
+      lineStart: number | null;
+      lineEnd: number | null;
+      createdAtMs: number;
+    }[],
+  ): EvidenceSpanRecord[] {
     if (inputs.length === 0) return [];
     const records: EvidenceSpanRecord[] = [];
     for (let offset = 0; offset < inputs.length; offset += EVIDENCE_SPAN_INSERT_BATCH_SIZE) {
@@ -290,16 +284,18 @@ export class SqliteSourceEvidenceRepository
            json_extract(value, '$[4]'), json_extract(value, '$[5]'),
            json_extract(value, '$[6]'), json_extract(value, '$[7]')
          FROM json_each(?)`,
-        JSON.stringify(batch.map((record) => [
-          record.evidenceSpanId,
-          record.evidenceId,
-          record.startUtf8Byte,
-          record.endUtf8Byte,
-          record.quoteSha256,
-          record.lineStart,
-          record.lineEnd,
-          record.createdAtMs,
-        ])),
+        JSON.stringify(
+          batch.map((record) => [
+            record.evidenceSpanId,
+            record.evidenceId,
+            record.startUtf8Byte,
+            record.endUtf8Byte,
+            record.quoteSha256,
+            record.lineStart,
+            record.lineEnd,
+            record.createdAtMs,
+          ]),
+        ),
       ).changes;
       if (inserted !== batch.length) throw new SourceEvidenceStateCorrupt();
       records.push(...batch);
@@ -317,57 +313,41 @@ export class SqliteSourceEvidenceRepository
       .map(requireSpanRow);
   }
 
-  findSpanJoinAt(input: {
-    evidenceId: string;
-    startUtf8Byte: number;
-    endUtf8Byte: number;
-    quoteSha256: string;
-  }): EvidenceSpanJoin | null {
-    return this.spanJoins(
-      `span.evidence_id = ? AND span.start_utf8_byte = ?
+  findSpanJoinAt(input: { evidenceId: string; startUtf8Byte: number; endUtf8Byte: number; quoteSha256: string }): EvidenceSpanJoin | null {
+    return (
+      this.spanJoins(
+        `span.evidence_id = ? AND span.start_utf8_byte = ?
        AND span.end_utf8_byte = ? AND span.quote_sha256 = ?`,
-      [input.evidenceId, input.startUtf8Byte, input.endUtf8Byte, withoutPrefix(input.quoteSha256)],
-      'span.evidence_span_id',
-      1,
-    )[0] ?? null;
+        [input.evidenceId, input.startUtf8Byte, input.endUtf8Byte, withoutPrefix(input.quoteSha256)],
+        'span.evidence_span_id',
+        1,
+      )[0] ?? null
+    );
   }
 
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[] {
     if (evidenceSpanIds.length === 0) return [];
-    return this.spanJoins(
-      `span.evidence_span_id IN (${placeholders(evidenceSpanIds.length)})`,
-      [...evidenceSpanIds],
-    );
+    return this.spanJoins(`span.evidence_span_id IN (${placeholders(evidenceSpanIds.length)})`, [...evidenceSpanIds]);
   }
 
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[] {
     if (sourceRevisionIds.length === 0) return [];
-    return this.spanJoins(
-      `revision.source_revision_id IN (${placeholders(sourceRevisionIds.length)})`,
-      [...sourceRevisionIds],
-    );
+    return this.spanJoins(`revision.source_revision_id IN (${placeholders(sourceRevisionIds.length)})`, [...sourceRevisionIds]);
   }
 
-  findSpanJoinsForSource(input: {
-    sourceId: string;
-    after: SourceSpanCursor | null;
-    limit: number;
-  }): EvidenceSpanJoin[] {
+  findSpanJoinsForSource(input: { sourceId: string; after: SourceSpanCursor | null; limit: number }): EvidenceSpanJoin[] {
     const after = input.after;
     return this.spanJoins(
-      `revision.source_id = ?${after === null ? '' : ` AND
+      `revision.source_id = ?${
+        after === null
+          ? ''
+          : ` AND
        (revision.revision_seq, evidence.fragment_ordinal, span.start_utf8_byte,
-        span.end_utf8_byte, span.evidence_span_id) > (?, ?, ?, ?, ?)`}`,
+        span.end_utf8_byte, span.evidence_span_id) > (?, ?, ?, ?, ?)`
+      }`,
       after === null
         ? [input.sourceId]
-        : [
-            input.sourceId,
-            after.revisionSeq,
-            after.fragmentOrdinal,
-            after.startUtf8Byte,
-            after.endUtf8Byte,
-            after.evidenceSpanId,
-          ],
+        : [input.sourceId, after.revisionSeq, after.fragmentOrdinal, after.startUtf8Byte, after.endUtf8Byte, after.evidenceSpanId],
       'revision.revision_seq, evidence.fragment_ordinal, span.start_utf8_byte, span.end_utf8_byte, span.evidence_span_id',
       input.limit,
     );
@@ -390,17 +370,17 @@ export class SqliteSourceEvidenceRepository
   }
 
   findImportByRequestId(importRequestId: string): FileImportReceipt | null {
-    return importReceiptFromRow(
-      this.db.get<ImportRow>(IMPORT_RECEIPT_SELECT, importRequestId),
-    );
+    return importReceiptFromRow(this.db.get<ImportRow>(IMPORT_RECEIPT_SELECT, importRequestId));
   }
 
   findFileOriginId(sourceId: string): string | null {
-    return this.db.get<{ file_origin_id: string }>(
-      `SELECT file_origin_id FROM se_import_receipts
+    return (
+      this.db.get<{ file_origin_id: string }>(
+        `SELECT file_origin_id FROM se_import_receipts
        WHERE source_id = ? ORDER BY created_at_ms, import_request_id LIMIT 1`,
-      sourceId,
-    )?.file_origin_id ?? null;
+        sourceId,
+      )?.file_origin_id ?? null
+    );
   }
 
   insertImportReceipt(input: {
@@ -425,27 +405,18 @@ export class SqliteSourceEvidenceRepository
   }
 
   bindImportDistillationOperation(importRequestId: string, operationId: string): boolean {
-    return this.db.run(
-      `UPDATE se_import_receipts SET distillation_operation_id = ?
+    return (
+      this.db.run(
+        `UPDATE se_import_receipts SET distillation_operation_id = ?
        WHERE import_request_id = ? AND distillation_operation_id IS NULL`,
-      operationId,
-      importRequestId,
-    ).changes === 1;
+        operationId,
+        importRequestId,
+      ).changes === 1
+    );
   }
 
-  bindImportDistillationTerminalResult(
-    importRequestId: string,
-    operationId: string,
-    terminalResult: string,
-    completedAtMs: number,
-  ): boolean {
-    return bindImportTerminalResult(
-      this.db,
-      importRequestId,
-      operationId,
-      terminalResult,
-      completedAtMs,
-    );
+  bindImportDistillationTerminalResult(importRequestId: string, operationId: string, terminalResult: string, completedAtMs: number): boolean {
+    return bindImportTerminalResult(this.db, importRequestId, operationId, terminalResult, completedAtMs);
   }
 
   insertSourceRepresentation(input: {
@@ -509,11 +480,13 @@ export class SqliteSourceEvidenceRepository
     };
   }
 
-  insertSpanNativeLocators(inputs: readonly {
-    evidenceSpanId: string;
-    locatorJson: string;
-    createdAtMs: number;
-  }[]): void {
+  insertSpanNativeLocators(
+    inputs: readonly {
+      evidenceSpanId: string;
+      locatorJson: string;
+      createdAtMs: number;
+    }[],
+  ): void {
     if (inputs.length === 0) return;
     for (const input of inputs) {
       this.db.run(
@@ -527,10 +500,9 @@ export class SqliteSourceEvidenceRepository
   }
 
   findSpanNativeLocator(evidenceSpanId: string): string | null {
-    return this.db.get<{ locator_json: string }>(
-      `SELECT locator_json FROM se_span_native_locators WHERE evidence_span_id = ?`,
-      evidenceSpanId,
-    )?.locator_json ?? null;
+    return (
+      this.db.get<{ locator_json: string }>(`SELECT locator_json FROM se_span_native_locators WHERE evidence_span_id = ?`, evidenceSpanId)?.locator_json ?? null
+    );
   }
 
   sourceMutationWatermark(): number {
@@ -545,24 +517,26 @@ export class SqliteSourceEvidenceRepository
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {
-    const changed = this.db.run(
-      `UPDATE se_sources
+    const changed =
+      this.db.run(
+        `UPDATE se_sources
        SET lifecycle_state = 'DELETE_PENDING', source_generation = source_generation + 1
        WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'ACTIVE'`,
-      sourceId,
-      expectedGeneration,
-    ).changes === 1;
+        sourceId,
+        expectedGeneration,
+      ).changes === 1;
     if (changed) this.recordSourceChange(sourceId, Date.now(), -1);
     return changed;
   }
 
   markSourceContentRemoved(sourceId: string, expectedGeneration: number): boolean {
-    const changed = this.db.run(
-      `UPDATE se_sources SET lifecycle_state = 'CONTENT_REMOVED'
+    const changed =
+      this.db.run(
+        `UPDATE se_sources SET lifecycle_state = 'CONTENT_REMOVED'
        WHERE source_id = ? AND source_generation = ? AND lifecycle_state = 'DELETE_PENDING'`,
-      sourceId,
-      expectedGeneration,
-    ).changes === 1;
+        sourceId,
+        expectedGeneration,
+      ).changes === 1;
     if (changed) this.recordSourceChange(sourceId, Date.now(), 0);
     return changed;
   }
@@ -582,12 +556,7 @@ export class SqliteSourceEvidenceRepository
     order = 'revision.revision_seq, evidence.fragment_ordinal, span.start_utf8_byte',
     limit?: number,
   ): EvidenceSpanJoin[] {
-    const rows = this.db.all<SpanJoinRow>(
-      spanJoinSql(predicate, order, limit !== undefined),
-      ...parameters,
-      ...(limit === undefined ? [] : [limit]),
-    );
+    const rows = this.db.all<SpanJoinRow>(spanJoinSql(predicate, order, limit !== undefined), ...parameters, ...(limit === undefined ? [] : [limit]));
     return rows.map(requireSpanJoinRow);
   }
-
 }

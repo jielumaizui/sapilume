@@ -1,18 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from './database.js';
-import {
-  AgentRuntimeStateCorrupt,
-  type AgentRuntimeRepository,
-} from '../../modules/agent-runtime/agent-runtime.js';
-import {
-  ContextDeliveryResultSchema,
-  RunCoordinationRecordSchema,
-} from '../../modules/agent-runtime/agent-runtime-contract.js';
-import type {
-  CommittedContextDeliveryOutcome,
-  ContextDeliveryResult,
-  RunCoordinationRecord,
-} from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { AgentRuntimeStateCorrupt, type AgentRuntimeRepository } from '../../modules/agent-runtime/agent-runtime.js';
+import { ContextDeliveryResultSchema, RunCoordinationRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import type { CommittedContextDeliveryOutcome, ContextDeliveryResult, RunCoordinationRecord } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type { TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
 
 interface RunRow {
@@ -168,16 +158,18 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   }
 
   listOpenRuns(limit: number): readonly RunCoordinationRecord[] {
-    return this.db.all<RunRow>(
-      `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
+    return this.db
+      .all<RunRow>(
+        `SELECT run_id, turn_id, agent_registration_id, connector_installation_id,
               agent_session_generation, native_session_id, native_turn_id,
               context_permission_generation, deletion_generation_observed,
               observability, state, run_stop_result
        FROM ar_run_coordination_records
        WHERE state = 'OPEN'
        ORDER BY created_at_ms DESC, run_id DESC LIMIT ?`,
-      limit,
-    ).map((row) => this.toRunRecord(row));
+        limit,
+      )
+      .map((row) => this.toRunRecord(row));
   }
 
   insertDeliveryResult(input: {
@@ -248,18 +240,15 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     const keepNativeSessions = [...new Set(input.activeNativeSessionIds)].sort();
     return this.db.transaction(() => {
       const sessionPlaceholders = keepNativeSessions.map(() => '?').join(', ');
-      const keepPredicate = keepNativeSessions.length === 0
-        ? '0'
-        : `connector_installation_id = ? AND agent_session_generation = ?
+      const keepPredicate =
+        keepNativeSessions.length === 0
+          ? '0'
+          : `connector_installation_id = ? AND agent_session_generation = ?
            AND native_session_id IN (${sessionPlaceholders})`;
-      const parameters = keepNativeSessions.length === 0
-        ? [input.agentRegistrationId]
-        : [
-            input.agentRegistrationId,
-            input.connectorInstallationId,
-            input.agentSessionGeneration,
-            ...keepNativeSessions,
-          ];
+      const parameters =
+        keepNativeSessions.length === 0
+          ? [input.agentRegistrationId]
+          : [input.agentRegistrationId, input.connectorInstallationId, input.agentSessionGeneration, ...keepNativeSessions];
       this.db.run(
         `DELETE FROM ar_context_delivery_results
          WHERE run_id IN (
@@ -277,11 +266,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   }
 
   recordRunStopResult(runId: string, result: string): boolean {
-    const updated = this.db.run(
-      'UPDATE ar_run_coordination_records SET run_stop_result = ? WHERE run_id = ?',
-      result,
-      runId,
-    );
+    const updated = this.db.run('UPDATE ar_run_coordination_records SET run_stop_result = ? WHERE run_id = ?', result, runId);
     return updated.changes === 1;
   }
 

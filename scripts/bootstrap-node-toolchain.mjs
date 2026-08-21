@@ -27,14 +27,7 @@ import {
   toolchainInventoryBytes,
   toolchainDirectoryName,
 } from './node-toolchain-contract.mjs';
-import {
-  approvedRegularArtifact,
-  extractNodeSelection,
-  extractTarSelection,
-  sha256File,
-  tarEntries,
-  validatedNodeArchive,
-} from './node-toolchain-archive.mjs';
+import { approvedRegularArtifact, extractNodeSelection, extractTarSelection, sha256File, tarEntries, validatedNodeArchive } from './node-toolchain-archive.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TOOLCHAINS_ROOT = join(REPO_ROOT, '.sapilume-toolchains');
@@ -65,11 +58,7 @@ function validatePnpmArchive(path) {
   const selected = entries
     .map((entry) => entry.name)
     .filter((name) => name === 'package/package.json' || name.startsWith('package/bin/') || name.startsWith('package/dist/'));
-  if (
-    selected.length !== 1087 ||
-    !selected.includes('package/bin/pnpm.cjs') ||
-    !selected.includes('package/dist/pnpm.cjs')
-  ) {
+  if (selected.length !== 1087 || !selected.includes('package/bin/pnpm.cjs') || !selected.includes('package/dist/pnpm.cjs')) {
     fail('pnpm archive selection does not match the approved contract');
   }
   return selected;
@@ -78,11 +67,7 @@ function validatePnpmArchive(path) {
 function assertPrivateDirectory(path) {
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
   const entry = lstatSync(path, { bigint: true });
-  if (
-    !entry.isDirectory()
-    || entry.isSymbolicLink()
-    || (process.platform !== 'win32' && entry.uid !== BigInt(process.getuid?.() ?? -1))
-  ) {
+  if (!entry.isDirectory() || entry.isSymbolicLink() || (process.platform !== 'win32' && entry.uid !== BigInt(process.getuid?.() ?? -1))) {
     fail('toolchain directory is not an owned regular directory');
   }
   return realpathSync.native(path);
@@ -112,11 +97,7 @@ function copyRegularFileNoFollow(source, destination, mode) {
   const before = lstatSync(source, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink()) fail('archive extraction produced a non-regular file');
   const input = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW);
-  const output = openSync(
-    destination,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    mode,
-  );
+  const output = openSync(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
   const buffer = Buffer.allocUnsafe(64 * 1024);
   try {
     for (;;) {
@@ -181,47 +162,50 @@ function main() {
   if (existsSync(target)) fail('approved toolchain target already exists; run its self-check instead');
   const staging = join(root, `staging-${randomUUID()}`);
   try {
-  createDirectory(staging, root);
-  const extracted = join(staging, 'extracted');
-  createDirectory(extracted, staging);
-  extractNodeSelection(nodeArchive, node, [node.executable], extracted, fail);
-  extractTarSelection(pnpmArchive, 'z', pnpm, extracted, fail);
-  const runtimeRelativePath = runtimeNodeRelativePath(process.platform);
-  const runtimePath = join(staging, runtimeRelativePath);
-  const runtimeDirectory = dirname(runtimePath);
-  const pnpmDirectory = join(staging, 'pnpm');
-  createDirectory(runtimeDirectory, staging);
-  createDirectory(pnpmDirectory, staging);
-  copyRegularFileNoFollow(join(extracted, node.executable), runtimePath, 0o755);
-  const pnpmFiles = pnpm.sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))).map((entry) => {
-    const relativePath = entry.slice('package/'.length);
-    const destination = join(staging, 'pnpm', relativePath);
-    createDirectory(dirname(destination), staging);
-    copyRegularFileNoFollow(join(extracted, entry), destination, 0o644);
-    return { path: `pnpm/${relativePath}`, ...fileDescriptor(destination, 'REGULAR_0644') };
-  });
-  const nodePath = runtimePath;
-  const runtimeFiles = [{ path: runtimeRelativePath, ...fileDescriptor(nodePath, 'EXECUTABLE_0755') }];
-  const pnpmEntrypoint = pnpmFiles.find((file) => file.path === 'pnpm/bin/pnpm.cjs');
-  const pnpmDistEntrypoint = pnpmFiles.find((file) => file.path === 'pnpm/dist/pnpm.cjs');
-  if (
-    pnpmEntrypoint?.sha256 !== PNPM_ARTIFACT.entrypointSha256 ||
-    pnpmDistEntrypoint?.sha256 !== PNPM_ARTIFACT.distEntrypointSha256
-  ) {
-    fail('pnpm entrypoint bytes do not match the approved contract');
-  }
-  removeOwnedStagingDirectory(extracted, staging);
-  const version = checkedCommand(nodePath, ['--version']).trim();
-  if (version !== `v${NODE_VERSION}`) fail('published Node executable version does not match the approved contract');
-  const inventory = { platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles };
-  writeRegular(join(staging, 'inventory.scj1'), toolchainInventoryBytes(inventory), 0o600);
-  fsyncDirectory(staging);
-  renameSync(staging, target);
-  fsyncDirectory(root);
-  process.stdout.write(`${JSON.stringify({ status: 'BOOTSTRAPPED', toolchainRoot: target, nodeVersion: NODE_VERSION, pnpmVersion: PNPM_VERSION })}\n`);
+    createDirectory(staging, root);
+    const extracted = join(staging, 'extracted');
+    createDirectory(extracted, staging);
+    extractNodeSelection(nodeArchive, node, [node.executable], extracted, fail);
+    extractTarSelection(pnpmArchive, 'z', pnpm, extracted, fail);
+    const runtimeRelativePath = runtimeNodeRelativePath(process.platform);
+    const runtimePath = join(staging, runtimeRelativePath);
+    const runtimeDirectory = dirname(runtimePath);
+    const pnpmDirectory = join(staging, 'pnpm');
+    createDirectory(runtimeDirectory, staging);
+    createDirectory(pnpmDirectory, staging);
+    copyRegularFileNoFollow(join(extracted, node.executable), runtimePath, 0o755);
+    const pnpmFiles = pnpm
+      .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
+      .map((entry) => {
+        const relativePath = entry.slice('package/'.length);
+        const destination = join(staging, 'pnpm', relativePath);
+        createDirectory(dirname(destination), staging);
+        copyRegularFileNoFollow(join(extracted, entry), destination, 0o644);
+        return { path: `pnpm/${relativePath}`, ...fileDescriptor(destination, 'REGULAR_0644') };
+      });
+    const nodePath = runtimePath;
+    const runtimeFiles = [{ path: runtimeRelativePath, ...fileDescriptor(nodePath, 'EXECUTABLE_0755') }];
+    const pnpmEntrypoint = pnpmFiles.find((file) => file.path === 'pnpm/bin/pnpm.cjs');
+    const pnpmDistEntrypoint = pnpmFiles.find((file) => file.path === 'pnpm/dist/pnpm.cjs');
+    if (pnpmEntrypoint?.sha256 !== PNPM_ARTIFACT.entrypointSha256 || pnpmDistEntrypoint?.sha256 !== PNPM_ARTIFACT.distEntrypointSha256) {
+      fail('pnpm entrypoint bytes do not match the approved contract');
+    }
+    removeOwnedStagingDirectory(extracted, staging);
+    const version = checkedCommand(nodePath, ['--version']).trim();
+    if (version !== `v${NODE_VERSION}`) fail('published Node executable version does not match the approved contract');
+    const inventory = { platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles };
+    writeRegular(join(staging, 'inventory.scj1'), toolchainInventoryBytes(inventory), 0o600);
+    fsyncDirectory(staging);
+    renameSync(staging, target);
+    fsyncDirectory(root);
+    process.stdout.write(`${JSON.stringify({ status: 'BOOTSTRAPPED', toolchainRoot: target, nodeVersion: NODE_VERSION, pnpmVersion: PNPM_VERSION })}\n`);
   } catch (error) {
     if (existsSync(staging)) {
-      try { removeOwnedStagingDirectory(staging, root); } catch { /* preserve the original bootstrap failure */ }
+      try {
+        removeOwnedStagingDirectory(staging, root);
+      } catch {
+        /* preserve the original bootstrap failure */
+      }
     }
     throw error;
   }

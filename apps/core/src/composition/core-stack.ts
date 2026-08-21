@@ -48,7 +48,7 @@ import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-mod
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
-import { type ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
+import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
@@ -74,7 +74,6 @@ import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { recordActivityWithAttention, type ActivitySupportProjection } from '../support/activity-log-support.js';
-import { supportErrorCode } from '../support/error-code.js';
 import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import type { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
@@ -92,6 +91,7 @@ import { createCoreStackLifecycle, type CoreStackLifecycle } from './core-stack-
 import type { CoreStackDeps } from './core-stack-contract.js';
 import { createPortableArchive } from './portable-archive-stack.js';
 import { SupportBundleService } from './support-bundle.js';
+import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack extends CoreStackLifecycle {
@@ -147,6 +147,134 @@ export interface CoreStack extends CoreStackLifecycle {
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 
+function buildEvidenceAnswer(input: {
+  readonly database: SqliteDatabase;
+  readonly userControl: UserControl;
+  readonly dataLifecycle: DataLifecycle;
+  readonly credentials: CoreStackDeps['credentials'];
+  readonly modelTransport: CoreStackDeps['modelTransport'];
+  readonly vectorGeneration: CognitionVectorGeneration;
+}): EvidenceAnswerStage {
+  return new EvidenceAnswerStage({
+    repository: new SqliteEvidenceQaQualificationRepository(input.database),
+    profiles: () => input.userControl.listCognitionModelProfiles(),
+    userId: () => input.userControl.getState().userId,
+    dataLifecycle: input.dataLifecycle,
+    credentials: input.credentials,
+    credentialService: modelProfileCredentialService('LLM'),
+    adapterFactory: (adapterInput) =>
+      new OpenAiCompatibleEvidenceAnswerAdapter({
+        ...adapterInput,
+        ...(input.modelTransport === undefined ? {} : { transport: input.modelTransport }),
+      }),
+    vectorBinding: () => {
+      try {
+        const admission = input.vectorGeneration.queryAdmission();
+        return {
+          generationId: admission.generationId,
+          profileId: admission.profileId,
+          profileGeneration: admission.profileGeneration,
+          modelId: admission.modelId,
+          dimension: admission.dimension,
+          destinationFingerprint: admission.destinationFingerprint,
+          capabilityFingerprint: admission.capabilityFingerprint,
+        };
+      } catch (error) {
+        if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return null;
+        throw error;
+      }
+    },
+    nowMs: () => Date.now(),
+    deadlineNowMs: () => performance.now(),
+  });
+}
+
+function buildAgentGateway(input: {
+  readonly database: SqliteDatabase;
+  readonly agentCatalog: typeof SUPPORTED_AGENT_CATALOG;
+  readonly adapters: ReturnType<typeof buildAgentAdapterStack>;
+  readonly sessions: InMemoryAgentSessionStore;
+  readonly userControl: UserControl;
+  readonly sourceEvidence: SourceEvidence;
+  readonly dataLifecycle: DataLifecycle;
+  readonly needsAttention: NeedsAttention;
+  readonly agentRuntime: AgentRuntime;
+  readonly cognition: Cognition;
+}): LocalAgentGateway {
+  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = input.adapters;
+  return new LocalAgentGateway({
+    userControl: input.userControl,
+    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter], input.agentCatalog),
+    sessions: input.sessions,
+    sourceEvidence: input.sourceEvidence,
+    dataLifecycle: input.dataLifecycle,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    countOpenConnectorGaps: (objectKeys) => input.needsAttention.countOpen('CONNECTOR_GAP', objectKeys),
+    agentRuntime: input.agentRuntime,
+    database: input.database,
+    conversationCommitHook: (event) => {
+      input.cognition.noteStreamEventCommitted(event);
+      if (event.promptText === null) return;
+      const intent = detectExplicitCognitionIntent(event.promptText);
+      if (intent === null) return;
+      input.cognition.submit({
+        kind: intent.kind,
+        channel: 'HOOK',
+        commandText: event.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
+        callerIdempotencyKey: `hook-intent ${event.eventIdentityKey}`,
+        agentRegistrationId: event.agentRegistrationId,
+        targetHint: null,
+      });
+    },
+  });
+}
+
+function prepareOwnerWork(input: {
+  readonly dataLifecycle: DataLifecycle;
+  readonly context: Context;
+  readonly sourceEvidence: SourceEvidence;
+  readonly retryPolicy: BoundedRetryPolicy;
+  readonly supportProjection: ActivitySupportProjection;
+  readonly failureProjection: ReturnType<typeof buildFailureProjection>;
+  readonly sourceExactQuoteIndex: SourceExactQuoteIndexWork;
+  readonly cognition: Cognition;
+  readonly cognitionQuality: CognitionQuality;
+  readonly lexicalIndex: CognitionLexicalIndex;
+  readonly readModelMaintenance: ReadModelMaintenance;
+  readonly modelCredentialCleanup: ModelCredentialCleanup;
+  readonly cognitionVectorGeneration: CognitionVectorGeneration;
+}): void {
+  input.dataLifecycle.attachSourceDeletion({
+    participants: [input.context, input.sourceEvidence],
+    retryPolicy: input.retryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        input.supportProjection,
+        'SOURCE_DELETION_FAILED',
+        'deletion-operation',
+        failure.operationId,
+        `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
+      );
+    },
+    onFailureStateChange: input.failureProjection.deletion,
+  });
+  const nowMs = Date.now();
+  input.sourceEvidence.connectorCapture.recoverExpired(nowMs);
+  input.sourceEvidence.directorySync.recoverExpiredClaims(nowMs);
+  input.sourceEvidence.conversationHistory.recoverExpiredClaims(nowMs);
+  input.sourceExactQuoteIndex.recoverExpiredClaims(nowMs);
+  input.dataLifecycle.recoverExpiredClaims(nowMs);
+  input.cognition.recoverExpiredClaims(nowMs);
+  input.cognitionQuality.recoverExpiredClaims(nowMs);
+  input.lexicalIndex.recoverExpiredClaims(nowMs);
+  input.readModelMaintenance.recoverExpiredClaims(nowMs);
+  input.modelCredentialCleanup.recoverExpiredClaims(nowMs);
+  input.cognitionVectorGeneration.recoverExpiredClaims(nowMs);
+  input.lexicalIndex.rebuildIfFailed(nowMs);
+  input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
+}
+
 /**
  * The one rebuild function for every DB-bound owner. First boot and
  * the atomic restore switch build their owner graph here through the same
@@ -165,14 +293,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const modelProfileRepository = new SqliteModelProfileRepository(database);
   const readModelStore = new ReadModelStore(database);
   const agentCatalog = SUPPORTED_AGENT_CATALOG;
-  const userControl = new UserControl(
-    new SqliteUserControlRepository(database),
-    modelProfileRepository,
-    agentCatalog,
-  );
-  const dataLifecycle = new DataLifecycle(
-    new SqliteDataLifecycleRepository(database, readModelStore),
-  );
+  const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, agentCatalog);
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModelStore));
   const configurationStore = new SqliteConfigurationRepository(database);
   const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
   // P2-01B: office/pdf/html parsing runs only in the bounded worker pool;
@@ -180,24 +302,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const officeParsePool = new OfficeParseWorkerPool({
     tempDir: join(deps.requestedDataDir, 'office-parse-staging'),
   });
-  const sourceEvidence = new SourceEvidence(
-    sourceEvidenceRepository,
-    dataLifecycle,
-    configurationStore,
-    officeParsePool,
-  );
+  const sourceEvidence = new SourceEvidence(sourceEvidenceRepository, dataLifecycle, configurationStore, officeParsePool);
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
     transact: <T>(operation: () => T): T => database.transaction(operation),
-    grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
-      useKind: 'NEW_FILE_IMPORT',
-      userId,
-      scope: exactDataUseScope({ operation: operationId }),
-    }),
+    grantFileImportUse: ({ userId, operationId }) =>
+      dataLifecycle.grantUse({
+        useKind: 'NEW_FILE_IMPORT',
+        userId,
+        scope: exactDataUseScope({ operation: operationId }),
+      }),
     // Late-bound: Cognition is constructed below; the enqueue only ever runs
     // after the whole stack is built.
     enqueueDistillation: (input) => cognition.enqueueFileDistillation(input),
-    readDistillationTerminalResult: (operationId) =>
-      cognition.distillationTerminalResult(operationId),
+    readDistillationTerminalResult: (operationId) => cognition.distillationTerminalResult(operationId),
   });
   const durableRetryPolicy = new BoundedRetryPolicy({
     maxAttempts: config.durableWorkMaxAttempts.value,
@@ -207,11 +324,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const activityLog = new ActivityLog(database);
   const needsAttention = new NeedsAttention(database);
   const supportProjection: ActivitySupportProjection = {
-    transact: <T>(operation: () => T): T => database.transaction(operation),
+    transaction: <T>(operation: () => T): T => database.transaction(operation),
     activityLog,
     needsAttention,
   };
-
   const failureProjection = buildFailureProjection({
     dataLifecycle,
     sourceEvidence,
@@ -238,9 +354,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const distillationConfiguration = new DistillationConfiguration({
     configurationStore,
     activeModelBudgets: () => {
-      const active = userControl
-        .listCognitionModelProfiles()
-        .find((profile) => profile.role === 'LLM' && profile.state === 'active');
+      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
       return active === undefined || active.limits.kind !== 'LLM'
         ? null
         : {
@@ -249,12 +363,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
           };
     },
   });
-  const configurationCatalog = new ConfigurationCatalog(
-    sourceEvidence,
-    cognitionConfiguration,
-    distillationConfiguration,
-    contextConfiguration,
-  );
+  const configurationCatalog = new ConfigurationCatalog(sourceEvidence, cognitionConfiguration, distillationConfiguration, contextConfiguration);
   const cognitionAdapterFactory = (input: {
     endpointUrl: string;
     modelId: string;
@@ -275,19 +384,21 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentialSecret: string | null;
     destination: ModelDestinationPolicy;
     dimension: number;
-  }): OpenAiCompatibleEmbeddingAdapter => new OpenAiCompatibleEmbeddingAdapter({
-    ...input,
-    ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-  });
+  }): OpenAiCompatibleEmbeddingAdapter =>
+    new OpenAiCompatibleEmbeddingAdapter({
+      ...input,
+      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
+    });
   const rerankerAdapterFactory = (input: {
     endpointUrl: string;
     modelId: string;
     credentialSecret: string | null;
     destination: ModelDestinationPolicy;
-  }): OpenAiCompatibleRerankerAdapter => new OpenAiCompatibleRerankerAdapter({
-    ...input,
-    ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-  });
+  }): OpenAiCompatibleRerankerAdapter =>
+    new OpenAiCompatibleRerankerAdapter({
+      ...input,
+      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
+    });
   const modelProfiles = new ModelProfileService({
     userControl,
     dataLifecycle,
@@ -344,8 +455,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     modelResolver: createCognitionModelResolver({
       profiles: () => userControl.listCognitionModelProfiles(),
-      readCredential: (credentialRef) =>
-        deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
+      readCredential: (credentialRef) => deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
       adapterFor: cognitionAdapterFactory,
     }),
     configuration: cognitionConfiguration,
@@ -477,36 +587,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerAdapterFactory,
   });
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
-  const evidenceAnswer = new EvidenceAnswerStage({
-    repository: new SqliteEvidenceQaQualificationRepository(database),
-    profiles: () => userControl.listCognitionModelProfiles(),
-    userId: () => userControl.getState().userId,
+  const evidenceAnswer = buildEvidenceAnswer({
+    database,
+    userControl,
     dataLifecycle,
     credentials: deps.credentials,
-    credentialService: modelProfileCredentialService('LLM'),
-    adapterFactory: (input) => new OpenAiCompatibleEvidenceAnswerAdapter({
-      ...input,
-      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-    }),
-    vectorBinding: () => {
-      try {
-        const admission = cognitionVectorGeneration.queryAdmission();
-        return {
-          generationId: admission.generationId,
-          profileId: admission.profileId,
-          profileGeneration: admission.profileGeneration,
-          modelId: admission.modelId,
-          dimension: admission.dimension,
-          destinationFingerprint: admission.destinationFingerprint,
-          capabilityFingerprint: admission.capabilityFingerprint,
-        };
-      } catch (error) {
-        if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return null;
-        throw error;
-      }
-    },
-    nowMs: () => Date.now(),
-    deadlineNowMs: () => performance.now(),
+    modelTransport: deps.modelTransport,
+    vectorGeneration: cognitionVectorGeneration,
   });
   const context = new Context({
     repository: new SqliteContextRepository(database),
@@ -521,13 +608,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
-  const agentRuntime = new AgentRuntime(
-    new SqliteAgentRuntimeRepository(database),
-    context,
-    () => configurationCatalog.effectiveContextHardTimeoutMs(),
-  );
+  const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, () => configurationCatalog.effectiveContextHardTimeoutMs());
   const agentSessions = new InMemoryAgentSessionStore();
-  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = buildAgentAdapterStack({
+  const adapters = buildAgentAdapterStack({
     database,
     requestedDataDir: deps.requestedDataDir,
     installationId: deps.installationId,
@@ -551,37 +634,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     openClawProbe: deps.openClawProbe,
     openClawPluginProbe: deps.openClawPluginProbe,
   });
-  const agentGateway = new LocalAgentGateway({
-    userControl,
-    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter], agentCatalog),
+  const agentGateway = buildAgentGateway({
+    database,
+    agentCatalog,
+    adapters,
     sessions: agentSessions,
+    userControl,
     sourceEvidence,
     dataLifecycle,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    countOpenConnectorGaps: (objectKeys) =>
-      needsAttention.countOpen('CONNECTOR_GAP', objectKeys),
+    needsAttention,
     agentRuntime,
-    database,
-    // Stop/prompt commits wake automatic coverage work, and an explicit
-    // cognition imperative in a captured user prompt enters the one
-    // Cognition.submit (HOOK channel) — idempotent per captured event.
-    conversationCommitHook: (input) => {
-      cognition.noteStreamEventCommitted(input);
-      if (input.promptText !== null) {
-        const intent = detectExplicitCognitionIntent(input.promptText);
-        if (intent !== null) {
-          cognition.submit({
-            kind: intent.kind,
-            channel: 'HOOK',
-            commandText: input.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
-            callerIdempotencyKey: `hook-intent ${input.eventIdentityKey}`,
-            agentRegistrationId: input.agentRegistrationId,
-            targetHint: null,
-          });
-        }
-      }
-    },
+    cognition,
   });
+  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = adapters;
   // Spaces read projections; detail routes re-read canonical owners.
   const readModels = buildReadModelStack({
     database,
@@ -595,41 +660,21 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
-
-  // Default deletion has one business cleanup owner: SourceEvidence removes
-  // content while preserving Source/Revision/Span identity. Cognition is not
-  // a participant; provenance health is calculated from Source readability.
-  dataLifecycle.attachSourceDeletion({
-    participants: [context, sourceEvidence],
+  prepareOwnerWork({
+    dataLifecycle,
+    context,
+    sourceEvidence,
     retryPolicy: durableRetryPolicy,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => {
-      recordActivityWithAttention(
-        supportProjection,
-        'SOURCE_DELETION_FAILED',
-        'deletion-operation',
-        failure.operationId,
-        `${failure.participantName} exhausted bounded retries (${failure.errorCode})`,
-      );
-    },
-    onFailureStateChange: failureProjection.deletion,
+    supportProjection,
+    failureProjection,
+    sourceExactQuoteIndex,
+    cognition,
+    cognitionQuality,
+    lexicalIndex,
+    readModelMaintenance: readModels.maintenance,
+    modelCredentialCleanup,
+    cognitionVectorGeneration,
   });
-
-  // Restart recovery recycles only expired owner-work leases.
-  sourceEvidence.connectorCapture.recoverExpired(Date.now());
-  sourceEvidence.directorySync.recoverExpiredClaims(Date.now());
-  sourceEvidence.conversationHistory.recoverExpiredClaims(Date.now());
-  sourceExactQuoteIndex.recoverExpiredClaims(Date.now());
-  dataLifecycle.recoverExpiredClaims(Date.now());
-  cognition.recoverExpiredClaims(Date.now());
-  cognitionQuality.recoverExpiredClaims(Date.now());
-  lexicalIndex.recoverExpiredClaims(Date.now());
-  readModels.maintenance.recoverExpiredClaims(Date.now());
-  modelCredentialCleanup.recoverExpiredClaims(Date.now());
-  cognitionVectorGeneration.recoverExpiredClaims(Date.now());
-  // Failed projections rebuild from owner truth before candidate reads reopen.
-  lexicalIndex.rebuildIfFailed(Date.now());
-  sourceExactQuoteIndex.rebuildIfFailed(Date.now());
 
   const captureWork = new SourceConnectorCaptureWork({
     capture: sourceEvidence.connectorCapture,
@@ -649,49 +694,22 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
     onTerminalPurge: failureProjection.connector,
   });
-  const ownerWorkRegistry = new OwnerWorkRegistry();
-  ownerWorkRegistry.register(captureWork);
-  ownerWorkRegistry.register(sourceEvidence.directorySync);
-  ownerWorkRegistry.register(sourceEvidence.conversationHistory);
-  ownerWorkRegistry.register(sourceExactQuoteIndex);
-  ownerWorkRegistry.register(cognition);
-  ownerWorkRegistry.register(cognitionQuality);
-  ownerWorkRegistry.register(cognitionVectorGeneration);
-  ownerWorkRegistry.register(dataLifecycle);
-  ownerWorkRegistry.register(lexicalIndex);
-  ownerWorkRegistry.register(readModels.maintenance);
-  ownerWorkRegistry.register(modelCredentialCleanup);
-  const durableWorkRunner = new DurableWorkRunner({
-    registry: ownerWorkRegistry,
+  const { ownerWorkRegistry, durableWorkRunner } = buildOwnerWorkRunner({
+    captureWork,
+    sourceEvidence,
+    sourceExactQuoteIndex,
+    cognition,
+    cognitionQuality,
+    cognitionVectorGeneration,
+    dataLifecycle,
+    lexicalIndex,
+    readModelMaintenance: readModels.maintenance,
+    modelCredentialCleanup,
     admissionGate: deps.admissionGate,
-    lanes: {
-      CAPTURE: { claimLimit: 100, concurrency: 1 },
-      // Cognition model concurrency is a real configured value; the runner
-      // independently enforces the supported bound.
-      MODEL: { claimLimit: 1, concurrency: configurationCatalog.effectiveModelConcurrency() },
-      MAINTENANCE: { claimLimit: 16, concurrency: 1 },
-    },
-    onUnexpectedFailure: (lane, errorCode) => {
-      const objectKey = `owner-work-${lane.toLowerCase()}`;
-      try {
-        needsAttention.open(
-          'BACKGROUND_WORK_FAILED',
-          objectKey,
-          `${lane} owner-work lane failed with ${errorCode}`,
-        );
-      } catch (error) {
-        process.stderr.write(
-          `[sapilume] background failure attention write failed (${supportErrorCode(error)})\n`,
-        );
-      }
-      recordActivityWithAttention(
-        supportProjection,
-        'BACKGROUND_WORK_FAILED',
-        objectKey,
-        deps.installationId,
-        `${lane} owner-work lane failed with ${errorCode}`,
-      );
-    },
+    configurationCatalog,
+    needsAttention,
+    supportProjection,
+    installationId: deps.installationId,
   });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
@@ -699,19 +717,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
   const portableArchive = createPortableArchive({
-    database, dataLifecycle, admissionGate: deps.admissionGate, durableWorkRunner,
-    dataDir: deps.requestedDataDir, sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
-  });
-  const diagnosticsReadModel = new DiagnosticsReadModel(
     database,
-    activityLog,
-    readModels.status,
-    deps.diagnosticsLifecycle,
-  );
-  const supportBundle = new SupportBundleService(
-    diagnosticsReadModel,
-    deps.requestedDataDir,
-  );
+    dataLifecycle,
+    admissionGate: deps.admissionGate,
+    durableWorkRunner,
+    dataDir: deps.requestedDataDir,
+    sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
+  });
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle);
+  const supportBundle = new SupportBundleService(diagnosticsReadModel, deps.requestedDataDir);
   const lifecycle = createCoreStackLifecycle({ durableWorkRunner, portableArchive, context, officeParsePool });
   const stack: CoreStack = {
     db: database,

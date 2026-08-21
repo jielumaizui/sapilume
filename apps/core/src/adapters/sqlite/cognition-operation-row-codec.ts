@@ -12,118 +12,129 @@ import {
   COGNITION_INTERPRETATION_MODEL_PURPOSE,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
-import type {
-  CognitionCommandRecord,
-  CognitionOperationRecord,
-} from '../../modules/cognition/cognition-persistence-contract.js';
+import type { CognitionCommandRecord, CognitionOperationRecord } from '../../modules/cognition/cognition-persistence-contract.js';
 import { DataUseScopeSchema } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 
-const TargetSpanRefSchema = z.object({
-  evidenceSpanId: z.string().min(1),
-  sourceRevisionId: z.string().min(1),
-  sourceId: z.string().min(1),
-}).strict();
+const TargetSpanRefSchema = z
+  .object({
+    evidenceSpanId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    sourceId: z.string().min(1),
+  })
+  .strict();
 
 const PermissionSnapshotSchema = z.union([
-  z.object({
-    contractVersion: z.literal(2),
-    permissionId: z.string().min(1),
-    permissionGeneration: z.number().int().min(1),
-    permissionScope: DataUseScopeSchema,
-    modelRole: z.literal('LLM'),
-    modelPurpose: z.enum([
-      COGNITION_INTERPRETATION_MODEL_PURPOSE,
-      COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-    ]),
-    providerId: z.string().min(1),
-    profileGeneration: z.number().int().min(1),
-    processingLocation: z.literal('REMOTE'),
-    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-  }).strict(),
-  z.object({
-    generation: z.number().int().min(1),
-    matchedPermissionIds: z.array(z.string().min(1)),
-    providerId: z.string().min(1),
-    profileGeneration: z.number().int().min(1),
-    processingLocation: z.literal('REMOTE'),
-    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-  }).strict(),
-  z.object({
-    generation: z.number().int().min(1),
-    matchedPermissionIds: z.array(z.string().min(1)),
-    providerId: z.string().min(1),
-    profileGeneration: z.number().int().min(1),
-    processingLocation: z.literal('LOCAL'),
-  }).strict(),
+  z
+    .object({
+      contractVersion: z.literal(2),
+      permissionId: z.string().min(1),
+      permissionGeneration: z.number().int().min(1),
+      permissionScope: DataUseScopeSchema,
+      modelRole: z.literal('LLM'),
+      modelPurpose: z.enum([COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE]),
+      providerId: z.string().min(1),
+      profileGeneration: z.number().int().min(1),
+      processingLocation: z.literal('REMOTE'),
+      destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    })
+    .strict(),
+  z
+    .object({
+      generation: z.number().int().min(1),
+      matchedPermissionIds: z.array(z.string().min(1)),
+      providerId: z.string().min(1),
+      profileGeneration: z.number().int().min(1),
+      processingLocation: z.literal('REMOTE'),
+      destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    })
+    .strict(),
+  z
+    .object({
+      generation: z.number().int().min(1),
+      matchedPermissionIds: z.array(z.string().min(1)),
+      providerId: z.string().min(1),
+      profileGeneration: z.number().int().min(1),
+      processingLocation: z.literal('LOCAL'),
+    })
+    .strict(),
 ]);
 
-const WindowPlanSchema = z.object({
-  episodeId: z.string().min(1).nullable(),
-  coveredThroughSeq: z.number().int().nonnegative(),
-  partialThroughOrdinal: z.number().int().nonnegative(),
-  boundaryCloseAllowed: z.boolean(),
-  lastTurnSourceId: z.string().min(1).nullable(),
-  startSeq: z.number().int().nonnegative(),
-  endSeq: z.number().int().nonnegative(),
-  failureScanThroughSeq: z.number().int().nonnegative(),
-  failureSourceRevisionRefs: z.array(z.string().min(1)),
-}).strict();
+const WindowPlanSchema = z
+  .object({
+    episodeId: z.string().min(1).nullable(),
+    coveredThroughSeq: z.number().int().nonnegative(),
+    partialThroughOrdinal: z.number().int().nonnegative(),
+    boundaryCloseAllowed: z.boolean(),
+    lastTurnSourceId: z.string().min(1).nullable(),
+    startSeq: z.number().int().nonnegative(),
+    endSeq: z.number().int().nonnegative(),
+    failureScanThroughSeq: z.number().int().nonnegative(),
+    failureSourceRevisionRefs: z.array(z.string().min(1)),
+  })
+  .strict();
 
-const OperationRecordSchema = z.object({
-  operationId: z.string().min(1),
-  operationKind: CognitionOperationKindSchema,
-  triggerId: z.string().min(1),
-  state: CognitionOperationStateSchema,
-  inputDigest: z.string().min(1),
-  permissionSnapshot: PermissionSnapshotSchema.nullable(),
-  interpretationRounds: z.number().int().nonnegative(),
-  retryCount: z.number().int().nonnegative(),
-  nextRunAtMs: z.number().int().nullable(),
-  waitingDeadlineMs: z.number().int().nullable(),
-  lastErrorCode: z.string().min(1).nullable(),
-  claimToken: z.string().min(1).nullable(),
-  claimedAtMs: z.number().int().nullable(),
-  leaseUntilMs: z.number().int().nullable(),
-  resultRevisionId: z.string().min(1).nullable(),
-  failureCode: z.string().min(1).nullable(),
-  createdAtMs: z.number().int(),
-  updatedAtMs: z.number().int(),
-  terminalAtMs: z.number().int().nullable(),
-  startedAtMs: z.number().int().nullable(),
-  finishedAtMs: z.number().int().nullable(),
-  triggerKind: CognitionTriggerKindSchema,
-  sourceId: z.string().min(1).nullable(),
-  sourceRevisionId: z.string().min(1).nullable(),
-  triggerCreatedAtMs: z.number().int(),
-  requestIdFingerprint: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
-  targetSpanRefs: z.array(TargetSpanRefSchema),
-  contextSpanRefs: z.array(TargetSpanRefSchema),
-  observedDeletionGeneration: z.number().int().nonnegative(),
-  processorVersion: z.string().min(1),
-  priority: z.number().int().nonnegative(),
-  subjectKey: z.string().min(1).nullable(),
-  windowPlan: WindowPlanSchema.nullable(),
-}).strict();
+const OperationRecordSchema = z
+  .object({
+    operationId: z.string().min(1),
+    operationKind: CognitionOperationKindSchema,
+    triggerId: z.string().min(1),
+    state: CognitionOperationStateSchema,
+    inputDigest: z.string().min(1),
+    permissionSnapshot: PermissionSnapshotSchema.nullable(),
+    interpretationRounds: z.number().int().nonnegative(),
+    retryCount: z.number().int().nonnegative(),
+    nextRunAtMs: z.number().int().nullable(),
+    waitingDeadlineMs: z.number().int().nullable(),
+    lastErrorCode: z.string().min(1).nullable(),
+    claimToken: z.string().min(1).nullable(),
+    claimedAtMs: z.number().int().nullable(),
+    leaseUntilMs: z.number().int().nullable(),
+    resultRevisionId: z.string().min(1).nullable(),
+    failureCode: z.string().min(1).nullable(),
+    createdAtMs: z.number().int(),
+    updatedAtMs: z.number().int(),
+    terminalAtMs: z.number().int().nullable(),
+    startedAtMs: z.number().int().nullable(),
+    finishedAtMs: z.number().int().nullable(),
+    triggerKind: CognitionTriggerKindSchema,
+    sourceId: z.string().min(1).nullable(),
+    sourceRevisionId: z.string().min(1).nullable(),
+    triggerCreatedAtMs: z.number().int(),
+    requestIdFingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
+    targetSpanRefs: z.array(TargetSpanRefSchema),
+    contextSpanRefs: z.array(TargetSpanRefSchema),
+    observedDeletionGeneration: z.number().int().nonnegative(),
+    processorVersion: z.string().min(1),
+    priority: z.number().int().nonnegative(),
+    subjectKey: z.string().min(1).nullable(),
+    windowPlan: WindowPlanSchema.nullable(),
+  })
+  .strict();
 
-const CommandRecordSchema = z.object({
-  commandId: z.string().min(1),
-  operationId: z.string().min(1),
-  channel: CognitionChannelSchema,
-  kind: CognitionCommandKindSchema,
-  commandText: z.string().min(1),
-  callerIdempotencyKey: z.string().min(1),
-  agentRegistrationId: z.string().min(1).nullable(),
-  targetHint: CognitionTargetHintSchema.nullable(),
-  targetCognitionId: z.string().min(1).nullable(),
-  finalResult: ExplicitCommandResultSchema.nullable(),
-  finalCognitionId: z.string().min(1).nullable(),
-  finalDetailCode: z.string().min(1).nullable(),
-  notificationDeliveredAtMs: z.number().int().nullable(),
-  createdAtMs: z.number().int(),
-  finalizedAtMs: z.number().int().nullable(),
-}).strict();
+const CommandRecordSchema = z
+  .object({
+    commandId: z.string().min(1),
+    operationId: z.string().min(1),
+    channel: CognitionChannelSchema,
+    kind: CognitionCommandKindSchema,
+    commandText: z.string().min(1),
+    callerIdempotencyKey: z.string().min(1),
+    agentRegistrationId: z.string().min(1).nullable(),
+    targetHint: CognitionTargetHintSchema.nullable(),
+    targetCognitionId: z.string().min(1).nullable(),
+    finalResult: ExplicitCommandResultSchema.nullable(),
+    finalCognitionId: z.string().min(1).nullable(),
+    finalDetailCode: z.string().min(1).nullable(),
+    notificationDeliveredAtMs: z.number().int().nullable(),
+    createdAtMs: z.number().int(),
+    finalizedAtMs: z.number().int().nullable(),
+  })
+  .strict();
 
 export interface OperationJoinRow {
   operation_id: string;

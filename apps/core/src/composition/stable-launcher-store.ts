@@ -31,7 +31,8 @@ function record(value: unknown, keys: readonly string[], name: string): Record<s
 }
 
 function text(value: unknown, name: string, maximumBytes = 4096): string {
-  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') < 1 || Buffer.byteLength(value, 'utf8') > maximumBytes) throw invalid(`${name} is not a bounded string`);
+  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') < 1 || Buffer.byteLength(value, 'utf8') > maximumBytes)
+    throw invalid(`${name} is not a bounded string`);
   return value;
 }
 
@@ -68,12 +69,31 @@ function rootIdentity(value: unknown, name: string): void {
 }
 
 function activePair(value: unknown, name: string): ActivePair {
-  const pair = record(value, [
-    'pairId', 'executableGenerationId', 'dataGenerationId', 'activePairBindingId', 'executableRoot',
-    'executableRootIdentity', 'dataDir', 'dataDirIdentity', 'entrypointRelative', 'entrypointDigest',
-    'uiRootRelative', 'executableInventoryDigest', 'buildIdentity', 'provenance', 'platform', 'arch',
-    'schemaFamily', 'schemaVersion', 'restoreEpoch',
-  ], name);
+  const pair = record(
+    value,
+    [
+      'pairId',
+      'executableGenerationId',
+      'dataGenerationId',
+      'activePairBindingId',
+      'executableRoot',
+      'executableRootIdentity',
+      'dataDir',
+      'dataDirIdentity',
+      'entrypointRelative',
+      'entrypointDigest',
+      'uiRootRelative',
+      'executableInventoryDigest',
+      'buildIdentity',
+      'provenance',
+      'platform',
+      'arch',
+      'schemaFamily',
+      'schemaVersion',
+      'restoreEpoch',
+    ],
+    name,
+  );
   uuid(pair['pairId'], `${name}.pairId`);
   uuid(pair['executableGenerationId'], `${name}.executableGenerationId`);
   uuid(pair['dataGenerationId'], `${name}.dataGenerationId`);
@@ -97,11 +117,24 @@ function activePair(value: unknown, name: string): ActivePair {
 }
 
 function validateLauncherControl(value: unknown): LauncherControl {
-  const control = record(value, [
-    'schema', 'storeRevision', 'installationId', 'operationalHealth', 'applicationBarrier',
-    'activePairRevision', 'controlCenterPort', 'stableRuntime', 'stableLauncher', 'installationState',
-    'launcherView', 'operationControl',
-  ], 'launcherControl');
+  const control = record(
+    value,
+    [
+      'schema',
+      'storeRevision',
+      'installationId',
+      'operationalHealth',
+      'applicationBarrier',
+      'activePairRevision',
+      'controlCenterPort',
+      'stableRuntime',
+      'stableLauncher',
+      'installationState',
+      'launcherView',
+      'operationControl',
+    ],
+    'launcherControl',
+  );
   if (control['schema'] !== 'STABLE_LAUNCHER_STORE_PROJECTION_V1') throw invalid('launcherControl schema is invalid');
   integer(control['storeRevision'], 'storeRevision');
   uuid(control['installationId'], 'installationId');
@@ -118,7 +151,8 @@ function validateLauncherControl(value: unknown): LauncherControl {
   text(runtime['root'], 'stableRuntime.root', 8192);
   text(runtime['entrypointRelative'], 'stableRuntime.entrypointRelative');
   digest(runtime['inventoryDigest'], 'stableRuntime.inventoryDigest');
-  if (typeof runtime['nodeVersion'] !== 'string' || !/^24\.[0-9]+\.[0-9]+$/u.test(runtime['nodeVersion'])) throw invalid('stableRuntime.nodeVersion is invalid');
+  if (typeof runtime['nodeVersion'] !== 'string' || !/^24\.[0-9]+\.[0-9]+$/u.test(runtime['nodeVersion']))
+    throw invalid('stableRuntime.nodeVersion is invalid');
   literal(runtime['platform'], ['darwin', 'win32'], 'stableRuntime.platform');
   literal(runtime['arch'], ['x64', 'arm64'], 'stableRuntime.arch');
   const launcher = record(control['stableLauncher'], ['path', 'digest', 'contractVersion'], 'stableLauncher');
@@ -130,11 +164,27 @@ function validateLauncherControl(value: unknown): LauncherControl {
     activePair(state['activePair'], 'installationState.activePair');
     if (state['retainedDataGeneration'] !== null) throw invalid('active installation retains a second data owner');
   } else if (state['mode'] === 'LIFECYCLE_PREPARING') {
-    if (state['activePair'] !== null || state['retainedDataGeneration'] !== null
-      || control['launcherView'] !== null) throw invalid('baseline preparation has an active installation projection');
+    if (state['activePair'] !== null || state['retainedDataGeneration'] !== null || control['launcherView'] !== null)
+      throw invalid('baseline preparation has an active installation projection');
   } else if (state['mode'] === 'UNINSTALLED_DATA_RETAINED') {
     if (state['activePair'] !== null) throw invalid('retained installation has an active pair');
-    const retained = record(state['retainedDataGeneration'], ['dataGenerationId', 'activePairBindingId', 'dataDir', 'dataDirIdentity', 'lastBuildIdentity', 'provenance', 'platform', 'arch', 'schemaFamily', 'schemaVersion', 'restoreEpoch'], 'retainedDataGeneration');
+    const retained = record(
+      state['retainedDataGeneration'],
+      [
+        'dataGenerationId',
+        'activePairBindingId',
+        'dataDir',
+        'dataDirIdentity',
+        'lastBuildIdentity',
+        'provenance',
+        'platform',
+        'arch',
+        'schemaFamily',
+        'schemaVersion',
+        'restoreEpoch',
+      ],
+      'retainedDataGeneration',
+    );
     uuid(retained['dataGenerationId'], 'retainedDataGeneration.dataGenerationId');
     text(retained['activePairBindingId'], 'retainedDataGeneration.activePairBindingId');
     text(retained['dataDir'], 'retainedDataGeneration.dataDir', 8192);
@@ -148,20 +198,25 @@ function validateLauncherControl(value: unknown): LauncherControl {
     integer(retained['restoreEpoch'], 'retainedDataGeneration.restoreEpoch');
     if (control['launcherView'] !== null) throw invalid('retained installation has a launcher view');
   } else if (state['mode'] === 'UNINSTALLED_DATA_DELETED') {
-    if (state['activePair'] !== null || state['retainedDataGeneration'] !== null
-      || control['launcherView'] !== null) throw invalid('deleted-data installation has runtime state');
+    if (state['activePair'] !== null || state['retainedDataGeneration'] !== null || control['launcherView'] !== null)
+      throw invalid('deleted-data installation has runtime state');
   } else {
     throw invalid('installationState mode is invalid');
   }
   if (control['operationControl'] !== null) {
     const operation = record(control['operationControl'], ['operationId', 'kindToken', 'status', 'updatedAtMs'], 'operationControl');
     uuid(operation['operationId'], 'operationControl.operationId');
-    if (typeof operation['kindToken'] !== 'string' || !/^[\x21-\x7e]{1,64}$/u.test(operation['kindToken'])) throw invalid('operationControl.kindToken is invalid');
+    if (typeof operation['kindToken'] !== 'string' || !/^[\x21-\x7e]{1,64}$/u.test(operation['kindToken']))
+      throw invalid('operationControl.kindToken is invalid');
     literal(operation['status'], ['RUNNING', 'ROLLED_BACK', 'FAILED'], 'operationControl.status');
     integer(operation['updatedAtMs'], 'operationControl.updatedAtMs');
   }
   if (control['launcherView'] !== null) {
-    const view = record(control['launcherView'], ['targetPair', 'previousPair', 'activationPhase', 'operationId', 'baseActivePairRevision', 'launchAttempt'], 'launcherView');
+    const view = record(
+      control['launcherView'],
+      ['targetPair', 'previousPair', 'activationPhase', 'operationId', 'baseActivePairRevision', 'launchAttempt'],
+      'launcherView',
+    );
     activePair(view['targetPair'], 'launcherView.targetPair');
     if (view['previousPair'] !== null) activePair(view['previousPair'], 'launcherView.previousPair');
     literal(view['activationPhase'], ['PREPARED', 'ACTIVATING', 'RESTART_VERIFYING', 'ROLLING_BACK'], 'launcherView.activationPhase');
@@ -180,27 +235,39 @@ function validateLauncherControl(value: unknown): LauncherControl {
   const typedState = typed.installationState;
   const typedView = typed.launcherView;
   if (typedView !== null) {
-    if (typedState.mode !== 'ACTIVE' || typed.applicationBarrier.mode !== 'CLOSED'
-      || typed.operationControl === null || typed.operationControl.operationId !== typedView.operationId) {
+    if (
+      typedState.mode !== 'ACTIVE' ||
+      typed.applicationBarrier.mode !== 'CLOSED' ||
+      typed.operationControl === null ||
+      typed.operationControl.operationId !== typedView.operationId
+    ) {
       throw invalid('launcherView is not bound to one closed active operation');
     }
     const active = typedState.activePair;
     const base = typedView.baseActivePairRevision;
     const revision = typed.activePairRevision;
-    if ((typedView.activationPhase === 'PREPARED' || typedView.activationPhase === 'ACTIVATING')
-      && (typedView.previousPair === null || active.pairId !== typedView.previousPair.pairId || revision !== base || typedView.launchAttempt !== null)) {
+    if (
+      (typedView.activationPhase === 'PREPARED' || typedView.activationPhase === 'ACTIVATING') &&
+      (typedView.previousPair === null || active.pairId !== typedView.previousPair.pairId || revision !== base || typedView.launchAttempt !== null)
+    ) {
       throw invalid('pre-switch launcherView is inconsistent');
     }
-    if (typedView.activationPhase === 'RESTART_VERIFYING'
-      && (active.pairId !== typedView.targetPair.pairId || revision !== base + 1
-        || (typedView.launchAttempt !== null && (typedView.launchAttempt.phase !== 'TARGET' || typedView.launchAttempt.pairId !== typedView.targetPair.pairId)))) {
+    if (
+      typedView.activationPhase === 'RESTART_VERIFYING' &&
+      (active.pairId !== typedView.targetPair.pairId ||
+        revision !== base + 1 ||
+        (typedView.launchAttempt !== null && (typedView.launchAttempt.phase !== 'TARGET' || typedView.launchAttempt.pairId !== typedView.targetPair.pairId)))
+    ) {
       throw invalid('target launcherView is inconsistent');
     }
     if (typedView.activationPhase === 'ROLLING_BACK') {
       if (typedView.previousPair === null) throw invalid('rollback launcherView has no previous pair');
       const beforeSwitch = active.pairId === typedView.targetPair.pairId && revision === base + 1 && typedView.launchAttempt === null;
-      const afterSwitch = active.pairId === typedView.previousPair.pairId && revision === base + 2
-        && (typedView.launchAttempt === null || (typedView.launchAttempt.phase === 'ROLLBACK_PREVIOUS' && typedView.launchAttempt.pairId === typedView.previousPair.pairId));
+      const afterSwitch =
+        active.pairId === typedView.previousPair.pairId &&
+        revision === base + 2 &&
+        (typedView.launchAttempt === null ||
+          (typedView.launchAttempt.phase === 'ROLLBACK_PREVIOUS' && typedView.launchAttempt.pairId === typedView.previousPair.pairId));
       if (!beforeSwitch && !afterSwitch) throw invalid('rollback launcherView is inconsistent');
     }
   }
@@ -215,19 +282,32 @@ export interface StableLauncherStoreView {
 
 /** Minimal cross-version reader: coordinatorPayload is retained as exact canonical bytes and never interpreted. */
 export function readStableLauncherStore(content: string): StableLauncherStoreView {
-  const outer = record(parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES }), ['schema', 'schemaVersion', 'payload', 'payloadSha256'], 'outer');
+  const outer = record(
+    parseCanonicalJsonScj1(content, invalid, { maximumBytes: INSTALLATION_LIFECYCLE_MAX_FILE_BYTES }),
+    ['schema', 'schemaVersion', 'payload', 'payloadSha256'],
+    'outer',
+  );
   if (outer['schema'] !== 'INSTALLATION_LIFECYCLE_FILE_V1' || outer['schemaVersion'] !== 1) throw invalid('outer schema is unsupported');
   const payload = record(outer['payload'], ['schema', 'storeVersion', 'launcherControl', 'coordinatorPayload'], 'payload');
   if (payload['schema'] !== 'INSTALLATION_LIFECYCLE_STORE') throw invalid('payload schema is unsupported');
   const storeVersion = integer(payload['storeVersion'], 'storeVersion');
   if (storeVersion < 1) throw invalid('storeVersion is unsupported');
   const payloadScj1 = canonicalJsonScj1(payload, invalid);
-  if (digest(outer['payloadSha256'], 'payloadSha256') !== createHash('sha256').update(Buffer.from(payloadScj1, 'utf8')).digest('hex')) throw invalid('payload digest mismatch');
+  if (digest(outer['payloadSha256'], 'payloadSha256') !== createHash('sha256').update(Buffer.from(payloadScj1, 'utf8')).digest('hex'))
+    throw invalid('payload digest mismatch');
   const launcherScj1 = canonicalJsonScj1(payload['launcherControl'], invalid);
-  const coordinatorPayloadScj1 = canonicalJsonScj1(record(payload['coordinatorPayload'], Object.keys(payload['coordinatorPayload'] as object), 'coordinatorPayload'), invalid);
+  const coordinatorPayloadScj1 = canonicalJsonScj1(
+    record(payload['coordinatorPayload'], Object.keys(payload['coordinatorPayload'] as object), 'coordinatorPayload'),
+    invalid,
+  );
   if (Buffer.byteLength(launcherScj1, 'utf8') > INSTALLATION_LIFECYCLE_MAX_LAUNCHER_BYTES) throw invalid('launcherControl exceeds its byte budget');
-  if (Buffer.byteLength(coordinatorPayloadScj1, 'utf8') > INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES) throw invalid('coordinatorPayload exceeds its byte budget');
-  return Object.freeze({ storeVersion, launcherControl: validateLauncherControl(payload['launcherControl']), coordinatorPayloadScj1 });
+  if (Buffer.byteLength(coordinatorPayloadScj1, 'utf8') > INSTALLATION_LIFECYCLE_MAX_COORDINATOR_BYTES)
+    throw invalid('coordinatorPayload exceeds its byte budget');
+  return Object.freeze({
+    storeVersion,
+    launcherControl: validateLauncherControl(payload['launcherControl']),
+    coordinatorPayloadScj1,
+  });
 }
 
 /** Re-encodes only launcherControl while embedding future coordinator bytes verbatim. */
@@ -235,7 +315,12 @@ export function encodeStableLauncherStore(view: StableLauncherStoreView, nextCon
   const validated = validateLauncherControl(nextControl);
   const launcherControlScj1 = canonicalJsonScj1(validated, invalid);
   if (Buffer.byteLength(launcherControlScj1, 'utf8') > INSTALLATION_LIFECYCLE_MAX_LAUNCHER_BYTES) throw invalid('launcherControl exceeds its byte budget');
-  const payloadScj1 = `{"coordinatorPayload":${view.coordinatorPayloadScj1},"launcherControl":${launcherControlScj1},"schema":"INSTALLATION_LIFECYCLE_STORE","storeVersion":${view.storeVersion}}`;
+  const payloadScj1 = [
+    `{"coordinatorPayload":${view.coordinatorPayloadScj1}`,
+    `,"launcherControl":${launcherControlScj1}`,
+    ',"schema":"INSTALLATION_LIFECYCLE_STORE"',
+    `,"storeVersion":${view.storeVersion}}`,
+  ].join('');
   const payloadSha256 = createHash('sha256').update(Buffer.from(payloadScj1, 'utf8')).digest('hex');
   const outer = `{"payload":${payloadScj1},"payloadSha256":"${payloadSha256}","schema":"INSTALLATION_LIFECYCLE_FILE_V1","schemaVersion":1}`;
   if (Buffer.byteLength(outer, 'utf8') > INSTALLATION_LIFECYCLE_MAX_FILE_BYTES) throw invalid('outer exceeds its byte budget');
@@ -244,8 +329,14 @@ export function encodeStableLauncherStore(view: StableLauncherStoreView, nextCon
   return outer;
 }
 
-export type StableLauncherTransition = 'ADVANCE_PREPARED' | 'ACTIVATE_TARGET' | 'WRITE_TARGET_INTENT'
-  | 'HANDLE_TARGET_HARD_CRASH' | 'SWITCH_TO_PREVIOUS' | 'WRITE_PREVIOUS_INTENT' | 'HANDLE_PREVIOUS_HARD_CRASH';
+export type StableLauncherTransition =
+  | 'ADVANCE_PREPARED'
+  | 'ACTIVATE_TARGET'
+  | 'WRITE_TARGET_INTENT'
+  | 'HANDLE_TARGET_HARD_CRASH'
+  | 'SWITCH_TO_PREVIOUS'
+  | 'WRITE_PREVIOUS_INTENT'
+  | 'HANDLE_PREVIOUS_HARD_CRASH';
 
 export function applyStableLauncherTransition(input: {
   readonly control: LauncherControl;
@@ -258,7 +349,10 @@ export function applyStableLauncherTransition(input: {
   const nextRevision = current.storeRevision + 1;
   if (!Number.isSafeInteger(nextRevision)) throw invalid('store revision overflow');
   const withView = (launcherView: NonNullable<LauncherControl['launcherView']>, patch: Partial<LauncherControl> = {}): LauncherControl => ({
-    ...current, ...patch, storeRevision: nextRevision, launcherView,
+    ...current,
+    ...patch,
+    storeRevision: nextRevision,
+    launcherView,
   });
   let next: LauncherControl;
   switch (input.transition) {
@@ -268,38 +362,79 @@ export function applyStableLauncherTransition(input: {
       break;
     case 'ACTIVATE_TARGET':
       if (view?.activationPhase !== 'ACTIVATING') throw invalid('ACTIVATE_TARGET source is invalid');
-      next = withView({ ...view, activationPhase: 'RESTART_VERIFYING' }, {
-        activePairRevision: view.baseActivePairRevision + 1,
-        installationState: { mode: 'ACTIVE', activePair: view.targetPair, retainedDataGeneration: null },
-      });
+      next = withView(
+        { ...view, activationPhase: 'RESTART_VERIFYING' },
+        {
+          activePairRevision: view.baseActivePairRevision + 1,
+          installationState: { mode: 'ACTIVE', activePair: view.targetPair, retainedDataGeneration: null },
+        },
+      );
       break;
     case 'WRITE_TARGET_INTENT':
-      if (view?.activationPhase !== 'RESTART_VERIFYING' || view.launchAttempt !== null || input.attemptId === undefined) throw invalid('WRITE_TARGET_INTENT source is invalid');
+      if (view?.activationPhase !== 'RESTART_VERIFYING' || view.launchAttempt !== null || input.attemptId === undefined)
+        throw invalid('WRITE_TARGET_INTENT source is invalid');
       uuid(input.attemptId, 'attemptId');
-      next = withView({ ...view, launchAttempt: { attemptId: input.attemptId, pairId: view.targetPair.pairId, phase: 'TARGET', state: 'INTENT', startedAtMs: input.nowMs } });
+      next = withView({
+        ...view,
+        launchAttempt: {
+          attemptId: input.attemptId,
+          pairId: view.targetPair.pairId,
+          phase: 'TARGET',
+          state: 'INTENT',
+          startedAtMs: input.nowMs,
+        },
+      });
       break;
     case 'HANDLE_TARGET_HARD_CRASH':
       if (view?.activationPhase !== 'RESTART_VERIFYING' || view.launchAttempt?.phase !== 'TARGET') throw invalid('HANDLE_TARGET_HARD_CRASH source is invalid');
-      next = view.previousPair === null
-        ? { ...current, storeRevision: nextRevision, launcherView: view, operationalHealth: 'REPAIR_REQUIRED', operationControl: { ...current.operationControl!, status: 'FAILED', updatedAtMs: input.nowMs } }
-        : withView({ ...view, activationPhase: 'ROLLING_BACK', launchAttempt: null });
+      next =
+        view.previousPair === null
+          ? {
+              ...current,
+              storeRevision: nextRevision,
+              launcherView: view,
+              operationalHealth: 'REPAIR_REQUIRED',
+              operationControl: { ...current.operationControl!, status: 'FAILED', updatedAtMs: input.nowMs },
+            }
+          : withView({ ...view, activationPhase: 'ROLLING_BACK', launchAttempt: null });
       break;
     case 'SWITCH_TO_PREVIOUS':
-      if (view?.activationPhase !== 'ROLLING_BACK' || view.previousPair === null || current.installationState.mode !== 'ACTIVE'
-        || current.installationState.activePair.pairId !== view.targetPair.pairId) throw invalid('SWITCH_TO_PREVIOUS source is invalid');
+      if (
+        view?.activationPhase !== 'ROLLING_BACK' ||
+        view.previousPair === null ||
+        current.installationState.mode !== 'ACTIVE' ||
+        current.installationState.activePair.pairId !== view.targetPair.pairId
+      )
+        throw invalid('SWITCH_TO_PREVIOUS source is invalid');
       next = withView(view, {
         activePairRevision: view.baseActivePairRevision + 2,
         installationState: { mode: 'ACTIVE', activePair: view.previousPair, retainedDataGeneration: null },
       });
       break;
     case 'WRITE_PREVIOUS_INTENT':
-      if (view?.activationPhase !== 'ROLLING_BACK' || view.previousPair === null || view.launchAttempt !== null || input.attemptId === undefined) throw invalid('WRITE_PREVIOUS_INTENT source is invalid');
+      if (view?.activationPhase !== 'ROLLING_BACK' || view.previousPair === null || view.launchAttempt !== null || input.attemptId === undefined)
+        throw invalid('WRITE_PREVIOUS_INTENT source is invalid');
       uuid(input.attemptId, 'attemptId');
-      next = withView({ ...view, launchAttempt: { attemptId: input.attemptId, pairId: view.previousPair.pairId, phase: 'ROLLBACK_PREVIOUS', state: 'INTENT', startedAtMs: input.nowMs } });
+      next = withView({
+        ...view,
+        launchAttempt: {
+          attemptId: input.attemptId,
+          pairId: view.previousPair.pairId,
+          phase: 'ROLLBACK_PREVIOUS',
+          state: 'INTENT',
+          startedAtMs: input.nowMs,
+        },
+      });
       break;
     case 'HANDLE_PREVIOUS_HARD_CRASH':
-      if (view?.activationPhase !== 'ROLLING_BACK' || view.launchAttempt?.phase !== 'ROLLBACK_PREVIOUS') throw invalid('HANDLE_PREVIOUS_HARD_CRASH source is invalid');
-      next = { ...current, storeRevision: nextRevision, operationalHealth: 'REPAIR_REQUIRED', operationControl: { ...current.operationControl!, status: 'FAILED', updatedAtMs: input.nowMs } };
+      if (view?.activationPhase !== 'ROLLING_BACK' || view.launchAttempt?.phase !== 'ROLLBACK_PREVIOUS')
+        throw invalid('HANDLE_PREVIOUS_HARD_CRASH source is invalid');
+      next = {
+        ...current,
+        storeRevision: nextRevision,
+        operationalHealth: 'REPAIR_REQUIRED',
+        operationControl: { ...current.operationControl!, status: 'FAILED', updatedAtMs: input.nowMs },
+      };
       break;
   }
   return validateLauncherControl(next);
@@ -307,7 +442,14 @@ export function applyStableLauncherTransition(input: {
 
 export type StableLaunchDecision =
   | { readonly action: 'START_ACTIVE'; readonly pair: ActivePair }
-  | { readonly action: 'BARRIER_CLOSED_NO_ACTIVATION' | 'NOT_INSTALLED_DATA_RETAINED' | 'NOT_INSTALLED_DATA_DELETED' | 'HOLD_TRANSITION' | 'REPAIR_REQUIRED_HOLD' }
+  | {
+      readonly action:
+        | 'BARRIER_CLOSED_NO_ACTIVATION'
+        | 'NOT_INSTALLED_DATA_RETAINED'
+        | 'NOT_INSTALLED_DATA_DELETED'
+        | 'HOLD_TRANSITION'
+        | 'REPAIR_REQUIRED_HOLD';
+    }
   | { readonly action: 'WRITE_TARGET_INTENT'; readonly pair: ActivePair }
   | { readonly action: 'TARGET_HARD_CRASH_ROLLBACK' | 'TARGET_HARD_CRASH_REPAIR_REQUIRED' }
   | { readonly action: 'SWITCH_TO_PREVIOUS'; readonly pair: ActivePair }
@@ -322,9 +464,8 @@ export function decideStableLaunch(control: LauncherControl): StableLaunchDecisi
   if (state.mode === 'UNINSTALLED_DATA_DELETED') return { action: 'NOT_INSTALLED_DATA_DELETED' };
   const view = control.launcherView;
   if (view === null) {
-    const resumableCoordinatorFinalization = control.applicationBarrier.mode === 'CLOSED'
-      && control.operationControl !== null
-      && ['RUNNING', 'ROLLED_BACK'].includes(control.operationControl.status);
+    const resumableCoordinatorFinalization =
+      control.applicationBarrier.mode === 'CLOSED' && control.operationControl !== null && ['RUNNING', 'ROLLED_BACK'].includes(control.operationControl.status);
     return control.applicationBarrier.mode === 'OPEN' || resumableCoordinatorFinalization
       ? { action: 'START_ACTIVE', pair: state.activePair }
       : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };

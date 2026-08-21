@@ -11,17 +11,9 @@ import dns from 'node:dns';
  */
 const originalLookup = dns.lookup.bind(dns);
 
-type LookupCallback = (
-  error: NodeJS.ErrnoException | null,
-  address: string | dns.LookupAddress[],
-  family?: number,
-) => void;
+type LookupCallback = (error: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void;
 
-const loopbackLookup = ((
-  hostname: string,
-  options: unknown,
-  callback?: LookupCallback,
-): void => {
+const loopbackLookup = ((hostname: string, options: unknown, callback?: LookupCallback): void => {
   let opts: dns.LookupOptions = {};
   let cb = callback;
   if (typeof options === 'function') {
@@ -32,8 +24,12 @@ const loopbackLookup = ((
     opts = options as dns.LookupOptions;
   }
   if (!hostname.endsWith('.localhost') || cb === undefined) {
-    if (cb === undefined) return originalLookup(hostname, opts as never) as never;
-    return originalLookup(hostname, opts as never, cb as never) as never;
+    if (cb === undefined) {
+      originalLookup(hostname, opts as never);
+    } else {
+      originalLookup(hostname, opts as never, cb as never);
+    }
+    return;
   }
   if (opts.family === 6) {
     if (opts.all === true) cb(null, [{ address: '::1', family: 6 }]);

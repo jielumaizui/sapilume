@@ -30,7 +30,7 @@ export const mutations = [
   {
     name: 'Agent registry rejects an adapter contract without capability evidence',
     target: 'apps/core/src/gateway/local-agent-gateway/agent-provider-registry.ts',
-    search: '      if (!supportedSurface.evidence.some(\n        ({ contractVersion }) => contractVersion === descriptor.contractVersion,\n      )) {',
+    search: '      if (!supportedSurface.evidence.some(({ contractVersion }) => contractVersion === descriptor.contractVersion)) {',
     replacement: '      if (false) {',
     suite: 'src/modules/user-control/agent-catalog.test.ts',
   },
@@ -107,7 +107,7 @@ export const mutations = [
   {
     name: 'Agent permission display uses canonical DataLifecycle coverage',
     target: 'apps/control-center/src/features/agents/agent-presentation.ts',
-    search: '      grant.state === \'granted\' && dataUseGrantCovers(useKind, grant.scope, request))',
+    search: "      grant.state === 'granted' && dataUseGrantCovers(useKind, grant.scope, request))",
     replacement: "      grant.state === 'granted')",
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-presentation.test.ts',

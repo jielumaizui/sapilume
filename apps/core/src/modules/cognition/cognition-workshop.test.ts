@@ -1,17 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it, vi } from 'vitest';
 import { WorkshopDetailResponseSchema } from '../../adapters/loopback-http/contracts/workshop.js';
-import {
-  CognitionWorkshop,
-  CognitionWorkshopCursorInvalid,
-} from './cognition-workshop.js';
-import type {
-  CognitionWorkshopProcessPage,
-  CognitionWorkshopRepository,
-} from './cognition-workshop-contract.js';
+import { CognitionWorkshop, CognitionWorkshopCursorInvalid } from './cognition-workshop.js';
+import type { CognitionWorkshopProcessPage, CognitionWorkshopRepository } from './cognition-workshop-contract.js';
 
-const longUtf8 = (scalar: string, bytes: number): string =>
-  scalar.repeat(Math.ceil(bytes / Buffer.byteLength(scalar, 'utf8')));
+const longUtf8 = (scalar: string, bytes: number): string => scalar.repeat(Math.ceil(bytes / Buffer.byteLength(scalar, 'utf8')));
 
 const process: CognitionWorkshopProcessPage = {
   operation: {
@@ -206,21 +199,21 @@ describe('Cognition Workshop content-safe owner read', () => {
       ],
     });
     const serialized = JSON.stringify(detail);
-    for (const secret of [
-      'SECRET_INPUT_DIGEST',
-      'SECRET_PERMISSION',
-      'SECRET_PROVIDER',
-      'SECRET_CLAIM_TOKEN',
-      'SECRET_INTERPRETATION_STATEMENT',
-    ]) expect(serialized).not.toContain(secret);
+    for (const secret of ['SECRET_INPUT_DIGEST', 'SECRET_PERMISSION', 'SECRET_PROVIDER', 'SECRET_CLAIM_TOKEN', 'SECRET_INTERPRETATION_STATEMENT'])
+      expect(serialized).not.toContain(secret);
 
     const bounded = detail!.artifacts.flatMap((artifact) => {
       switch (artifact.kind) {
-        case 'INTERPRETATION': return [artifact.applicabilitySummary, artifact.rationaleSummary];
-        case 'PROPOSAL': return [artifact.statement, artifact.applicabilitySummary];
-        case 'RELATION_CANDIDATE': return [artifact.explanation];
-        case 'ADMISSION': return [artifact.explanation];
-        default: return [];
+        case 'INTERPRETATION':
+          return [artifact.applicabilitySummary, artifact.rationaleSummary];
+        case 'PROPOSAL':
+          return [artifact.statement, artifact.applicabilitySummary];
+        case 'RELATION_CANDIDATE':
+          return [artifact.explanation];
+        case 'ADMISSION':
+          return [artifact.explanation];
+        default:
+          return [];
       }
     });
     expect(bounded.filter((text) => text.truncated)).toHaveLength(5);
@@ -230,23 +223,31 @@ describe('Cognition Workshop content-safe owner read', () => {
 
     expect(WorkshopDetailResponseSchema.safeParse(detail).success).toBe(true);
     expect(WorkshopDetailResponseSchema.safeParse({ ...detail, prompt: 'leak' }).success).toBe(false);
-    expect(WorkshopDetailResponseSchema.safeParse({
-      ...detail,
-      artifacts: [{ ...detail!.artifacts[0], providerResponse: 'leak' }],
-    }).success).toBe(false);
+    expect(
+      WorkshopDetailResponseSchema.safeParse({
+        ...detail,
+        artifacts: [{ ...detail!.artifacts[0], providerResponse: 'leak' }],
+      }).success,
+    ).toBe(false);
     const proposal = detail!.artifacts.find((artifact) => artifact.kind === 'PROPOSAL');
-    expect(WorkshopDetailResponseSchema.safeParse({
-      ...detail,
-      artifacts: [{
-        ...proposal,
-        statement: { value: longUtf8('界', 4_500), truncated: false },
-      }],
-    }).success).toBe(false);
+    expect(
+      WorkshopDetailResponseSchema.safeParse({
+        ...detail,
+        artifacts: [
+          {
+            ...proposal,
+            statement: { value: longUtf8('界', 4_500), truncated: false },
+          },
+        ],
+      }).success,
+    ).toBe(false);
     const admission = detail!.artifacts.find((artifact) => artifact.kind === 'ADMISSION');
-    expect(WorkshopDetailResponseSchema.safeParse({
-      ...detail,
-      artifacts: [{ ...admission, reasonCode: 'UNBOUNDED_INTERNAL_REASON' }],
-    }).success).toBe(false);
+    expect(
+      WorkshopDetailResponseSchema.safeParse({
+        ...detail,
+        artifacts: [{ ...admission, reasonCode: 'UNBOUNDED_INTERNAL_REASON' }],
+      }).success,
+    ).toBe(false);
   });
 
   it('maps an unknown internal failure to one closed content-safe code', () => {
@@ -268,15 +269,14 @@ describe('Cognition Workshop content-safe owner read', () => {
     const readWorkshopProcess = vi.fn(() => process);
     const workshop = new CognitionWorkshop({ readWorkshopProcess });
 
-    expect(() => workshop.inspect('operation-1', { cursor: 'not-a-cursor' }))
-      .toThrow(CognitionWorkshopCursorInvalid);
-    expect(() => workshop.inspect('operation-1', { limit: 101 }))
-      .toThrow(CognitionWorkshopCursorInvalid);
-    expect(() => workshop.inspect('operation-2', {
-      cursor: Buffer.from(JSON.stringify(process.nextCursor), 'utf8').toString('base64url'),
-    })).toThrow(CognitionWorkshopCursorInvalid);
-    expect(() => workshop.inspect('operation-1', { cursor: 'a'.repeat(2_049) }))
-      .toThrow(CognitionWorkshopCursorInvalid);
+    expect(() => workshop.inspect('operation-1', { cursor: 'not-a-cursor' })).toThrow(CognitionWorkshopCursorInvalid);
+    expect(() => workshop.inspect('operation-1', { limit: 101 })).toThrow(CognitionWorkshopCursorInvalid);
+    expect(() =>
+      workshop.inspect('operation-2', {
+        cursor: Buffer.from(JSON.stringify(process.nextCursor), 'utf8').toString('base64url'),
+      }),
+    ).toThrow(CognitionWorkshopCursorInvalid);
+    expect(() => workshop.inspect('operation-1', { cursor: 'a'.repeat(2_049) })).toThrow(CognitionWorkshopCursorInvalid);
     expect(readWorkshopProcess).not.toHaveBeenCalled();
   });
 });

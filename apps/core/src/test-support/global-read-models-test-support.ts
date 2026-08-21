@@ -1,23 +1,23 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
-import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { runMigrations } from '../../adapters/sqlite/migrations.js';
-import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
-import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
-import { NeedsAttention } from '../needs-attention.js';
-import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
-import { CognitionMocReadModel } from './cognition-moc-read-model.js';
-import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
-import { GardenSummaryReadModel } from './garden-summary-read-model.js';
-import { ReadModelMaintenance } from './read-model-maintenance.js';
-import { ReadModelStore } from './read-model-store.js';
-import { ReadModelStatusReader } from './read-model-status.js';
-import { SourceLibraryReadModel } from './source-library-read-model.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { commitFileFixture } from './source-evidence-fixture.js';
+import { NeedsAttention } from '../support/needs-attention.js';
+import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
+import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
+import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
+import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 
 export function createGlobalReadModelsTestHarness() {
   const directories: string[] = [];
@@ -31,15 +31,12 @@ export function createGlobalReadModelsTestHarness() {
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const store = new ReadModelStore(database);
-    const readModelStatus = new ReadModelStatusReader(
-      store,
-      () => new SqliteDataLifecycleRepository(database, new ReadModelStore(database))
-        .ownerGenerations(),
+    const readModelStatus = new ReadModelStatusReader(store, () =>
+      new SqliteDataLifecycleRepository(database, new ReadModelStore(database)).ownerGenerations(),
     );
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(database, store),
-      { deletionBarrierFor: () => null },
-    );
+    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, store), {
+      deletionBarrierFor: () => null,
+    });
     const imported = await commitFileFixture(sourceEvidence, {
       importRequestId: 'import-1',
       fileOriginId: 'file-origin-1',
@@ -102,12 +99,14 @@ export function createGlobalReadModelsTestHarness() {
       uncertainty: 0,
       assertion: 'USER_CONFIRMED',
       createdByOperationId: 'operation-1',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        sourceId: imported.sourceId,
-        ordinal: 0,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: imported.evidenceSpanId,
+          sourceRevisionId: imported.sourceRevisionId,
+          sourceId: imported.sourceId,
+          ordinal: 0,
+        },
+      ],
       createdAtMs: 12,
     });
     const sources = new SourceLibraryReadModel(database);
@@ -127,15 +126,22 @@ export function createGlobalReadModelsTestHarness() {
       claimLeaseMs: 1_000,
     });
     return {
-      database, imported, cognition, sourceEvidence, store, readModelStatus,
-      sources, workshop, hive, garden, needsAttention, maintenance,
+      database,
+      imported,
+      cognition,
+      sourceEvidence,
+      store,
+      readModelStatus,
+      sources,
+      workshop,
+      hive,
+      garden,
+      needsAttention,
+      maintenance,
     };
   };
 
-  const drainReadModels = async (
-    maintenance: ReadModelMaintenance,
-    nowMs = Number.MAX_SAFE_INTEGER,
-  ): Promise<void> => {
+  const drainReadModels = async (maintenance: ReadModelMaintenance, nowMs = Number.MAX_SAFE_INTEGER): Promise<void> => {
     for (;;) {
       const claim = maintenance.claimDue(nowMs, 1)[0];
       if (claim === undefined) return;

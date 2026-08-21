@@ -6,6 +6,10 @@ import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descrip
 import {
   AgentConnectorCoreClient,
   CoreClientError,
+  defaultConnectorDataDir,
+  readConnectorRuntimeDescriptor,
+  readWindowsCredentialManagerCredential,
+  withDesktopCoreAvailability,
   withWindowsCoreStart,
 } from './core-client.js';
 
@@ -40,32 +44,37 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const activateExisting = vi.fn(async () => {
-      writeFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), JSON.stringify({
-        schemaVersion: 2,
-        runtimeId: 'started-by-windows-task',
-        installationId: 'test-installation',
-        bootstrapCredentialAccount: 'test-account',
-        pid: process.pid,
-        parentPid: process.ppid,
-        port: 23_117,
-        canonicalUrl: 'http://sapilume.test:23117/',
-        startedAtMs: 0,
-      }));
+      writeFileSync(
+        join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+        JSON.stringify({
+          schemaVersion: 2,
+          runtimeId: 'started-by-windows-task',
+          installationId: 'test-installation',
+          bootstrapCredentialAccount: 'test-account',
+          pid: process.pid,
+          parentPid: process.ppid,
+          port: 23_117,
+          canonicalUrl: 'http://sapilume.test:23117/',
+          startedAtMs: 0,
+        }),
+      );
       return true;
     });
     let operationCalls = 0;
 
-    await expect(withWindowsCoreStart(
-      { dataDir },
-      async () => {
-        operationCalls += 1;
-        if (operationCalls === 1) {
-          throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'Core is not running');
-        }
-        return 'connected-after-task-start';
-      },
-      { activateExisting },
-    )).resolves.toBe('connected-after-task-start');
+    await expect(
+      withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          operationCalls += 1;
+          if (operationCalls === 1) {
+            throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'Core is not running');
+          }
+          return 'connected-after-task-start';
+        },
+        { activateExisting },
+      ),
+    ).resolves.toBe('connected-after-task-start');
 
     expect(activateExisting).toHaveBeenCalledTimes(1);
     expect(operationCalls).toBe(2);
@@ -85,5 +94,178 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
 
     expect(activateExisting).toHaveBeenCalledTimes(1);
     expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses one verified runtime and the exact auth/schema for every shared client operation', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    writeFileSync(
+      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port: 23_117,
+        canonicalUrl: 'http://127.0.0.1:23117/',
+        startedAtMs: 1,
+      }),
+    );
+    const responses = new Map<string, unknown>([
+      ['/health/live', { status: 'ok', runtimeId: 'runtime-1' }],
+      [
+        '/internal/v2/connector/status/codex',
+        {
+          contractVersion: 14,
+          agentType: 'codex',
+          registration: null,
+          state: null,
+          reasonCode: null,
+          binding: 'missing',
+          sessionGeneration: null,
+        },
+      ],
+      [
+        '/internal/v2/connector/bootstrap',
+        {
+          contractVersion: 14,
+          outcome: 'CONNECTED',
+          reasonCode: null,
+          bindingKeychainAccount: 'account',
+          sessionGeneration: 1,
+          preference: 'enabled',
+        },
+      ],
+      ['/internal/v2/connector/session-ended', { contractVersion: 14, outcome: 'ENDED' }],
+      [
+        '/internal/v2/connector/preflight',
+        {
+          contractVersion: 14,
+          outcome: 'ELIGIBLE',
+          captureEligible: true,
+          contextEligible: false,
+          captureGeneration: 1,
+          contextGeneration: null,
+          deletionGeneration: 0,
+          userAction: null,
+        },
+      ],
+      [
+        '/internal/v2/connector/events',
+        {
+          contractVersion: 14,
+          outcome: 'ACCEPTED',
+          inboxId: 'inbox',
+          stopCycle: null,
+        },
+      ],
+      [
+        '/internal/v2/connector/context',
+        {
+          contractVersion: 14,
+          outcome: 'TIMEOUT',
+          contextText: null,
+          contextPackIdentity: null,
+          runId: null,
+          explanationSummary: null,
+        },
+      ],
+      [
+        '/internal/v2/connector/context/replay',
+        {
+          contractVersion: 14,
+          outcome: 'TIMEOUT',
+          contextText: null,
+          contextPackIdentity: null,
+          runId: null,
+          explanationSummary: null,
+        },
+      ],
+      ['/extension', { extension: 'ok' }],
+    ]);
+    const fetchSpy = vi.fn(async (url: string) => {
+      const body = responses.get(new URL(url).pathname);
+      return new Response(JSON.stringify(body), { status: body === undefined ? 404 : 200 });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    const credentialReader = vi.fn(async () => 'x'.repeat(32));
+    const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader });
+    expect(await client.status('codex')).toMatchObject({ binding: 'missing' });
+    expect(await client.bootstrap({} as never)).toMatchObject({ outcome: 'CONNECTED' });
+    expect(await client.sessionEnded({} as never)).toMatchObject({ outcome: 'ENDED' });
+    expect(await client.preflight({} as never, 'binding-secret')).toMatchObject({ outcome: 'ELIGIBLE' });
+    expect(await client.event({} as never, 'binding-secret')).toMatchObject({ outcome: 'ACCEPTED' });
+    expect(await client.deliverContext({} as never, 'binding-secret')).toMatchObject({ outcome: 'TIMEOUT' });
+    expect(await client.replayContext({} as never, 'binding-secret')).toMatchObject({ outcome: 'TIMEOUT' });
+    await expect(
+      client.extensionPost(
+        '/extension',
+        {},
+        { kind: 'bootstrap' },
+        {
+          name: 'x-sapilume-extension',
+          version: 1,
+        },
+      ),
+    ).resolves.toEqual({ extension: 'ok' });
+    expect(credentialReader).toHaveBeenCalledWith(expect.any(String), 'bootstrap-account');
+    expect(fetchSpy).toHaveBeenCalledTimes(9);
+  });
+
+  it('fails closed for malformed descriptors, oversized responses and credential errors', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    expect(() => readConnectorRuntimeDescriptor(dataDir)).toThrow(/No running Sapilume core/u);
+    writeFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), '{}');
+    expect(() => readConnectorRuntimeDescriptor(dataDir)).toThrow(/malformed/u);
+    writeFileSync(
+      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'account',
+        pid: process.pid,
+        port: 23_117,
+        canonicalUrl: 'http://127.0.0.1:23117/',
+        startedAtMs: 1,
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x'.repeat(300_000), { status: 200 })),
+    );
+    await expect(
+      AgentConnectorCoreClient.connect({
+        dataDir,
+        credentialReader: async () => 'x'.repeat(32),
+      }),
+    ).rejects.toMatchObject({ code: 'CORE_RESPONSE_TOO_LARGE' });
+    await expect(
+      readWindowsCredentialManagerCredential('service', 'account', {
+        read: () => {
+          throw new Error('denied');
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE' });
+  });
+
+  it('keeps default paths platform-native and refuses activation during uninstall', async () => {
+    expect(defaultConnectorDataDir({ platform: 'darwin', homeDir: '/home' })).toBe('/home/Library/Application Support/Sapilume/control/runtime');
+    expect(defaultConnectorDataDir({ platform: 'win32', homeDir: 'C:\\Users\\test', localAppData: 'D:\\Data' })).toBe('D:\\Data\\Sapilume\\control\\runtime');
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    writeFileSync(join(dataDir, 'uninstall.in-progress'), '1');
+    await expect(
+      withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          throw new CoreClientError('CORE_UNREACHABLE', 'offline');
+        },
+        { activateExisting: vi.fn(async () => true) },
+      ),
+    ).rejects.toMatchObject({ code: 'CORE_UNINSTALL_IN_PROGRESS' });
+    await expect(withDesktopCoreAvailability({ dataDir }, async () => 'unchanged')).resolves.toBe('unchanged');
   });
 });

@@ -1,8 +1,4 @@
-import {
-  OWNER_WORK_LANES,
-  type OwnerWorkLane,
-  type OwnerWorkParticipant,
-} from './owner-work-contract.js';
+import { OWNER_WORK_LANES, type OwnerWorkLane, type OwnerWorkParticipant } from './owner-work-contract.js';
 
 /**
  * Scheduling registry of the owners' work participants, grouped by lane.

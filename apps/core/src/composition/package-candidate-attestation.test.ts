@@ -16,7 +16,9 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from './paths.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('verified SAPKG01 candidate', () => {
   it('publishes only authenticated package ranges through the shared artifact owner', () => {
@@ -55,21 +57,33 @@ describe('verified SAPKG01 candidate', () => {
     const executableSource = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
     const files = readSapkgTestFiles(executableSource);
     const descriptors = files.map(({ path, content, modeClass }) => ({
-      path, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), modeClass,
+      path,
+      bytes: content.length,
+      sha256: createHash('sha256').update(content).digest('hex'),
+      modeClass,
     }));
-    const contract = developmentExecutableContract({ platform: process.platform, arch: process.arch, files: descriptors });
+    const contract = developmentExecutableContract({
+      platform: process.platform,
+      arch: process.arch,
+      files: descriptors,
+    });
     const built = writeSapkgTestPackage({
-      root: source, files,
+      root: source,
+      files,
       manifest: {
-        platform: process.platform, arch: process.arch, buildIdentity: contract.buildIdentity,
+        platform: process.platform,
+        arch: process.arch,
+        buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
       },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
     const executableGenerationId = randomUUID();
     const executable = materializeVerifiedSapkg01({
-      packagePath: built.packagePath, verifiedPackage: verified,
-      executableGenerationsRoot: join(installation, 'generations', 'executable'), executableGenerationId,
+      packagePath: built.packagePath,
+      verifiedPackage: verified,
+      executableGenerationsRoot: join(installation, 'generations', 'executable'),
+      executableGenerationId,
     });
     expect(executable.inventoryDigest).toBe(contract.executableInventoryDigest);
     const dataGenerationId = randomUUID();
@@ -77,41 +91,71 @@ describe('verified SAPKG01 candidate', () => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
     runMigrations(database, defaultMigrationsDir);
-    database.run(`INSERT INTO app_installations
+    database.run(
+      `INSERT INTO app_installations
       (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
-      VALUES (?, ?, ?, ?, ?)`, randomUUID(), 43119, 1, randomUUID(), randomBytes(32).toString('hex'));
+      VALUES (?, ?, ?, ?, ?)`,
+      randomUUID(),
+      43119,
+      1,
+      randomUUID(),
+      randomBytes(32).toString('hex'),
+    );
     database.disableWriteAheadLog();
     database.close();
     const entrypoint = verified.entries.find(({ path }) => path === built.manifest.entrypointRelative)!;
     const candidate = verified.entries.find(({ path }) => path === built.manifest.candidateAttestationEntrypointRelative)!;
     const pair = ActivePairSchema.parse({
-      pairId: randomUUID(), executableGenerationId, dataGenerationId, activePairBindingId: randomBytes(32).toString('hex'),
-      executableRoot: executable.root, executableRootIdentity: executable.rootIdentity,
-      dataDir, dataDirIdentity: rootIdentityV1(dataDir, (detail) => new Error(detail), process.platform),
-      entrypointRelative: built.manifest.entrypointRelative, entrypointDigest: entrypoint.sha256,
-      uiRootRelative: built.manifest.uiRootRelative, executableInventoryDigest: executable.inventoryDigest,
-      buildIdentity: built.manifest.buildIdentity, provenance: 'TEST_SIGNED_ISOLATED', platform: process.platform, arch: process.arch,
-      schemaFamily: built.manifest.databaseSchema.family, schemaVersion: built.manifest.databaseSchema.output, restoreEpoch: 0,
+      pairId: randomUUID(),
+      executableGenerationId,
+      dataGenerationId,
+      activePairBindingId: randomBytes(32).toString('hex'),
+      executableRoot: executable.root,
+      executableRootIdentity: executable.rootIdentity,
+      dataDir,
+      dataDirIdentity: rootIdentityV1(dataDir, (detail) => new Error(detail), process.platform),
+      entrypointRelative: built.manifest.entrypointRelative,
+      entrypointDigest: entrypoint.sha256,
+      uiRootRelative: built.manifest.uiRootRelative,
+      executableInventoryDigest: executable.inventoryDigest,
+      buildIdentity: built.manifest.buildIdentity,
+      provenance: 'TEST_SIGNED_ISOLATED',
+      platform: process.platform,
+      arch: process.arch,
+      schemaFamily: built.manifest.databaseSchema.family,
+      schemaVersion: built.manifest.databaseSchema.output,
+      restoreEpoch: 0,
     });
     const isolatedTempRoot = join(installation, 'candidate-temp');
     mkdirSync(isolatedTempRoot, { mode: 0o700 });
     const stableRuntimeNodePath = join(
-      repoRoot, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
-      'runtime', process.platform === 'win32' ? 'node.exe' : 'bin/node',
+      repoRoot,
+      '.sapilume-toolchains',
+      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
+      'runtime',
+      process.platform === 'win32' ? 'node.exe' : 'bin/node',
     );
     const common = {
-      stableRuntimeNodePath, isolatedTempRoot, operationId: randomUUID(), pair,
+      stableRuntimeNodePath,
+      isolatedTempRoot,
+      operationId: randomUUID(),
+      pair,
       packageDigest: verified.packageDigest,
       migrationPlanDigest: createHash('sha256')
-        .update(Buffer.from(canonicalJsonScj1(built.manifest.migrationPlan), 'utf8')).digest('hex'),
+        .update(Buffer.from(canonicalJsonScj1(built.manifest.migrationPlan), 'utf8'))
+        .digest('hex'),
       candidateAttestationEntrypointRelative: built.manifest.candidateAttestationEntrypointRelative,
       candidateAttestationEntrypointDigest: candidate.sha256,
     };
     const migrated = await runPackageCandidateAttestation({
-      ...common, phase: 'MIGRATE', challenge: randomBytes(32).toString('base64url'),
+      ...common,
+      phase: 'MIGRATE',
+      challenge: randomBytes(32).toString('base64url'),
     });
     const attested = await runPackageCandidateAttestation({
-      ...common, phase: 'ATTEST', challenge: randomBytes(32).toString('base64url'),
+      ...common,
+      phase: 'ATTEST',
+      challenge: randomBytes(32).toString('base64url'),
     });
 
     expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 31, toSchema: 31 }, uiSmoke: null });

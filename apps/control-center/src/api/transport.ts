@@ -26,7 +26,10 @@ export class ApiCommandError extends Error {
 export class ApiRequestTimeout extends Error {
   readonly code = 'REQUEST_TIMEOUT';
 
-  constructor(readonly path: ApiPath, readonly outcomeMayBeCommitted: boolean) {
+  constructor(
+    readonly path: ApiPath,
+    readonly outcomeMayBeCommitted: boolean,
+  ) {
     super(`request timed out: ${path}`);
     this.name = 'ApiRequestTimeout';
   }
@@ -43,10 +46,7 @@ export class SessionLoadError extends Error {
   }
 }
 
-export type SessionLoadFailure =
-  | 'core-unreachable'
-  | 'session-reopen-required'
-  | 'request-failed';
+export type SessionLoadFailure = 'core-unreachable' | 'session-reopen-required' | 'request-failed';
 
 /**
  * Keeps the application gate honest: a 401 from a healthy Core is a local
@@ -70,13 +70,9 @@ async function responseJson(response: Response): Promise<unknown> {
   return response.json();
 }
 
-async function commandFailure(
-  response: Response,
-): Promise<{ code: string; details: Record<string, unknown> | undefined }> {
+async function commandFailure(response: Response): Promise<{ code: string; details: Record<string, unknown> | undefined }> {
   const parsed = ControlCenterErrorSchema.safeParse(await response.json().catch(() => null));
-  return parsed.success
-    ? { code: parsed.data.error.code, details: parsed.data.error.details }
-    : { code: 'COMMAND_FAILED', details: undefined };
+  return parsed.success ? { code: parsed.data.error.code, details: parsed.data.error.details } : { code: 'COMMAND_FAILED', details: undefined };
 }
 
 export function queryOf(input: Record<string, string | number | undefined>): Record<string, string> {
@@ -119,14 +115,22 @@ export class BrowserSessionTransport {
     const existingToken = ticket === null ? this.loadWebSessionToken() : null;
     const response =
       ticket === null
-        ? await this.fetchBounded('/api/v1/session', {
-            headers: existingToken === null ? {} : { [WEB_SESSION_HEADER]: existingToken },
-          }, false)
-        : await this.fetchBounded('/api/v1/session/bootstrap', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ticket }),
-          }, true);
+        ? await this.fetchBounded(
+            '/api/v1/session',
+            {
+              headers: existingToken === null ? {} : { [WEB_SESSION_HEADER]: existingToken },
+            },
+            false,
+          )
+        : await this.fetchBounded(
+            '/api/v1/session/bootstrap',
+            {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ticket }),
+            },
+            true,
+          );
     if (ticket !== null) {
       // An HTTP response proves Core saw the one-time ticket. A rejected fetch
       // leaves it pending so a user retry can resubmit it.
@@ -151,22 +155,21 @@ export class BrowserSessionTransport {
     return session;
   }
 
-  async command(
-    path: ApiPath,
-    body?: unknown,
-    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
-    signal?: AbortSignal,
-  ): Promise<unknown> {
-    const response = await this.fetchBounded(path, {
-      method,
-      headers: {
-        'content-type': 'application/json',
-        [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
-        'x-sapilume-csrf': this.csrfToken ?? '',
+  async command(path: ApiPath, body?: unknown, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST', signal?: AbortSignal): Promise<unknown> {
+    const response = await this.fetchBounded(
+      path,
+      {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
+          'x-sapilume-csrf': this.csrfToken ?? '',
+        },
+        body: JSON.stringify(body ?? {}),
+        ...(signal === undefined ? {} : { signal }),
       },
-      body: JSON.stringify(body ?? {}),
-      ...(signal === undefined ? {} : { signal }),
-    }, true);
+      true,
+    );
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -176,14 +179,18 @@ export class BrowserSessionTransport {
 
   async commandForm(path: '/api/v1/sources/files', body: FormData): Promise<unknown> {
     // The browser sets the multipart boundary; only credentials are explicit.
-    const response = await this.fetchBounded(path, {
-      method: 'POST',
-      headers: {
-        [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
-        'x-sapilume-csrf': this.csrfToken ?? '',
+    const response = await this.fetchBounded(
+      path,
+      {
+        method: 'POST',
+        headers: {
+          [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
+          'x-sapilume-csrf': this.csrfToken ?? '',
+        },
+        body,
       },
-      body,
-    }, true);
+      true,
+    );
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -194,10 +201,15 @@ export class BrowserSessionTransport {
   async get(path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
     const parameters = query === undefined ? '' : new URLSearchParams(query).toString();
     const url = parameters.length === 0 ? path : `${path}?${parameters}`;
-    const response = await this.fetchBounded(path, {
-      headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
-      ...(signal === undefined ? {} : { signal }),
-    }, false, url);
+    const response = await this.fetchBounded(
+      path,
+      {
+        headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
+        ...(signal === undefined ? {} : { signal }),
+      },
+      false,
+      url,
+    );
     if (!response.ok) {
       const failure = await commandFailure(response);
       throw new ApiCommandError(failure.code, response.status, failure.details);
@@ -205,12 +217,7 @@ export class BrowserSessionTransport {
     return responseJson(response);
   }
 
-  read<T>(
-    schema: { parse(input: unknown): T },
-    path: ApiPath,
-    query?: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<T> {
+  read<T>(schema: { parse(input: unknown): T }, path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<T> {
     return this.get(path, query, signal).then((body) => schema.parse(body));
   }
 
@@ -237,18 +244,16 @@ export class BrowserSessionTransport {
     }
   }
 
-  private async fetchBounded(
-    path: ApiPath,
-    init: RequestInit,
-    outcomeMayBeCommitted: boolean,
-    url: string = path,
-  ): Promise<Response> {
+  private async fetchBounded(path: ApiPath, init: RequestInit, outcomeMayBeCommitted: boolean, url: string = path): Promise<Response> {
     const controller = new AbortController();
     let timedOut = false;
-    const timeout = globalThis.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, outcomeMayBeCommitted ? 60_000 : 15_000);
+    const timeout = globalThis.setTimeout(
+      () => {
+        timedOut = true;
+        controller.abort();
+      },
+      outcomeMayBeCommitted ? 60_000 : 15_000,
+    );
     const upstream = init.signal;
     const abort = () => controller.abort(upstream?.reason);
     if (upstream?.aborted) abort();
@@ -297,11 +302,7 @@ export class BrowserSessionTransport {
       const search = new URLSearchParams(window.location.search);
       search.delete('sapilume-open');
       const query = search.toString();
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${query.length === 0 ? '' : `?${query}`}`,
-      );
+      window.history.replaceState(null, '', `${window.location.pathname}${query.length === 0 ? '' : `?${query}`}`);
     }
     return this.pendingBootstrapTicket;
   }

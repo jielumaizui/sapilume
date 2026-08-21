@@ -8,10 +8,7 @@ import {
   withoutClaudeCodeSapilumeHookCommand,
   type ClaudeCodeHookExpectation,
 } from './claude-code-hook-definition.js';
-import {
-  CLAUDE_CODE_INSTALLATION_ID_FILENAME,
-  CLAUDE_CODE_INSTALLATION_ID_PATTERN,
-} from './claude-code-installation-identity.js';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-installation-identity.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
 import {
   assertNonSymlinkDirectory,
@@ -45,9 +42,7 @@ function parseSettings(content: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(content);
   } catch (error) {
-    throw new ClaudeCodeHookInstallFailed(
-      `could not parse existing Claude Code settings: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new ClaudeCodeHookInstallFailed(`could not parse existing Claude Code settings: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new ClaudeCodeHookInstallFailed('existing Claude Code settings must be an object');
@@ -76,7 +71,7 @@ function updatedSettings(
     if (entries !== undefined && !Array.isArray(entries)) {
       throw new ClaudeCodeHookInstallFailed(`existing ${event} Hook entries must be an array`);
     }
-    const retained: unknown[] = (entries as unknown[] | undefined ?? []).flatMap((entry): unknown[] => {
+    const retained: unknown[] = ((entries as unknown[] | undefined) ?? []).flatMap((entry): unknown[] => {
       const repaired = withoutClaudeCodeSapilumeHookCommand(entry, expectation);
       if (repaired !== entry) changed = true;
       return repaired === null ? [] : [repaired];

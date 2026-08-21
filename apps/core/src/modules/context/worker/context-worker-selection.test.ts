@@ -6,17 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import { runMigrations } from '../../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../../composition/paths.js';
-import {
-  canonicalDataUseScopeJson,
-  dataUseScopeAllAny,
-  exactDataUseScope,
-} from '../../data-lifecycle/data-lifecycle-contract.js';
+import { canonicalDataUseScopeJson, dataUseScopeAllAny, exactDataUseScope } from '../../data-lifecycle/data-lifecycle-contract.js';
 import { ContextWorkerPool } from '../context-worker-pool.js';
 import type { ContextWorkerSelectionRequest } from './context-worker-protocol.js';
-import {
-  recheckContextCandidateSelection,
-  selectContextCandidates,
-} from './context-worker-selection.js';
+import { recheckContextCandidateSelection, selectContextCandidates } from './context-worker-selection.js';
 import { freezeModelDestination } from '../../user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 
@@ -60,9 +53,16 @@ describe('readonly Context candidate selection', () => {
     ...overrides,
   });
   const searchRequest = (): Extract<ContextWorkerSelectionRequest, { consumer: 'GLOBAL_SEARCH' }> => ({
-    kind: 'SELECT', consumer: 'GLOBAL_SEARCH', requestId: 'search-1', generation: 1,
-    userId: 'user-1', terms: ['deployment'], evaluatedAtMs: 100, limit: 20,
-    vectorQuery: null, vectorState: 'DISABLED_PERMISSION',
+    kind: 'SELECT',
+    consumer: 'GLOBAL_SEARCH',
+    requestId: 'search-1',
+    generation: 1,
+    userId: 'user-1',
+    terms: ['deployment'],
+    evaluatedAtMs: 100,
+    limit: 20,
+    vectorQuery: null,
+    vectorState: 'DISABLED_PERMISSION',
   });
 
   function grant(agentRegistrationId: string | null): void {
@@ -73,11 +73,7 @@ describe('readonly Context candidate selection', () => {
        ) VALUES (?, 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1,
                  'KEEP_UNTIL_USER_DELETES', 1, 1)`,
       agentRegistrationId === null ? 'legacy-wide' : `grant-${agentRegistrationId}`,
-      canonicalDataUseScopeJson(
-        agentRegistrationId === null
-          ? dataUseScopeAllAny()
-          : exactDataUseScope({ agent: agentRegistrationId }),
-      ),
+      canonicalDataUseScopeJson(agentRegistrationId === null ? dataUseScopeAllAny() : exactDataUseScope({ agent: agentRegistrationId })),
     );
   }
 
@@ -125,8 +121,12 @@ describe('readonly Context candidate selection', () => {
       input.statement,
       input.type ?? 'WorldClaim',
       JSON.stringify({
-        summary: 'deployment work', activities: ['deployment'], objects: [],
-        toolsTechnologies: [], environments: [], audiences: [],
+        summary: 'deployment work',
+        activities: ['deployment'],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
       }),
       JSON.stringify(input.influence ?? ['RETRIEVAL']),
       input.temporal ?? 'STANDING',
@@ -161,11 +161,7 @@ describe('readonly Context candidate selection', () => {
       watermark,
       watermark,
     );
-    database.run(
-      `UPDATE cg_owner_state SET watermark = ?, context_watermark = ? WHERE owner_id = 1`,
-      watermark,
-      watermark,
-    );
+    database.run(`UPDATE cg_owner_state SET watermark = ?, context_watermark = ? WHERE owner_id = 1`, watermark, watermark);
   }
 
   function addRelation(fromRevisionId: string, toRevisionId: string): void {
@@ -224,10 +220,16 @@ describe('readonly Context candidate selection', () => {
          ) VALUES (?, 'MODEL_PROCESSING', 'user-1', ?, 'granted', ?,
                    'KEEP_UNTIL_USER_DELETES', 1, 1)`,
         permissionId,
-        canonicalDataUseScopeJson(exactDataUseScope({
-          processingLocation: 'REMOTE', provider: 'embedding-1', profileGeneration: 1,
-          modelRole: 'EMBEDDING', modelPurpose: purpose, destinationFingerprint,
-        })),
+        canonicalDataUseScopeJson(
+          exactDataUseScope({
+            processingLocation: 'REMOTE',
+            provider: 'embedding-1',
+            profileGeneration: 1,
+            modelRole: 'EMBEDDING',
+            modelPurpose: purpose,
+            destinationFingerprint,
+          }),
+        ),
         generation,
       );
     }
@@ -260,11 +262,20 @@ describe('readonly Context candidate selection', () => {
     }
     return {
       vectorBase64: Buffer.from(Float32Array.from([1, 0]).buffer).toString('base64'),
-      generationId: 'vector-1', profileId: 'embedding-1', profileGeneration: 1,
-      destinationFingerprint, capabilityFingerprint, modelId: 'embed-1', dimension: 2,
-      indexPermissionId: 'index-grant', indexPermissionGeneration: 1,
-      queryPermissionId: 'query-grant', queryPermissionGeneration: 2,
-      deletionGeneration: 0, cognitionWatermark: 2, currentHeadDigest: 'a'.repeat(64),
+      generationId: 'vector-1',
+      profileId: 'embedding-1',
+      profileGeneration: 1,
+      destinationFingerprint,
+      capabilityFingerprint,
+      modelId: 'embed-1',
+      dimension: 2,
+      indexPermissionId: 'index-grant',
+      indexPermissionGeneration: 1,
+      queryPermissionId: 'query-grant',
+      queryPermissionGeneration: 2,
+      deletionGeneration: 0,
+      cognitionWatermark: 2,
+      currentHeadDigest: 'a'.repeat(64),
     };
   }
 
@@ -310,8 +321,10 @@ describe('readonly Context candidate selection', () => {
     addRevision({ id: 'matched', statement: 'Deployment requires a verified receipt.' });
     addRevision({ id: 'expired', statement: 'Old deployment rule.', temporal: 'EXPIRES_AT', expiresAtMs: 100 });
     addRevision({
-      id: 'future', statement: 'Future deployment rule.',
-      temporal: 'EFFECTIVE_FROM', effectiveFromMs: 101,
+      id: 'future',
+      statement: 'Future deployment rule.',
+      temporal: 'EFFECTIVE_FROM',
+      effectiveFromMs: 101,
     });
     addRevision({ id: 'no-influence', statement: 'Deployment archive.', influence: ['EXPRESSION'] });
     database.run(
@@ -428,15 +441,22 @@ describe('readonly Context candidate selection', () => {
        ) VALUES ('cognition-matched', 'agent-1', 'DENY', 'user-1', 101, 101)`,
     );
 
-    expect(recheckContextCandidateSelection(database, {
-      kind: 'RECHECK', requestId: 'recheck-1', generation: 1,
-      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-      contextPermissionGeneration: 1, recheckedAtMs: 101,
-      cognitionWatermark: selected.trace.cognitionWatermark,
-      contextWatermark: selected.trace.contextWatermark,
-      deletionGeneration: selected.trace.deletionGeneration,
-      candidateRefs: selected.candidateRefs,
-    })).toMatchObject({ outcome: 'STALE' });
+    expect(
+      recheckContextCandidateSelection(database, {
+        kind: 'RECHECK',
+        requestId: 'recheck-1',
+        generation: 1,
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        recheckedAtMs: 101,
+        cognitionWatermark: selected.trace.cognitionWatermark,
+        contextWatermark: selected.trace.contextWatermark,
+        deletionGeneration: selected.trace.deletionGeneration,
+        candidateRefs: selected.candidateRefs,
+      }),
+    ).toMatchObject({ outcome: 'STALE' });
   });
 
   it('reports index lag as INDEX_STALE instead of timeout or empty', () => {
@@ -454,19 +474,29 @@ describe('readonly Context candidate selection', () => {
     markProjectionCurrent(2);
     const vectorQuery = installVectorQuery();
 
-    expect(selectContextCandidates(database, request({
-      vectorQuery,
-      vectorState: 'USED',
-    }))).toMatchObject({
+    expect(
+      selectContextCandidates(
+        database,
+        request({
+          vectorQuery,
+          vectorState: 'USED',
+        }),
+      ),
+    ).toMatchObject({
       outcome: 'READY',
       candidateRefs: [
         { revisionId: 'lexical', cognitionId: 'cognition-lexical' },
         { revisionId: 'semantic', cognitionId: 'cognition-semantic' },
       ],
       trace: {
-        eligibleCount: 2, lexicalCandidateCount: 1, vectorCandidateCount: 2, vectorState: 'USED',
+        eligibleCount: 2,
+        lexicalCandidateCount: 1,
+        vectorCandidateCount: 2,
+        vectorState: 'USED',
         vectorReceipt: expect.objectContaining({
-          generationId: 'vector-1', profileId: 'embedding-1', queryPermissionId: 'query-grant',
+          generationId: 'vector-1',
+          profileId: 'embedding-1',
+          queryPermissionId: 'query-grant',
         }),
       },
     });
@@ -476,24 +506,36 @@ describe('readonly Context candidate selection', () => {
          cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
        ) VALUES ('cognition-semantic', 'agent-1', 'DENY', 'user-1', 2, 2)`,
     );
-    expect(selectContextCandidates(database, request({
-      vectorQuery,
-      vectorState: 'USED',
-    }))).toMatchObject({
+    expect(
+      selectContextCandidates(
+        database,
+        request({
+          vectorQuery,
+          vectorState: 'USED',
+        }),
+      ),
+    ).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
       trace: {
-        eligibleCount: 1, vectorCandidateCount: 1, vectorState: 'USED',
+        eligibleCount: 1,
+        vectorCandidateCount: 1,
+        vectorState: 'USED',
         vectorReceipt: expect.objectContaining({ generationId: 'vector-1' }),
       },
     });
 
     database.run(`UPDATE dl_data_use_grants SET state = 'revoked' WHERE permission_id = 'query-grant'`);
     database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'MODEL_PROCESSING'`);
-    expect(selectContextCandidates(database, request({
-      vectorQuery,
-      vectorState: 'USED',
-    }))).toMatchObject({
+    expect(
+      selectContextCandidates(
+        database,
+        request({
+          vectorQuery,
+          vectorState: 'USED',
+        }),
+      ),
+    ).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
       trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE', vectorReceipt: null },
@@ -507,10 +549,15 @@ describe('readonly Context candidate selection', () => {
     markProjectionCurrent(2);
     const vectorQuery = installVectorQuery();
 
-    expect(selectContextCandidates(database, request({
-      vectorQuery: { ...vectorQuery, queryPermissionGeneration: 1 },
-      vectorState: 'USED',
-    }))).toMatchObject({
+    expect(
+      selectContextCandidates(
+        database,
+        request({
+          vectorQuery: { ...vectorQuery, queryPermissionGeneration: 1 },
+          vectorState: 'USED',
+        }),
+      ),
+    ).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
       trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE' },
@@ -529,21 +576,31 @@ describe('readonly Context candidate selection', () => {
          retention_policy, created_at_ms, updated_at_ms
        ) VALUES ('duplicate-query-grant', 'MODEL_PROCESSING', 'user-1', ?, 'granted', 3,
                  'KEEP_UNTIL_USER_DELETES', 2, 2)`,
-      canonicalDataUseScopeJson(exactDataUseScope({
-        processingLocation: 'REMOTE', provider: 'embedding-1', profileGeneration: 1,
-        modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
-        destinationFingerprint: vectorQuery.destinationFingerprint,
-      })),
+      canonicalDataUseScopeJson(
+        exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: 'embedding-1',
+          profileGeneration: 1,
+          modelRole: 'EMBEDDING',
+          modelPurpose: 'EMBEDDING_QUERY',
+          destinationFingerprint: vectorQuery.destinationFingerprint,
+        }),
+      ),
     );
     database.run(
       `UPDATE dl_data_use_generations SET current_generation = 3
        WHERE use_kind = 'MODEL_PROCESSING'`,
     );
 
-    expect(selectContextCandidates(database, request({
-      vectorQuery,
-      vectorState: 'USED',
-    }))).toMatchObject({
+    expect(
+      selectContextCandidates(
+        database,
+        request({
+          vectorQuery,
+          vectorState: 'USED',
+        }),
+      ),
+    ).toMatchObject({
       outcome: 'READY',
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
       trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE' },
@@ -556,10 +613,7 @@ describe('readonly Context candidate selection', () => {
     markProjectionCurrent(1);
     const pool = new ContextWorkerPool({
       databasePath: join(directory, 'sapilume.db'),
-      workerEntryPath: fileURLToPath(new URL(
-        '../../../../dist/modules/context/worker/context-worker-entry.js',
-        import.meta.url,
-      )),
+      workerEntryPath: fileURLToPath(new URL('../../../../dist/modules/context/worker/context-worker-entry.js', import.meta.url)),
       defaultSize: 1,
       maxSize: 1,
     });
@@ -583,21 +637,33 @@ describe('readonly Context candidate selection', () => {
       contextWatermark: 1,
       candidateRefs: [{ revisionId: 'matched', cognitionId: 'cognition-matched' }],
     });
-    await expect(pool.recheck({
-      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-      contextPermissionGeneration: 1, selection, recheckedAtMs: 100,
-      deadlineMs: performance.now() + 1_500,
-    })).resolves.toBe(true);
+    await expect(
+      pool.recheck({
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        selection,
+        recheckedAtMs: 100,
+        deadlineMs: performance.now() + 1_500,
+      }),
+    ).resolves.toBe(true);
     database.run(
       `INSERT INTO cg_delivery_exceptions (
          cognition_id, agent_registration_id, decision, authorized_by_user_id,
          created_at_ms, updated_at_ms
        ) VALUES ('cognition-matched', 'agent-1', 'DENY', 'user-1', 101, 101)`,
     );
-    await expect(pool.recheck({
-      consumer: 'CONTEXT', userId: 'user-1', agentRegistrationId: 'agent-1',
-      contextPermissionGeneration: 1, selection, recheckedAtMs: 101,
-      deadlineMs: performance.now() + 1_500,
-    })).resolves.toBe(false);
+    await expect(
+      pool.recheck({
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        selection,
+        recheckedAtMs: 101,
+        deadlineMs: performance.now() + 1_500,
+      }),
+    ).resolves.toBe(false);
   });
 });

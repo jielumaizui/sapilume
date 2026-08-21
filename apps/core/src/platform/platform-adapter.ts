@@ -1,8 +1,5 @@
 import type { InstallLayout } from '../composition/install-layout.js';
-import type {
-  CoreServiceController,
-  CoreServiceDescriptor,
-} from '@sapilume/agent-connector-bridge/core-service';
+import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 
 export interface SecureCredentialStore {
   read(service: string, account: string): Promise<string | null>;
@@ -70,16 +67,11 @@ export type CoreLauncher = CoreServiceController;
  * create a current-user startup object by accident.
  */
 export interface InstallLifecyclePlatformAdapter extends PlatformAdapter {
-  resolveInstallLayout(
-    env?: NodeJS.ProcessEnv,
-    dataDirOverride?: string,
-  ): InstallLayout;
+  resolveInstallLayout(env?: NodeJS.ProcessEnv, dataDirOverride?: string): InstallLayout;
   createCoreLauncher(layout: InstallLayout): CoreLauncher;
 }
 
-export function isInstallLifecyclePlatformAdapter(
-  platform: PlatformAdapter,
-): platform is InstallLifecyclePlatformAdapter {
+export function isInstallLifecyclePlatformAdapter(platform: PlatformAdapter): platform is InstallLifecyclePlatformAdapter {
   return (
     'resolveInstallLayout' in platform &&
     typeof platform.resolveInstallLayout === 'function' &&

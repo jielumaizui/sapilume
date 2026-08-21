@@ -39,12 +39,19 @@ const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
 beforeAll(() => {
   runMigrations(database, defaultMigrationsDir);
   database.run("INSERT INTO uc_users VALUES ('quality-user','en','done',1,1)");
-  database.run(`INSERT INTO se_sources
+  database.run(
+    `INSERT INTO se_sources
     (source_id,user_id,source_kind,stable_origin_key,source_generation,lifecycle_state,created_at_ms)
-    VALUES ('quality-source','quality-user','FILE',?,1,'ACTIVE',1)`, Buffer.from('quality-source'));
-  database.run(`INSERT INTO se_content_objects
+    VALUES ('quality-source','quality-user','FILE',?,1,'ACTIVE',1)`,
+    Buffer.from('quality-source'),
+  );
+  database.run(
+    `INSERT INTO se_content_objects
     (content_id,sha256,byte_length,payload,created_at_ms)
-    VALUES ('quality-content',?,4,?,1)`, 'a'.repeat(64), Buffer.from('test'));
+    VALUES ('quality-content',?,4,?,1)`,
+    'a'.repeat(64),
+    Buffer.from('test'),
+  );
   database.run(`INSERT INTO se_source_revisions
     (source_revision_id,source_id,revision_seq,revision_kind,completeness,content_id,
      permission_generation_observed,deletion_generation_observed,committed_at_ms)
@@ -53,9 +60,12 @@ beforeAll(() => {
   database.run(`INSERT INTO se_evidence
     (evidence_id,source_revision_id,role,fragment_ordinal,created_at_ms)
     VALUES ('quality-evidence','quality-source-r1','DOCUMENT',0,1)`);
-  database.run(`INSERT INTO se_evidence_spans
+  database.run(
+    `INSERT INTO se_evidence_spans
     (evidence_span_id,evidence_id,start_utf8_byte,end_utf8_byte,quote_sha256,created_at_ms)
-    VALUES ('quality-span','quality-evidence',0,4,?,1)`, 'a'.repeat(64));
+    VALUES ('quality-span','quality-evidence',0,4,?,1)`,
+    'a'.repeat(64),
+  );
   database.run(`INSERT INTO cg_triggers
     (trigger_id,kind,observed_deletion_generation,processor_version,priority,created_at_ms)
     VALUES ('quality-trigger','AUTOMATIC_WINDOW',0,'quality-performance-v1',1,1)`);
@@ -69,12 +79,7 @@ beforeAll(() => {
   for (let index = 0; index < COGNITIONS; index += 1) {
     const id = String(index).padStart(5, '0');
     cognitionRows.push([`quality-cognition-${id}`]);
-    revisionRows.push([
-      `quality-revision-${id}`,
-      `quality-cognition-${id}`,
-      `quality statement ${id}`,
-      60_000 + index,
-    ]);
+    revisionRows.push([`quality-revision-${id}`, `quality-cognition-${id}`, `quality statement ${id}`, 60_000 + index]);
     headRows.push([`quality-revision-${id}`, `quality-cognition-${id}`]);
     evidenceRows.push([`quality-revision-${id}`]);
   }
@@ -94,10 +99,7 @@ beforeAll(() => {
                  0.1,'AUTO_DERIVED','quality-operation','ACTIVE',1)`,
       revisionRows,
     );
-    database.runMany(
-      'UPDATE cg_cognitions SET current_revision_id=? WHERE cognition_id=?',
-      headRows,
-    );
+    database.runMany('UPDATE cg_cognitions SET current_revision_id=? WHERE cognition_id=?', headRows);
     database.runMany(
       `INSERT INTO cg_revision_evidence
        (cognitive_revision_id,evidence_span_id,source_revision_id,link_role,ordinal)
@@ -152,24 +154,24 @@ describe('P2-03D quality and global projection performance', () => {
       if (claim === undefined) throw new Error('quality performance sweep stopped before completion');
       await quality.executeClaim(claim, signal);
       await drainReadModels(maintenance);
-      if (database.get<{ sweep_stage: string }>(
-        'SELECT sweep_stage FROM cg_quality_evaluation_state WHERE state_id=1',
-      )?.sweep_stage === 'IDLE') break;
+      if (database.get<{ sweep_stage: string }>('SELECT sweep_stage FROM cg_quality_evaluation_state WHERE state_id=1')?.sweep_stage === 'IDLE') break;
     }
     const durationMs = performance.now() - started;
 
-    expect(database.get('SELECT COUNT(*) AS count FROM cg_quality_finding_heads'))
-      .toEqual({ count: COGNITIONS });
-    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_workshop_findings'))
-      .toEqual({ count: COGNITIONS });
-    expect(database.get("SELECT COUNT(*) AS count FROM app_needs_attention WHERE state='open'"))
-      .toEqual({ count: COGNITIONS });
-    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_cells'))
-      .toEqual({ count: COGNITIONS });
-    expect(database.get(
-      `SELECT COUNT(*) AS count FROM app_cognition_hive_cells
+    expect(database.get('SELECT COUNT(*) AS count FROM cg_quality_finding_heads')).toEqual({ count: COGNITIONS });
+    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_workshop_findings')).toEqual({
+      count: COGNITIONS,
+    });
+    expect(database.get("SELECT COUNT(*) AS count FROM app_needs_attention WHERE state='open'")).toEqual({
+      count: COGNITIONS,
+    });
+    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_cells')).toEqual({ count: COGNITIONS });
+    expect(
+      database.get(
+        `SELECT COUNT(*) AS count FROM app_cognition_hive_cells
        WHERE freshness_status='EXPIRED' AND quality_finding_count=1`,
-    )).toEqual({ count: COGNITIONS });
+      ),
+    ).toEqual({ count: COGNITIONS });
     expect(durationMs).toBeLessThan(QUALITY_AND_PROJECTION_BUDGET_MS);
     const attention = new NeedsAttention(database);
     const pageSamples = Array.from({ length: 30 }, () => {
@@ -189,24 +191,25 @@ describe('P2-03D quality and global projection performance', () => {
     database.transaction(() => {
       for (let index = 0; index < MOC_NODES; index += 1) {
         const suffix = String(index).padStart(5, '0');
-        organization.insertTopic({
-          topicId: `moc-topic-${suffix}`,
-          displayName: `MOC topic ${suffix}`,
-          state: 'CONFIRMED',
-          suggestedByOperationId: null,
-          authorizedByUserId: 'quality-user',
-          createdAtMs: 10_000 + index,
-          updatedAtMs: 10_000 + index,
-        }, `quality-cognition-${String(index % COGNITIONS).padStart(5, '0')}`);
+        organization.insertTopic(
+          {
+            topicId: `moc-topic-${suffix}`,
+            displayName: `MOC topic ${suffix}`,
+            state: 'CONFIRMED',
+            suggestedByOperationId: null,
+            authorizedByUserId: 'quality-user',
+            createdAtMs: 10_000 + index,
+            updatedAtMs: 10_000 + index,
+          },
+          `quality-cognition-${String(index % COGNITIONS).padStart(5, '0')}`,
+        );
       }
     });
     const projectionStarted = performance.now();
     const projectionClaims = await drainReadModels(maintenanceFor(readModels));
     const projectionMs = performance.now() - projectionStarted;
-    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_moc_nodes'))
-      .toEqual({ count: MOC_NODES });
-    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_moc_memberships'))
-      .toEqual({ count: MOC_NODES });
+    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_moc_nodes')).toEqual({ count: MOC_NODES });
+    expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_moc_memberships')).toEqual({ count: MOC_NODES });
     expect(projectionClaims).toBeGreaterThan(1);
     expect(projectionMs).toBeLessThan(MOC_PROJECTION_BUDGET_MS);
 
@@ -258,7 +261,7 @@ describe('P2-03D quality and global projection performance', () => {
           headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken },
         });
         expect(response.status).toBe(200);
-        const body = await response.json() as { readModel?: { readiness?: string } };
+        const body = (await response.json()) as { readModel?: { readiness?: string } };
         if (body.readModel?.readiness === 'CURRENT') break;
         expect(body.readModel?.readiness).not.toBe('FAILED');
         const elapsedMs = performance.now() - core.startedAtMs;

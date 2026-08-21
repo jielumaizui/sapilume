@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorkshopQualityFindingResponse } from '@sapilume/core/control-center/workshop-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { workshopClient } from '../../api/workshop-client';
@@ -19,18 +19,21 @@ export function WorkshopQualityPanel({ locale, revision }: { locale: Locale; rev
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  const load = async (nextCursor: string | null, nextHistory: readonly (string | null)[]) => {
+  const load = useCallback(async (nextCursor: string | null, nextHistory: readonly (string | null)[]) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setError(null);
     try {
-      const response = await workshopClient.cognitionQualityFindings({
-        ...(nextCursor === null ? {} : { cursor: nextCursor }),
-        limit: 50,
-        statuses: 'OPEN,RESOLVED',
-      }, controller.signal);
+      const response = await workshopClient.cognitionQualityFindings(
+        {
+          ...(nextCursor === null ? {} : { cursor: nextCursor }),
+          limit: 50,
+          statuses: 'OPEN,RESOLVED',
+        },
+        controller.signal,
+      );
       if (controller.signal.aborted) return;
       setPage(response);
       setCursor(nextCursor);
@@ -40,12 +43,13 @@ export function WorkshopQualityPanel({ locale, revision }: { locale: Locale; rev
     } finally {
       if (request.current === controller) setBusy(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
+    void revision;
     void load(null, []);
     return () => request.current?.abort();
-  }, [revision]);
+  }, [load, revision]);
 
   if ((page?.rows.length ?? 0) === 0 && error === null) return null;
   return (
@@ -59,34 +63,49 @@ export function WorkshopQualityPanel({ locale, revision }: { locale: Locale; rev
         itemKey={(finding) => `${finding.findingKey}:${finding.findingVersion}`}
         ariaLabel={t('qualityFindingsLabel', locale)}
         renderRow={(finding, _index, focus) => {
-          const label = `${QUALITY_FINDING_LABELS[finding.findingKind][locale]} · ${QUALITY_OBJECT_LABELS[finding.objectKind][locale]} · ${t(finding.status === 'OPEN' ? 'qualityStatusOpen' : 'qualityStatusResolved', locale)} · v${finding.findingVersion}`;
+          const label = [
+            QUALITY_FINDING_LABELS[finding.findingKind][locale],
+            QUALITY_OBJECT_LABELS[finding.objectKind][locale],
+            t(finding.status === 'OPEN' ? 'qualityStatusOpen' : 'qualityStatusResolved', locale),
+            `v${finding.findingVersion}`,
+          ].join(' · ');
           const cognitionId = finding.cognitionIds[0];
-          return cognitionId === undefined
-            ? <span {...focus}>{label}</span>
-            : (
-              <button
-                type="button"
-                className={space.listButton}
-                {...focus}
-                onClick={(event) => openInspector(
-                  { kind: 'cognition', id: cognitionId },
-                  event.currentTarget,
-                  pathForRoute('hive'),
-                )}
-              >{label}</button>
-            );
+          return cognitionId === undefined ? (
+            <span {...focus}>{label}</span>
+          ) : (
+            <button
+              type="button"
+              className={space.listButton}
+              {...focus}
+              onClick={(event) => openInspector({ kind: 'cognition', id: cognitionId }, event.currentTarget, pathForRoute('hive'))}
+            >
+              {label}
+            </button>
+          );
         }}
       />
       {history.length === 0 ? null : (
-        <button type="button" disabled={busy} onClick={() => {
-          const previous = history.at(-1) ?? null;
-          void load(previous, history.slice(0, -1));
-        }}>{t('qualityPreviousPage', locale)}</button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            const previous = history.at(-1) ?? null;
+            void load(previous, history.slice(0, -1));
+          }}
+        >
+          {t('qualityPreviousPage', locale)}
+        </button>
       )}
       {page?.nextCursor === null || page?.nextCursor === undefined ? null : (
-        <button type="button" disabled={busy} onClick={() => {
-          void load(page.nextCursor, [...history, cursor]);
-        }}>{t('qualityNextPage', locale)}</button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void load(page.nextCursor, [...history, cursor]);
+          }}
+        >
+          {t('qualityNextPage', locale)}
+        </button>
       )}
     </section>
   );

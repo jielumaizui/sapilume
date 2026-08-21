@@ -1,16 +1,16 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  type PlatformAdapter,
-  type SecureCredentialStore,
-} from './platform-adapter.js';
+import type { PlatformAdapter, SecureCredentialStore } from './platform-adapter.js';
 import { MacosPlatformAdapter } from './macos-platform.js';
 import { WindowsPlatformAdapter } from './windows-platform.js';
 
 export class PlatformCapabilityUnavailable extends Error {
   readonly code = 'PLATFORM_CAPABILITY_UNAVAILABLE';
 
-  constructor(readonly platform: NodeJS.Platform, readonly capability: string) {
+  constructor(
+    readonly platform: NodeJS.Platform,
+    readonly capability: string,
+  ) {
     super(`Sapilume ${capability} is unavailable on ${platform}`);
     this.name = 'PlatformCapabilityUnavailable';
   }
@@ -56,9 +56,7 @@ export class UnsupportedHostPlatformAdapter implements PlatformAdapter {
 }
 
 /** The sole production selection point for host platform behavior. */
-export function createDefaultPlatformAdapter(
-  platform: NodeJS.Platform = process.platform,
-): PlatformAdapter {
+export function createDefaultPlatformAdapter(platform: NodeJS.Platform = process.platform): PlatformAdapter {
   if (platform === 'darwin') return new MacosPlatformAdapter();
   if (platform === 'win32') return new WindowsPlatformAdapter(platform);
   return new UnsupportedHostPlatformAdapter(platform);

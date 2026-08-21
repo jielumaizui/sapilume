@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && vite build --manifest && node --test ../../scripts/control-center-bundle-budget.test.mjs && node ../../scripts/control-center-bundle-budget.mjs",
+    "build": "node ../../scripts/clean-generated-output.mjs apps/control-center/dist && tsc -p tsconfig.json && vite build --manifest && node --test ../../scripts/control-center-bundle-budget.test.mjs && node ../../scripts/control-center-bundle-budget.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"

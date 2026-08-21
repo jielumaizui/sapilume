@@ -30,36 +30,44 @@ describe('conversation history model', () => {
 
   it('gates the import actions on fidelity and import state', () => {
     const base = { importOperationId: null };
-    expect(rangeIsDirectlyImportable({
-      ...base,
-      fidelity: 'ORIGINAL_COMPLETE',
-      importState: 'PENDING',
-    })).toBe(true);
-    expect(rangeIsDirectlyImportable({
-      ...base,
-      fidelity: 'ORIGINAL_PARTIAL',
-      importState: 'PENDING',
-    })).toBe(true);
-    expect(rangeIsDirectlyImportable({
-      ...base,
-      fidelity: 'COMPRESSED',
-      importState: 'PENDING',
-    })).toBe(false);
-    expect(rangeIsDirectlyImportable({
-      fidelity: 'ORIGINAL_COMPLETE',
-      importState: 'PENDING',
-      importOperationId: 'op-1',
-    })).toBe(false);
-    expect(rangeIsDirectlyImportable({
-      ...base,
-      fidelity: 'UNAVAILABLE',
-      importState: 'SKIPPED_UNAVAILABLE',
-    })).toBe(false);
-    expect(rangeNeedsConfirmation({ fidelity: 'COMPRESSED', importState: 'AWAITING_CONFIRMATION' }))
-      .toBe(true);
+    expect(
+      rangeIsDirectlyImportable({
+        ...base,
+        fidelity: 'ORIGINAL_COMPLETE',
+        importState: 'PENDING',
+      }),
+    ).toBe(true);
+    expect(
+      rangeIsDirectlyImportable({
+        ...base,
+        fidelity: 'ORIGINAL_PARTIAL',
+        importState: 'PENDING',
+      }),
+    ).toBe(true);
+    expect(
+      rangeIsDirectlyImportable({
+        ...base,
+        fidelity: 'COMPRESSED',
+        importState: 'PENDING',
+      }),
+    ).toBe(false);
+    expect(
+      rangeIsDirectlyImportable({
+        fidelity: 'ORIGINAL_COMPLETE',
+        importState: 'PENDING',
+        importOperationId: 'op-1',
+      }),
+    ).toBe(false);
+    expect(
+      rangeIsDirectlyImportable({
+        ...base,
+        fidelity: 'UNAVAILABLE',
+        importState: 'SKIPPED_UNAVAILABLE',
+      }),
+    ).toBe(false);
+    expect(rangeNeedsConfirmation({ fidelity: 'COMPRESSED', importState: 'AWAITING_CONFIRMATION' })).toBe(true);
     expect(rangeNeedsConfirmation({ fidelity: 'COMPRESSED', importState: 'IMPORTED' })).toBe(false);
-    expect(rangeNeedsConfirmation({ fidelity: 'ORIGINAL_COMPLETE', importState: 'PENDING' }))
-      .toBe(false);
+    expect(rangeNeedsConfirmation({ fidelity: 'ORIGINAL_COMPLETE', importState: 'PENDING' })).toBe(false);
   });
 
   it('observes only terminal operation states as final', () => {

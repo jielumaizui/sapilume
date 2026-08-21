@@ -68,8 +68,7 @@ async function meaningful(page: Page, kind: RouteKind): Promise<void> {
   await expect(surface).toBeVisible();
   if (kind === 'hive') {
     await expect(surface.locator('canvas')).toHaveAttribute('aria-busy', 'false');
-    await expect.poll(async () => surface.getAttribute('data-hive-rendered-tile'))
-      .toBe(await surface.getAttribute('data-hive-requested-tile'));
+    await expect.poll(async () => surface.getAttribute('data-hive-rendered-tile')).toBe(await surface.getAttribute('data-hive-requested-tile'));
     await expect(surface.locator('section ul button').first()).toBeVisible();
   } else {
     await expect(surface.getByRole('listitem').first()).toBeVisible();
@@ -77,20 +76,27 @@ async function meaningful(page: Page, kind: RouteKind): Promise<void> {
 }
 
 async function waitForDisplayCache(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => new Promise<number>((resolve, reject) => {
-    const request = indexedDB.open('sapilume-display-cache', 3);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const database = request.result;
-      const transaction = database.transaction('records', 'readonly');
-      const count = transaction.objectStore('records').count();
-      count.onerror = () => reject(count.error);
-      count.onsuccess = () => {
-        database.close();
-        resolve(count.result);
-      };
-    };
-  }))).toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            const request = indexedDB.open('sapilume-display-cache', 3);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              const database = request.result;
+              const transaction = database.transaction('records', 'readonly');
+              const count = transaction.objectStore('records').count();
+              count.onerror = () => reject(count.error);
+              count.onsuccess = () => {
+                database.close();
+                resolve(count.result);
+              };
+            };
+          }),
+      ),
+    )
+    .toBeGreaterThan(0);
 }
 
 async function resetLongTasks(page: Page): Promise<void> {
@@ -139,13 +145,13 @@ async function startModuleTrace(cdp: CDPSession): Promise<() => Promise<ModuleTr
       if (chunk.eof === true) break;
     }
     await cdp.send('IO.close', { handle: stream });
-    const events = (JSON.parse(serialized) as {
-      traceEvents: Array<{ name: string; ph: string; dur?: number }>;
-    }).traceEvents;
+    const events = (
+      JSON.parse(serialized) as {
+        traceEvents: Array<{ name: string; ph: string; dur?: number }>;
+      }
+    ).traceEvents;
     const duration = (name: string) => {
-      const matches = events.filter(
-        (event) => event.name === name && event.ph === 'X' && event.dur !== undefined,
-      );
+      const matches = events.filter((event) => event.name === name && event.ph === 'X' && event.dur !== undefined);
       if (matches.length === 0) throw new Error(`Chromium trace did not report ${name}`);
       return matches.reduce((total, event) => total + event.dur!, 0) / 1_000;
     };
@@ -203,15 +209,20 @@ async function sampleRoute(
   const responseReads: Promise<void>[] = [];
   page.on('response', (response) => {
     const url = new URL(response.url());
-    const relevant = kind === 'sources'
-      ? url.pathname === '/api/v1/sources'
-      : kind === 'workshop'
-        ? url.pathname === '/api/v1/cognition-operations'
-        : kind === 'garden'
-          ? url.pathname === '/api/v1/garden-summary'
-          : url.pathname === '/api/v1/hive/tiles' || url.pathname === '/api/v1/cognitions';
+    const relevant =
+      kind === 'sources'
+        ? url.pathname === '/api/v1/sources'
+        : kind === 'workshop'
+          ? url.pathname === '/api/v1/cognition-operations'
+          : kind === 'garden'
+            ? url.pathname === '/api/v1/garden-summary'
+            : url.pathname === '/api/v1/hive/tiles' || url.pathname === '/api/v1/cognitions';
     if (!relevant) return;
-    responseReads.push(response.body().then((body) => { responseSizes.push(body.byteLength); }));
+    responseReads.push(
+      response.body().then((body) => {
+        responseSizes.push(body.byteLength);
+      }),
+    );
   });
   try {
     await installBrowserState(page, core.sessionToken);
@@ -239,11 +250,7 @@ async function sampleRoute(
   }
 }
 
-async function sampleHivePan(
-  browser: Browser,
-  baseDatabase: string,
-  root: string,
-): Promise<{ samples: number[]; maxLongTaskMs: number }> {
+async function sampleHivePan(browser: Browser, baseDatabase: string, root: string): Promise<{ samples: number[]; maxLongTaskMs: number }> {
   const sampleDir = join(root, 'hive-pan');
   mkdirSync(sampleDir);
   copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
@@ -275,15 +282,20 @@ async function sampleHivePan(
       await page.mouse.down();
       await page.mouse.move(endX, startY, { steps: 2 });
       await page.mouse.up();
-      await expect.poll(async () => {
-        const requested = await surface.getAttribute('data-hive-requested-tile');
-        const rendered = await surface.getAttribute('data-hive-rendered-tile');
-        const busy = await surface.getAttribute('aria-busy');
-        return requested !== before && requested === rendered && busy === 'false';
-      }, {
-        message: `Hive pan sample ${ordinal} must request and render a new tile; before=${before}; box=${JSON.stringify(box)}`,
-        timeout: 15_000,
-      }).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            const requested = await surface.getAttribute('data-hive-requested-tile');
+            const rendered = await surface.getAttribute('data-hive-rendered-tile');
+            const busy = await surface.getAttribute('aria-busy');
+            return requested !== before && requested === rendered && busy === 'false';
+          },
+          {
+            message: `Hive pan sample ${ordinal} must request and render a new tile; before=${before}; box=${JSON.stringify(box)}`,
+            timeout: 15_000,
+          },
+        )
+        .toBe(true);
       const elapsedMs = performance.now() - started;
       maxLongTaskMs = Math.max(maxLongTaskMs, await longTaskMax(page));
       if (ordinal >= WARMUPS) samples.push(elapsedMs);
@@ -313,15 +325,7 @@ test('P1R-08 cold startup has bounded compile, evaluation and interaction work',
   for (let ordinal = 0; ordinal < COLD_STARTUP_SAMPLES; ordinal += 1) {
     const coldBrowser = await chromium.launch({ headless: true });
     try {
-      observations.push(await sampleRoute(
-        coldBrowser,
-        baseDatabase,
-        performanceRoot,
-        'garden',
-        '/',
-        ordinal,
-        true,
-      ));
+      observations.push(await sampleRoute(coldBrowser, baseDatabase, performanceRoot, 'garden', '/', ordinal, true));
     } finally {
       await coldBrowser.close();
     }
@@ -344,16 +348,19 @@ test('P1R-08 cold startup has bounded compile, evaluation and interaction work',
   expect(metrics(moduleEvaluate).max, 'fresh-process module evaluate max').toBeLessThanOrEqual(100);
   expect(metrics(scriptDuration).p95, 'fresh-process script duration p95').toBeLessThanOrEqual(100);
   expect(metrics(scriptDuration).max, 'fresh-process script duration max').toBeLessThanOrEqual(150);
-  expect(Math.max(...observations.map((sample) => sample.maxLongTaskMs)), 'fresh-process long task')
-    .toBeLessThanOrEqual(100);
-  console.info(JSON.stringify({ p1r08ColdStartupPerformance: {
-    cold: metrics(cold),
-    v8Parse: metrics(moduleParse),
-    v8Compile: metrics(moduleCompile),
-    moduleEvaluate: metrics(moduleEvaluate),
-    scriptDuration: metrics(scriptDuration),
-    maxLongTaskMs: Math.max(...observations.map((sample) => sample.maxLongTaskMs)),
-  } }));
+  expect(Math.max(...observations.map((sample) => sample.maxLongTaskMs)), 'fresh-process long task').toBeLessThanOrEqual(100);
+  console.info(
+    JSON.stringify({
+      p1r08ColdStartupPerformance: {
+        cold: metrics(cold),
+        v8Parse: metrics(moduleParse),
+        v8Compile: metrics(moduleCompile),
+        moduleEvaluate: metrics(moduleEvaluate),
+        scriptDuration: metrics(scriptDuration),
+        maxLongTaskMs: Math.max(...observations.map((sample) => sample.maxLongTaskMs)),
+      },
+    }),
+  );
 });
 
 test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }) => {
@@ -361,14 +368,7 @@ test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }
   for (const route of ROUTES) {
     const observations = [];
     for (let ordinal = 0; ordinal < WARMUPS + SAMPLES; ordinal += 1) {
-      observations.push(await sampleRoute(
-        browser,
-        baseDatabase,
-        performanceRoot,
-        route.kind,
-        route.path,
-        ordinal,
-      ));
+      observations.push(await sampleRoute(browser, baseDatabase, performanceRoot, route.kind, route.path, ordinal));
     }
     const measured = observations.slice(WARMUPS);
     const cold = measured.map((sample) => sample.coldMs);
@@ -380,12 +380,9 @@ test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }
       max: 2_500,
       responseBytes: route.limits.responseBytes,
     });
-    expect(Math.max(...measured.map((sample) => sample.maxLongTaskMs)), `${route.kind} long task`)
-      .toBeLessThanOrEqual(100);
-    expect(Math.max(...measured.map((sample) => sample.maxResponseBytes)), `${route.kind} API bytes`)
-      .toBeLessThanOrEqual(route.limits.responseBytes);
-    expect(Math.max(...measured.map((sample) => sample.domNodes)), `${route.kind} DOM nodes`)
-      .toBeLessThanOrEqual(2_500);
+    expect(Math.max(...measured.map((sample) => sample.maxLongTaskMs)), `${route.kind} long task`).toBeLessThanOrEqual(100);
+    expect(Math.max(...measured.map((sample) => sample.maxResponseBytes)), `${route.kind} API bytes`).toBeLessThanOrEqual(route.limits.responseBytes);
+    expect(Math.max(...measured.map((sample) => sample.domNodes)), `${route.kind} DOM nodes`).toBeLessThanOrEqual(2_500);
     const scriptDuration = measured.map((sample) => sample.scriptWork.scriptDurationMs);
     expect(metrics(scriptDuration).p95, `${route.kind} script duration p95`).toBeLessThanOrEqual(250);
     expect(metrics(scriptDuration).max, `${route.kind} script duration max`).toBeLessThanOrEqual(350);
@@ -398,10 +395,14 @@ test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }
       maxDomNodes: Math.max(...measured.map((sample) => sample.domNodes)),
     };
     report[route.kind] = routeReport;
-    console.info(JSON.stringify({ p1r08WebRoutePerformance: {
-      route: route.kind,
-      ...routeReport,
-    } }));
+    console.info(
+      JSON.stringify({
+        p1r08WebRoutePerformance: {
+          route: route.kind,
+          ...routeReport,
+        },
+      }),
+    );
   }
   console.info(JSON.stringify({ p1r08WebPerformance: report }));
 });
@@ -415,10 +416,14 @@ test('P1R-08 Hive pan converges within the interaction budget', async ({ browser
     responseBytes: 2 * 1024 * 1024,
   });
   expect(pan.maxLongTaskMs, 'hive pan long task').toBeLessThanOrEqual(100);
-  console.info(JSON.stringify({ p1r08HivePanPerformance: {
-    ...metrics(pan.samples),
-    maxLongTaskMs: pan.maxLongTaskMs,
-  } }));
+  console.info(
+    JSON.stringify({
+      p1r08HivePanPerformance: {
+        ...metrics(pan.samples),
+        maxLongTaskMs: pan.maxLongTaskMs,
+      },
+    }),
+  );
 });
 
 test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM', async ({ browser }) => {
@@ -430,7 +435,10 @@ test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM
   const page = await context.newPage();
   try {
     await installBrowserState(page, core.sessionToken);
-    for (const [path, label] of [['/sources', 'Sources list'], ['/workshop', 'Cognition operations']] as const) {
+    for (const [path, label] of [
+      ['/sources', 'Sources list'],
+      ['/workshop', 'Cognition operations'],
+    ] as const) {
       await page.goto(`${core.origin}${path}`);
       const list = page.getByRole('list', { name: label });
       await expect(list).toHaveAttribute('aria-busy', 'false');
@@ -438,13 +446,13 @@ test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM
       await expect(first).toHaveAttribute('aria-setsize', String(CORPUS_SIZE));
       await first.locator('button').focus();
       await page.keyboard.press('End');
-      await expect.poll(() => page.locator('[data-virtual-index]:focus').getAttribute('data-virtual-index'))
-        .toBe(String(CORPUS_SIZE - 1));
+      await expect.poll(() => page.locator('[data-virtual-index]:focus').getAttribute('data-virtual-index')).toBe(String(CORPUS_SIZE - 1));
       const focusedRow = page.locator('[data-virtual-index]:focus').locator('xpath=..');
       await expect(focusedRow).toHaveAttribute('aria-posinset', String(CORPUS_SIZE));
       expect(await list.getByRole('listitem').count(), `${label} bounded window`).toBeLessThanOrEqual(20);
-      const violations = (await new AxeBuilder({ page }).include(`[aria-label="${label}"]`).analyze())
-        .violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical');
+      const violations = (await new AxeBuilder({ page }).include(`[aria-label="${label}"]`).analyze()).violations.filter(
+        (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+      );
       expect(violations, `${label} serious accessibility violations`).toEqual([]);
     }
   } finally {

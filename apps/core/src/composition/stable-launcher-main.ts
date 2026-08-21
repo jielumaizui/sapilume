@@ -19,7 +19,11 @@ const nodeLockDurability: ProcessDirectoryLockDurability = {
 
 function syncPath(path: string): void {
   const descriptor = openSync(path, constants.O_RDONLY);
-  try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 function installationRootArgument(argv: readonly string[]): string {
@@ -37,12 +41,15 @@ export function inspectStableLaunch(argv: readonly string[]): ReturnType<typeof 
 }
 
 interface StableCoreModule {
-  startStableCore(input: {
-    pair: unknown;
-    applicationBarrier: unknown;
-    operationToken: string | null;
-    launchAttemptToken: string | null;
-  }, baton: InstallationLifecycleLockBaton): Promise<void>;
+  startStableCore(
+    input: {
+      pair: unknown;
+      applicationBarrier: unknown;
+      operationToken: string | null;
+      launchAttemptToken: string | null;
+    },
+    baton: InstallationLifecycleLockBaton,
+  ): Promise<void>;
 }
 
 async function runStableLaunch(argv: readonly string[]): Promise<void> {
@@ -57,23 +64,30 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
       attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
       const entrypoint = resolve(pair.executableRoot, pair.entrypointRelative);
       if (!entrypoint.startsWith(`${resolve(pair.executableRoot)}${sep}`)) throw new Error('STABLE_LAUNCHER_ENTRYPOINT_ESCAPE');
-      const loaded = await import(pathToFileURL(entrypoint).href) as Partial<StableCoreModule>;
+      const loaded = (await import(pathToFileURL(entrypoint).href)) as Partial<StableCoreModule>;
       attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
       if (typeof loaded.startStableCore !== 'function') throw new Error('STABLE_CORE_BOOTSTRAP_EXPORT_MISSING');
-      await loaded.startStableCore({
-        pair,
-        applicationBarrier: control.applicationBarrier,
-        operationToken: control.operationControl?.operationId ?? null,
-        launchAttemptToken,
-      }, baton);
+      await loaded.startStableCore(
+        {
+          pair,
+          applicationBarrier: control.applicationBarrier,
+          operationToken: control.operationControl?.operationId ?? null,
+          launchAttemptToken,
+        },
+        baton,
+      );
     };
     for (let step = 0; step < 8; step += 1) {
       const store = readStableLauncherStoreFile(storePath);
       const control = store.launcherControl;
       const decision = decideStableLaunch(control);
-      if (decision.action === 'NOT_INSTALLED_DATA_RETAINED' || decision.action === 'NOT_INSTALLED_DATA_DELETED'
-        || decision.action === 'BARRIER_CLOSED_NO_ACTIVATION'
-        || decision.action === 'REPAIR_REQUIRED_HOLD') return;
+      if (
+        decision.action === 'NOT_INSTALLED_DATA_RETAINED' ||
+        decision.action === 'NOT_INSTALLED_DATA_DELETED' ||
+        decision.action === 'BARRIER_CLOSED_NO_ACTIVATION' ||
+        decision.action === 'REPAIR_REQUIRED_HOLD'
+      )
+        return;
       if (decision.action === 'HOLD_TRANSITION') {
         const transition = control.launcherView?.activationPhase === 'PREPARED' ? 'ADVANCE_PREPARED' : 'ACTIVATE_TARGET';
         writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({ control, transition, nowMs: Date.now() }), baton);
@@ -81,25 +95,45 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
       }
       if (decision.action === 'WRITE_TARGET_INTENT' || decision.action === 'WRITE_PREVIOUS_INTENT') {
         const attemptId = randomUUID();
-        const written = writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({
-          control,
-          transition: decision.action,
-          nowMs: Date.now(),
-          attemptId,
-        }), baton);
+        const written = writeStableLauncherStoreFile(
+          storePath,
+          control.storeRevision,
+          applyStableLauncherTransition({
+            control,
+            transition: decision.action,
+            nowMs: Date.now(),
+            attemptId,
+          }),
+          baton,
+        );
         await start(decision.pair, written.launcherControl, attemptId);
         return;
       }
       if (decision.action === 'TARGET_HARD_CRASH_ROLLBACK' || decision.action === 'TARGET_HARD_CRASH_REPAIR_REQUIRED') {
-        writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({ control, transition: 'HANDLE_TARGET_HARD_CRASH', nowMs: Date.now() }), baton);
+        writeStableLauncherStoreFile(
+          storePath,
+          control.storeRevision,
+          applyStableLauncherTransition({ control, transition: 'HANDLE_TARGET_HARD_CRASH', nowMs: Date.now() }),
+          baton,
+        );
         continue;
       }
       if (decision.action === 'SWITCH_TO_PREVIOUS') {
-        writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({ control, transition: 'SWITCH_TO_PREVIOUS', nowMs: Date.now() }), baton);
+        writeStableLauncherStoreFile(
+          storePath,
+          control.storeRevision,
+          applyStableLauncherTransition({ control, transition: 'SWITCH_TO_PREVIOUS', nowMs: Date.now() }),
+          baton,
+        );
         continue;
       }
       if (decision.action === 'PREVIOUS_HARD_CRASH_REPAIR_REQUIRED') {
-        writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({ control, transition: 'HANDLE_PREVIOUS_HARD_CRASH', nowMs: Date.now() }), baton);
+        writeStableLauncherStoreFile(
+          storePath,
+          control.storeRevision,
+          applyStableLauncherTransition({ control, transition: 'HANDLE_PREVIOUS_HARD_CRASH', nowMs: Date.now() }),
+          baton,
+        );
         return;
       }
       if (decision.action !== 'START_ACTIVE') throw new Error('STABLE_LAUNCHER_DECISION_UNREACHABLE');

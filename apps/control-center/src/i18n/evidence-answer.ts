@@ -68,11 +68,26 @@ export const EVIDENCE_ANSWER_STRINGS = {
   searchEvidenceAnswerNoEvidence: { zh: '没有可用的精确证据。', en: 'No exact evidence is available.' },
   searchEvidenceAnswerQuestionUnavailable: { zh: '查询为空或不可用。', en: 'The query is empty or unavailable.' },
   searchEvidenceAnswerProfileUnavailable: { zh: '当前回答模型不可用。', en: 'The answer model is unavailable.' },
-  searchEvidenceAnswerPermissionRequired: { zh: '远程证据回答尚未授权。', en: 'Remote evidence answers are not authorized.' },
-  searchEvidenceAnswerQualificationRequired: { zh: '当前检索组合尚未通过资格验证。', en: 'The current retrieval mode is not qualified.' },
-  searchEvidenceAnswerQualificationExpired: { zh: '可变模型别名的资格已过期。', en: 'The mutable model qualification expired.' },
-  searchEvidenceAnswerOwnerStale: { zh: '证据或授权在最终校验前发生变化。', en: 'Evidence or authorization changed before final validation.' },
-  searchEvidenceAnswerOutputBudget: { zh: '输出预算不足以安全呈现回答。', en: 'The output budget cannot safely render the answer.' },
+  searchEvidenceAnswerPermissionRequired: {
+    zh: '远程证据回答尚未授权。',
+    en: 'Remote evidence answers are not authorized.',
+  },
+  searchEvidenceAnswerQualificationRequired: {
+    zh: '当前检索组合尚未通过资格验证。',
+    en: 'The current retrieval mode is not qualified.',
+  },
+  searchEvidenceAnswerQualificationExpired: {
+    zh: '可变模型别名的资格已过期。',
+    en: 'The mutable model qualification expired.',
+  },
+  searchEvidenceAnswerOwnerStale: {
+    zh: '证据或授权在最终校验前发生变化。',
+    en: 'Evidence or authorization changed before final validation.',
+  },
+  searchEvidenceAnswerOutputBudget: {
+    zh: '输出预算不足以安全呈现回答。',
+    en: 'The output budget cannot safely render the answer.',
+  },
   searchEvidenceAnswerModelFailure: { zh: '远程回答阶段失败。', en: 'The remote answer stage failed.' },
   searchEvidenceAnswerCitation: {
     zh: '打开证据 {index}',

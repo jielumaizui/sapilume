@@ -22,11 +22,17 @@ function source(): ClaudeCodeHistorySource {
       turns: [
         { turnId: 'entry-user', role: 'USER', text: 'exact prompt', occurredAtMs: 1_000, missingReason: null },
         {
-          turnId: 'entry-assistant', role: 'ASSISTANT', text: 'visible answer', occurredAtMs: 2_000,
+          turnId: 'entry-assistant',
+          role: 'ASSISTANT',
+          text: 'visible answer',
+          occurredAtMs: 2_000,
           missingReason: 'CLAUDE_TRANSCRIPT_NON_TEXT_BLOCK_OMITTED',
         },
         {
-          turnId: 'entry-unavailable', role: 'USER', text: null, occurredAtMs: null,
+          turnId: 'entry-unavailable',
+          role: 'USER',
+          text: null,
+          occurredAtMs: null,
           missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE',
         },
       ],
@@ -41,42 +47,77 @@ describe('ClaudeCodeConversationHistoryReader', () => {
     expect(reader.readerVersion).toBe(CLAUDE_CODE_HISTORY_READER_VERSION);
     const first = await reader.describeRanges({ ...call, cursor: null, maxRanges: 1, maxBytes: 4_096 });
     expect(first).toEqual({
-      ranges: [{
-        nativeRangeKey: 'entry:entry-user',
-        fidelity: 'ORIGINAL_COMPLETE',
-        missingReason: null,
-        compressionSource: null,
-        estimatedLossNote: null,
-        plannedEventCount: 1,
-        ...historyEventContentCut([{
-          nativeTurnId: 'entry-user', eventKind: 'USER_PROMPT_SUBMITTED', payload: 'exact prompt', occurredAtMs: 1_000, stopCycle: null,
-        }]),
-      }],
+      ranges: [
+        {
+          nativeRangeKey: 'entry:entry-user',
+          fidelity: 'ORIGINAL_COMPLETE',
+          missingReason: null,
+          compressionSource: null,
+          estimatedLossNote: null,
+          plannedEventCount: 1,
+          ...historyEventContentCut([
+            {
+              nativeTurnId: 'entry-user',
+              eventKind: 'USER_PROMPT_SUBMITTED',
+              payload: 'exact prompt',
+              occurredAtMs: 1_000,
+              stopCycle: null,
+            },
+          ]),
+        },
+      ],
       nextCursor: 'offset:1',
       complete: false,
     });
     const remainder = await reader.describeRanges({ ...call, cursor: first.nextCursor, maxRanges: 4, maxBytes: 4_096 });
     expect(remainder.ranges).toEqual([
-      expect.objectContaining({ nativeRangeKey: 'entry:entry-assistant', fidelity: 'ORIGINAL_PARTIAL', plannedEventCount: 1 }),
-      expect.objectContaining({ nativeRangeKey: 'entry:entry-unavailable', fidelity: 'UNAVAILABLE', plannedEventCount: 0, contentSha256: null }),
+      expect.objectContaining({
+        nativeRangeKey: 'entry:entry-assistant',
+        fidelity: 'ORIGINAL_PARTIAL',
+        plannedEventCount: 1,
+      }),
+      expect.objectContaining({
+        nativeRangeKey: 'entry:entry-unavailable',
+        fidelity: 'UNAVAILABLE',
+        plannedEventCount: 0,
+        contentSha256: null,
+      }),
     ]);
   });
 
   it('pages exact event payloads and never substitutes unavailable content', async () => {
     const reader = new ClaudeCodeConversationHistoryReader(source());
     await reader.describeRanges({ ...call, cursor: null, maxRanges: 8, maxBytes: 4_096 });
-    await expect(reader.readRangeEvents({
-      ...call, nativeRangeKey: 'entry:entry-assistant', cursor: null, maxEvents: 8, maxBytes: 4_096,
-    })).resolves.toEqual({
-      events: [{
-        nativeTurnId: 'entry-assistant', eventKind: 'ASSISTANT_STOP_OBSERVED', payload: 'visible answer', occurredAtMs: 2_000, stopCycle: 1,
-      }],
+    await expect(
+      reader.readRangeEvents({
+        ...call,
+        nativeRangeKey: 'entry:entry-assistant',
+        cursor: null,
+        maxEvents: 8,
+        maxBytes: 4_096,
+      }),
+    ).resolves.toEqual({
+      events: [
+        {
+          nativeTurnId: 'entry-assistant',
+          eventKind: 'ASSISTANT_STOP_OBSERVED',
+          payload: 'visible answer',
+          occurredAtMs: 2_000,
+          stopCycle: 1,
+        },
+      ],
       nextCursor: null,
       complete: true,
     });
-    await expect(reader.readRangeEvents({
-      ...call, nativeRangeKey: 'entry:entry-unavailable', cursor: null, maxEvents: 8, maxBytes: 4_096,
-    })).resolves.toEqual({ events: [], nextCursor: null, complete: true });
+    await expect(
+      reader.readRangeEvents({
+        ...call,
+        nativeRangeKey: 'entry:entry-unavailable',
+        cursor: null,
+        maxEvents: 8,
+        maxBytes: 4_096,
+      }),
+    ).resolves.toEqual({ events: [], nextCursor: null, complete: true });
   });
 
   it('rejects a foreign snapshot, unknown range, and non-progress page budget', async () => {
@@ -87,6 +128,8 @@ describe('ClaudeCodeConversationHistoryReader', () => {
     await expect(reader.describeRanges({ ...call, cursor: null, maxRanges: 1, maxBytes: 4_096 })).rejects.toThrow('CLAUDE_CODE_HISTORY_SESSION_MISMATCH');
     const valid = new ClaudeCodeConversationHistoryReader(source());
     await expect(valid.describeRanges({ ...call, cursor: null, maxRanges: 0, maxBytes: 4_096 })).rejects.toThrow('CLAUDE_CODE_HISTORY_PAGE_BUDGET_INVALID');
-    await expect(valid.readRangeEvents({ ...call, nativeRangeKey: 'entry:unknown', cursor: null, maxEvents: 1, maxBytes: 4_096 })).rejects.toThrow('CLAUDE_CODE_HISTORY_RANGE_UNKNOWN');
+    await expect(valid.readRangeEvents({ ...call, nativeRangeKey: 'entry:unknown', cursor: null, maxEvents: 1, maxBytes: 4_096 })).rejects.toThrow(
+      'CLAUDE_CODE_HISTORY_RANGE_UNKNOWN',
+    );
   });
 });

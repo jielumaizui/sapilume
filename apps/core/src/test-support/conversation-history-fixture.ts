@@ -17,16 +17,13 @@ import {
   type ConversationHistoryRangeReport,
   type ConversationHistoryReader,
 } from '../modules/source-evidence/source-conversation-history-contract.js';
-import { SourceConversationHistory } from '../modules/source-evidence/source-conversation-history.js';
+import type { SourceConversationHistory } from '../modules/source-evidence/source-conversation-history.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
-const readerRegistries = new WeakMap<
-  SourceConversationHistory,
-  Map<string, ConversationHistoryReader>
->();
+const readerRegistries = new WeakMap<SourceConversationHistory, Map<string, ConversationHistoryReader>>();
 
 export function sha256(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
@@ -66,9 +63,7 @@ export class SyntheticHistoryReader implements ConversationHistoryReader {
     return {
       ranges: page.ranges.map((range) => {
         const rangeEvents = this.events.get(range.nativeRangeKey);
-        return rangeEvents === undefined || range.fidelity === 'UNAVAILABLE'
-          ? range
-          : { ...range, ...historyEventContentCut(rangeEvents) };
+        return rangeEvents === undefined || range.fidelity === 'UNAVAILABLE' ? range : { ...range, ...historyEventContentCut(rangeEvents) };
       }),
       nextCursor: page.nextCursor,
       complete: page.complete,
@@ -97,15 +92,11 @@ export function rangeReport(
   plannedEventCount: number,
   extra: Partial<ConversationHistoryRangeReport> = {},
 ): ConversationHistoryRangeReport {
-  const contentCut = fidelity === 'UNAVAILABLE'
-    ? { contentSha256: null, contentByteLength: 0 }
-    : historyEventContentCut([]);
+  const contentCut = fidelity === 'UNAVAILABLE' ? { contentSha256: null, contentByteLength: 0 } : historyEventContentCut([]);
   return {
     nativeRangeKey,
     fidelity,
-    missingReason: fidelity === 'UNAVAILABLE' || fidelity === 'ORIGINAL_PARTIAL'
-      ? 'native log segment rotated away'
-      : null,
+    missingReason: fidelity === 'UNAVAILABLE' || fidelity === 'ORIGINAL_PARTIAL' ? 'native log segment rotated away' : null,
     compressionSource: fidelity === 'COMPRESSED' ? 'native compaction marker' : null,
     estimatedLossNote: fidelity === 'COMPRESSED' ? 'tool outputs folded into the summary' : null,
     plannedEventCount,
@@ -114,11 +105,7 @@ export function rangeReport(
   };
 }
 
-export function historyEvent(
-  nativeTurnId: string,
-  eventKind: ConversationHistoryEvent['eventKind'],
-  payload: string,
-): ConversationHistoryEvent {
+export function historyEvent(nativeTurnId: string, eventKind: ConversationHistoryEvent['eventKind'], payload: string): ConversationHistoryEvent {
   return {
     nativeTurnId,
     eventKind,
@@ -139,9 +126,7 @@ export function conversationHistoryHarness(options: { importDeadlineMs?: number 
   const readModelStore = new ReadModelStore(database);
   const repository = new SqliteSourceEvidenceRepository(database, readModelStore);
   const barriers = new Map<string, { generation: number; sourceGeneration: number }>();
-  const dataLifecycle = new DataLifecycle(
-    new SqliteDataLifecycleRepository(database, readModelStore),
-  );
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModelStore));
   const sourceEvidence = new SourceEvidence(repository, {
     deletionBarrierFor: (_targetType, targetKey) => barriers.get(targetKey) ?? null,
   });
@@ -223,11 +208,7 @@ export async function driveHistoryImport(history: SourceConversationHistory): Pr
   }
 }
 
-export function registerSyntheticStream(
-  history: SourceConversationHistory,
-  reader: SyntheticHistoryReader,
-  nativeSessionId = 'session-1',
-) {
+export function registerSyntheticStream(history: SourceConversationHistory, reader: SyntheticHistoryReader, nativeSessionId = 'session-1') {
   readerRegistries.get(history)?.set(`${reader.readerId}@${reader.readerVersion}`, reader);
   return history.registerHistoryStream({
     userId: 'user-1',
@@ -249,25 +230,28 @@ export function acceptLiveTurn(
     payload: string;
   },
 ) {
-  const accepted = sourceEvidence.connectorCapture.accept({
-    agentRegistrationId: 'agent-1',
-    connectorInstallationId: 'installation-1',
-    nativeSessionId: 'session-1',
-    nativeTurnId: input.nativeTurnId,
-    eventKind: input.eventKind,
-    origin: 'LIVE',
-    bridgeRequestId: `live-${input.nativeTurnId}-${input.eventKind}`,
-    agentSessionGeneration: 1,
-    permissionGeneration: 1,
-    deletionGenerationObserved: 0,
-    stopCycle: input.eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
-    stopHookActive: input.eventKind === 'ASSISTANT_STOP_OBSERVED' ? true : null,
-    payloadSha256: sha256(input.payload),
-    payload: input.payload,
-    cwdHint: null,
-    occurredAtMs: 1,
-    capturedAtMs: 2,
-  }, { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 });
+  const accepted = sourceEvidence.connectorCapture.accept(
+    {
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      nativeTurnId: input.nativeTurnId,
+      eventKind: input.eventKind,
+      origin: 'LIVE',
+      bridgeRequestId: `live-${input.nativeTurnId}-${input.eventKind}`,
+      agentSessionGeneration: 1,
+      permissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      stopCycle: input.eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
+      stopHookActive: input.eventKind === 'ASSISTANT_STOP_OBSERVED' ? true : null,
+      payloadSha256: sha256(input.payload),
+      payload: input.payload,
+      cwdHint: null,
+      occurredAtMs: 1,
+      capturedAtMs: 2,
+    },
+    { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 },
+  );
   if (accepted.inboxId === null) throw new Error('live acceptance without inbox');
   return { accepted, drained: drainer.drainInboxEvent(accepted.inboxId) };
 }
@@ -277,7 +261,5 @@ export function revisionFacts(database: SqliteDatabase) {
     revision_kind: string;
     origin: string;
     native_turn_id: string | null;
-  }>(
-    `SELECT revision_kind, origin, native_turn_id FROM se_source_revisions ORDER BY revision_seq`,
-  );
+  }>(`SELECT revision_kind, origin, native_turn_id FROM se_source_revisions ORDER BY revision_seq`);
 }

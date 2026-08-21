@@ -20,11 +20,7 @@ export interface HiveTileWindow {
   readonly maxTileR: number;
 }
 
-export function hivePosition(
-  cell: Pick<HiveCell, 'axialQ' | 'axialR'>,
-  scale: number,
-  pan: HivePan,
-): HivePan {
+export function hivePosition(cell: Pick<HiveCell, 'axialQ' | 'axialR'>, scale: number, pan: HivePan): HivePan {
   return {
     x: pan.x + scale * HIVE_HEX_RADIUS * Math.sqrt(3) * (cell.axialQ + cell.axialR / 2),
     y: pan.y + scale * HIVE_HEX_RADIUS * 1.5 * cell.axialR,
@@ -40,11 +36,7 @@ function axialAt(x: number, y: number, scale: number, pan: HivePan) {
 }
 
 /** The exact visible axial tile bounds; the request stays below the API cell cap. */
-export function visibleHiveTileWindow(
-  viewport: HiveViewport,
-  scale: number,
-  pan: HivePan,
-): HiveTileWindow {
+export function visibleHiveTileWindow(viewport: HiveViewport, scale: number, pan: HivePan): HiveTileWindow {
   const corners = [
     axialAt(0, 0, scale, pan),
     axialAt(viewport.width, 0, scale, pan),
@@ -73,12 +65,12 @@ export function fitHiveView(cells: readonly HiveCell[], viewport: HiveViewport):
   const maxX = Math.max(...world.map((point) => point.x)) + HIVE_HEX_RADIUS;
   const minY = Math.min(...world.map((point) => point.y)) - HIVE_HEX_RADIUS;
   const maxY = Math.max(...world.map((point) => point.y)) + HIVE_HEX_RADIUS;
-  const scale = Math.max(0.8, Math.min(2.4, Math.min(viewport.width * 0.82 / (maxX - minX), viewport.height * 0.82 / (maxY - minY))));
+  const scale = Math.max(0.8, Math.min(2.4, Math.min((viewport.width * 0.82) / (maxX - minX), (viewport.height * 0.82) / (maxY - minY))));
   return {
     scale,
     pan: {
-      x: viewport.width / 2 - scale * (minX + maxX) / 2,
-      y: viewport.height / 2 - scale * (minY + maxY) / 2,
+      x: viewport.width / 2 - (scale * (minX + maxX)) / 2,
+      y: viewport.height / 2 - (scale * (minY + maxY)) / 2,
     },
   };
 }

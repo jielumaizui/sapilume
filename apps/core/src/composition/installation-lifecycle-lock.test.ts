@@ -2,14 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  acquireInstallationLifecycleLock,
-  InstallationLifecycleInProgress,
-} from './installation-lifecycle-lock.js';
+import { acquireInstallationLifecycleLock, InstallationLifecycleInProgress } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('shared installation lifecycle lock', () => {
   it('serializes Core and installer through one control-root owner', () => {

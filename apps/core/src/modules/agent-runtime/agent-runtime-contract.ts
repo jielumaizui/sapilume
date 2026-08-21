@@ -19,26 +19,11 @@ export const RunCoordinationRecordSchema = z
   .strict();
 export type RunCoordinationRecord = z.infer<typeof RunCoordinationRecordSchema>;
 
-export const ContextDeliveryOutcomeSchema = z.enum([
-  'PREPARED',
-  'EMPTY',
-  'TIMEOUT',
-  'INDEX_STALE',
-  'UNAVAILABLE',
-  'REJECTED',
-]);
+export const ContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);
 export type ContextDeliveryOutcome = z.infer<typeof ContextDeliveryOutcomeSchema>;
 
-export const CommittedContextDeliveryOutcomeSchema = z.enum([
-  'PREPARED',
-  'EMPTY',
-  'INDEX_STALE',
-  'UNAVAILABLE',
-  'REJECTED',
-]);
-export type CommittedContextDeliveryOutcome = z.infer<
-  typeof CommittedContextDeliveryOutcomeSchema
->;
+export const CommittedContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);
+export type CommittedContextDeliveryOutcome = z.infer<typeof CommittedContextDeliveryOutcomeSchema>;
 
 export const ContextDeliveryResultSchema = z
   .object({
@@ -50,15 +35,12 @@ export const ContextDeliveryResultSchema = z
   })
   .strict()
   .superRefine((result, context) => {
-    const carriesPack =
-      result.outcome === 'PREPARED' || result.outcome === 'EMPTY';
+    const carriesPack = result.outcome === 'PREPARED' || result.outcome === 'EMPTY';
     if (carriesPack !== (result.contextPackIdentity !== null)) {
       context.addIssue({
         code: 'custom',
         path: ['contextPackIdentity'],
-        message: carriesPack
-          ? 'a delivered Context result requires a pack identity'
-          : 'a non-delivery Context result cannot carry a pack identity',
+        message: carriesPack ? 'a delivered Context result requires a pack identity' : 'a non-delivery Context result cannot carry a pack identity',
       });
     }
   });

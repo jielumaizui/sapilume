@@ -4,10 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
-import {
-  EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL,
-  EXCLUSIVE_SOURCE_CTE,
-} from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
+import { EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL, EXCLUSIVE_SOURCE_CTE } from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
@@ -22,10 +19,7 @@ import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
-import {
-  GARDEN_SUMMARY_SQL,
-  GardenSummaryReadModel,
-} from '../src/support/read-models/garden-summary-read-model.js';
+import { GARDEN_SUMMARY_SQL, GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { commitFileFixture } from '../src/test-support/source-evidence-fixture.js';
 import {
@@ -37,11 +31,7 @@ import {
   type IsolatedCore,
   type Metrics,
 } from './read-model-performance-harness.js';
-import {
-  buildCanonicalSourceCorpus,
-  canonicalSourceOwnerDigest,
-  convergeCanonicalSourceDerivation,
-} from './source-performance-fixture.js';
+import { buildCanonicalSourceCorpus, canonicalSourceOwnerDigest, convergeCanonicalSourceDerivation } from './source-performance-fixture.js';
 
 const roots: string[] = [];
 let database: SqliteDatabase | null = null;
@@ -55,20 +45,14 @@ const executedPerformanceCases = new Set<'source' | 'cascade'>();
 afterAll(async () => {
   if (database?.isOpen) database.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  if (expectedPerformanceCase !== undefined &&
-      (executedPerformanceCases.size !== 1 || !executedPerformanceCases.has(expectedPerformanceCase))) {
-    throw new Error(
-      `expected performance case ${expectedPerformanceCase}, executed ${
-        [...executedPerformanceCases].join(', ') || 'none'
-      }`,
-    );
+  if (expectedPerformanceCase !== undefined && (executedPerformanceCases.size !== 1 || !executedPerformanceCases.has(expectedPerformanceCase))) {
+    throw new Error(`expected performance case ${expectedPerformanceCase}, executed ${[...executedPerformanceCases].join(', ') || 'none'}`);
   }
 });
 
 function tenMiBParagraphCorpus(): Buffer {
   const target = 10 * 1024 * 1024;
-  const paragraphs = Array.from({ length: 5_120 }, (_, index) =>
-    `${index.toString().padStart(4, '0')} 中文🙂 ${'x'.repeat(2_020)}`);
+  const paragraphs = Array.from({ length: 5_120 }, (_, index) => `${index.toString().padStart(4, '0')} 中文🙂 ${'x'.repeat(2_020)}`);
   const prefix = Buffer.from(`${paragraphs.join('\r\n\r\n')}\r\n\r\n`, 'utf8');
   if (prefix.byteLength >= target) throw new Error('performance fixture exceeds the 10 MiB boundary');
   return Buffer.concat([prefix, Buffer.alloc(target - prefix.byteLength, 0x79)]);
@@ -213,11 +197,12 @@ async function waitForSourceDerivation(
       if (readiness.exactQuote === 'FAILED' || readiness.sources === 'FAILED') {
         throw new Error('Source owner-receipt convergence failed');
       }
-      const converged = derivation === 'exact-quote'
-        ? readiness.exactQuote === 'CURRENT'
-        : derivation === 'sources'
-          ? readiness.sources === 'CURRENT'
-          : readiness.exactQuote === 'CURRENT' && readiness.sources === 'CURRENT';
+      const converged =
+        derivation === 'exact-quote'
+          ? readiness.exactQuote === 'CURRENT'
+          : derivation === 'sources'
+            ? readiness.sources === 'CURRENT'
+            : readiness.exactQuote === 'CURRENT' && readiness.sources === 'CURRENT';
       if (converged) break;
       if (performance.now() - core.startedAtMs > 60_000) {
         const diagnostic = openDatabase(join(core.dataDir, 'sapilume.db'), 5_000);
@@ -227,14 +212,18 @@ async function waitForSourceDerivation(
              GROUP BY status ORDER BY status`,
           );
           const projections = diagnostic.all<{
-            projection_kind: string; status: string; count: number;
+            projection_kind: string;
+            status: string;
+            count: number;
           }>(
             `SELECT projection_kind, status, count(*) AS count
              FROM app_projection_work_receipts
              GROUP BY projection_kind, status ORDER BY projection_kind, status`,
           );
           const rows = diagnostic.get<{
-            sources: number; gardenSources: number; exactQuoteDocuments: number;
+            sources: number;
+            gardenSources: number;
+            exactQuoteDocuments: number;
           }>(
             `SELECT
                (SELECT count(*) FROM app_source_library_rows) AS sources,
@@ -244,7 +233,9 @@ async function waitForSourceDerivation(
           );
           throw new Error(
             `${derivation} convergence run ${run} exceeded 60 seconds: ${JSON.stringify({
-              exactQuote, projections, rows,
+              exactQuote,
+              projections,
+              rows,
             })}`,
           );
         } finally {
@@ -279,72 +270,55 @@ async function cascadePreviewThroughHttp(
   sourceId: string,
   ordinal: number,
 ): Promise<{ readonly bytes: number; readonly body: CascadePreviewBody }> {
-  const response = await fetch(
-    `${core.origin}/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`,
-    {
-      method: 'POST',
-      headers: {
-        origin: core.origin,
-        'content-type': 'application/json',
-        'x-sapilume-web-session': core.sessionToken,
-        'x-sapilume-csrf': core.csrfToken,
-      },
-      body: JSON.stringify({
-        requestId: `cascade-performance-${ordinal}-${randomUUID()}`,
-        mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
-        expectedSourceGeneration: 1,
-      }),
+  const response = await fetch(`${core.origin}/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`, {
+    method: 'POST',
+    headers: {
+      origin: core.origin,
+      'content-type': 'application/json',
+      'x-sapilume-web-session': core.sessionToken,
+      'x-sapilume-csrf': core.csrfToken,
     },
-  );
+    body: JSON.stringify({
+      requestId: `cascade-performance-${ordinal}-${randomUUID()}`,
+      mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+      expectedSourceGeneration: 1,
+    }),
+  });
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(response.status, bytes.toString('utf8')).toBe(200);
   return { bytes: bytes.byteLength, body: JSON.parse(bytes.toString('utf8')) as CascadePreviewBody };
 }
 
-async function cascadePreviewPageThroughHttp(
-  core: IsolatedCore,
-  previewId: string,
-  candidateCount: number,
-): Promise<number> {
-  const response = await fetch(
-    `${core.origin}/api/v1/source-deletion-previews/${encodeURIComponent(previewId)}/items?afterOrdinal=-1&limit=100`,
-    {
-      headers: {
-        origin: core.origin,
-        'x-sapilume-web-session': core.sessionToken,
-      },
+async function cascadePreviewPageThroughHttp(core: IsolatedCore, previewId: string, candidateCount: number): Promise<number> {
+  const response = await fetch(`${core.origin}/api/v1/source-deletion-previews/${encodeURIComponent(previewId)}/items?afterOrdinal=-1&limit=100`, {
+    headers: {
+      origin: core.origin,
+      'x-sapilume-web-session': core.sessionToken,
     },
-  );
+  });
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(response.status, bytes.toString('utf8')).toBe(200);
   const body = JSON.parse(bytes.toString('utf8')) as { items?: unknown[]; nextOrdinal?: unknown };
   expect(body.items).toHaveLength(Math.min(candidateCount, 100));
-  expect(body.nextOrdinal === null ? null : typeof body.nextOrdinal)
-    .toBe(candidateCount > 100 ? 'number' : null);
+  expect(body.nextOrdinal === null ? null : typeof body.nextOrdinal).toBe(candidateCount > 100 ? 'number' : null);
   return bytes.byteLength;
 }
 
-async function confirmCascadeThroughHttp(
-  core: IsolatedCore,
-  preview: CascadePreviewBody,
-): Promise<number> {
-  const response = await fetch(
-    `${core.origin}/api/v1/sources/${encodeURIComponent(preview.sourceId)}`,
-    {
-      method: 'DELETE',
-      headers: {
-        origin: core.origin,
-        'content-type': 'application/json',
-        'x-sapilume-web-session': core.sessionToken,
-        'x-sapilume-csrf': core.csrfToken,
-      },
-      body: JSON.stringify({
-        mode: preview.mode,
-        previewId: preview.previewId,
-        confirm: true,
-      }),
+async function confirmCascadeThroughHttp(core: IsolatedCore, preview: CascadePreviewBody): Promise<number> {
+  const response = await fetch(`${core.origin}/api/v1/sources/${encodeURIComponent(preview.sourceId)}`, {
+    method: 'DELETE',
+    headers: {
+      origin: core.origin,
+      'content-type': 'application/json',
+      'x-sapilume-web-session': core.sessionToken,
+      'x-sapilume-csrf': core.csrfToken,
     },
-  );
+    body: JSON.stringify({
+      mode: preview.mode,
+      previewId: preview.previewId,
+      confirm: true,
+    }),
+  });
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(response.status, bytes.toString('utf8')).toBe(200);
   expect(JSON.parse(bytes.toString('utf8'))).toMatchObject({
@@ -361,23 +335,20 @@ async function rejectedCascadePreviewThroughHttp(
   ordinal: number,
 ): Promise<{ readonly elapsedMs: number; readonly bytes: number }> {
   const started = performance.now();
-  const response = await fetch(
-    `${core.origin}/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`,
-    {
-      method: 'POST',
-      headers: {
-        origin: core.origin,
-        'content-type': 'application/json',
-        'x-sapilume-web-session': core.sessionToken,
-        'x-sapilume-csrf': core.csrfToken,
-      },
-      body: JSON.stringify({
-        requestId: `cascade-overcap-${ordinal}-${randomUUID()}`,
-        mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
-        expectedSourceGeneration: 1,
-      }),
+  const response = await fetch(`${core.origin}/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`, {
+    method: 'POST',
+    headers: {
+      origin: core.origin,
+      'content-type': 'application/json',
+      'x-sapilume-web-session': core.sessionToken,
+      'x-sapilume-csrf': core.csrfToken,
     },
-  );
+    body: JSON.stringify({
+      requestId: `cascade-overcap-${ordinal}-${randomUUID()}`,
+      mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+      expectedSourceGeneration: 1,
+    }),
+  });
   const bytes = Buffer.from(await response.arrayBuffer());
   expect(response.status, bytes.toString('utf8')).toBe(413);
   expect(JSON.parse(bytes.toString('utf8'))).toMatchObject({
@@ -436,10 +407,7 @@ async function measureIsolatedImportSample(
     const samplingLoop = (async () => {
       while (sampling) {
         const started = performance.now();
-        const [health, rss] = await Promise.all([
-          fetch(`${core.origin}/health/live`),
-          residentBytes(pid),
-        ]);
+        const [health, rss] = await Promise.all([fetch(`${core.origin}/health/live`), residentBytes(pid)]);
         const bytes = Buffer.from(await health.arrayBuffer());
         expect(health.status).toBe(200);
         expect(bytes.byteLength).toBeLessThanOrEqual(64 * 1024);
@@ -479,7 +447,10 @@ async function measureIsolatedImports(payload: Buffer, warmups: number): Promise
   return {
     samples: measured.map(({ elapsedMs }) => elapsedMs),
     rssDeltaBytes: Math.max(...measured.map(({ rssDeltaBytes }) => rssDeltaBytes)),
-    lagP99Ms: percentile(measured.map(({ lagMs }) => lagMs), 0.99),
+    lagP99Ms: percentile(
+      measured.map(({ lagMs }) => lagMs),
+      0.99,
+    ),
     maxResponseBytes: Math.max(...measured.map(({ responseBytes }) => responseBytes), 0),
   };
 }
@@ -492,13 +463,21 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     const payload = tenMiBParagraphCorpus();
     const coldImportMetrics = await measureIsolatedImports(payload, 0);
     expectLatency('10 MiB HTTP import (cold)', coldImportMetrics, {
-      p95: 1_500, p99: 2_000, max: 2_500,
-      rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024,
+      p95: 1_500,
+      p99: 2_000,
+      max: 2_500,
+      rss: 192 * 1024 * 1024,
+      lag: 75,
+      response: 64 * 1024,
     });
     const hotImportMetrics = await measureIsolatedImports(payload, 3);
     expectLatency('10 MiB HTTP import (hot)', hotImportMetrics, {
-      p95: 1_500, p99: 2_000, max: 2_500,
-      rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024,
+      p95: 1_500,
+      p99: 2_000,
+      max: 2_500,
+      rss: 192 * 1024 * 1024,
+      lag: 75,
+      response: 64 * 1024,
     });
 
     const root = mkdtempSync(join(tmpdir(), 'sapilume-source-performance-'));
@@ -529,7 +508,9 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       rmSync(runDataDir, { recursive: true, force: true });
     }
     expectSourceConvergence('300k exact-quote index owner regression ceiling', exactIndexRuns, {
-      p95: 45_000, p99: 60_000, max: 60_000,
+      p95: 45_000,
+      p99: 60_000,
+      max: 60_000,
     });
 
     const sourceProjectionBase = join(root, 'source-projection-base');
@@ -553,7 +534,9 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       else rmSync(runDataDir, { recursive: true, force: true });
     }
     expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, {
-      p95: 45_000, p99: 60_000, max: 60_000,
+      p95: 45_000,
+      p99: 60_000,
+      max: 60_000,
     });
 
     const jointDataDir = join(root, 'joint-run');
@@ -563,7 +546,9 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     try {
       const joint = await waitForSourceDerivation(jointCore, 'joint', 1);
       expectSourceConvergence('300k Source exact-index and projection linkage', [joint], {
-        p95: 60_000, p99: 60_000, max: 60_000,
+        p95: 60_000,
+        p99: 60_000,
+        max: 60_000,
       });
     } finally {
       await jointCore.close();
@@ -575,9 +560,10 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       backlogCount: 0,
       ownerWatermark: 300_000,
     });
-    expect(database.get(
-      `SELECT status, count(*) AS count FROM se_exact_quote_index_work GROUP BY status`,
-    )).toEqual({ status: 'done', count: 300_000 });
+    expect(database.get(`SELECT status, count(*) AS count FROM se_exact_quote_index_work GROUP BY status`)).toEqual({
+      status: 'done',
+      count: 300_000,
+    });
     expect(new ReadModelStore(database).status('garden')).toMatchObject({
       readiness: 'CURRENT',
       backlogCount: 0,
@@ -594,21 +580,14 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     expect(Math.max(...gardenSamples), '300k Garden summary max').toBeLessThanOrEqual(10);
     const gardenSummaryPlan = database
       .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${GARDEN_SUMMARY_SQL}`)
-      .map((row) => row.detail).join('\n');
+      .map((row) => row.detail)
+      .join('\n');
     expect(gardenSummaryPlan).toContain('SEARCH garden USING INTEGER PRIMARY KEY (rowid=?)');
-    expect(gardenSummaryPlan).toContain(
-      'SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)',
-    );
-    expect(canonicalSourceOwnerDigest(database), 'derived owners must not mutate canonical Source facts')
-      .toBe(corpus.ownerDigest);
+    expect(gardenSummaryPlan).toContain('SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)');
+    expect(canonicalSourceOwnerDigest(database), 'derived owners must not mutate canonical Source facts').toBe(corpus.ownerDigest);
     const mutationReadModels = new ReadModelStore(database);
-    const mutationDataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(database, mutationReadModels),
-    );
-    const mutationSourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(database, mutationReadModels),
-      mutationDataLifecycle,
-    );
+    const mutationDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, mutationReadModels));
+    const mutationSourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, mutationReadModels), mutationDataLifecycle);
     const quoteDocumentId = database.get<{ document_id: number }>(
       'SELECT document_id FROM se_exact_quote_documents WHERE evidence_id = ?',
       quoteSource.evidenceId,
@@ -628,44 +607,51 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     const quoteCore = await startIsolatedCore(dataDir);
     try {
       const short = await resolveExactQuoteThroughHttp(quoteCore, '短', -4);
-      expect(short.body).toMatchObject({ outcome: 'FINAL', finalResult: 'NEEDS_TARGET', detailCode: 'TARGET_QUOTE_TOO_SHORT' });
+      expect(short.body).toMatchObject({
+        outcome: 'FINAL',
+        finalResult: 'NEEDS_TARGET',
+        detailCode: 'TARGET_QUOTE_TOO_SHORT',
+      });
       const threeScalar = await resolveExactQuoteThroughHttp(quoteCore, 'ζet', -3);
       expect(threeScalar.body['outcome']).toBe('FINAL');
       const missing = await resolveExactQuoteThroughHttp(quoteCore, 'not present anywhere', -2);
       expect(missing.body).toMatchObject({ outcome: 'PROCESSING', finalResult: null });
       const ambiguous = await resolveExactQuoteThroughHttp(quoteCore, repeatedQuote, -1);
-      expect(ambiguous.body).toMatchObject({ outcome: 'FINAL', finalResult: 'NEEDS_TARGET', detailCode: 'TARGET_QUOTE_AMBIGUOUS' });
+      expect(ambiguous.body).toMatchObject({
+        outcome: 'FINAL',
+        finalResult: 'NEEDS_TARGET',
+        detailCode: 'TARGET_QUOTE_AMBIGUOUS',
+      });
 
-      const quoteMetrics = await measureConcurrentHttp(
-        quoteCore,
-        3,
-        30,
-        32,
-        async (ordinal) => {
-          const resolved = await resolveExactQuoteThroughHttp(quoteCore, quote, ordinal);
-          expect(resolved.body).toMatchObject({ outcome: 'FINAL', finalResult: 'MODEL_SETUP_REQUIRED' });
-          return resolved.bytes;
-        },
-      );
+      const quoteMetrics = await measureConcurrentHttp(quoteCore, 3, 30, 32, async (ordinal) => {
+        const resolved = await resolveExactQuoteThroughHttp(quoteCore, quote, ordinal);
+        expect(resolved.body).toMatchObject({ outcome: 'FINAL', finalResult: 'MODEL_SETUP_REQUIRED' });
+        return resolved.bytes;
+      });
       expectLatency('300k Source exact quote (32 concurrent HTTP requests)', quoteMetrics, {
-        p95: 100, p99: 200, max: 350,
-        rss: 64 * 1024 * 1024, lag: 25, response: 16 * 1024,
+        p95: 100,
+        p99: 200,
+        max: 350,
+        rss: 64 * 1024 * 1024,
+        lag: 25,
+        response: 16 * 1024,
       });
     } finally {
       await quoteCore.close();
     }
 
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
-    const quotePlan = database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN ${EXACT_QUOTE_CANDIDATES_SQL}`,
-      `"${quote}"`,
-    ).map(({ detail }) => detail).join('\n');
+    const quotePlan = database
+      .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${EXACT_QUOTE_CANDIDATES_SQL}`, `"${quote}"`)
+      .map(({ detail }) => detail)
+      .join('\n');
     expect(quotePlan).toContain('SCAN search VIRTUAL TABLE INDEX');
     expect(quotePlan).not.toMatch(/SCAN (?:evidence|revision|source|content|work)\b/u);
     expect(quotePlan.match(/USE TEMP B-TREE/g)).toEqual(['USE TEMP B-TREE']);
     database.close();
     database = null;
-});
+  },
+);
 
 it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'cascade')(
   'meets the high-fanout Source cascade preview and confirm gates',
@@ -683,80 +669,103 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const cascadeReadModels = new ReadModelStore(database);
-    const cascadeDataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(database, cascadeReadModels),
-    );
+    const cascadeDataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, cascadeReadModels));
     const cascadeSourceRepository = new SqliteSourceEvidenceRepository(database, cascadeReadModels);
     const cascadeSourceEvidence = new SourceEvidence(cascadeSourceRepository, cascadeDataLifecycle);
     const cognitionRepository = new SqliteCognitionRepository(database, cascadeReadModels);
     const cascadeSources: SourceFileImportCommit[] = [];
     for (let index = 0; index < 40; index += 1) {
       const bytes = Buffer.from(`cascade source ${index}`);
-      cascadeSources.push(await commitFileFixture(cascadeSourceEvidence, {
-        importRequestId: `cascade-source-import-${index}`,
-        fileOriginId: `cascade-source-origin-${index}`,
-        userId: 'user-1',
-        mode: 'IMPORT_ONLY',
-        displayName: `cascade-${index}.txt`,
-        permissionGeneration: 1,
-        originalBytes: bytes,
-        target: null,
-        receivedAtMs: 400_000 + index,
-      }));
+      cascadeSources.push(
+        await commitFileFixture(cascadeSourceEvidence, {
+          importRequestId: `cascade-source-import-${index}`,
+          fileOriginId: `cascade-source-origin-${index}`,
+          userId: 'user-1',
+          mode: 'IMPORT_ONLY',
+          displayName: `cascade-${index}.txt`,
+          permissionGeneration: 1,
+          originalBytes: bytes,
+          target: null,
+          receivedAtMs: 400_000 + index,
+        }),
+      );
     }
     cognitionRepository.insertTrigger({
-      triggerId: 'perf-trigger', kind: 'EXPLICIT_COMMAND', sourceRevisionId: cascadeSources[0]!.sourceRevisionId,
-      observedDeletionGeneration: 0, processorVersion: 'perf-v1', priority: 1, createdAtMs: 1,
+      triggerId: 'perf-trigger',
+      kind: 'EXPLICIT_COMMAND',
+      sourceRevisionId: cascadeSources[0]!.sourceRevisionId,
+      observedDeletionGeneration: 0,
+      processorVersion: 'perf-v1',
+      priority: 1,
+      createdAtMs: 1,
       requestIdFingerprint: null,
     });
     cognitionRepository.insertOperation({
-      operationId: 'perf-operation', operationKind: 'INTERPRETATION',
-      triggerId: 'perf-trigger', state: 'completed', inputDigest: 'perf',
-      permissionSnapshot: null, interpretationRounds: 0, retryCount: 0, nextRunAtMs: null,
-      waitingDeadlineMs: null, lastErrorCode: null, claimToken: null, claimedAtMs: null,
-      leaseUntilMs: null, resultRevisionId: null, failureCode: null, createdAtMs: 1,
-      updatedAtMs: 1, terminalAtMs: 1,
+      operationId: 'perf-operation',
+      operationKind: 'INTERPRETATION',
+      triggerId: 'perf-trigger',
+      state: 'completed',
+      inputDigest: 'perf',
+      permissionSnapshot: null,
+      interpretationRounds: 0,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: null,
+      claimedAtMs: null,
+      leaseUntilMs: null,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      terminalAtMs: 1,
     });
-    const seedCognitions = (
-      sourceIndex: number,
-      count: number,
-      statement: (index: number) => string,
-      additionalBasisSourceIndex: number | null = null,
-    ) => cognitionRepository.transact(() => {
-      const source = cascadeSources[sourceIndex]!;
-      const additionalBasis = additionalBasisSourceIndex === null
-        ? null
-        : cascadeSources[additionalBasisSourceIndex]!;
-      for (let index = 0; index < count; index += 1) {
-        cognitionRepository.insertCognitionWithFirstRevision({
-          cognitionId: `fanout-cognition-${sourceIndex}-${index}`,
-          revisionId: `fanout-revision-${sourceIndex}-${index}`,
-          statement: statement(index),
-          type: 'WorldClaim',
-          applicability: { summary: 'performance', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
-          allowedInfluence: ['RETRIEVAL'],
-          temporalValidity: { kind: 'STANDING' },
-          uncertainty: 0.1,
-          assertion: 'AUTO_DERIVED',
-          createdByOperationId: 'perf-operation',
-          basisSpanRefs: [
-            {
-              sourceId: source.sourceId,
-              sourceRevisionId: source.sourceRevisionId,
-              evidenceSpanId: source.evidenceSpanId,
-              ordinal: 0,
+    const seedCognitions = (sourceIndex: number, count: number, statement: (index: number) => string, additionalBasisSourceIndex: number | null = null) =>
+      cognitionRepository.transact(() => {
+        const source = cascadeSources[sourceIndex]!;
+        const additionalBasis = additionalBasisSourceIndex === null ? null : cascadeSources[additionalBasisSourceIndex]!;
+        for (let index = 0; index < count; index += 1) {
+          cognitionRepository.insertCognitionWithFirstRevision({
+            cognitionId: `fanout-cognition-${sourceIndex}-${index}`,
+            revisionId: `fanout-revision-${sourceIndex}-${index}`,
+            statement: statement(index),
+            type: 'WorldClaim',
+            applicability: {
+              summary: 'performance',
+              activities: [],
+              objects: [],
+              toolsTechnologies: [],
+              environments: [],
+              audiences: [],
             },
-            ...(additionalBasis === null ? [] : [{
-              sourceId: additionalBasis.sourceId,
-              sourceRevisionId: additionalBasis.sourceRevisionId,
-              evidenceSpanId: additionalBasis.evidenceSpanId,
-              ordinal: 1,
-            }]),
-          ],
-          createdAtMs: index + 2,
-        });
-      }
-    });
+            allowedInfluence: ['RETRIEVAL'],
+            temporalValidity: { kind: 'STANDING' },
+            uncertainty: 0.1,
+            assertion: 'AUTO_DERIVED',
+            createdByOperationId: 'perf-operation',
+            basisSpanRefs: [
+              {
+                sourceId: source.sourceId,
+                sourceRevisionId: source.sourceRevisionId,
+                evidenceSpanId: source.evidenceSpanId,
+                ordinal: 0,
+              },
+              ...(additionalBasis === null
+                ? []
+                : [
+                    {
+                      sourceId: additionalBasis.sourceId,
+                      sourceRevisionId: additionalBasis.sourceRevisionId,
+                      evidenceSpanId: additionalBasis.evidenceSpanId,
+                      ordinal: 1,
+                    },
+                  ]),
+            ],
+            createdAtMs: index + 2,
+          });
+        }
+      });
     // The four preview corpora are immutable owner truth and can be sampled by
     // distinct request receipts without cloning their Cognitions. Confirm is a
     // mutation, so its three warmups and thirty samples keep distinct Sources.
@@ -787,30 +796,27 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
         const expectedCount = sourceIndex === 0 ? 10_000 : 0;
         expect(preview.body.candidateCount).toBe(expectedCount);
         previewSamples.push(preview.body);
-        const pageBytes = await cascadePreviewPageThroughHttp(
-          cascadeCore,
-          preview.body.previewId,
-          expectedCount,
-        );
+        const pageBytes = await cascadePreviewPageThroughHttp(cascadeCore, preview.body.previewId, expectedCount);
         return Math.max(preview.bytes, pageBytes);
       });
       expectLatency('four-corpus cascade preview (production HTTP)', previewMetrics, {
-        p95: 1_500, p99: 2_500, max: 3_000,
-        rss: 256 * 1024 * 1024, lag: 75, response: 256 * 1024,
+        p95: 1_500,
+        p99: 2_500,
+        max: 3_000,
+        rss: 256 * 1024 * 1024,
+        lag: 75,
+        response: 256 * 1024,
       });
       expect(previewSamples).toHaveLength(27);
       expect(overCapSamples).toHaveLength(8);
-      expect(Math.max(...overCapSamples.map(({ elapsedMs }) => elapsedMs)), '50,001 candidate fail-fast')
-        .toBeLessThanOrEqual(500);
+      expect(Math.max(...overCapSamples.map(({ elapsedMs }) => elapsedMs)), '50,001 candidate fail-fast').toBeLessThanOrEqual(500);
 
       const limitPreview = await cascadePreviewThroughHttp(cascadeCore, cascadeSources[37]!.sourceId, 50_000);
       expect(limitPreview.body.candidateCount).toBe(50_000);
-      expect(await cascadePreviewPageThroughHttp(cascadeCore, limitPreview.body.previewId, 50_000))
-        .toBeLessThanOrEqual(256 * 1024);
+      expect(await cascadePreviewPageThroughHttp(cascadeCore, limitPreview.body.previewId, 50_000)).toBeLessThanOrEqual(256 * 1024);
       const bytesOverCap = await rejectedCascadePreviewThroughHttp(cascadeCore, cascadeSources[38]!.sourceId, 50_002);
       expect(bytesOverCap.elapsedMs, '32 MiB receipt fail-fast').toBeLessThanOrEqual(500);
-      expect(Math.max(...overCapSamples.map(({ bytes }) => bytes), bytesOverCap.bytes))
-        .toBeLessThanOrEqual(64 * 1024);
+      expect(Math.max(...overCapSamples.map(({ bytes }) => bytes), bytesOverCap.bytes)).toBeLessThanOrEqual(64 * 1024);
 
       const confirmMetrics = await measureConcurrentHttp(cascadeCore, 3, 30, 1, async (ordinal) => {
         const source = cascadeSources[ordinal + 4]!;
@@ -822,49 +828,56 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
       // parents/evidence and the Source barrier. This gate prevents regression
       // beyond the audited atomic-write envelope without faking async success.
       expectLatency('10k cascade confirm (production HTTP)', confirmMetrics, {
-        p95: 1_300, p99: 1_600, max: 1_800,
-        rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024,
+        p95: 1_300,
+        p99: 1_600,
+        max: 1_800,
+        rss: 192 * 1024 * 1024,
+        lag: 800,
+        response: 64 * 1024,
       });
     } finally {
       await cascadeCore.close();
     }
 
     database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM dl_source_deletion_previews AS preview
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM dl_source_deletion_previews AS preview
        JOIN json_each(?) AS rejected ON CAST(rejected.value AS TEXT) = preview.source_id`,
-      JSON.stringify([
-        cascadeSources[3]!.sourceId,
-        cascadeSources[38]!.sourceId,
-      ]),
-    )?.count).toBe(0);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`,
-    )?.count).toBe(330_000);
+        JSON.stringify([cascadeSources[3]!.sourceId, cascadeSources[38]!.sourceId]),
+      )?.count,
+    ).toBe(0);
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`)?.count).toBe(330_000);
 
-    const plan = (sql: string, ...parameters: Array<string | number>) => database!
-      .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...parameters)
-      .map(({ detail }) => detail).join('\n');
+    const plan = (sql: string, ...parameters: Array<string | number>) =>
+      database!
+        .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...parameters)
+        .map(({ detail }) => detail)
+        .join('\n');
     const sourceListCases = [
       {
         sql: `SELECT source_id FROM app_source_library_rows
               ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
-        parameters: [81], index: 'app_source_library_rows_received',
+        parameters: [81],
+        index: 'app_source_library_rows_received',
       },
       {
         sql: `SELECT source_id FROM app_source_library_rows WHERE source_kind = ?
               ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
-        parameters: ['FILE', 81], index: 'app_source_library_rows_kind',
+        parameters: ['FILE', 81],
+        index: 'app_source_library_rows_kind',
       },
       {
         sql: `SELECT source_id FROM app_source_library_rows WHERE coverage_state = ?
               ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
-        parameters: ['WAITING', 81], index: 'app_source_library_rows_coverage',
+        parameters: ['WAITING', 81],
+        index: 'app_source_library_rows_coverage',
       },
       {
         sql: `SELECT source_id FROM app_source_library_rows WHERE folder_id = ?
               ORDER BY received_at_ms DESC, source_id DESC LIMIT ?`,
-        parameters: ['folder-1', 81], index: 'app_source_library_rows_folder',
+        parameters: ['folder-1', 81],
+        index: 'app_source_library_rows_folder',
       },
     ] as const;
     for (const query of sourceListCases) {
@@ -917,13 +930,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     // DISTINCT is the intentional bounded de-duplication of overlapping chunks;
     // the FTS virtual index remains the driving table and the result stops at 2.
     expect(quotePlan.match(/USE TEMP B-TREE/g)).toEqual(['USE TEMP B-TREE']);
-    const quoteWorkPlan = plan(
-      EXACT_QUOTE_CLAIM_DUE_SQL,
-      'claim-token',
-      Date.now() + 60_000,
-      Date.now(),
-      100,
-    );
+    const quoteWorkPlan = plan(EXACT_QUOTE_CLAIM_DUE_SQL, 'claim-token', Date.now() + 60_000, Date.now(), 100);
     expect(quoteWorkPlan).toContain('se_exact_quote_index_work_due');
     expect(quoteWorkPlan).not.toContain('USE TEMP B-TREE');
     const quoteBatchPlan = plan(
@@ -940,7 +947,11 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     const quoteSettlePlan = plan(
       EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL,
       JSON.stringify(['receipt-1', 'receipt-2']),
-      Date.now(), 'receipt-1', 'claim-token', 'receipt-1', Date.now(),
+      Date.now(),
+      'receipt-1',
+      'claim-token',
+      'receipt-1',
+      Date.now(),
     );
     expect(quoteSettlePlan).toContain('sqlite_autoindex_se_exact_quote_index_work_1');
     expect(quoteSettlePlan).toContain('USING INTEGER PRIMARY KEY (rowid=?)');
@@ -960,19 +971,11 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     expect(cascadeCandidatePlan).not.toMatch(/SCAN (?:target_basis|cognition|other_basis|counted)\b/u);
     // GROUP BY de-duplicates/counts target BASIS links and ORDER BY freezes the
     // receipt order. Both stages are bounded by the exact 50,001 safety cap.
-    expect(cascadeCandidatePlan.match(/USE TEMP B-TREE FOR (?:GROUP BY|ORDER BY)/g)).toEqual([
-      'USE TEMP B-TREE FOR GROUP BY',
-      'USE TEMP B-TREE FOR ORDER BY',
-    ]);
-    const cascadeOverflowPlan = plan(
-      EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL,
-      JSON.stringify([cascadeSources[3]!.sourceRevisionId]), '', 4_096,
-    );
+    expect(cascadeCandidatePlan.match(/USE TEMP B-TREE FOR (?:GROUP BY|ORDER BY)/g)).toEqual(['USE TEMP B-TREE FOR GROUP BY', 'USE TEMP B-TREE FOR ORDER BY']);
+    const cascadeOverflowPlan = plan(EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL, JSON.stringify([cascadeSources[3]!.sourceRevisionId]), '', 4_096);
     expect(cascadeOverflowPlan).toContain('cg_revision_evidence_source_basis');
     expect(cascadeOverflowPlan).not.toMatch(/SCAN (?:target_basis|cognition|other_basis)\b/u);
-    expect(cascadeOverflowPlan.match(/USE TEMP B-TREE FOR (?:GROUP BY|ORDER BY)/g)).toEqual([
-      'USE TEMP B-TREE FOR GROUP BY',
-    ]);
+    expect(cascadeOverflowPlan.match(/USE TEMP B-TREE FOR (?:GROUP BY|ORDER BY)/g)).toEqual(['USE TEMP B-TREE FOR GROUP BY']);
     const previewMaintenancePlan = plan(
       `SELECT preview_id FROM dl_source_deletion_previews
        WHERE status = 'ACTIVE' AND expires_at_ms <= ?
@@ -991,27 +994,35 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'c
     );
     expect(completedOperationsPlan).toContain('dl_lifecycle_operations_completed');
     expect(completedOperationsPlan).not.toContain('USE TEMP B-TREE');
-    expect(plan(
-      `SELECT preview_id FROM dl_source_deletion_previews WHERE lifecycle_operation_id = ?`,
-      'operation-1',
-    )).toContain('dl_source_deletion_previews_operation');
+    expect(plan(`SELECT preview_id FROM dl_source_deletion_previews WHERE lifecycle_operation_id = ?`, 'operation-1')).toContain(
+      'dl_source_deletion_previews_operation',
+    );
 
     const planSql = `EXPLAIN QUERY PLAN SELECT cognitive_revision_id FROM cg_revision_evidence
       WHERE source_revision_id = ? AND link_role = 'BASIS'`;
-    const baselinePlan = database.all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
-      .map(({ detail }) => detail).join('\n');
+    const baselinePlan = database
+      .all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
+      .map(({ detail }) => detail)
+      .join('\n');
     expect(baselinePlan).toContain('cg_revision_evidence_source_basis');
     try {
       database.transaction(() => {
         database!.exec('DROP INDEX cg_revision_evidence_source_basis');
-        const mutated = database!.all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
-          .map(({ detail }) => detail).join('\n');
+        const mutated = database!
+          .all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
+          .map(({ detail }) => detail)
+          .join('\n');
         expect(mutated).not.toContain('cg_revision_evidence_source_basis');
         throw new RollbackMutation();
       });
     } catch (error) {
       if (!(error instanceof RollbackMutation)) throw error;
     }
-    expect(database.all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
-      .map(({ detail }) => detail).join('\n')).toContain('cg_revision_evidence_source_basis');
-});
+    expect(
+      database
+        .all<{ detail: string }>(planSql, cascadeSources[0]!.sourceRevisionId)
+        .map(({ detail }) => detail)
+        .join('\n'),
+    ).toContain('cg_revision_evidence_source_basis');
+  },
+);

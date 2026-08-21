@@ -7,10 +7,7 @@ export interface DiagnosticReadonlyDatabase {
 }
 
 /** Fixed-check child adapter; deliberately imports no vector or product writer runtime. */
-export function openDiagnosticReadonlyDatabase(
-  filePath: string,
-  busyTimeoutMs: number,
-): DiagnosticReadonlyDatabase {
+export function openDiagnosticReadonlyDatabase(filePath: string, busyTimeoutMs: number): DiagnosticReadonlyDatabase {
   if (!Number.isSafeInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > 300_000) {
     throw new Error('DIAGNOSTIC_SQLITE_BUSY_TIMEOUT_INVALID');
   }
@@ -22,7 +19,9 @@ export function openDiagnosticReadonlyDatabase(
     return Object.freeze({
       get: <T>(sql: string): T | undefined => driver.prepare(sql).get() as T | undefined,
       all: <T>(sql: string): T[] => driver.prepare(sql).all() as T[],
-      close: (): void => { driver.close(); },
+      close: (): void => {
+        driver.close();
+      },
     });
   } catch (error) {
     driver.close();

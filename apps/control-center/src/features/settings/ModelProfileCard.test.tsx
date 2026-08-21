@@ -51,9 +51,7 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
-  remoteProcessingGrants: [
-    'COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'EVIDENCE_ANSWER',
-  ],
+  remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'EVIDENCE_ANSWER'],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
@@ -76,33 +74,26 @@ const RERANKER_PROFILE: ModelProfileView = {
   remoteProcessingGrants: [],
 };
 
-function control<T extends HTMLInputElement | HTMLSelectElement>(
-  container: HTMLElement,
-  label: string,
-): T {
+function control<T extends HTMLInputElement | HTMLSelectElement>(container: HTMLElement, label: string): T {
   const element = container.querySelector<T>(`[aria-label="${label}"]`);
   if (element === null) throw new Error(`missing control: ${label}`);
   return element;
 }
 
-async function change(
-  element: HTMLInputElement | HTMLSelectElement,
-  value: string,
-): Promise<void> {
+async function change(element: HTMLInputElement | HTMLSelectElement, value: string): Promise<void> {
   await act(async () => {
-    const prototype = element instanceof HTMLSelectElement
-      ? HTMLSelectElement.prototype
-      : HTMLInputElement.prototype;
+    const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(element, value);
-    element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', {
-      bubbles: true,
-    }));
+    element.dispatchEvent(
+      new Event(element instanceof HTMLSelectElement ? 'change' : 'input', {
+        bubbles: true,
+      }),
+    );
   });
 }
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
-  const match = [...container.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent?.trim() === label);
+  const match = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === label);
   if (match === undefined) throw new Error(`missing button: ${label}`);
   return match;
 }
@@ -116,7 +107,9 @@ async function click(element: HTMLButtonElement): Promise<void> {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => { resolve = complete; });
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
   return { promise, resolve };
 }
 
@@ -130,8 +123,11 @@ describe('ModelProfileCard', () => {
     document.body.append(container);
     root = createRoot(container);
     vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
-      state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-      modelIdentityKind: null, expiresAtMs: null,
+      state: 'UNQUALIFIED',
+      qualifiedModes: 0,
+      executableModes: 1,
+      modelIdentityKind: null,
+      expiresAtMs: null,
     });
   });
 
@@ -143,9 +139,7 @@ describe('ModelProfileCard', () => {
   });
 
   it('renders every persisted non-secret field from the initial profile', () => {
-    const markup = renderToStaticMarkup(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={ACTIVE_PROFILE} />,
-    );
+    const markup = renderToStaticMarkup(<ModelProfileCard locale="en" role="LLM" initialProfile={ACTIVE_PROFILE} />);
 
     expect(markup).toContain('value="https://models.example.com/v1/chat/completions"');
     expect(markup).toContain('value="qwen3-production"');
@@ -157,11 +151,8 @@ describe('ModelProfileCard', () => {
   });
 
   it('saves the edited candidate including the write-only credential action', async () => {
-    const save = vi.spyOn(userControlClient, 'saveModelProfile')
-      .mockResolvedValue(CANDIDATE_PROFILE);
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={null} />,
-    ));
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
+    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={null} />));
 
     await change(control(container, 'Endpoint URL'), ACTIVE_PROFILE.endpointUrl);
     await change(control(container, 'Model ID'), ACTIVE_PROFILE.modelId);
@@ -186,12 +177,11 @@ describe('ModelProfileCard', () => {
   });
 
   it('runs candidate smoke, activation and exact remote grant as one stateful workflow', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile')
-      .mockResolvedValue(VERIFIED_PROFILE);
-    const activate = vi.spyOn(userControlClient, 'activateModelProfile')
-      .mockResolvedValue(ACTIVE_PROFILE);
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockResolvedValue(VERIFIED_PROFILE);
+    const activate = vi.spyOn(userControlClient, 'activateModelProfile').mockResolvedValue(ACTIVE_PROFILE);
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    const reload = vi.spyOn(userControlClient, 'modelProfile')
+    const reload = vi
+      .spyOn(userControlClient, 'modelProfile')
       .mockResolvedValueOnce({
         ...ACTIVE_PROFILE,
         remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
@@ -201,9 +191,7 @@ describe('ModelProfileCard', () => {
         remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION'],
       })
       .mockResolvedValueOnce(GRANTED_PROFILE);
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
     expect(smoke).toHaveBeenCalledWith('LLM', { profileId: 'llm-primary', expectedGeneration: 2 });
@@ -223,34 +211,48 @@ describe('ModelProfileCard', () => {
       destinationFingerprint: `sha256:${'d'.repeat(64)}`,
     });
     await click(button(container, 'Grant consolidation'));
-    expect(grant).toHaveBeenNthCalledWith(2, 'MODEL_PROCESSING', expect.objectContaining({
-      modelRole: 'LLM', modelPurpose: 'COGNITION_CONSOLIDATION',
-    }));
+    expect(grant).toHaveBeenNthCalledWith(
+      2,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_CONSOLIDATION',
+      }),
+    );
     await click(button(container, 'Grant evidence answers'));
-    expect(grant).toHaveBeenNthCalledWith(3, 'MODEL_PROCESSING', expect.objectContaining({
-      modelRole: 'LLM', modelPurpose: 'EVIDENCE_ANSWER',
-    }));
+    expect(grant).toHaveBeenNthCalledWith(
+      3,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'EVIDENCE_ANSWER',
+      }),
+    );
     expect(reload).toHaveBeenCalledTimes(3);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
   it('keeps synthetic qualification separate from real-content permission', async () => {
-    const qualify = vi.spyOn(userControlClient, 'qualifyEvidenceAnswer')
+    const qualify = vi
+      .spyOn(userControlClient, 'qualifyEvidenceAnswer')
       .mockResolvedValueOnce({
-        state: 'QUALIFIED', qualifiedModes: 4, executableModes: 4,
-        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+        state: 'QUALIFIED',
+        qualifiedModes: 4,
+        executableModes: 4,
+        modelIdentityKind: 'IMMUTABLE_REVISION',
+        expiresAtMs: null,
       })
       .mockResolvedValueOnce({
-        state: 'QUALIFIED', qualifiedModes: 4, executableModes: 4,
-        modelIdentityKind: 'MUTABLE_ALIAS', expiresAtMs: Date.UTC(2026, 7, 17),
+        state: 'QUALIFIED',
+        qualifiedModes: 4,
+        executableModes: 4,
+        modelIdentityKind: 'MUTABLE_ALIAS',
+        expiresAtMs: Date.UTC(2026, 7, 17),
       });
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />));
     await act(async () => Promise.resolve());
 
-    expect(container.querySelector('[data-testid="evidence-answer-qualification"]'))
-      .not.toBeNull();
+    expect(container.querySelector('[data-testid="evidence-answer-qualification"]')).not.toBeNull();
     await click(button(container, 'Qualify immutable revision'));
     expect(qualify).toHaveBeenCalledWith('IMMUTABLE_REVISION');
     expect(container.textContent).toContain('Qualified for 4/4 current retrieval combinations.');
@@ -260,136 +262,142 @@ describe('ModelProfileCard', () => {
   });
 
   it('does not let an obsolete qualification read overwrite the current profile snapshot', async () => {
-    const oldStatus = deferred<Awaited<ReturnType<
-      typeof userControlClient.evidenceAnswerQualificationStatus
-    >>>();
-    const currentStatus = deferred<Awaited<ReturnType<
-      typeof userControlClient.evidenceAnswerQualificationStatus
-    >>>();
-    vi.mocked(userControlClient.evidenceAnswerQualificationStatus)
-      .mockReturnValueOnce(oldStatus.promise)
-      .mockReturnValueOnce(currentStatus.promise);
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />,
-    ));
-    await act(async () => root.render(
-      <ModelProfileCard
-        locale="en"
-        role="LLM"
-        initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }}
-      />,
-    ));
-    await act(async () => currentStatus.resolve({
-      state: 'QUALIFIED', qualifiedModes: 3, executableModes: 3,
-      modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
-    }));
+    const oldStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
+    const currentStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
+    vi.mocked(userControlClient.evidenceAnswerQualificationStatus).mockReturnValueOnce(oldStatus.promise).mockReturnValueOnce(currentStatus.promise);
+    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />));
+    await act(async () =>
+      root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }} />),
+    );
+    await act(async () =>
+      currentStatus.resolve({
+        state: 'QUALIFIED',
+        qualifiedModes: 3,
+        executableModes: 3,
+        modelIdentityKind: 'IMMUTABLE_REVISION',
+        expiresAtMs: null,
+      }),
+    );
     expect(container.textContent).toContain('Qualified for 3/3');
 
-    await act(async () => oldStatus.resolve({
-      state: 'EXPIRED', qualifiedModes: 3, executableModes: 3,
-      modelIdentityKind: 'MUTABLE_ALIAS', expiresAtMs: 1,
-    }));
+    await act(async () =>
+      oldStatus.resolve({
+        state: 'EXPIRED',
+        qualifiedModes: 3,
+        executableModes: 3,
+        modelIdentityKind: 'MUTABLE_ALIAS',
+        expiresAtMs: 1,
+      }),
+    );
     expect(container.textContent).toContain('Qualified for 3/3');
     expect(container.textContent).not.toContain('qualification expired');
   });
 
   it('keeps a failed command visible and permits clearing an existing credential', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile')
-      .mockRejectedValue(new Error('synthetic failure'));
-    const save = vi.spyOn(userControlClient, 'saveModelProfile')
-      .mockResolvedValue(CANDIDATE_PROFILE);
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />,
-    ));
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockRejectedValue(new Error('synthetic failure'));
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
+    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
     expect(smoke).toHaveBeenCalledOnce();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'The change was not saved.',
-    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The change was not saved.');
 
     await change(control(container, 'Credential action'), 'clear');
     await click(button(container, 'Save candidate'));
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({
-      profileId: 'llm-primary',
-      expectedGeneration: 2,
-      credential: { action: 'clear' },
-    }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'llm-primary',
+        expectedGeneration: 2,
+        credential: { action: 'clear' },
+      }),
+    );
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('renders Embedding limits and starts only the explicit local vector rebuild', async () => {
     vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
-      readiness: 'CURRENT', active: null, building: null, failed: null,
+      readiness: 'CURRENT',
+      active: null,
+      building: null,
+      failed: null,
     });
     const rebuild = vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({
-      readiness: 'BUILDING', active: null, building: null, failed: null,
+      readiness: 'BUILDING',
+      active: null,
+      building: null,
+      failed: null,
     });
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />));
     expect(control<HTMLInputElement>(container, 'Vector dimension').value).toBe('1536');
     expect(container.querySelector('[aria-label="Input budget (tokens)"]')).toBeNull();
     await click(button(container, 'Rebuild vectors'));
     expect(rebuild).toHaveBeenCalledOnce();
-    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent)
-      .toContain('BUILDING');
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('BUILDING');
   });
 
   it('keeps Embedding Index and Query as two explicit exact grants', async () => {
     vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
-      readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
+      readiness: 'UNAVAILABLE',
+      active: null,
+      building: null,
+      failed: null,
     });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     vi.spyOn(userControlClient, 'modelProfile')
       .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
       .mockResolvedValueOnce(EMBEDDING_PROFILE);
-    await act(async () => root.render(
-      <ModelProfileCard
-        locale="en"
-        role="EMBEDDING"
-        initialProfile={{ ...EMBEDDING_PROFILE, remoteProcessingGrants: [] }}
-      />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={{ ...EMBEDDING_PROFILE, remoteProcessingGrants: [] }} />));
 
     await click(button(container, 'Grant index processing'));
-    expect(grant).toHaveBeenNthCalledWith(1, 'MODEL_PROCESSING', expect.objectContaining({
-      modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_INDEX',
-    }));
+    expect(grant).toHaveBeenNthCalledWith(
+      1,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_INDEX',
+      }),
+    );
     await click(button(container, 'Grant query processing'));
-    expect(grant).toHaveBeenNthCalledWith(2, 'MODEL_PROCESSING', expect.objectContaining({
-      modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
-    }));
+    expect(grant).toHaveBeenNthCalledWith(
+      2,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_QUERY',
+      }),
+    );
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
   it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
-    const save = vi.spyOn(userControlClient, 'saveModelProfile')
-      .mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({
       ...RERANKER_PROFILE,
       remoteProcessingGrants: ['RERANK'],
     });
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="RERANKER" initialProfile={{ ...RERANKER_PROFILE }} />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="RERANKER" initialProfile={{ ...RERANKER_PROFILE }} />));
 
     expect(control<HTMLInputElement>(container, 'Candidate limit').value).toBe('50');
     expect(container.querySelector('[aria-label="Vector dimension"]')).toBeNull();
     await change(control(container, 'Candidate limit'), '32');
     await click(button(container, 'Save candidate'));
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({
-      role: 'RERANKER', candidateLimit: 32,
-    }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'RERANKER',
+        candidateLimit: 32,
+      }),
+    );
 
-    await act(async () => root.render(
-      <ModelProfileCard locale="en" role="RERANKER" initialProfile={RERANKER_PROFILE} />,
-    ));
+    await act(async () => root.render(<ModelProfileCard locale="en" role="RERANKER" initialProfile={RERANKER_PROFILE} />));
     await click(button(container, 'Grant remote reranking'));
-    expect(grant).toHaveBeenCalledWith('MODEL_PROCESSING', expect.objectContaining({
-      modelRole: 'RERANKER', modelPurpose: 'RERANK',
-    }));
+    expect(grant).toHaveBeenCalledWith(
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'RERANKER',
+        modelPurpose: 'RERANK',
+      }),
+    );
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
@@ -406,13 +414,12 @@ describe('ModelProfileCard', () => {
       createdAtMs: 1,
       activatedAtMs: null,
     };
-    const status = vi.spyOn(userControlClient, 'vectorIndexStatus')
+    const status = vi
+      .spyOn(userControlClient, 'vectorIndexStatus')
       .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
       .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed });
     await act(async () => {
-      root.render(
-        <ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />,
-      );
+      root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
     });
     await act(async () => {
@@ -420,8 +427,7 @@ describe('ModelProfileCard', () => {
       await Promise.resolve();
     });
     expect(status).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent)
-      .toContain('Last rebuild failed: MODEL_OUTPUT_INVALID');
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('Last rebuild failed: MODEL_OUTPUT_INVALID');
     vi.useRealTimers();
   });
 });

@@ -20,9 +20,13 @@ import {
 
 const EXTENSION_VERSION_HEADER = 'x-sapilume-codex-extension-version';
 
-function parseResponse<T>(schema: {
-  safeParse(value: unknown): { success: true; data: T } | { success: false };
-}, value: unknown, message: string): T {
+function parseResponse<T>(
+  schema: {
+    safeParse(value: unknown): { success: true; data: T } | { success: false };
+  },
+  value: unknown,
+  message: string,
+): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new CoreClientError('CORE_RESPONSE_INVALID', message);
   return parsed.data;
@@ -35,14 +39,13 @@ function parseResponse<T>(schema: {
 export class CodexExtensionClient {
   private constructor(private readonly core: AgentConnectorCoreClient) {}
 
-  static async connect(options: {
-    dataDir?: string | undefined;
-    credentialReader?: CredentialReader | undefined;
-  }): Promise<CodexExtensionClient> {
-    return new CodexExtensionClient(await AgentConnectorCoreClient.connect({
-      dataDir: options.dataDir,
-      credentialReader: options.credentialReader ?? defaultCredentialReader(),
-    }));
+  static async connect(options: { dataDir?: string | undefined; credentialReader?: CredentialReader | undefined }): Promise<CodexExtensionClient> {
+    return new CodexExtensionClient(
+      await AgentConnectorCoreClient.connect({
+        dataDir: options.dataDir,
+        credentialReader: options.credentialReader ?? defaultCredentialReader(),
+      }),
+    );
   }
 
   async watchSessionEnd(request: CodexSessionEndWatchRequest): Promise<CodexSessionEndWatchResponse> {
@@ -58,10 +61,7 @@ export class CodexExtensionClient {
     );
   }
 
-  async cognitionCommand(
-    request: CodexCognitionCommandRequest,
-    bindingSecret: string,
-  ): Promise<CodexCognitionCommandResponse> {
+  async cognitionCommand(request: CodexCognitionCommandRequest, bindingSecret: string): Promise<CodexCognitionCommandResponse> {
     return parseResponse(
       CodexCognitionCommandResponseSchema,
       await this.core.extensionPost(
@@ -74,10 +74,7 @@ export class CodexExtensionClient {
     );
   }
 
-  async cognitionCommandStatus(
-    request: CodexCognitionCommandStatusRequest,
-    bindingSecret: string,
-  ): Promise<CodexCognitionCommandStatusResponse> {
+  async cognitionCommandStatus(request: CodexCognitionCommandStatusRequest, bindingSecret: string): Promise<CodexCognitionCommandStatusResponse> {
     return parseResponse(
       CodexCognitionCommandStatusResponseSchema,
       await this.core.extensionPost(
@@ -91,9 +88,4 @@ export class CodexExtensionClient {
   }
 }
 
-export {
-  CoreClientError,
-  defaultConnectorDataDir,
-  defaultCredentialReader as readKeychainCredential,
-  type CredentialReader,
-};
+export { CoreClientError, defaultConnectorDataDir, defaultCredentialReader as readKeychainCredential, type CredentialReader };

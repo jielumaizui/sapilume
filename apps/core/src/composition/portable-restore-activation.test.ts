@@ -5,28 +5,18 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import type {
-  PortableRestoreOperationStore,
-  PortableRestoreOperationView,
-} from '../modules/data-lifecycle/portable-restore-operation-contract.js';
+import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { InstallationLifecyclePayloadSchema, type ActivePair } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import {
-  attestStableCoreActivation,
-  finalizePortableRestoreActivation,
-  finalizePortableRestoreRollback,
-} from './lifecycle-activation.js';
+import { attestStableCoreActivation, finalizePortableRestoreActivation, finalizePortableRestoreRollback } from './lifecycle-activation.js';
 import { removeLifecycleDataGeneration } from './lifecycle-owned-artifact-cleanup.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { ensurePortableScratchRoot } from './portable-scratch-discipline.js';
-import {
-  PortableRestoreActivationCoordinator,
-  portableRestoreHandoffDigest,
-} from './portable-restore-activation.js';
+import { PortableRestoreActivationCoordinator, portableRestoreHandoffDigest } from './portable-restore-activation.js';
 import { applyStableLauncherTransition, type StableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
@@ -44,21 +34,44 @@ class OwnedService implements CoreServiceController {
   readonly serviceId = 'com.sapilume.restore-test';
   readonly definitionPath: string;
 
-  constructor(private readonly definition: string, root: string) {
+  constructor(
+    private readonly definition: string,
+    root: string,
+  ) {
     this.definitionPath = join(root, 'service.plist');
   }
 
-  renderDefinition(_descriptor: CoreServiceDescriptor): string { return this.definition; }
-  readInstalledDefinition(): string { return this.definition; }
-  install(): Promise<void> { return Promise.resolve(); }
-  kickstart(): Promise<void> { return Promise.resolve(); }
-  unload(): Promise<void> { return Promise.resolve(); }
+  renderDefinition(_descriptor: CoreServiceDescriptor): string {
+    return this.definition;
+  }
+  readInstalledDefinition(): string {
+    return this.definition;
+  }
+  install(): Promise<void> {
+    return Promise.resolve();
+  }
+  kickstart(): Promise<void> {
+    return Promise.resolve();
+  }
+  unload(): Promise<void> {
+    return Promise.resolve();
+  }
   removeDefinition(): void {}
-  uninstall(): Promise<void> { return Promise.resolve(); }
-  isLoaded(): Promise<boolean> { return Promise.resolve(true); }
-  loadedPid(): Promise<number> { return Promise.resolve(process.pid); }
-  ownsRuntime(): Promise<boolean> { return Promise.resolve(true); }
-  uninstallRecoveryAction(): string { return 'restore-test'; }
+  uninstall(): Promise<void> {
+    return Promise.resolve();
+  }
+  isLoaded(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  loadedPid(): Promise<number> {
+    return Promise.resolve(process.pid);
+  }
+  ownsRuntime(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  uninstallRecoveryAction(): string {
+    return 'restore-test';
+  }
 }
 
 function operationOwner(initial: PortableRestoreOperationView): {
@@ -67,14 +80,18 @@ function operationOwner(initial: PortableRestoreOperationView): {
   readonly replace: (value: PortableRestoreOperationView) => void;
 } {
   let operation = initial;
-  const unsupported = (): never => { throw new Error('unsupported test operation'); };
+  const unsupported = (): never => {
+    throw new Error('unsupported test operation');
+  };
   return {
     read: () => operation,
-    replace: (value) => { operation = value; },
+    replace: (value) => {
+      operation = value;
+    },
     store: {
       createPreviewed: unsupported,
-      find: (operationId) => operationId === operation.operationId ? operation : null,
-      findForUser: (userId) => userId === operation.userId ? operation : null,
+      find: (operationId) => (operationId === operation.operationId ? operation : null),
+      findForUser: (userId) => (userId === operation.userId ? operation : null),
       remove: unsupported,
       confirm: unsupported,
       beginStaging: unsupported,
@@ -175,7 +192,10 @@ function fixture() {
     schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' as const,
     platform: 'darwin' as const,
     canonicalPathSha256: '1'.repeat(64),
-    deviceIdDecimal: '1', inodeDecimal: '2', sizeBytesDecimal: '3', mtimeNsDecimal: '4',
+    deviceIdDecimal: '1',
+    inodeDecimal: '2',
+    sizeBytesDecimal: '3',
+    mtimeNsDecimal: '4',
     archiveSha256: '2'.repeat(64),
   };
   const operationBase = {
@@ -214,10 +234,27 @@ function fixture() {
   const store = new InstallationLifecycleStore(storePath);
   store.create(payload, baton);
   const coordinator = new PortableRestoreActivationCoordinator(store, operations.store);
-  const serviceDescriptor: CoreServiceDescriptor = { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' };
+  const serviceDescriptor: CoreServiceDescriptor = {
+    programArguments: [],
+    environment: {},
+    stdoutPath: '',
+    stderrPath: '',
+  };
   return {
-    installationRoot, generationsRoot, operationsRoot, storePath, store, coordinator, operations,
-    operationId, previousPair, targetPair, stagingValidationReceipt, baton, service, serviceDescriptor,
+    installationRoot,
+    generationsRoot,
+    operationsRoot,
+    storePath,
+    store,
+    coordinator,
+    operations,
+    operationId,
+    previousPair,
+    targetPair,
+    stagingValidationReceipt,
+    baton,
+    service,
+    serviceDescriptor,
     uiRoot: join(previousExecutableRoot, 'control-center'),
   };
 }
@@ -234,11 +271,7 @@ async function accept(value: ReturnType<typeof fixture>) {
   });
 }
 
-function transition(
-  value: ReturnType<typeof fixture>,
-  name: StableLauncherTransition,
-  attemptId?: string,
-): void {
+function transition(value: ReturnType<typeof fixture>, name: StableLauncherTransition, attemptId?: string): void {
   const current = value.store.read()!;
   value.store.compareAndSwap(current.launcherControl.storeRevision, value.baton, (payload) => ({
     ...payload,
@@ -312,17 +345,19 @@ describe('portable restore lifecycle activation owner', () => {
     transition(value, 'ACTIVATE_TARGET');
     const attemptId = randomUUID();
     transition(value, 'WRITE_TARGET_INTENT', attemptId);
-    await expect(attestStableCoreActivation({
-      storePath: value.storePath,
-      generationsRoot: value.generationsRoot,
-      baton: value.baton,
-      pair: value.targetPair,
-      launchAttemptToken: attemptId,
-      uiRoot: value.uiRoot,
-      nowMs: 30,
-      service: value.service,
-      serviceDescriptor: value.serviceDescriptor,
-    })).resolves.toBe(true);
+    await expect(
+      attestStableCoreActivation({
+        storePath: value.storePath,
+        generationsRoot: value.generationsRoot,
+        baton: value.baton,
+        pair: value.targetPair,
+        launchAttemptToken: attemptId,
+        uiRoot: value.uiRoot,
+        nowMs: 30,
+        service: value.service,
+        serviceDescriptor: value.serviceDescriptor,
+      }),
+    ).resolves.toBe(true);
     expect(value.store.read()).toMatchObject({
       storeVersion: 3,
       coordinatorPayload: {
@@ -340,30 +375,36 @@ describe('portable restore lifecycle activation owner', () => {
     const accepted = await accept(value);
     expect(accepted.oldDatabaseMarkedHandedOff).toBe(true);
     expect(accepted.store.coordinatorPayload.currentOperation).toMatchObject({
-      kind: 'PORTABLE_RESTORE_ACTIVATION', phasePayload: { phase: 'PREPARED' },
+      kind: 'PORTABLE_RESTORE_ACTIVATION',
+      phasePayload: { phase: 'PREPARED' },
     });
     transition(value, 'ADVANCE_PREPARED');
     transition(value, 'ACTIVATE_TARGET');
     const attemptId = randomUUID();
     transition(value, 'WRITE_TARGET_INTENT', attemptId);
-    await expect(attestStableCoreActivation({
-      storePath: value.storePath,
-      generationsRoot: value.generationsRoot,
-      baton: value.baton,
-      pair: value.targetPair,
-      launchAttemptToken: attemptId,
-      uiRoot: value.uiRoot,
-      nowMs: 30,
-      service: value.service,
-      serviceDescriptor: value.serviceDescriptor,
-    })).resolves.toBe(true);
+    await expect(
+      attestStableCoreActivation({
+        storePath: value.storePath,
+        generationsRoot: value.generationsRoot,
+        baton: value.baton,
+        pair: value.targetPair,
+        launchAttemptToken: attemptId,
+        uiRoot: value.uiRoot,
+        nowMs: 30,
+        service: value.service,
+        serviceDescriptor: value.serviceDescriptor,
+      }),
+    ).resolves.toBe(true);
     const completed = value.store.read()!;
     expect(completed.launcherControl).toMatchObject({
-      applicationBarrier: { mode: 'OPEN' }, operationControl: null,
+      applicationBarrier: { mode: 'OPEN' },
+      operationControl: null,
       installationState: { mode: 'ACTIVE', activePair: { pairId: value.targetPair.pairId } },
     });
     expect(completed.coordinatorPayload.terminalReceipts.at(-1)).toMatchObject({
-      operationId: value.operationId, outcome: 'COMPLETED', summaryCode: 'PORTABLE_RESTORE_COMPLETED',
+      operationId: value.operationId,
+      outcome: 'COMPLETED',
+      summaryCode: 'PORTABLE_RESTORE_COMPLETED',
     });
     expect(existsSync(join(value.operationsRoot, value.operationId))).toBe(false);
     expect(existsSync(value.previousPair.dataDir)).toBe(false);
@@ -383,24 +424,28 @@ describe('portable restore lifecycle activation owner', () => {
     transition(value, 'SWITCH_TO_PREVIOUS');
     const rollbackAttemptId = randomUUID();
     transition(value, 'WRITE_PREVIOUS_INTENT', rollbackAttemptId);
-    await expect(attestStableCoreActivation({
-      storePath: value.storePath,
-      generationsRoot: value.generationsRoot,
-      baton: value.baton,
-      pair: value.previousPair,
-      launchAttemptToken: rollbackAttemptId,
-      uiRoot: value.uiRoot,
-      nowMs: 40,
-      service: value.service,
-      serviceDescriptor: value.serviceDescriptor,
-    })).resolves.toBe(true);
+    await expect(
+      attestStableCoreActivation({
+        storePath: value.storePath,
+        generationsRoot: value.generationsRoot,
+        baton: value.baton,
+        pair: value.previousPair,
+        launchAttemptToken: rollbackAttemptId,
+        uiRoot: value.uiRoot,
+        nowMs: 40,
+        service: value.service,
+        serviceDescriptor: value.serviceDescriptor,
+      }),
+    ).resolves.toBe(true);
     const rolledBack = value.store.read()!;
     expect(rolledBack.launcherControl).toMatchObject({
-      applicationBarrier: { mode: 'OPEN' }, operationControl: null,
+      applicationBarrier: { mode: 'OPEN' },
+      operationControl: null,
       installationState: { mode: 'ACTIVE', activePair: { pairId: value.previousPair.pairId } },
     });
     expect(rolledBack.coordinatorPayload.terminalReceipts.at(-1)).toMatchObject({
-      operationId: value.operationId, outcome: 'ROLLED_BACK',
+      operationId: value.operationId,
+      outcome: 'ROLLED_BACK',
       summaryCode: 'PORTABLE_RESTORE_TARGET_CRASH_ROLLBACK',
     });
     expect(existsSync(value.targetPair.dataDir)).toBe(false);
@@ -510,7 +555,10 @@ describe('portable restore lifecycle activation owner', () => {
   it('refuses to reactivate a HANDED_OFF old row when the lifecycle owner is absent', async () => {
     const value = fixture();
     value.operations.replace({
-      ...value.operations.read(), state: 'HANDED_OFF', handedOffAtMs: 9, updatedAtMs: 9,
+      ...value.operations.read(),
+      state: 'HANDED_OFF',
+      handedOffAtMs: 9,
+      updatedAtMs: 9,
     });
     await expect(accept(value)).rejects.toThrow('old DB is inert');
     expect(value.store.read()!.launcherControl.storeRevision).toBe(0);
@@ -518,7 +566,10 @@ describe('portable restore lifecycle activation owner', () => {
 
   it('rejects target database drift at the final pre-PREPARED attestation', async () => {
     const value = fixture();
-    writeFileSync(join(value.targetPair.dataDir, 'sapilume.db'), 'drifted-restored-database', { flag: 'w', mode: 0o600 });
+    writeFileSync(join(value.targetPair.dataDir, 'sapilume.db'), 'drifted-restored-database', {
+      flag: 'w',
+      mode: 0o600,
+    });
     await expect(accept(value)).rejects.toThrow('receipt no longer attests');
     expect(value.store.read()!).toMatchObject({
       launcherControl: { applicationBarrier: { mode: 'OPEN' }, operationControl: null, launcherView: null },

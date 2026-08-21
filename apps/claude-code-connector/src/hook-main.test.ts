@@ -47,9 +47,15 @@ describe('Claude Code Hook bridge', () => {
     mkdirSync(join(claudeDir, 'projects', 'project'), { recursive: true });
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'b65d7bf4-a68f-4a55-bc9b-c733a7b9600d\n');
-    writeFileSync(transcriptPath, `${JSON.stringify({
-      type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', message: { content: 'private prompt' },
-    })}\n`);
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'native-turn-1',
+        message: { content: 'private prompt' },
+      })}\n`,
+    );
     calls = [];
     preflightEligible = false;
     contextEligible = false;
@@ -85,62 +91,75 @@ describe('Claude Code Hook bridge', () => {
         }
         response.writeHead(200, { 'content-type': 'application/json' });
         if (path === '/internal/v2/connector/preflight') {
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: preflightEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
-            captureEligible: preflightEligible,
-            contextEligible,
-            captureGeneration: preflightEligible ? 1 : null,
-            contextGeneration: contextEligible ? 1 : null,
-            deletionGeneration: 0,
-            userAction: null,
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: preflightEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+              captureEligible: preflightEligible,
+              contextEligible,
+              captureGeneration: preflightEligible ? 1 : null,
+              contextGeneration: contextEligible ? 1 : null,
+              deletionGeneration: 0,
+              userAction: null,
+            }),
+          );
           return;
         }
         if (path === '/internal/v2/connector/context') {
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: 'PREPARED',
-            contextText: 'frozen Claude context',
-            contextPackIdentity: 'pack-1',
-            runId: 'run-1',
-            explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'PREPARED',
+              contextText: 'frozen Claude context',
+              contextPackIdentity: 'pack-1',
+              runId: 'run-1',
+              explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+            }),
+          );
           return;
         }
         if (path === '/internal/v2/connector/events') {
-          response.end(JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: eventOutcome, inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null, stopCycle: null,
-          }));
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: eventOutcome,
+              inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null,
+              stopCycle: null,
+            }),
+          );
           return;
         }
         if (path === '/internal/v2/connector/session-ended') {
           response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
           return;
         }
-        response.end(JSON.stringify({
-          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-          outcome: bootstrapOutcome,
-          reasonCode: bootstrapOutcome === 'CONNECTED' ? null : 'AGENT_DISABLED',
-          bindingKeychainAccount: bootstrapOutcome === 'CONNECTED' ? bindingKeychainAccount : null,
-          sessionGeneration: bootstrapOutcome === 'CONNECTED' ? 1 : null,
-          preference: bootstrapOutcome === 'CONNECTED' ? 'enabled' : 'disabled',
-        }));
+        response.end(
+          JSON.stringify({
+            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+            outcome: bootstrapOutcome,
+            reasonCode: bootstrapOutcome === 'CONNECTED' ? null : 'AGENT_DISABLED',
+            bindingKeychainAccount: bootstrapOutcome === 'CONNECTED' ? bindingKeychainAccount : null,
+            sessionGeneration: bootstrapOutcome === 'CONNECTED' ? 1 : null,
+            preference: bootstrapOutcome === 'CONNECTED' ? 'enabled' : 'disabled',
+          }),
+        );
       });
     });
     await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
     port = (server.address() as AddressInfo).port;
-    writeFileSync(join(dataDir, 'control-center.runtime.json'), JSON.stringify({
-      schemaVersion: 2,
-      runtimeId: 'runtime-1',
-      installationId: 'installation-1',
-      bootstrapCredentialAccount: 'bootstrap-account',
-      pid: process.pid,
-      port,
-      canonicalUrl: `http://sapilume-test.localhost:${port}/`,
-      startedAtMs: Date.now(),
-    }));
+    writeFileSync(
+      join(dataDir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -198,13 +217,19 @@ describe('Claude Code Hook bridge', () => {
   it('preflights with no prompt or fabricated turn identity when both uses are denied', async () => {
     const event = userPrompt();
     let reads = 0;
-    await evaluateClaudeCodeUserPrompt({ ...event, readPrompt: () => { reads += 1; throw new Error('must not read'); } }, environment());
+    await evaluateClaudeCodeUserPrompt(
+      {
+        ...event,
+        readPrompt: () => {
+          reads += 1;
+          throw new Error('must not read');
+        },
+      },
+      environment(),
+    );
 
     expect(reads).toBe(0);
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeTurnId: null, cwdHint: '/workspace' });
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private prompt');
   });
@@ -214,7 +239,18 @@ describe('Claude Code Hook bridge', () => {
     const event = userPrompt();
     let reads = 0;
 
-    await expect(handleClaudeCodeUserPrompt({ ...event, readPrompt: () => { reads += 1; return 'must not read'; } }, environment())).resolves.toBeNull();
+    await expect(
+      handleClaudeCodeUserPrompt(
+        {
+          ...event,
+          readPrompt: () => {
+            reads += 1;
+            return 'must not read';
+          },
+        },
+        environment(),
+      ),
+    ).resolves.toBeNull();
 
     expect(reads).toBe(0);
     expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
@@ -259,7 +295,10 @@ describe('Claude Code Hook bridge', () => {
     ]);
     expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', taskText: 'private prompt' });
     expect(calls[3]?.body).toMatchObject({
-      agentType: 'claude-code', nativeTurnId: 'native-turn-1', eventKind: 'USER_PROMPT_SUBMITTED', payload: 'private prompt',
+      agentType: 'claude-code',
+      nativeTurnId: 'native-turn-1',
+      eventKind: 'USER_PROMPT_SUBMITTED',
+      payload: 'private prompt',
     });
   });
 
@@ -268,7 +307,9 @@ describe('Claude Code Hook bridge', () => {
     contextEligible = true;
     contextFails = true;
 
-    await expect(evaluateClaudeCodeUserPrompt(userPrompt(), environment())).resolves.toMatchObject({ contextText: null });
+    await expect(evaluateClaudeCodeUserPrompt(userPrompt(), environment())).resolves.toMatchObject({
+      contextText: null,
+    });
 
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
@@ -290,16 +331,19 @@ describe('Claude Code Hook bridge', () => {
 
   it('creates a content-free typed gap rather than sending Context or capture without a native transcript turn', async () => {
     preflightEligible = true;
-    writeFileSync(transcriptPath, `${JSON.stringify({
-      type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', message: { content: 'different prompt' },
-    })}\n`);
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'native-turn-1',
+        message: { content: 'different prompt' },
+      })}\n`,
+    );
 
     await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
     expect(markers).not.toContain('private prompt');
@@ -321,11 +365,12 @@ describe('Claude Code Hook bridge', () => {
     await reportClaudeCodeSessionStart({ sessionId: 'session-1' }, environment());
     await reportClaudeCodeSessionEnd({ sessionId: 'session-1', reason: 'user_exit' }, environment());
 
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/session-ended',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/session-ended']);
     expect(calls[0]?.body).toMatchObject({ agentType: 'claude-code', lifecycleSource: 'STARTUP' });
-    expect(calls[1]?.body).toMatchObject({ agentType: 'claude-code', nativeSessionId: 'session-1', reason: 'user_exit' });
+    expect(calls[1]?.body).toMatchObject({
+      agentType: 'claude-code',
+      nativeSessionId: 'session-1',
+      reason: 'user_exit',
+    });
   });
 });

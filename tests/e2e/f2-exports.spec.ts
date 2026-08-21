@@ -29,21 +29,13 @@ let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [
-      commandWorkerScript,
-      'core',
-      installationRoot,
-      credentialSocketPath,
-      ...(explicitPort === undefined ? [] : [String(explicitPort)]),
-    ],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, ...(explicitPort === undefined ? [] : [String(explicitPort)])],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -68,11 +60,7 @@ async function stopCoreInstance(): Promise<void> {
   await exited;
 }
 
-async function seedExport(input: {
-  cognitions: number;
-  withEvidence: boolean;
-  statementSize?: number;
-}): Promise<ProcessMessage> {
+async function seedExport(input: { cognitions: number; withEvidence: boolean; statementSize?: number }): Promise<ProcessMessage> {
   const child = coreProcess;
   if (child === null) throw new Error('core is not running');
   const seeded = waitForProcessMessage(child, 'export-seeded');
@@ -81,60 +69,51 @@ async function seedExport(input: {
 }
 
 async function openControlCenter(page: Page): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -150,9 +129,7 @@ async function openReadyControlCenter(page: Page): Promise<void> {
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await bookmarkContinue.click();
-  await page
-    .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Finish and open the Control Center', exact: true }).click();
   await expect(readyHeading).toBeVisible();
 }
 
@@ -183,11 +160,7 @@ test.afterEach(async () => {
   ]);
 });
 
-test('preview, confirm and publish run through the browser and land on disk', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('preview, confirm and publish run through the browser and land on disk', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const seeded = await seedExport({ cognitions: 2, withEvidence: true });
   expect(seeded.cognitionCount).toBe(2);
@@ -200,8 +173,7 @@ test('preview, confirm and publish run through the browser and land on disk', as
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/data-privacy');
-  await expect(page.getByRole('heading', { name: 'Human-readable export', exact: true }))
-    .toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Human-readable export', exact: true })).toBeVisible();
 
   await page.getByRole('radio', { name: 'Cognitions + evidence content', exact: true }).check();
   await expect(page.getByText(/treat the exported folder as sensitive data/)).toBeVisible();
@@ -229,17 +201,11 @@ test('preview, confirm and publish run through the browser and land on disk', as
   expect(manifest.evidenceSpanCount).toBe(1);
   expect(manifest.includeEvidence).toBe(true);
   expect(existsSync(join(destination, 'cognitions', 'e2e-cognition-0.md'))).toBe(true);
-  expect(
-    readFileSync(join(destination, 'evidence', `${sourceId}.md`), 'utf8'),
-  ).toContain('e2e export evidence body');
+  expect(readFileSync(join(destination, 'evidence', `${sourceId}.md`), 'utf8')).toContain('e2e export evidence body');
   await context.close();
 });
 
-test('an existing destination reports the no-overwrite error and stays untouched', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('an existing destination reports the no-overwrite error and stays untouched', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   await seedExport({ cognitions: 1, withEvidence: false });
   const destination = mkdtempSync(join(tmpdir(), 'sapilume-f201e-collision-'));
@@ -261,11 +227,7 @@ test('an existing destination reports the no-overwrite error and stays untouched
   await context.close();
 });
 
-test('cancelling an in-flight export publishes nothing', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('cancelling an in-flight export publishes nothing', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   await seedExport({ cognitions: 3_000, withEvidence: false, statementSize: 160 });
   const destination = join(mkdtempSync(join(tmpdir(), 'sapilume-f201e-cancel-')), 'export-out');

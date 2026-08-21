@@ -25,11 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 
-test('backup and restore round-trip through the Data & privacy section', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('backup and restore round-trip through the Data & privacy section', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -70,11 +66,7 @@ test('backup and restore round-trip through the Data & privacy section', async (
   await context.close();
 });
 
-test('Needs Attention UI reconciles dismiss through the typed network contract', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('Needs Attention UI reconciles dismiss through the typed network contract', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -83,10 +75,7 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   // header to the target URL, so the Core canonical Host guard rejects it.
   // Capture the real authenticated session payload from a browser reload
   // instead — the browser resolves the canonical host natively.
-  const realSessionResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200,
-  );
+  const realSessionResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/session' && response.status() === 200);
   await page.reload();
   const realSession = (await (await realSessionResponse).json()) as Record<string, unknown>;
   const attentionIssue = (index: number) => ({
@@ -139,9 +128,7 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   await page.getByRole('button', { name: 'Load more issues', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Showing 25 of 25.');
   await page.getByRole('button', { name: 'View details', exact: true }).first().click();
-  await expect(
-    page.getByRole('dialog', { name: 'Agent re-detection failed after a restore' }),
-  ).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Agent re-detection failed after a restore' })).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -150,11 +137,7 @@ test('Needs Attention UI reconciles dismiss through the typed network contract',
   await context.close();
 });
 
-test('a real connector gap flows through Core dismiss, refresh, Activity and Inspector', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a real connector gap flows through Core dismiss, refresh, Activity and Inspector', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -174,13 +157,9 @@ test('a real connector gap flows through Core dismiss, refresh, Activity and Ins
   const attentionLink = page.getByRole('link', { name: 'Needs attention · 1' });
   await expect(attentionLink).toBeVisible();
   await attentionLink.click();
-  await expect(
-    page.getByText('Some conversation events could not be processed', { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText('Some conversation events could not be processed', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'View details', exact: true }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Some conversation events could not be processed' }),
-  ).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Some conversation events could not be processed' })).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -229,11 +208,7 @@ test('Garden motion pauses while the page is hidden', async ({ browser }: { brow
   await context.close();
 });
 
-test('a direct Agents bootstrap keeps the route while consuming the one-time ticket', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('a direct Agents bootstrap keeps the route while consuming the one-time ticket', async ({ browser }: { browser: Browser }) => {
   const setupContext = await browser.newContext({ locale: 'en-US' });
   const setupPage = await setupContext.newPage();
   await openReadyControlCenter(setupPage);
@@ -256,11 +231,7 @@ test('a direct Agents bootstrap keeps the route while consuming the one-time tic
   await context.close();
 });
 
-test('skip navigation reaches the real main landmark with the keyboard', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('skip navigation reaches the real main landmark with the keyboard', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -274,11 +245,7 @@ test('skip navigation reaches the real main landmark with the keyboard', async (
   await context.close();
 });
 
-test('the stable address copy action writes the current canonical address', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('the stable address copy action writes the current canonical address', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -293,11 +260,7 @@ test('the stable address copy action writes the current canonical address', asyn
   await context.close();
 });
 
-test('global routing and Agent state remain coherent across pages and a Core restart', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('global routing and Agent state remain coherent across pages and a Core restart', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
@@ -361,7 +324,7 @@ const DESKTOP_LAYOUT_CONFIGURATIONS = [
 async function verifyDesktopLayoutConfiguration(
   page: Page,
   testInfo: TestInfo,
-  configuration: typeof DESKTOP_LAYOUT_CONFIGURATIONS[number],
+  configuration: (typeof DESKTOP_LAYOUT_CONFIGURATIONS)[number],
   includeDetailedEvidence: boolean,
 ): Promise<void> {
   await setInterfaceConfiguration(page, configuration.locale, configuration.theme, '100', 'system');
@@ -371,12 +334,14 @@ async function verifyDesktopLayoutConfiguration(
     await page.setViewportSize({ width, height: 1000 });
     for (const route of LAYOUT_ROUTES) {
       await navigateTo(page, route.path);
-      await expect(route.path === '/'
-        ? page.locator('[data-garden-hero]')
-        : page.getByRole('heading', {
-            name: route.heading[configuration.locale],
-            exact: true,
-          })).toBeVisible();
+      await expect(
+        route.path === '/'
+          ? page.locator('[data-garden-hero]')
+          : page.getByRole('heading', {
+              name: route.heading[configuration.locale],
+              exact: true,
+            }),
+      ).toBeVisible();
       const stateLabel = `${width}/${configuration.locale}/${configuration.theme}${route.path}`;
       await expectLayoutIntegrity(page, stateLabel);
       if (route.path === '/') await expectFixedGardenHeroLines(page, stateLabel);
@@ -389,15 +354,7 @@ async function verifyDesktopLayoutConfiguration(
         await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
       }
       if (includeDetailedEvidence) {
-        await expectResponsiveColumns(
-          page,
-          route.path,
-          route.path === '/'
-            ? width <= 1280
-            : route.path === '/system'
-              ? false
-              : width < 1200,
-        );
+        await expectResponsiveColumns(page, route.path, route.path === '/' ? width <= 1280 : route.path === '/system' ? false : width < 1200);
       }
     }
 
@@ -445,11 +402,7 @@ for (const [configurationIndex, configuration] of DESKTOP_LAYOUT_CONFIGURATIONS.
   });
 }
 
-test('125% text, system preferences and a 150% effective viewport survive reload and Core restart', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('125% text, system preferences and a 150% effective viewport survive reload and Core restart', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({
     locale: 'en-US',
     colorScheme: 'dark',
@@ -472,9 +425,7 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);
-    await expect(route.path === '/'
-      ? page.locator('[data-garden-hero]')
-      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expect(route.path === '/' ? page.locator('[data-garden-hero]') : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
     await expectLayoutIntegrity(page, `150% scale ${route.path}`);
     if (route.path === '/') {
       await expectFixedGardenHeroLines(page, '150% effective viewport');
@@ -494,9 +445,7 @@ test('125% text, system preferences and a 150% effective viewport survive reload
   await expect(page.locator('html')).toHaveAttribute('data-text-scale', '125');
   for (const route of LAYOUT_ROUTES) {
     await navigateTo(page, route.path);
-    await expect(route.path === '/'
-      ? page.locator('[data-garden-hero]')
-      : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+    await expect(route.path === '/' ? page.locator('[data-garden-hero]') : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
     await expectLayoutIntegrity(page, `150% effective viewport + 125% text ${route.path}`);
     if (route.path === '/') {
       await expectFixedGardenHeroLines(page, '150% effective viewport + 125% text');
@@ -550,9 +499,7 @@ test('Chrome at a real 150% browser zoom keeps every product route readable', as
 
     for (const route of LAYOUT_ROUTES) {
       await navigateTo(page, route.path);
-      await expect(route.path === '/'
-        ? page.locator('[data-garden-hero]')
-        : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
+      await expect(route.path === '/' ? page.locator('[data-garden-hero]') : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
       await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
       if (route.path === '/') {
         await expectFixedGardenHeroLines(page, 'real browser 150%');

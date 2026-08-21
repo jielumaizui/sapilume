@@ -10,12 +10,16 @@ const { recheck } = vi.hoisted(() => ({ recheck: vi.fn() }));
 vi.mock('../api/diagnostics-client', () => ({ diagnosticsClient: { recheck } }));
 vi.mock('../session/SessionProvider', () => ({
   useSession: () => ({
-    session: sessionFixture(), loadMoreNeedsAttention: vi.fn(), refreshFailed: false,
-    cacheMaintenanceFailed: false, refreshedAtMs: 1,
+    session: sessionFixture(),
+    loadMoreNeedsAttention: vi.fn(),
+    refreshFailed: false,
+    cacheMaintenanceFailed: false,
+    refreshedAtMs: 1,
   }),
 }));
 vi.mock('../features/diagnostics/DiagnosticsPanels', () => ({
-  DiagnosticsSummary: () => null, RecentActivityPanel: () => null,
+  DiagnosticsSummary: () => null,
+  RecentActivityPanel: () => null,
 }));
 vi.mock('../features/diagnostics/SupportBundlePanel', () => ({ SupportBundlePanel: () => null }));
 vi.mock('../features/needs-attention/NeedsAttentionPanel', () => ({ NeedsAttentionPanel: () => null }));
@@ -29,11 +33,17 @@ const receipt = {
   status: 'WARN' as const,
   startedAtMs: 1,
   completedAtMs: 2,
-  checks: [{
-    checkId: 'installation.lifecycle', area: 'INSTALLATION' as const, status: 'WARN' as const,
-    reasonCode: 'LIFECYCLE_REVIEW_REQUIRED', recoveryAction: 'OPEN_SYSTEM_DIAGNOSTICS' as const,
-    durationMs: 1, facts: {},
-  }],
+  checks: [
+    {
+      checkId: 'installation.lifecycle',
+      area: 'INSTALLATION' as const,
+      status: 'WARN' as const,
+      reasonCode: 'LIFECYCLE_REVIEW_REQUIRED',
+      recoveryAction: 'OPEN_SYSTEM_DIAGNOSTICS' as const,
+      durationMs: 1,
+      facts: {},
+    },
+  ],
   cut: { storeRevision: 1, activePairRevision: 1, activePairBindingId: 'pair-1', ownerWatermark: 0 },
   stale: false,
 };
@@ -44,19 +54,29 @@ describe('SystemPage diagnostics receipt owner', () => {
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
     recheck.mockReset();
   });
-  afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
 
   it('retains the last Core-confirmed receipt when a later recheck fails', async () => {
     recheck.mockResolvedValueOnce(receipt).mockRejectedValueOnce(new Error('synthetic failure'));
-    await act(async () => root.render(<SystemPage eyebrow="System" title="System"
-      displayTitle="System" gardenPath="/garden" dataPrivacyPath="/data" />));
+    await act(async () => root.render(<SystemPage eyebrow="System" title="System" displayTitle="System" gardenPath="/garden" dataPrivacyPath="/data" />));
     const button = container.querySelector('button') as HTMLButtonElement;
-    await act(async () => { button.click(); await Promise.resolve(); });
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
     expect(container.textContent).toContain('installation.lifecycle');
-    await act(async () => { button.click(); await Promise.resolve(); });
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
     expect(container.textContent).toContain('Checks failed; the last Core-confirmed state is retained.');
     expect(container.textContent).toContain('installation.lifecycle');
     expect(recheck).toHaveBeenCalledTimes(2);

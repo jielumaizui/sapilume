@@ -9,11 +9,7 @@ const repoRoot = resolve(import.meta.dirname, '..');
 const checker = join(repoRoot, 'scripts/check-node-runtime-version.mjs');
 
 test('rejects a foreign executable path even when its Node version is exact', () => {
-  const result = withForeignNode((foreignNode) => spawnSync(
-    foreignNode,
-    [checker],
-    { cwd: repoRoot, encoding: 'utf8' },
-  ));
+  const result = withForeignNode((foreignNode) => spawnSync(foreignNode, [checker], { cwd: repoRoot, encoding: 'utf8' }));
 
   assert.notEqual(result.status, 0);
   assert.match(`${result.stderr}${result.stdout}`, /must be executed by the published Node runtime/u);

@@ -5,9 +5,7 @@ import { pathForRoute } from './route-paths';
 
 describe('Control Center route registry', () => {
   it('owns the exact F1 navigation surface, including the three real cognition spaces', () => {
-    expect(
-      CONTROL_CENTER_ROUTES.map(({ id, path, group }) => ({ id, path, group })),
-    ).toEqual([
+    expect(CONTROL_CENTER_ROUTES.map(({ id, path, group }) => ({ id, path, group }))).toEqual([
       { id: 'sources', path: '/sources', group: 'cognition' },
       { id: 'workshop', path: '/workshop', group: 'cognition' },
       { id: 'hive', path: '/hive', group: 'cognition' },
@@ -20,9 +18,7 @@ describe('Control Center route registry', () => {
   });
 
   it('has unique paths and resolves all navigation metadata through i18n keys', () => {
-    expect(new Set(CONTROL_CENTER_ROUTES.map((route) => route.path)).size).toBe(
-      CONTROL_CENTER_ROUTES.length,
-    );
+    expect(new Set(CONTROL_CENTER_ROUTES.map((route) => route.path)).size).toBe(CONTROL_CENTER_ROUTES.length);
     for (const route of CONTROL_CENTER_ROUTES) {
       expect(STRINGS[route.labelKey].zh.length, `${route.id}.label.zh`).toBeGreaterThan(0);
       expect(STRINGS[route.labelKey].en.length, `${route.id}.label.en`).toBeGreaterThan(0);
@@ -33,9 +29,7 @@ describe('Control Center route registry', () => {
   });
 
   it('does not register future, unowned spaces', () => {
-    expect(CONTROL_CENTER_ROUTES.map((route) => route.path)).not.toEqual(
-      expect.arrayContaining(['/operations', '/improvements']),
-    );
+    expect(CONTROL_CENTER_ROUTES.map((route) => route.path)).not.toEqual(expect.arrayContaining(['/operations', '/improvements']));
   });
 
   it('uses the Router matching contract for Shell metadata too', () => {

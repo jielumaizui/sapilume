@@ -49,8 +49,9 @@ describe('UserControl agent registrations and connection preferences', () => {
   });
 
   it('rejects an open identifier that is not in the current build catalog', () => {
-    expect(thrownBy(() => userControl.registerAgent(agentTypeId('future-agent'), 'enabled')))
-      .toMatchObject({ code: 'AGENT_TYPE_NOT_SUPPORTED' });
+    expect(thrownBy(() => userControl.registerAgent(agentTypeId('future-agent'), 'enabled'))).toMatchObject({
+      code: 'AGENT_TYPE_NOT_SUPPORTED',
+    });
     expect(userControl.listAgentConnections()).toEqual([]);
   });
 
@@ -73,8 +74,7 @@ describe('UserControl agent registrations and connection preferences', () => {
       1,
     );
 
-    expect(thrownBy(() => userControl.listAgentConnections()))
-      .toMatchObject({ code: 'USER_CONTROL_STATE_CORRUPT' });
+    expect(thrownBy(() => userControl.listAgentConnections())).toMatchObject({ code: 'USER_CONTROL_STATE_CORRUPT' });
   });
 
   it('returns the existing registration on a repeated register without touching the preference', () => {
@@ -90,24 +90,18 @@ describe('UserControl agent registrations and connection preferences', () => {
   it('changes the connection preference only for known registrations', () => {
     const registered = userControl.registerAgent(CODEX_AGENT_TYPE, 'disabled');
 
-    const updated = userControl.setAgentConnectionPreference(
-      registered.agentRegistrationId,
-      'enabled',
-    );
+    const updated = userControl.setAgentConnectionPreference(registered.agentRegistrationId, 'enabled');
     expect(updated).toEqual({ ...registered, preference: 'enabled' });
 
-    expect(
-      thrownBy(() => userControl.setAgentConnectionPreference('missing-agent', 'enabled')),
-    ).toMatchObject({ code: 'AGENT_REGISTRATION_UNKNOWN' });
+    expect(thrownBy(() => userControl.setAgentConnectionPreference('missing-agent', 'enabled'))).toMatchObject({
+      code: 'AGENT_REGISTRATION_UNKNOWN',
+    });
   });
 
   it('treats an unchanged preference as an idempotent no-op', () => {
     const registered = userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled');
 
-    const unchanged = userControl.setAgentConnectionPreference(
-      registered.agentRegistrationId,
-      'enabled',
-    );
+    const unchanged = userControl.setAgentConnectionPreference(registered.agentRegistrationId, 'enabled');
 
     expect(unchanged).toEqual(registered);
   });
@@ -115,10 +109,7 @@ describe('UserControl agent registrations and connection preferences', () => {
   it('fails closed when a registration lost its preference row', () => {
     const registered = userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled');
     db.exec('PRAGMA foreign_keys = OFF');
-    db.run(
-      'DELETE FROM uc_agent_connection_preferences WHERE agent_registration_id = ?',
-      registered.agentRegistrationId,
-    );
+    db.run('DELETE FROM uc_agent_connection_preferences WHERE agent_registration_id = ?', registered.agentRegistrationId);
     db.exec('PRAGMA foreign_keys = ON');
 
     const reloaded = new UserControl(new SqliteUserControlRepository(db));

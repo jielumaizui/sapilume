@@ -136,7 +136,8 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
 
       {createdPath === null ? null : (
         <p className={styles.createdPath}>
-          <span>{t('backupCreated', locale)}</span><code>{createdPath}</code>
+          <span>{t('backupCreated', locale)}</span>
+          <code>{createdPath}</code>
         </p>
       )}
       {createSupportWarning ? <p role="alert">{t('backupActivityLogWarning', locale)}</p> : null}
@@ -149,9 +150,7 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
           />
         </div>
       ) : null}
-      {restoreNotice === 'verified' ? (
-        <p className={styles.success}>{t('backupRestored', locale)}</p>
-      ) : null}
+      {restoreNotice === 'verified' ? <p className={styles.success}>{t('backupRestored', locale)}</p> : null}
 
       <form
         className={styles.restoreForm}
@@ -179,28 +178,14 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
         </button>
       </form>
       {failure === null ? null : (
-        <p role="alert">
-          {failure.kind === 'reload'
-            ? t('backupRestoredReloadFailed', locale)
-            : backupFailureText(failure.error, locale)}
-        </p>
+        <p role="alert">{failure.kind === 'reload' ? t('backupRestoredReloadFailed', locale) : backupFailureText(failure.error, locale)}</p>
       )}
       <p className={primitives.hint}>{t('backupHint', locale)}</p>
 
-      <Dialog
-        open={confirming}
-        title={t('backupRestoreDialogTitle', locale)}
-        closeLabel={t('dialogClose', locale)}
-        onClose={closeConfirmation}
-      >
+      <Dialog open={confirming} title={t('backupRestoreDialogTitle', locale)} closeLabel={t('dialogClose', locale)} onClose={closeConfirmation}>
         <p role="alert">{t('backupRestoreConfirm', locale)}</p>
         <div className={styles.dialogActions}>
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={() => void runRestore()}
-          >
+          <button type="button" className="primary" disabled={busy} onClick={() => void runRestore()}>
             {t('backupRestoreConfirmButton', locale)}
           </button>
           <button type="button" disabled={busy} onClick={closeConfirmation}>

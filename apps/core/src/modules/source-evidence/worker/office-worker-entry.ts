@@ -9,11 +9,7 @@ import {
   type OfficeParseWarning,
   type OfficeWorkerResponse,
 } from './office-worker-protocol.js';
-import {
-  OfficeParseInvalid,
-  OfficeParseNoTextLayer,
-  parseOfficeBlocks,
-} from './office-worker-parsers.js';
+import { OfficeParseInvalid, OfficeParseNoTextLayer, parseOfficeBlocks } from './office-worker-parsers.js';
 
 /**
  * Bounded office parser child (P2-01B). Only this entry imports the parsing
@@ -28,8 +24,7 @@ let busy = false;
 
 function validStagedPath(path: string, prefix: 'in-' | 'out-' | 'loc-'): boolean {
   const stagingDir = process.env['SAPILUME_OFFICE_STAGING_DIR'];
-  return stagingDir !== undefined && isAbsolute(path) && dirname(path) === stagingDir &&
-    basename(path).startsWith(prefix);
+  return stagingDir !== undefined && isAbsolute(path) && dirname(path) === stagingDir && basename(path).startsWith(prefix);
 }
 
 function sha256(bytes: Buffer): string {
@@ -63,11 +58,7 @@ async function handle(request: {
   locatorPath: string;
   inputSha256: string;
 }): Promise<OfficeWorkerOutcome> {
-  if (
-    !validStagedPath(request.inputPath, 'in-') ||
-    !validStagedPath(request.outputPath, 'out-') ||
-    !validStagedPath(request.locatorPath, 'loc-')
-  ) {
+  if (!validStagedPath(request.inputPath, 'in-') || !validStagedPath(request.outputPath, 'out-') || !validStagedPath(request.locatorPath, 'loc-')) {
     throw new OfficeParseInvalid('the staged paths are outside the worker capability root');
   }
   const bytes = await readFile(request.inputPath);
@@ -104,12 +95,16 @@ process.on('message', (message: unknown) => {
     .then((result) => respond({ kind: 'RESULT', requestId, generation, ...result }))
     .catch((error: unknown) => {
       if (error instanceof OfficeParseNoTextLayer) {
-        respond({ kind: 'RESULT', requestId, generation, outcome: 'UNSUPPORTED', errorCode: 'SOURCE_FILE_NO_TEXT_LAYER' });
+        respond({
+          kind: 'RESULT',
+          requestId,
+          generation,
+          outcome: 'UNSUPPORTED',
+          errorCode: 'SOURCE_FILE_NO_TEXT_LAYER',
+        });
         return;
       }
-      const detail = error instanceof OfficeParseInvalid
-        ? error.detail
-        : error instanceof Error ? error.name : 'unreadable file';
+      const detail = error instanceof OfficeParseInvalid ? error.detail : error instanceof Error ? error.name : 'unreadable file';
       respond({
         kind: 'RESULT',
         requestId,

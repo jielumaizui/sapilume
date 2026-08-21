@@ -2,21 +2,30 @@ import { spawn } from 'node:child_process';
 
 export type BoundedChildProcessResult =
   | Readonly<{
-    status: 'COMPLETED'; exitCode: number | null; signal: NodeJS.Signals | null;
-    stdout: Buffer; stderr: Buffer;
-  }>
+      status: 'COMPLETED';
+      exitCode: number | null;
+      signal: NodeJS.Signals | null;
+      stdout: Buffer;
+      stderr: Buffer;
+    }>
   | Readonly<{
-    status: 'TIMEOUT_TERMINATED'; terminationConfirmed: boolean;
-  }>
+      status: 'TIMEOUT_TERMINATED';
+      terminationConfirmed: boolean;
+    }>
   | Readonly<{
-    status: 'OUTPUT_LIMIT_TERMINATED'; stream: 'stdout' | 'stderr'; terminationConfirmed: boolean;
-  }>
+      status: 'OUTPUT_LIMIT_TERMINATED';
+      stream: 'stdout' | 'stderr';
+      terminationConfirmed: boolean;
+    }>
   | Readonly<{
-    status: 'TERMINATION_UNCONFIRMED'; reason: 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT'; pid: number;
-  }>
+      status: 'TERMINATION_UNCONFIRMED';
+      reason: 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT';
+      pid: number;
+    }>
   | Readonly<{
-    status: 'SPAWN_FAILED'; reason: string;
-  }>;
+      status: 'SPAWN_FAILED';
+      reason: string;
+    }>;
 
 export interface BoundedChildProcessInput {
   readonly command: string;
@@ -84,9 +93,12 @@ export function runBoundedChildProcess(input: BoundedChildProcessInput): Promise
     const finishTerminationIfConfirmed = (): void => {
       if (termination === null || !exitSeen || !closeSeen) return;
       if (termination === 'TIMEOUT') finish({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
-      else finish({
-        status: 'OUTPUT_LIMIT_TERMINATED', stream: termination === 'STDOUT_LIMIT' ? 'stdout' : 'stderr', terminationConfirmed: true,
-      });
+      else
+        finish({
+          status: 'OUTPUT_LIMIT_TERMINATED',
+          stream: termination === 'STDOUT_LIMIT' ? 'stdout' : 'stderr',
+          terminationConfirmed: true,
+        });
     };
     const terminate = (reason: TerminationReason): void => {
       if (termination !== null || settled) return;

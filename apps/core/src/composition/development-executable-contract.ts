@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import {
-  type ArtifactFileV1,
-} from './artifact-tree.js';
+import type { ArtifactFileV1 } from './artifact-tree.js';
 import { parseArtifactPathV1, validateArtifactPathSetV1 } from './fs-target-discipline.js';
 
 export const DEVELOPMENT_CORE_ENTRYPOINT = 'core/main.mjs';
@@ -27,7 +25,10 @@ function lengthFrame(bytes: Buffer): Buffer {
 
 function sortedFiles(files: readonly ArtifactFileV1[]): readonly ArtifactFileV1[] {
   if (files.length < 1 || files.length > 100_000) throw invalid('file denominator is empty or oversized');
-  const parsed = validateArtifactPathSetV1(files.map(({ path }) => path), invalid);
+  const parsed = validateArtifactPathSetV1(
+    files.map(({ path }) => path),
+    invalid,
+  );
   const byKey = new Map(parsed.map((path) => [path.pathComparisonKey, path]));
   const sorted = [...files].sort((left, right) => {
     const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
@@ -36,8 +37,13 @@ function sortedFiles(files: readonly ArtifactFileV1[]): readonly ArtifactFileV1[
   });
   let totalBytes = 0;
   for (const file of sorted) {
-    if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > 2 * 1024 ** 3
-      || !/^[0-9a-f]{64}$/u.test(file.sha256) || byKey.get(parseArtifactPathV1(file.path, invalid).pathComparisonKey) === undefined) {
+    if (
+      !Number.isSafeInteger(file.bytes) ||
+      file.bytes < 0 ||
+      file.bytes > 2 * 1024 ** 3 ||
+      !/^[0-9a-f]{64}$/u.test(file.sha256) ||
+      byKey.get(parseArtifactPathV1(file.path, invalid).pathComparisonKey) === undefined
+    ) {
       throw invalid('file descriptor is malformed');
     }
     totalBytes += file.bytes;
@@ -48,12 +54,16 @@ function sortedFiles(files: readonly ArtifactFileV1[]): readonly ArtifactFileV1[
   if (!sorted.some(({ path, modeClass }) => path === `${DEVELOPMENT_UI_ROOT}/index.html` && modeClass === 'REGULAR_0644')) {
     throw invalid('Control Center index is missing');
   }
-  return Object.freeze(sorted.map(({ path, bytes, sha256, modeClass }) => Object.freeze({
-    path,
-    bytes,
-    sha256,
-    modeClass,
-  })));
+  return Object.freeze(
+    sorted.map(({ path, bytes, sha256, modeClass }) =>
+      Object.freeze({
+        path,
+        bytes,
+        sha256,
+        modeClass,
+      }),
+    ),
+  );
 }
 
 export function developmentExecutableContract(input: {
@@ -77,10 +87,7 @@ export function developmentExecutableContract(input: {
     files,
   };
   const descriptorBytes = Buffer.from(canonicalJsonScj1(descriptor, invalid), 'utf8');
-  const buildIdentity = digest(Buffer.concat([
-    Buffer.from('sapilume-development-build/v1\0', 'ascii'),
-    lengthFrame(descriptorBytes),
-  ])).toString('base64url');
+  const buildIdentity = digest(Buffer.concat([Buffer.from('sapilume-development-build/v1\0', 'ascii'), lengthFrame(descriptorBytes)])).toString('base64url');
   if (buildIdentity.length !== 43) throw invalid('build identity length is invalid');
   const inventory = Object.freeze({
     schema: 'SAPILUME_EXECUTABLE_GENERATION_V1',

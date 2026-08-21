@@ -11,11 +11,16 @@ describe('SqliteDatabase backup', () => {
     let requestedPages: number | undefined;
     const driver = {
       pragma: vi.fn(() => 4096),
-      backup: vi.fn(async (_filePath: string, options: {
-        progress: (progress: { totalPages: number; remainingPages: number }) => number;
-      }) => {
-        requestedPages = options.progress({ totalPages: 32_768, remainingPages: 32_768 });
-      }),
+      backup: vi.fn(
+        async (
+          _filePath: string,
+          options: {
+            progress: (progress: { totalPages: number; remainingPages: number }) => number;
+          },
+        ) => {
+          requestedPages = options.progress({ totalPages: 32_768, remainingPages: 32_768 });
+        },
+      ),
     } as unknown as Database.Database;
 
     await new SqliteDatabase(driver).backup('/tmp/sapilume-backup-test.db', onProgress);

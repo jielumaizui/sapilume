@@ -26,9 +26,7 @@ describe('RegisteredSecureCredentialStore', () => {
       forgetCredentialAccount: vi.fn(),
     });
 
-    await expect(store.create('service', 'account', 'secret')).rejects.toThrow(
-      'registry unavailable',
-    );
+    await expect(store.create('service', 'account', 'secret')).rejects.toThrow('registry unavailable');
     await expect(inner.read('service', 'account')).resolves.toBeNull();
   });
 });

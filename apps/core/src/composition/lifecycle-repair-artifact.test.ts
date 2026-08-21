@@ -32,10 +32,12 @@ describe('lifecycle repair artifact', () => {
     const descriptor = publishRepairOperationArtifact({ operationsRoot, platform: 'darwin', plan });
     expect(() => readRepairOperationArtifact({ descriptor, operationsRoot, plan })).not.toThrow();
     expect(discoverRepairOperationArtifact({ operationsRoot, platform: 'darwin', operationId: plan.operationId })).toEqual(descriptor);
-    expect(() => readRepairOperationArtifact({
-      descriptor,
-      operationsRoot,
-      plan: { ...plan, serviceDefinition: Buffer.from('different') },
-    })).toThrow(/action plan differs/u);
+    expect(() =>
+      readRepairOperationArtifact({
+        descriptor,
+        operationsRoot,
+        plan: { ...plan, serviceDefinition: Buffer.from('different') },
+      }),
+    ).toThrow(/action plan differs/u);
   });
 });

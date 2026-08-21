@@ -16,7 +16,9 @@ function index(): SqlitePortableArchiveRelationshipIndex {
   return SqlitePortableArchiveRelationshipIndex.open({
     path,
     busyTimeoutMs: 1_000,
-    fail: () => { throw new Error('portable relationship index rejected'); },
+    fail: () => {
+      throw new Error('portable relationship index rejected');
+    },
   });
 }
 

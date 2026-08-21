@@ -66,12 +66,7 @@ export const ExportManifestSchema = z
   .strict();
 export type ExportManifest = z.infer<typeof ExportManifestSchema>;
 
-export type ExportPreviewInvalidReason =
-  | 'NOT_FOUND'
-  | 'EXPIRED'
-  | 'CONSUMED'
-  | 'DRIFTED'
-  | 'REQUEST_CONFLICT';
+export type ExportPreviewInvalidReason = 'NOT_FOUND' | 'EXPIRED' | 'CONSUMED' | 'DRIFTED' | 'REQUEST_CONFLICT';
 
 const PREVIEW_ERROR_CODES: Record<ExportPreviewInvalidReason, string> = {
   NOT_FOUND: 'EXPORT_PREVIEW_NOT_FOUND',

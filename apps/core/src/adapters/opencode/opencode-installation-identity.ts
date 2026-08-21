@@ -1,12 +1,6 @@
 import { join } from 'node:path';
-import {
-  ConnectorPathRejected,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  OPENCODE_INSTALLATION_ID_FILENAME,
-  OPENCODE_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/opencode-connector-extension-contract';
+import { ConnectorPathRejected, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 
 export {
   OPENCODE_INSTALLATION_ID_FILENAME,
@@ -16,14 +10,9 @@ export {
 /** The plugin installer owns this value; it is never inferred from a path or session. */
 export function probeOpenCodeInstallationId(pluginDir: string): { value: string | null; error: string | null } {
   try {
-    const value = readUtf8RegularFileNoFollow(
-      join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
-      256,
-    ).content.trim();
+    const value = readUtf8RegularFileNoFollow(join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME), 256).content.trim();
     if (value.length === 0) return { value: null, error: null };
-    return OPENCODE_INSTALLATION_ID_PATTERN.test(value)
-      ? { value, error: null }
-      : { value: null, error: 'Sapilume OpenCode installation identity is invalid' };
+    return OPENCODE_INSTALLATION_ID_PATTERN.test(value) ? { value, error: null } : { value: null, error: 'Sapilume OpenCode installation identity is invalid' };
   } catch (error) {
     if (error instanceof ConnectorPathRejected) {
       return error.code === 'CONNECTOR_PATH_NOT_REGULAR_FILE'

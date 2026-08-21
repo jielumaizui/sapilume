@@ -4,10 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  FakePlatformAdapter,
-  type SecureCredentialStore,
-} from '../platform/platform-adapter.js';
+import { FakePlatformAdapter, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 
@@ -59,9 +56,7 @@ describe('Control Center launcher runtime identity', () => {
       expect(receivedBootstrapHeaders).toEqual([undefined]);
       expect(platform.openedUrls).toEqual([]);
     } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
@@ -111,9 +106,7 @@ describe('Control Center launcher runtime identity', () => {
         expect(platform.openedUrls).toEqual([]);
       } finally {
         server.closeAllConnections();
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         rmSync(dataDir, { recursive: true, force: true });
       }
     },

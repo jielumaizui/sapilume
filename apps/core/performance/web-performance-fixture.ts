@@ -58,14 +58,16 @@ export async function buildCanonicalWebCorpus(dataDir: string, count: number): P
            FROM json_each(?)`,
           payload,
         );
-        store.recordOwnerChanges(rows.map((row) => ({
-          space: 'workshop' as const,
-          ownerKind: 'OPERATION',
-          ownerObjectId: row.operationId,
-          dueAtMs: 0,
-          createdAtMs: row.ordinal,
-          summaryDelta: 0,
-        })));
+        store.recordOwnerChanges(
+          rows.map((row) => ({
+            space: 'workshop' as const,
+            ownerKind: 'OPERATION',
+            ownerObjectId: row.operationId,
+            dueAtMs: 0,
+            createdAtMs: row.ordinal,
+            summaryDelta: 0,
+          })),
+        );
       });
     }
     appendCanonicalHiveComponent({

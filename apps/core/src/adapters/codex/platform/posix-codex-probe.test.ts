@@ -29,9 +29,7 @@ describe('POSIX Codex probe', () => {
 
   it('fails closed instead of treating an unknown operating system as Linux', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('freebsd');
-    expect(() => new PosixCodexProbe(100)).toThrow(
-      'CODEX_POSIX_PLATFORM_UNSUPPORTED: freebsd',
-    );
+    expect(() => new PosixCodexProbe(100)).toThrow('CODEX_POSIX_PLATFORM_UNSUPPORTED: freebsd');
   });
 
   function installFakeCodex(script: string): void {
@@ -58,13 +56,9 @@ describe('POSIX Codex probe', () => {
 </plist>
 `;
 
-  function createProbe(options: {
-    homeDir?: string;
-    applicationsDir?: string;
-    codexHome?: string;
-    cliCandidates?: readonly string[];
-    platform?: 'darwin' | 'linux';
-  } = {}): PosixCodexProbe {
+  function createProbe(
+    options: { homeDir?: string; applicationsDir?: string; codexHome?: string; cliCandidates?: readonly string[]; platform?: 'darwin' | 'linux' } = {},
+  ): PosixCodexProbe {
     const homeDir = options.homeDir ?? join(dir, 'no-home');
     return new PosixCodexProbe(PROCESS_FIXTURE_TIMEOUT_MS, {
       platform: options.platform ?? 'darwin',

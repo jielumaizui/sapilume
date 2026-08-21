@@ -27,9 +27,10 @@ const directories: string[] = [];
 
 function headSetDigest(heads: ReadonlyArray<readonly [string, string]>): string {
   const hash = createHash('sha256');
-  for (const head of [...heads].sort(([leftCognition, leftRevision], [rightCognition, rightRevision]) =>
-    Buffer.compare(Buffer.from(leftCognition), Buffer.from(rightCognition)) ||
-    Buffer.compare(Buffer.from(leftRevision), Buffer.from(rightRevision)))) {
+  for (const head of [...heads].sort(
+    ([leftCognition, leftRevision], [rightCognition, rightRevision]) =>
+      Buffer.compare(Buffer.from(leftCognition), Buffer.from(rightCognition)) || Buffer.compare(Buffer.from(leftRevision), Buffer.from(rightRevision)),
+  )) {
     for (const value of head) {
       const bytes = Buffer.from(value, 'utf8');
       const length = Buffer.allocUnsafe(4);
@@ -54,10 +55,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   const readModels = new ReadModelStore(database);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModels));
-  const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database, readModels),
-    dataLifecycle,
-  );
+  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, readModels), dataLifecycle);
   const imported = await commitFileFixture(sourceEvidence, {
     importRequestId: 'import-1',
     fileOriginId: 'origin-1',
@@ -71,37 +69,63 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   });
   const repository = new SqliteCognitionRepository(database, readModels);
   repository.insertTrigger({
-    triggerId: 'seed-trigger', kind: 'EXPLICIT_COMMAND', sourceRevisionId: imported.sourceRevisionId,
-    observedDeletionGeneration: 0, processorVersion: 'test-v1', priority: 1, createdAtMs: 2,
+    triggerId: 'seed-trigger',
+    kind: 'EXPLICIT_COMMAND',
+    sourceRevisionId: imported.sourceRevisionId,
+    observedDeletionGeneration: 0,
+    processorVersion: 'test-v1',
+    priority: 1,
+    createdAtMs: 2,
     requestIdFingerprint: null,
   });
   repository.insertOperation({
-    operationId: 'seed-operation', operationKind: 'INTERPRETATION',
-    triggerId: 'seed-trigger', state: 'completed', inputDigest: 'seed',
-    permissionSnapshot: null, interpretationRounds: 0, retryCount: 0, nextRunAtMs: null,
-    waitingDeadlineMs: null, lastErrorCode: null, claimToken: null, claimedAtMs: null,
-    leaseUntilMs: null, resultRevisionId: null, failureCode: null, createdAtMs: 2,
-    updatedAtMs: 2, terminalAtMs: 2,
-  });
-  const insertCognition = (suffix: string, sources = [imported]) => repository.insertCognitionWithFirstRevision({
-    cognitionId: `cognition-${suffix}`,
-    revisionId: `revision-${suffix}`,
-    statement: `exclusive cognition ${suffix}`,
-    type: 'WorldClaim',
-    applicability: { summary: 'test', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
-    allowedInfluence: ['RETRIEVAL'],
-    temporalValidity: { kind: 'STANDING' },
-    uncertainty: 0.1,
-    assertion: 'AUTO_DERIVED',
-    createdByOperationId: 'seed-operation',
-    basisSpanRefs: sources.map((source, ordinal) => ({
-      sourceId: source.sourceId,
-      sourceRevisionId: source.sourceRevisionId,
-      evidenceSpanId: source.evidenceSpanId,
-      ordinal,
-    })),
+    operationId: 'seed-operation',
+    operationKind: 'INTERPRETATION',
+    triggerId: 'seed-trigger',
+    state: 'completed',
+    inputDigest: 'seed',
+    permissionSnapshot: null,
+    interpretationRounds: 0,
+    retryCount: 0,
+    nextRunAtMs: null,
+    waitingDeadlineMs: null,
+    lastErrorCode: null,
+    claimToken: null,
+    claimedAtMs: null,
+    leaseUntilMs: null,
+    resultRevisionId: null,
+    failureCode: null,
     createdAtMs: 2,
+    updatedAtMs: 2,
+    terminalAtMs: 2,
   });
+  const insertCognition = (suffix: string, sources = [imported]) =>
+    repository.insertCognitionWithFirstRevision({
+      cognitionId: `cognition-${suffix}`,
+      revisionId: `revision-${suffix}`,
+      statement: `exclusive cognition ${suffix}`,
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'test',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'seed-operation',
+      basisSpanRefs: sources.map((source, ordinal) => ({
+        sourceId: source.sourceId,
+        sourceRevisionId: source.sourceRevisionId,
+        evidenceSpanId: source.evidenceSpanId,
+        ordinal,
+      })),
+      createdAtMs: 2,
+    });
   insertCognition('one');
   const cognition = new Cognition({
     repository,
@@ -140,7 +164,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     claimLeaseMs: 1_000,
   });
   const activitySupport = {
-    transact: <T>(operation: () => T) => database.transaction(operation),
+    transaction: <T>(operation: () => T) => database.transaction(operation),
     activityLog: new ActivityLog(database),
     needsAttention: new NeedsAttention(database),
   };
@@ -154,9 +178,15 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
 
   const keepBytes = Buffer.from('keep cognition evidence');
   const keptSource = await commitFileFixture(sourceEvidence, {
-    importRequestId: 'import-keep', fileOriginId: 'origin-keep', userId: 'user-1',
-    mode: 'IMPORT_ONLY', displayName: 'keep.txt', permissionGeneration: 1,
-    originalBytes: keepBytes, target: null, receivedAtMs: 3,
+    importRequestId: 'import-keep',
+    fileOriginId: 'origin-keep',
+    userId: 'user-1',
+    mode: 'IMPORT_ONLY',
+    displayName: 'keep.txt',
+    permissionGeneration: 1,
+    originalBytes: keepBytes,
+    target: null,
+    receivedAtMs: 3,
   });
   insertCognition('kept', [keptSource]);
   const keptHead = repository.getCurrentHead('cognition-kept')!;
@@ -165,14 +195,19 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   expect(repository.getCurrentHead('cognition-kept')).toEqual(keptHead);
   expect((await cognition.exclusiveSourceDeletionSnapshot(keptSource.sourceId))!.watermark).toBe(keptWatermark);
   expect(sourceEvidence.findSourceDeletionTarget(keptSource.sourceId)).toBeNull();
-  expect(() => coordinator.request({ sourceId: keptSource.sourceId, expectedSourceGeneration: 2 }))
-    .toThrow(SourceDeletionTargetUnknown);
+  expect(() => coordinator.request({ sourceId: keptSource.sourceId, expectedSourceGeneration: 2 })).toThrow(SourceDeletionTargetUnknown);
 
   const sharedBytes = Buffer.from('shared basis evidence');
   const sharedSource = await commitFileFixture(sourceEvidence, {
-    importRequestId: 'import-shared', fileOriginId: 'origin-shared', userId: 'user-1',
-    mode: 'IMPORT_ONLY', displayName: 'shared.txt', permissionGeneration: 1,
-    originalBytes: sharedBytes, target: null, receivedAtMs: 4,
+    importRequestId: 'import-shared',
+    fileOriginId: 'origin-shared',
+    userId: 'user-1',
+    mode: 'IMPORT_ONLY',
+    displayName: 'shared.txt',
+    permissionGeneration: 1,
+    originalBytes: sharedBytes,
+    target: null,
+    receivedAtMs: 4,
   });
   insertCognition('mixed', [imported, sharedSource]);
   insertCognition('comment-only', [sharedSource]);
@@ -186,41 +221,61 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   );
   const emptyBytes = Buffer.from('no cognition evidence');
   const emptySource = await commitFileFixture(sourceEvidence, {
-    importRequestId: 'import-empty', fileOriginId: 'origin-empty', userId: 'user-1',
-    mode: 'IMPORT_ONLY', displayName: 'empty.txt', permissionGeneration: 1,
-    originalBytes: emptyBytes, target: null, receivedAtMs: 5,
+    importRequestId: 'import-empty',
+    fileOriginId: 'origin-empty',
+    userId: 'user-1',
+    mode: 'IMPORT_ONLY',
+    displayName: 'empty.txt',
+    permissionGeneration: 1,
+    originalBytes: emptyBytes,
+    target: null,
+    receivedAtMs: 5,
   });
   const driftingPreview = coordinator.previewCascade({
-    requestId: 'preview-drifting', userId: 'user-1', sourceId: emptySource.sourceId,
+    requestId: 'preview-drifting',
+    userId: 'user-1',
+    sourceId: emptySource.sourceId,
     expectedSourceGeneration: 1,
   });
   insertCognition('during-preview', [sharedSource]);
   await expect(driftingPreview).rejects.toThrow(SourceDeletionPreviewInvalid);
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM dl_source_deletion_previews WHERE request_id = 'preview-drifting'`,
-  )?.count).toBe(0);
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM dl_source_deletion_previews WHERE request_id = 'preview-drifting'`)?.count).toBe(0);
   const emptyPreview = await coordinator.previewCascade({
-    requestId: 'preview-empty', userId: 'user-1', sourceId: emptySource.sourceId,
+    requestId: 'preview-empty',
+    userId: 'user-1',
+    sourceId: emptySource.sourceId,
     expectedSourceGeneration: 1,
   });
   expect(emptyPreview.candidateCount).toBe(0);
-  await expect(coordinator.previewCascade({
-    requestId: 'preview-empty', userId: 'user-1', sourceId: emptySource.sourceId,
-    expectedSourceGeneration: 1,
-  })).resolves.toEqual(emptyPreview);
-  await expect(coordinator.previewCascade({
-    requestId: 'preview-empty', userId: 'user-1', sourceId: imported.sourceId,
-    expectedSourceGeneration: 1,
-  })).rejects.toMatchObject({ reason: 'REQUEST_CONFLICT' });
-  expect(coordinator.cascadePreviewItems({
-    previewId: emptyPreview.previewId,
-    userId: 'user-1',
-    afterOrdinal: -1,
-    limit: 100,
-  })).toEqual([]);
+  await expect(
+    coordinator.previewCascade({
+      requestId: 'preview-empty',
+      userId: 'user-1',
+      sourceId: emptySource.sourceId,
+      expectedSourceGeneration: 1,
+    }),
+  ).resolves.toEqual(emptyPreview);
+  await expect(
+    coordinator.previewCascade({
+      requestId: 'preview-empty',
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+      expectedSourceGeneration: 1,
+    }),
+  ).rejects.toMatchObject({ reason: 'REQUEST_CONFLICT' });
+  expect(
+    coordinator.cascadePreviewItems({
+      previewId: emptyPreview.previewId,
+      userId: 'user-1',
+      afterOrdinal: -1,
+      limit: 100,
+    }),
+  ).toEqual([]);
 
   const expiredPreview = await coordinator.previewCascade({
-    requestId: 'preview-expired', userId: 'user-1', sourceId: emptySource.sourceId,
+    requestId: 'preview-expired',
+    userId: 'user-1',
+    sourceId: emptySource.sourceId,
     expectedSourceGeneration: 1,
   });
   database.run(
@@ -246,7 +301,9 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   });
 
   const driftedPreview = await coordinator.previewCascade({
-    requestId: 'preview-items-drifted', userId: 'user-1', sourceId: emptySource.sourceId,
+    requestId: 'preview-items-drifted',
+    userId: 'user-1',
+    sourceId: emptySource.sourceId,
     expectedSourceGeneration: 1,
   });
   insertCognition('after-items-preview', [sharedSource]);
@@ -267,20 +324,26 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
   });
 
   const stalePreview = await coordinator.previewCascade({
-    requestId: 'preview-stale', userId: 'user-1', sourceId: imported.sourceId,
+    requestId: 'preview-stale',
+    userId: 'user-1',
+    sourceId: imported.sourceId,
     expectedSourceGeneration: 1,
   });
   insertCognition('two');
-  await expect(coordinator.confirmCascade({
-    previewId: stalePreview.previewId, userId: 'user-1', sourceId: imported.sourceId,
-  })).rejects.toThrow(SourceDeletionPreviewInvalid);
+  await expect(
+    coordinator.confirmCascade({
+      previewId: stalePreview.previewId,
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+    }),
+  ).rejects.toThrow(SourceDeletionPreviewInvalid);
   expect(sourceEvidence.findSourceDeletionTarget(imported.sourceId)?.sourceGeneration).toBe(1);
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM cg_revisions WHERE lifecycle_state = 'RETRACTED'`,
-  )?.count).toBe(0);
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_revisions WHERE lifecycle_state = 'RETRACTED'`)?.count).toBe(0);
 
   const preview = await coordinator.previewCascade({
-    requestId: 'preview-current', userId: 'user-1', sourceId: imported.sourceId,
+    requestId: 'preview-current',
+    userId: 'user-1',
+    sourceId: imported.sourceId,
     expectedSourceGeneration: 1,
   });
   expect(preview).toMatchObject({
@@ -290,23 +353,35 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     degradeCount: 1,
     keepCount: 4,
   });
-  expect(preview.currentHeadDigest).toBe(headSetDigest([
-    ['cognition-one', 'revision-one'],
-    ['cognition-kept', 'revision-kept'],
-    ['cognition-mixed', 'revision-mixed'],
-    ['cognition-comment-only', 'revision-comment-only'],
-    ['cognition-during-preview', 'revision-during-preview'],
-    ['cognition-after-items-preview', 'revision-after-items-preview'],
-    ['cognition-two', 'revision-two'],
-  ]));
-  expect((await coordinator.previewCascade({
-    requestId: 'preview-current', userId: 'user-1', sourceId: imported.sourceId,
-    expectedSourceGeneration: 1,
-  })).previewId).toBe(preview.previewId);
-  await expect(coordinator.previewCascade({
-    requestId: 'preview-current', userId: 'user-1', sourceId: emptySource.sourceId,
-    expectedSourceGeneration: 1,
-  })).rejects.toThrow(SourceDeletionPreviewInvalid);
+  expect(preview.currentHeadDigest).toBe(
+    headSetDigest([
+      ['cognition-one', 'revision-one'],
+      ['cognition-kept', 'revision-kept'],
+      ['cognition-mixed', 'revision-mixed'],
+      ['cognition-comment-only', 'revision-comment-only'],
+      ['cognition-during-preview', 'revision-during-preview'],
+      ['cognition-after-items-preview', 'revision-after-items-preview'],
+      ['cognition-two', 'revision-two'],
+    ]),
+  );
+  expect(
+    (
+      await coordinator.previewCascade({
+        requestId: 'preview-current',
+        userId: 'user-1',
+        sourceId: imported.sourceId,
+        expectedSourceGeneration: 1,
+      })
+    ).previewId,
+  ).toBe(preview.previewId);
+  await expect(
+    coordinator.previewCascade({
+      requestId: 'preview-current',
+      userId: 'user-1',
+      sourceId: emptySource.sourceId,
+      expectedSourceGeneration: 1,
+    }),
+  ).rejects.toThrow(SourceDeletionPreviewInvalid);
   const previewItems = coordinator.cascadePreviewItems({
     previewId: preview.previewId,
     userId: 'user-1',
@@ -318,16 +393,18 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     CREATE TRIGGER reject_cascade_tombstone BEFORE INSERT ON dl_deletion_tombstones
     BEGIN SELECT RAISE(ABORT, 'synthetic cascade tombstone failure'); END;
   `);
-  await expect(coordinator.confirmCascade({
-    previewId: preview.previewId, userId: 'user-1', sourceId: imported.sourceId,
-  })).rejects.toThrow('synthetic cascade tombstone failure');
-  expect(database.get(
-    `SELECT status, lifecycle_operation_id FROM dl_source_deletion_previews WHERE preview_id = ?`,
-    preview.previewId,
-  )).toEqual({ status: 'ACTIVE', lifecycle_operation_id: null });
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM cg_revisions WHERE lifecycle_state = 'RETRACTED'`,
-  )?.count).toBe(0);
+  await expect(
+    coordinator.confirmCascade({
+      previewId: preview.previewId,
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+    }),
+  ).rejects.toThrow('synthetic cascade tombstone failure');
+  expect(database.get(`SELECT status, lifecycle_operation_id FROM dl_source_deletion_previews WHERE preview_id = ?`, preview.previewId)).toEqual({
+    status: 'ACTIVE',
+    lifecycle_operation_id: null,
+  });
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_revisions WHERE lifecycle_state = 'RETRACTED'`)?.count).toBe(0);
   expect(sourceEvidence.findSourceDeletionTarget(imported.sourceId)?.sourceGeneration).toBe(1);
   database.exec('DROP TRIGGER reject_cascade_tombstone');
   const gardenReceiptsBefore = database.get<{ count: number }>(
@@ -335,40 +412,39 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
      WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION_OPERATION'`,
   )!.count;
   const result = await coordinator.confirmCascade({
-    previewId: preview.previewId, userId: 'user-1', sourceId: imported.sourceId,
+    previewId: preview.previewId,
+    userId: 'user-1',
+    sourceId: imported.sourceId,
   });
   expect(result.completed).toBe(true);
-  expect(database.get(
-    `SELECT operation_kind, status FROM dl_lifecycle_operations WHERE operation_id = ?`,
-    result.operationId,
-  )).toEqual({ operation_kind: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS', status: 'COMPLETED' });
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`,
-  )?.count).toBe(2);
-  expect(database.get<{ count: number }>(
-    `SELECT count(*) AS count FROM app_projection_work_receipts
+  expect(database.get(`SELECT operation_kind, status FROM dl_lifecycle_operations WHERE operation_id = ?`, result.operationId)).toEqual({
+    operation_kind: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS',
+    status: 'COMPLETED',
+  });
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`)?.count).toBe(2);
+  expect(
+    database.get<{ count: number }>(
+      `SELECT count(*) AS count FROM app_projection_work_receipts
      WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION_OPERATION'`,
-  )?.count).toBe(gardenReceiptsBefore + 1);
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`,
-  )?.count).toBe(2);
-  await expect(coordinator.confirmCascade({
-    previewId: preview.previewId, userId: 'user-1', sourceId: imported.sourceId,
-  })).rejects.toThrow(SourceDeletionPreviewInvalid);
-  expect(database.get<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`,
-  )?.count).toBe(2);
-  expect(database.get(
-    `SELECT status, lifecycle_operation_id FROM dl_source_deletion_previews WHERE preview_id = ?`,
-    preview.previewId,
-  )).toEqual({ status: 'CONFIRMED', lifecycle_operation_id: result.operationId });
+    )?.count,
+  ).toBe(gardenReceiptsBefore + 1);
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`)?.count).toBe(2);
+  await expect(
+    coordinator.confirmCascade({
+      previewId: preview.previewId,
+      userId: 'user-1',
+      sourceId: imported.sourceId,
+    }),
+  ).rejects.toThrow(SourceDeletionPreviewInvalid);
+  expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_revision_parents WHERE relation = 'RETRACTS'`)?.count).toBe(2);
+  expect(database.get(`SELECT status, lifecycle_operation_id FROM dl_source_deletion_previews WHERE preview_id = ?`, preview.previewId)).toEqual({
+    status: 'CONFIRMED',
+    lifecycle_operation_id: result.operationId,
+  });
   expect(sourceEvidence.inspectSource(imported.sourceId)).toMatchObject({
     source: { lifecycleState: 'CONTENT_REMOVED' },
     spans: [{ quote: '', eligibleForCognition: false, eligibleForContext: false }],
   });
   expect(dataLifecycle.purgeCompletedLifecycleOperations()).toBe(2);
-  expect(database.get(
-    `SELECT preview_id FROM dl_source_deletion_previews WHERE preview_id = ?`,
-    preview.previewId,
-  )).toBeUndefined();
+  expect(database.get(`SELECT preview_id FROM dl_source_deletion_previews WHERE preview_id = ?`, preview.previewId)).toBeUndefined();
 });

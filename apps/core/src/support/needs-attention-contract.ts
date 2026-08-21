@@ -55,7 +55,8 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, NeedsAttention
     },
     en: {
       title: 'An accepted conversation event failed',
-      impact: 'At least one durably accepted event did not commit after bounded retries; its temporary Inbox content was cleared and it will not retry forever.',
+      impact:
+        'At least one durably accepted event did not commit after bounded retries; its temporary Inbox content was cleared and it will not retry forever.',
       action: 'Run sapilume doctor for the latest error, then let a new Hook observation submit again after fixing the cause.',
     },
   },
@@ -67,7 +68,10 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, NeedsAttention
     },
     en: {
       title: 'Source deletion did not fully propagate',
-      impact: 'The deletion barrier remains effective and prevents old content from returning, but at least one Sapilume storage owner did not finish cleanup after bounded retries.',
+      impact: [
+        'The deletion barrier remains effective and prevents old content from returning,',
+        'but at least one Sapilume storage owner did not finish cleanup after bounded retries.',
+      ].join(' '),
       action: 'Run sapilume doctor to inspect the failed owner, then request deletion again after fixing the cause.',
     },
   },
@@ -103,7 +107,10 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, NeedsAttention
     },
     en: {
       title: 'The cognition retrieval index is temporarily behind',
-      impact: 'Saved cognition is intact, but dedupe candidates are temporarily unavailable; affected work retries with a bound and the index rebuilds in the background.',
+      impact: [
+        'Saved cognition is intact, but dedupe candidates are temporarily unavailable;',
+        'affected work retries with a bound and the index rebuilds in the background.',
+      ].join(' '),
       action: 'Usually no action is needed; if it persists, run sapilume doctor for diagnostics.',
     },
   },
@@ -115,7 +122,8 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, NeedsAttention
     },
     en: {
       title: 'A cognition needs review',
-      impact: 'Cognition found a coverage, evidence, conflict, or freshness issue; Needs Attention is only a navigation view and does not modify the owner fact.',
+      impact:
+        'Cognition found a coverage, evidence, conflict, or freshness issue; Needs Attention is only a navigation view and does not modify the owner fact.',
       action: 'Open Workshop to inspect the typed finding, object, and version, then address its cause from cognition detail.',
     },
   },

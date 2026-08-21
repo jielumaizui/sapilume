@@ -29,21 +29,13 @@ let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [
-      commandWorkerScript,
-      'core',
-      installationRoot,
-      credentialSocketPath,
-      ...(explicitPort === undefined ? [] : [String(explicitPort)]),
-    ],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, ...(explicitPort === undefined ? [] : [String(explicitPort)])],
     {
       env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
@@ -71,60 +63,51 @@ async function stopCoreInstance(): Promise<void> {
 }
 
 async function openControlCenter(page: Page): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -140,9 +123,7 @@ async function openReadyControlCenter(page: Page): Promise<void> {
   await expect(bookmarkContinue).toBeVisible();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await bookmarkContinue.click();
-  await page
-    .getByRole('button', { name: 'Finish and open the Control Center', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Finish and open the Control Center', exact: true }).click();
   await expect(readyHeading).toBeVisible();
 }
 
@@ -175,11 +156,7 @@ test.afterEach(async () => {
   ]);
 });
 
-test('directory authorization, scans, outcomes and retire run through the browser', async ({
-  browser,
-}: {
-  browser: Browser;
-}) => {
+test('directory authorization, scans, outcomes and retire run through the browser', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   writeFileSync(join(fixtureRoot, 'alpha.md'), '# alpha\n');
   writeFileSync(join(fixtureRoot, 'beta.md'), '# beta\n');
@@ -240,10 +217,18 @@ test('directory authorization, scans, outcomes and retire run through the browse
   await expect(page.getByText('Retired', { exact: true })).toBeVisible({ timeout: 30_000 });
   // The Sources projection follows within one maintenance pass; re-navigating
   // refetches the list until the drained lifecycle is visible.
-  await expect.poll(async () => {
-    await navigateTo(page, '/');
-    await navigateTo(page, '/sources');
-    return page.getByRole('button', { name: /alpha\.md/ }).textContent().catch(() => null);
-  }, { timeout: 30_000, intervals: [500, 1_000, 2_000] }).toContain('CONTENT_REMOVED');
+  await expect
+    .poll(
+      async () => {
+        await navigateTo(page, '/');
+        await navigateTo(page, '/sources');
+        return page
+          .getByRole('button', { name: /alpha\.md/ })
+          .textContent()
+          .catch(() => null);
+      },
+      { timeout: 30_000, intervals: [500, 1_000, 2_000] },
+    )
+    .toContain('CONTENT_REMOVED');
   await context.close();
 });

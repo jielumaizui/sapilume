@@ -16,10 +16,7 @@ import {
   type AgentTypeId,
   type UserControlState,
 } from './user-control-contract.js';
-import {
-  SUPPORTED_AGENT_CATALOG,
-  type SupportedAgentCatalog,
-} from './agent-catalog.js';
+import { SUPPORTED_AGENT_CATALOG, type SupportedAgentCatalog } from './agent-catalog.js';
 
 export type { CognitionModelProfile } from './user-control-contract.js';
 
@@ -29,27 +26,13 @@ export type { UserControlState } from './user-control-contract.js';
 export interface UserControlRepository {
   getOrCreate(): UserControlState;
   chooseLocale(userId: string, locale: Locale): boolean;
-  transitionOnboarding(
-    userId: string,
-    expectedStep: OnboardingStep,
-    nextStep: OnboardingStep,
-  ): boolean;
+  transitionOnboarding(userId: string, expectedStep: OnboardingStep, nextStep: OnboardingStep): boolean;
   completeOnboarding(userId: string, locale: Locale): boolean;
   listAgentConnections(): AgentConnection[];
-  findAgentConnection(
-    agentType: AgentTypeId,
-    agentInstanceKey: AgentInstanceKey,
-  ): AgentConnection | null;
+  findAgentConnection(agentType: AgentTypeId, agentInstanceKey: AgentInstanceKey): AgentConnection | null;
   getAgentConnection(agentRegistrationId: string): AgentConnection | null;
-  insertAgentRegistration(
-    agentType: AgentTypeId,
-    agentInstanceKey: AgentInstanceKey,
-    preference: AgentConnectionPreference,
-  ): AgentConnection;
-  setAgentConnectionPreference(
-    agentRegistrationId: string,
-    preference: AgentConnectionPreference,
-  ): boolean;
+  insertAgentRegistration(agentType: AgentTypeId, agentInstanceKey: AgentInstanceKey, preference: AgentConnectionPreference): AgentConnection;
+  setAgentConnectionPreference(agentRegistrationId: string, preference: AgentConnectionPreference): boolean;
   insertLocalAgentBinding(input: {
     agentRegistrationId: string;
     agentInstallationId: string;
@@ -60,11 +43,7 @@ export interface UserControlRepository {
   findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null;
   getLocalAgentBinding(bindingId: string): LocalAgentBinding | null;
   revokeLocalAgentBinding(bindingId: string): boolean;
-  replaceLocalAgentBindingCredential(
-    bindingId: string,
-    keychainAccount: string,
-    secretHash: string,
-  ): boolean;
+  replaceLocalAgentBindingCredential(bindingId: string, keychainAccount: string, secretHash: string): boolean;
   observeLocalAgentBindingPluginDefinition(bindingId: string, digest: string): boolean;
 }
 
@@ -92,7 +71,10 @@ export class UserControlStateCorrupt extends Error {
 export class UserControlTransitionInvalid extends Error {
   readonly code = 'USER_CONTROL_TRANSITION_INVALID';
 
-  constructor(readonly currentStep: OnboardingStep, readonly requestedStep: OnboardingStep) {
+  constructor(
+    readonly currentStep: OnboardingStep,
+    readonly requestedStep: OnboardingStep,
+  ) {
     super(`Cannot move FirstRunOnboarding from ${currentStep} to ${requestedStep}`);
     this.name = 'UserControlTransitionInvalid';
   }
@@ -140,12 +122,7 @@ export interface ModelProfileRepository {
     expectedGeneration: number;
     credentialCleanup: CredentialCleanupRequest | null;
   }): number | null;
-  transitionProfileToVerified(input: {
-    profileId: string;
-    expectedGeneration: number;
-    smokedAtMs: number;
-    capabilityFingerprint: string;
-  }): boolean;
+  transitionProfileToVerified(input: { profileId: string; expectedGeneration: number; smokedAtMs: number; capabilityFingerprint: string }): boolean;
   activateProfile(input: { profileId: string; expectedGeneration: number }): boolean;
   enqueueCredentialCleanup(input: CredentialCleanupRequest): void;
   completeCredentialCleanup(cleanupId: string, completedAtMs: number): boolean;
@@ -153,12 +130,7 @@ export interface ModelProfileRepository {
   findClaimedCredentialCleanup(claimToken: string): CredentialCleanupClaim | null;
   renewCredentialCleanupClaim(claimToken: string, leaseUntilMs: number): boolean;
   completeCredentialCleanupClaim(claimToken: string, completedAtMs: number): boolean;
-  failCredentialCleanupClaim(input: {
-    claimToken: string;
-    failedAtMs: number;
-    errorCode: string;
-    nextDueAtMs: number | null;
-  }): boolean;
+  failCredentialCleanupClaim(input: { claimToken: string; failedAtMs: number; errorCode: string; nextDueAtMs: number | null }): boolean;
   recoverExpiredCredentialCleanupClaims(nowMs: number): number;
 }
 
@@ -260,21 +232,13 @@ export class UserControl implements UserControlAccessPort {
     const repository = this.requireModelProfiles();
     const destination = freezeModelDestination(input.endpointUrl);
     if (destination === null) {
-      throw new ModelProfileEndpointInvalid(
-        'expected a complete HTTPS endpoint without query, fragment or userinfo',
-      );
+      throw new ModelProfileEndpointInvalid('expected a complete HTTPS endpoint without query, fragment or userinfo');
     }
-    if (
-      !ModelProfileLimitsSchema.safeParse(input.limits).success ||
-      input.limits.kind !== input.role ||
-      input.modelId.trim().length === 0
-    ) {
+    if (!ModelProfileLimitsSchema.safeParse(input.limits).success || input.limits.kind !== input.role || input.modelId.trim().length === 0) {
       throw new ModelProfileEndpointInvalid('model profile limits are outside their bounds');
     }
     if ((input.credentialRef === null) !== (input.credentialFingerprint === null)) {
-      throw new ModelProfileEndpointInvalid(
-        'credential reference and fingerprint must be set together',
-      );
+      throw new ModelProfileEndpointInvalid('credential reference and fingerprint must be set together');
     }
 
     if (input.profileId === undefined) {
@@ -300,19 +264,10 @@ export class UserControl implements UserControlAccessPort {
     }
 
     const existing = repository.findProfileById(input.profileId);
-    if (
-      existing === null ||
-      existing.role !== input.role ||
-      (existing.state !== 'candidate' &&
-        existing.state !== 'verified' &&
-        existing.state !== 'active')
-    ) {
+    if (existing === null || existing.role !== input.role || (existing.state !== 'candidate' && existing.state !== 'verified' && existing.state !== 'active')) {
       throw new ModelProfileUnknown(input.profileId);
     }
-    if (
-      input.expectedGeneration === undefined ||
-      existing.generation !== input.expectedGeneration
-    ) {
+    if (input.expectedGeneration === undefined || existing.generation !== input.expectedGeneration) {
       throw new ModelProfileUpdateConflict(input.profileId);
     }
     const nextGeneration = repository.updateCandidateProfile({
@@ -381,20 +336,13 @@ export class UserControl implements UserControlAccessPort {
    * same-generation receipt and capability (the caller's part); it never
    * creates a DataUse grant.
    */
-  activateCognitionModelProfile(input: {
-    profileId: string;
-    expectedGeneration: number;
-  }): CognitionModelProfile {
+  activateCognitionModelProfile(input: { profileId: string; expectedGeneration: number }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
     if (!repository.activateProfile(input)) {
       throw new UserControlStateCorrupt();
     }
     const activated = repository.findProfileById(input.profileId);
-    if (
-      activated === null ||
-      activated.state !== 'active' ||
-      activated.generation !== input.expectedGeneration
-    ) {
+    if (activated === null || activated.state !== 'active' || activated.generation !== input.expectedGeneration) {
       throw new UserControlStateCorrupt();
     }
     return activated;
@@ -471,10 +419,7 @@ export class UserControl implements UserControlAccessPort {
    * same type is an idempotent read: the stored preference (possibly changed
    * by the user) is never reset by re-registration.
    */
-  registerAgent(
-    agentType: AgentTypeId,
-    preference: AgentConnectionPreference,
-  ): AgentConnection {
+  registerAgent(agentType: AgentTypeId, preference: AgentConnectionPreference): AgentConnection {
     if (this.agentCatalog.descriptor(agentType) === null) {
       throw new AgentTypeNotSupported(agentType);
     }
@@ -482,17 +427,11 @@ export class UserControl implements UserControlAccessPort {
     if (existing !== null) {
       return existing;
     }
-    return this.repository.insertAgentRegistration(
-      agentType,
-      PRIMARY_AGENT_INSTANCE_KEY,
-      preference,
-    );
+    return this.repository.insertAgentRegistration(agentType, PRIMARY_AGENT_INSTANCE_KEY, preference);
   }
 
   listAgentConnections(): AgentConnection[] {
-    return this.repository.listAgentConnections().map(
-      (connection) => this.currentCatalogConnection(connection),
-    );
+    return this.repository.listAgentConnections().map((connection) => this.currentCatalogConnection(connection));
   }
 
   /** Production Connector paths are intentionally pinned to P1's primary instance. */
@@ -506,10 +445,7 @@ export class UserControl implements UserControlAccessPort {
     return connection === null ? null : this.currentCatalogConnection(connection);
   }
 
-  setAgentConnectionPreference(
-    agentRegistrationId: string,
-    preference: AgentConnectionPreference,
-  ): AgentConnection {
+  setAgentConnectionPreference(agentRegistrationId: string, preference: AgentConnectionPreference): AgentConnection {
     const current = this.repository.getAgentConnection(agentRegistrationId);
     if (current === null) {
       throw new AgentRegistrationUnknown(agentRegistrationId);
@@ -546,18 +482,8 @@ export class UserControl implements UserControlAccessPort {
   }
 
   /** Atomically records the binding credential account and its secret fingerprint. */
-  replaceLocalAgentBindingCredential(
-    bindingId: string,
-    keychainAccount: string,
-    secretHash: string,
-  ): void {
-    if (
-      !this.repository.replaceLocalAgentBindingCredential(
-        bindingId,
-        keychainAccount,
-        secretHash,
-      )
-    ) {
+  replaceLocalAgentBindingCredential(bindingId: string, keychainAccount: string, secretHash: string): void {
+    if (!this.repository.replaceLocalAgentBindingCredential(bindingId, keychainAccount, secretHash)) {
       throw new UserControlStateCorrupt();
     }
   }

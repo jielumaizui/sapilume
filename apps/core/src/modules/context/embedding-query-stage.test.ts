@@ -9,10 +9,7 @@ import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import {
-  freezeModelDestination,
-  type CognitionModelProfile,
-} from '../user-control/user-control-contract.js';
+import { freezeModelDestination, type CognitionModelProfile } from '../user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
@@ -25,33 +22,44 @@ describe('Embedding Query exact-purpose stage', () => {
   let dataLifecycle: DataLifecycle;
   let profile: CognitionModelProfile;
   let admission: VectorQueryAdmission;
-  const embed = vi.fn(async (_input: string, _options: CognitionModelCallOptions) =>
-    Float32Array.from([1, 0]));
+  const embed = vi.fn(async (_input: string, _options: CognitionModelCallOptions) => Float32Array.from([1, 0]));
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'sapilume-embedding-query-'));
     database = openDatabase(join(directory, 'sapilume.db'), 1_000);
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-    dataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(database, new ReadModelStore(database)),
-    );
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
     const destination = freezeModelDestination('https://models.example.com/v1/embeddings')!;
     profile = {
-      profileId: 'embedding-1', role: 'EMBEDDING', adapterKind: 'OPENAI_COMPATIBLE',
-      endpointUrl: 'https://models.example.com/v1/embeddings', modelId: 'embed-1',
-      destination, credentialRef: null, credentialFingerprint: null,
+      profileId: 'embedding-1',
+      role: 'EMBEDDING',
+      adapterKind: 'OPENAI_COMPATIBLE',
+      endpointUrl: 'https://models.example.com/v1/embeddings',
+      modelId: 'embed-1',
+      destination,
+      credentialRef: null,
+      credentialFingerprint: null,
       limits: { kind: 'EMBEDDING', dimension: 2, timeoutMs: 1_000 },
-      capabilityFingerprint: `sha256:${'b'.repeat(64)}`, state: 'active',
-      generation: 1, createdAtMs: 1, updatedAtMs: 1,
+      capabilityFingerprint: `sha256:${'b'.repeat(64)}`,
+      state: 'active',
+      generation: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
     };
     admission = {
-      generationId: 'vector-1', profileId: profile.profileId,
+      generationId: 'vector-1',
+      profileId: profile.profileId,
       profileGeneration: profile.generation,
       destinationFingerprint: modelDestinationFingerprint(destination),
-      capabilityFingerprint: profile.capabilityFingerprint!, modelId: profile.modelId,
-      dimension: 2, indexPermissionId: 'index-grant', indexPermissionGeneration: 1,
-      deletionGeneration: 0, cognitionWatermark: 1, currentHeadDigest: 'a'.repeat(64),
+      capabilityFingerprint: profile.capabilityFingerprint!,
+      modelId: profile.modelId,
+      dimension: 2,
+      indexPermissionId: 'index-grant',
+      indexPermissionGeneration: 1,
+      deletionGeneration: 0,
+      cognitionWatermark: 1,
+      currentHeadDigest: 'a'.repeat(64),
     };
     embed.mockClear();
   });
@@ -78,8 +86,10 @@ describe('Embedding Query exact-purpose stage', () => {
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
       scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: profile.profileId,
-        profileGeneration: profile.generation, modelRole: 'EMBEDDING',
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: 'EMBEDDING',
         modelPurpose: 'EMBEDDING_QUERY',
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
@@ -87,10 +97,13 @@ describe('Embedding Query exact-purpose stage', () => {
   }
 
   it('sends zero query bytes without the separate exact QUERY grant', async () => {
-    await expect(stage().prepare({
-      queryText: 'real user query', deadlineMs: Date.now() + 1_000,
-      signal: new AbortController().signal,
-    })).resolves.toEqual({ state: 'DISABLED_PERMISSION', prepared: null });
+    await expect(
+      stage().prepare({
+        queryText: 'real user query',
+        deadlineMs: Date.now() + 1_000,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ state: 'DISABLED_PERMISSION', prepared: null });
     expect(embed).not.toHaveBeenCalled();
   });
 
@@ -101,14 +114,17 @@ describe('Embedding Query exact-purpose stage', () => {
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
       scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: profile.profileId,
-        profileGeneration: profile.generation, modelRole: 'EMBEDDING',
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: 'EMBEDDING',
         modelPurpose: 'EMBEDDING_INDEX',
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
     const prepared = await stage().prepare({
-      queryText: 'real user query', deadlineMs: Date.now() + 1_000,
+      queryText: 'real user query',
+      deadlineMs: Date.now() + 1_000,
       signal,
     });
     expect(prepared).toMatchObject({
@@ -130,10 +146,13 @@ describe('Embedding Query exact-purpose stage', () => {
       dataLifecycle.revokeGrant(grant.permissionId);
       return Float32Array.from([1, 0]);
     });
-    await expect(stage().prepare({
-      queryText: 'real user query', deadlineMs: Date.now() + 1_000,
-      signal: new AbortController().signal,
-    })).resolves.toEqual({ state: 'DISABLED_STALE', prepared: null });
+    await expect(
+      stage().prepare({
+        queryText: 'real user query',
+        deadlineMs: Date.now() + 1_000,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ state: 'DISABLED_STALE', prepared: null });
     expect(embed).toHaveBeenCalledTimes(1);
   });
 });

@@ -8,10 +8,18 @@ describe('Workshop cognition timeline rows', () => {
       <WorkshopTimelineArtifactRow
         locale="zh"
         artifact={{
-          kind: 'EPISODE', episodeId: 'episode-1', episodeSeq: 2, status: 'CLOSED',
-          startSeq: 10, endSeq: 14, boundaryReasonCode: 'INCOMPLETE_TURN',
-          openClaimSpanIds: ['span-1'], processorVersion: 'p2-test',
-          createdAtMs: 1, updatedAtMs: 2, closedAtMs: 2,
+          kind: 'EPISODE',
+          episodeId: 'episode-1',
+          episodeSeq: 2,
+          status: 'CLOSED',
+          startSeq: 10,
+          endSeq: 14,
+          boundaryReasonCode: 'INCOMPLETE_TURN',
+          openClaimSpanIds: ['span-1'],
+          processorVersion: 'p2-test',
+          createdAtMs: 1,
+          updatedAtMs: 2,
+          closedAtMs: 2,
         }}
       />,
     );
@@ -27,12 +35,25 @@ describe('Workshop cognition timeline rows', () => {
       <WorkshopTimelineArtifactRow
         locale="en"
         artifact={{
-          kind: 'COVERAGE_WINDOW', segmentId: 'segment-1', episodeId: 'episode-1',
-          contractVersion: 'P2_EPISODE_V1', channel: 'AUTOMATIC', windowKind: 'HOLE',
-          startSeq: 20, endSeq: 21, scanThroughSeq: 21, partialThroughOrdinal: 0,
-          status: 'FAILED', resultKind: null, resultReasonCode: null,
-          boundaryDecision: null, boundaryReasonCode: null, openClaimSpanIds: [],
-          revisitTrigger: null, gapCode: 'MODEL_FAILED', createdAtMs: 3,
+          kind: 'COVERAGE_WINDOW',
+          segmentId: 'segment-1',
+          episodeId: 'episode-1',
+          contractVersion: 'P2_EPISODE_V1',
+          channel: 'AUTOMATIC',
+          windowKind: 'HOLE',
+          startSeq: 20,
+          endSeq: 21,
+          scanThroughSeq: 21,
+          partialThroughOrdinal: 0,
+          status: 'FAILED',
+          resultKind: null,
+          resultReasonCode: null,
+          boundaryDecision: null,
+          boundaryReasonCode: null,
+          openClaimSpanIds: [],
+          revisitTrigger: null,
+          gapCode: 'MODEL_FAILED',
+          createdAtMs: 3,
         }}
       />,
     );
@@ -47,9 +68,15 @@ describe('Workshop cognition timeline rows', () => {
       <WorkshopTimelineArtifactRow
         locale="zh"
         artifact={{
-          kind: 'CONSOLIDATION_CUT', cutId: 'cut-1', episodeId: 'episode-1', cutSeq: 1,
-          inputRevisionIds: ['revision-1', 'revision-2'], evidenceSpanIds: ['span-1'],
-          allowedInfluence: ['RETRIEVAL'], deniedAgentIds: ['agent-1'], createdAtMs: 4,
+          kind: 'CONSOLIDATION_CUT',
+          cutId: 'cut-1',
+          episodeId: 'episode-1',
+          cutSeq: 1,
+          inputRevisionIds: ['revision-1', 'revision-2'],
+          evidenceSpanIds: ['span-1'],
+          allowedInfluence: ['RETRIEVAL'],
+          deniedAgentIds: ['agent-1'],
+          createdAtMs: 4,
         }}
       />,
     );

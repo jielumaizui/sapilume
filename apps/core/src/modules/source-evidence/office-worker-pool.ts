@@ -1,19 +1,15 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, fork } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  SourceFileImportInvalid,
-  SourceFileImportUnsupported,
-  SourceFileParserUnavailable,
-  SourceFileParseTimeout,
-} from './source-evidence-values.js';
+import { officeWorkerLaunch } from './office-worker-sandbox.js';
+import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParserUnavailable, SourceFileParseTimeout } from './source-evidence-values.js';
 import type { OfficeParserId } from './source-import-formats.js';
 import type { OfficeParsePort, SourceParseResult } from './source-parsers.js';
-import { officeWorkerLaunch } from './office-worker-sandbox.js';
 import {
+  ipcBytes,
   OFFICE_CANONICAL_MAX_BYTES,
   OFFICE_LOCATOR_MAX_COUNT,
   OFFICE_WORKER_DEADLINE_MS,
@@ -22,10 +18,9 @@ import {
   OFFICE_WORKER_POOL_DEFAULT_SIZE,
   OFFICE_WORKER_POOL_MAX_SIZE,
   OfficeLocatorLineSchema,
-  OfficeWorkerResponseSchema,
-  ipcBytes,
   type OfficeWorkerRequest,
   type OfficeWorkerResponse,
+  OfficeWorkerResponseSchema,
 } from './worker/office-worker-protocol.js';
 
 interface PendingParse {
@@ -92,8 +87,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
   private restartNotBeforeMs = 0;
 
   constructor(private readonly options: OfficeParseWorkerPoolOptions) {
-    this.entryPath = options.workerEntryPath
-      ?? fileURLToPath(new URL('./worker/office-worker-entry.js', import.meta.url));
+    this.entryPath = options.workerEntryPath ?? fileURLToPath(new URL('./worker/office-worker-entry.js', import.meta.url));
     this.defaultSize = options.defaultSize ?? OFFICE_WORKER_POOL_DEFAULT_SIZE;
     this.maxSize = options.maxSize ?? OFFICE_WORKER_POOL_MAX_SIZE;
     this.deadlineMs = options.deadlineMs ?? OFFICE_WORKER_DEADLINE_MS;
@@ -139,7 +133,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
       this.consecutiveUnexpectedExits = 0;
     }
     this.sweepStagingOnce();
-    while (this.slots.size < this.defaultSize) this.spawn();
+    this.replenish();
   }
 
   async parse(parserId: OfficeParserId, originalBytes: Buffer): Promise<SourceParseResult> {
@@ -147,13 +141,10 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     try {
       this.start();
     } catch (error) {
-      throw error instanceof SourceFileParserUnavailable
-        ? error
-        : new SourceFileParserUnavailable(error);
+      throw error instanceof SourceFileParserUnavailable ? error : new SourceFileParserUnavailable(error);
     }
-    let slot = [...this.slots].find((candidate) =>
-      candidate.pending === null && !candidate.reserved && !candidate.retiring);
-    if (slot === undefined && this.slots.size < this.maxSize) slot = this.spawn();
+    let slot = [...this.slots].find((candidate) => candidate.pending === null && !candidate.reserved && !candidate.retiring);
+    if (slot === undefined && this.activeSlotCount() < this.maxSize) slot = this.spawn();
     if (slot === undefined) throw new SourceFileParserUnavailable();
     slot.reserved = true;
 
@@ -200,9 +191,14 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
   async close(): Promise<void> {
     const slots = [...this.slots];
     this.shutdown();
-    await Promise.all(slots.map((slot) => new Promise<void>((resolve) => {
-      slot.child.once('close', () => resolve());
-    })));
+    await Promise.all(
+      slots.map(
+        (slot) =>
+          new Promise<void>((resolve) => {
+            slot.child.once('close', () => resolve());
+          }),
+      ),
+    );
   }
 
   /** Starts deterministic child retirement synchronously for constructor rollback. */
@@ -223,11 +219,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
   }
 
   private async cleanup(paths: StagedPaths): Promise<void> {
-    await Promise.all([
-      rm(paths.inputPath, { force: true }),
-      rm(paths.outputPath, { force: true }),
-      rm(paths.locatorPath, { force: true }),
-    ]);
+    await Promise.all([rm(paths.inputPath, { force: true }), rm(paths.outputPath, { force: true }), rm(paths.locatorPath, { force: true })]);
   }
 
   private spawn(): WorkerSlot {
@@ -272,8 +264,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
       this.fail(slot, new SourceFileParserUnavailable());
       return;
     }
-    if (parsed.data.requestId !== pending.requestId
-      || parsed.data.generation !== pending.generation) return;
+    if (parsed.data.requestId !== pending.requestId || parsed.data.generation !== pending.generation) return;
     clearTimeout(pending.timer);
     slot.pending = null;
     slot.reserved = false;
@@ -296,15 +287,12 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
   }
 
   /** Reads the staged worker outputs back under the fixed caps and digests. */
-  private async readBack(
-    result: Extract<OfficeWorkerResponse, { outcome: 'PARSED' }>,
-    paths: StagedPaths,
-  ): Promise<SourceParseResult> {
+  private async readBack(result: Extract<OfficeWorkerResponse, { outcome: 'PARSED' }>, paths: StagedPaths): Promise<SourceParseResult> {
     const canonical = await readFile(paths.outputPath);
     if (
-      canonical.byteLength !== result.canonicalByteLength
-      || canonical.byteLength > OFFICE_CANONICAL_MAX_BYTES
-      || createHash('sha256').update(canonical).digest('hex') !== result.canonicalSha256
+      canonical.byteLength !== result.canonicalByteLength ||
+      canonical.byteLength > OFFICE_CANONICAL_MAX_BYTES ||
+      createHash('sha256').update(canonical).digest('hex') !== result.canonicalSha256
     ) {
       throw new SourceFileParserUnavailable();
     }
@@ -339,6 +327,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     slot.retiring = true;
     pending.reject(new SourceFileParseTimeout());
     this.terminate(slot);
+    this.replenish();
   }
 
   private fail(slot: WorkerSlot, error: SourceFileParserUnavailable): void {
@@ -375,9 +364,20 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
         this.restartNotBeforeMs = this.deadlineNowMs() + OfficeParseWorkerPool.RESTART_BACKOFF_MS;
       }
     }
-    if (!this.closing && !this.replenishmentBlocked && this.slots.size < this.defaultSize) {
-      this.spawn();
+    this.replenish();
+  }
+
+  private activeSlotCount(): number {
+    let count = 0;
+    for (const slot of this.slots) {
+      if (!slot.retiring) count += 1;
     }
+    return count;
+  }
+
+  private replenish(): void {
+    if (this.closing || this.replenishmentBlocked) return;
+    while (this.activeSlotCount() < this.defaultSize) this.spawn();
   }
 
   private terminate(slot: WorkerSlot): void {

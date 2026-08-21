@@ -2,12 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  LaunchctlFailed,
-  MacosCoreService,
-  type CoreServiceDescriptor,
-  type LaunchctlRunner,
-} from './macos-core-service.js';
+import { LaunchctlFailed, MacosCoreService, type CoreServiceDescriptor, type LaunchctlRunner } from './macos-core-service.js';
 
 const directories: string[] = [];
 
@@ -52,10 +47,7 @@ describe('MacosCoreService ownership boundary', () => {
     writeFileSync(target, 'user-owned\n');
     requireDirectory(join(root, 'Library', 'LaunchAgents'));
     symlinkSync(target, definitionPath);
-    const service = new MacosCoreService(
-      { definitionPath, serviceId: 'com.sapilume.core' },
-      new FakeRunner(),
-    );
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, new FakeRunner());
 
     await expect(service.install(descriptor(root))).rejects.toMatchObject({
       code: 'CONNECTOR_PATH_NOT_REGULAR_FILE',
@@ -68,10 +60,7 @@ describe('MacosCoreService ownership boundary', () => {
     const definitionPath = join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
     requireDirectory(join(root, 'Library', 'LaunchAgents'));
     writeFileSync(definitionPath, 'user-owned\n');
-    const service = new MacosCoreService(
-      { definitionPath, serviceId: 'com.sapilume.core' },
-      new FakeRunner(),
-    );
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, new FakeRunner());
 
     expect(() => service.removeDefinition(descriptor(root))).toThrow(/CONNECTOR_PATH_CONTENT_MISMATCH/u);
     expect(readFileSync(definitionPath, 'utf8')).toBe('user-owned\n');
@@ -83,10 +72,7 @@ describe('MacosCoreService ownership boundary', () => {
     requireDirectory(join(root, 'Library', 'LaunchAgents'));
     writeFileSync(definitionPath, 'user-owned\n');
     const runner = new FakeRunner();
-    const service = new MacosCoreService(
-      { definitionPath, serviceId: 'com.sapilume.core' },
-      runner,
-    );
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner);
 
     await expect(service.unload(descriptor(root))).rejects.toThrow('MACOS_CORE_SERVICE_FOREIGN_DEFINITION');
     expect(runner.calls).toEqual([]);
@@ -104,10 +90,7 @@ describe('MacosCoreService ownership boundary', () => {
     await expect(service.activateExisting()).resolves.toBe(true);
     expect(runner.calls.map((args) => args[0])).toEqual(['kickstart', 'bootstrap']);
 
-    const absent = new MacosCoreService(
-      { definitionPath: join(root, 'absent.plist'), serviceId: 'com.sapilume.core' },
-      runner,
-    );
+    const absent = new MacosCoreService({ definitionPath: join(root, 'absent.plist'), serviceId: 'com.sapilume.core' }, runner);
     await expect(absent.activateExisting()).resolves.toBe(false);
   });
 });

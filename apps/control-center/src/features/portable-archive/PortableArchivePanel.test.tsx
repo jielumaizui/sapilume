@@ -3,10 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  PortableArchivePreview,
-  PortableArchiveStatus,
-} from '@sapilume/core/control-center/portable-archive-contract';
+import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import { PortableArchivePanel } from './PortableArchivePanel';
 import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
 
@@ -40,8 +37,11 @@ const preview: PortableArchivePreview = {
     { ownerId: 'cognition', recordCount: 1, contentRefCount: 0, logicalBytes: 1_024 },
   ],
   exclusions: {
-    agentNativeState: 'EXCLUDED', credentials: 'EXCLUDED', derivedState: 'REBUILD',
-    deviceLocalState: 'EXCLUDED', localModelArtifacts: 'ABSENT_BY_DESIGN',
+    agentNativeState: 'EXCLUDED',
+    credentials: 'EXCLUDED',
+    derivedState: 'REBUILD',
+    deviceLocalState: 'EXCLUDED',
+    localModelArtifacts: 'ABSENT_BY_DESIGN',
   },
   limits: { logicalItemMax: 500_000, archiveMaxBytes: 128 * 1024 * 1024 * 1024 },
 };
@@ -77,8 +77,7 @@ function setInputValue(element: HTMLInputElement, value: string): void {
 }
 
 function buttonWithText(container: HTMLElement, text: string): HTMLButtonElement {
-  const button = [...container.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent === text);
+  const button = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === text);
   if (button === undefined) throw new Error(`Missing ${text} button`);
   return button;
 }
@@ -114,8 +113,7 @@ describe('PortableArchivePanel', () => {
     });
 
     expect(mocks.preview).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[data-testid="portable-archive-preview"]')?.textContent)
-      .toContain('source-evidence: 3 records');
+    expect(container.querySelector('[data-testid="portable-archive-preview"]')?.textContent).toContain('source-evidence: 3 records');
     expect(container.textContent).toContain('2 content files');
     expect(container.textContent).toContain('source-evidence: 3 records · 2048 bytes');
     expect(container.textContent).toContain('Native Agent state: excluded');
@@ -176,7 +174,9 @@ describe('PortableArchivePanel', () => {
   it('cancels a durable preview before collecting a passphrase', async () => {
     mocks.cancel.mockResolvedValue({
       status: {
-        ...status('CANCELLED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1,
+        ...status('CANCELLED'),
+        cleanupState: 'RELEASED',
+        completedAtMs: preview.cutCreatedAtMs + 1,
       },
     });
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
@@ -252,7 +252,11 @@ describe('PortableArchivePanel', () => {
 
   it('stops polling and reports a published archive that needs cleanup repair in both locales', async () => {
     mocks.start.mockResolvedValue({
-      status: { ...status('CLEANUP_PENDING'), cleanupState: 'CLEANUP_PENDING', archive: { sha256: 'b'.repeat(64), bytes: 4_096 } },
+      status: {
+        ...status('CLEANUP_PENDING'),
+        cleanupState: 'CLEANUP_PENDING',
+        archive: { sha256: 'b'.repeat(64), bytes: 4_096 },
+      },
     });
     await act(async () => root.render(<PortableArchivePanel locale="zh" />));
     await act(async () => {
@@ -273,10 +277,7 @@ describe('PortableArchivePanel', () => {
   });
 
   it('reconciles a timed-out start against the same durable operation and renders the full final receipt', async () => {
-    mocks.start.mockRejectedValue(new ApiRequestTimeout(
-      `/api/v1/portable-archives/${operationId}/start`,
-      true,
-    ));
+    mocks.start.mockRejectedValue(new ApiRequestTimeout(`/api/v1/portable-archives/${operationId}/start`, true));
     mocks.status.mockResolvedValue({
       status: {
         ...status('COMPLETED'),
@@ -309,14 +310,14 @@ describe('PortableArchivePanel', () => {
 
   it('reconciles a transient active-status read instead of abandoning the durable operation', async () => {
     mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
-    mocks.status
-      .mockRejectedValueOnce(new Error('transient status failure'))
-      .mockResolvedValueOnce({
-        status: {
-          ...status('COMPLETED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1,
-          archive: { sha256: 'd'.repeat(64), bytes: 4_096 },
-        },
-      });
+    mocks.status.mockRejectedValueOnce(new Error('transient status failure')).mockResolvedValueOnce({
+      status: {
+        ...status('COMPLETED'),
+        cleanupState: 'RELEASED',
+        completedAtMs: preview.cutCreatedAtMs + 1,
+        archive: { sha256: 'd'.repeat(64), bytes: 4_096 },
+      },
+    });
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
     await act(async () => {
       setInputValue(input(container, 'text'), '/safe/archive.sappa');
@@ -336,10 +337,7 @@ describe('PortableArchivePanel', () => {
   });
 
   it('uses bounded reconciliation and blocks a duplicate create while the outcome remains unknown', async () => {
-    mocks.start.mockRejectedValue(new ApiRequestTimeout(
-      `/api/v1/portable-archives/${operationId}/start`,
-      true,
-    ));
+    mocks.start.mockRejectedValue(new ApiRequestTimeout(`/api/v1/portable-archives/${operationId}/start`, true));
     mocks.status.mockRejectedValue(new Error('transient status failure'));
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
     await act(async () => {
@@ -355,10 +353,13 @@ describe('PortableArchivePanel', () => {
 
     expect(mocks.status).toHaveBeenCalledTimes(3);
     expect(container.querySelector('[data-testid="portable-archive-preview"]')).toBeNull();
-    expect(container.querySelector('[data-testid="portable-archive-reconciliation"]')?.textContent)
-      .toContain('Check this archive operation before creating again.');
+    expect(container.querySelector('[data-testid="portable-archive-reconciliation"]')?.textContent).toContain(
+      'Check this archive operation before creating again.',
+    );
 
-    mocks.status.mockResolvedValue({ status: { ...status('CANCELLED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1 } });
+    mocks.status.mockResolvedValue({
+      status: { ...status('CANCELLED'), cleanupState: 'RELEASED', completedAtMs: preview.cutCreatedAtMs + 1 },
+    });
     await act(async () => {
       buttonWithText(container, 'Check archive status').click();
       await Promise.resolve();
@@ -387,7 +388,12 @@ describe('PortableArchivePanel', () => {
     document.body.append(container);
     root = createRoot(container);
     mocks.start.mockResolvedValue({
-      status: { ...status('FAILED'), cleanupState: 'CLEANUP_PENDING', failureCode: 'PORTABLE_CUT_FAILED', completedAtMs: preview.cutCreatedAtMs + 1 },
+      status: {
+        ...status('FAILED'),
+        cleanupState: 'CLEANUP_PENDING',
+        failureCode: 'PORTABLE_CUT_FAILED',
+        completedAtMs: preview.cutCreatedAtMs + 1,
+      },
     });
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
     await act(async () => {

@@ -5,10 +5,7 @@ import { acquireInstallationLifecycleLock } from '../composition/installation-li
 import { nativeLockDurability } from '../composition/native-lock-durability.js';
 import { InstallationLifecycleStore } from '../composition/installation-lifecycle-store.js';
 import { attestStableCoreActivation } from '../composition/lifecycle-activation.js';
-import type {
-  LifecycleExternalEffect,
-  LifecycleExternalEffectNativeOwner,
-} from '../composition/lifecycle-external-effects.js';
+import type { LifecycleExternalEffect, LifecycleExternalEffectNativeOwner } from '../composition/lifecycle-external-effects.js';
 import { applyStableLauncherTransition } from '../composition/stable-launcher-store.js';
 
 export class CompletingLifecycleService implements CoreServiceController {
@@ -18,26 +15,36 @@ export class CompletingLifecycleService implements CoreServiceController {
   private installed: string | null = null;
   private loaded = false;
 
-  constructor(protected readonly root: string, protected readonly storePath: string) {
+  constructor(
+    protected readonly root: string,
+    protected readonly storePath: string,
+  ) {
     this.definitionPath = join(root, 'service.plist');
   }
 
   renderDefinition(descriptor: CoreServiceDescriptor): string {
-    return JSON.stringify({ programArguments: descriptor.programArguments, environment: descriptor.environment,
-      stdoutPath: descriptor.stdoutPath, stderrPath: descriptor.stderrPath });
+    return JSON.stringify({
+      programArguments: descriptor.programArguments,
+      environment: descriptor.environment,
+      stdoutPath: descriptor.stdoutPath,
+      stderrPath: descriptor.stderrPath,
+    });
   }
   seedInstalled(descriptor: CoreServiceDescriptor): void {
     this.installed = this.renderDefinition(descriptor);
     this.loaded = true;
   }
-  readInstalledDefinition(): string | null { return this.installed; }
+  readInstalledDefinition(): string | null {
+    return this.installed;
+  }
   async install(descriptor: CoreServiceDescriptor): Promise<void> {
     this.installed = this.renderDefinition(descriptor);
     this.loaded = true;
     const operation = new InstallationLifecycleStore(this.storePath).read()?.coordinatorPayload.currentOperation;
-    if (operation?.kind === 'BASELINE_ADOPT'
-      && descriptor.programArguments.some((value) => value.includes('stable-launcher'))) {
-      setTimeout(() => { void this.attest(descriptor); }, 0);
+    if (operation?.kind === 'BASELINE_ADOPT' && descriptor.programArguments.some((value) => value.includes('stable-launcher'))) {
+      setTimeout(() => {
+        void this.attest(descriptor);
+      }, 0);
       return;
     }
     await this.attest(descriptor);
@@ -78,14 +85,34 @@ export class CompletingLifecycleService implements CoreServiceController {
       baton.release();
     }
   }
-  kickstart(): Promise<void> { this.loaded = true; return Promise.resolve(); }
-  unload(): Promise<void> { this.loaded = false; return Promise.resolve(); }
-  removeDefinition(): void { this.installed = null; }
-  uninstall(): Promise<void> { this.loaded = false; this.installed = null; return Promise.resolve(); }
-  isLoaded(): Promise<boolean> { return Promise.resolve(this.loaded); }
-  loadedPid(): Promise<number | null> { return Promise.resolve(this.loaded ? process.pid : null); }
-  ownsRuntime(): Promise<boolean> { return Promise.resolve(this.loaded); }
-  uninstallRecoveryAction(): string { return 'test'; }
+  kickstart(): Promise<void> {
+    this.loaded = true;
+    return Promise.resolve();
+  }
+  unload(): Promise<void> {
+    this.loaded = false;
+    return Promise.resolve();
+  }
+  removeDefinition(): void {
+    this.installed = null;
+  }
+  uninstall(): Promise<void> {
+    this.loaded = false;
+    this.installed = null;
+    return Promise.resolve();
+  }
+  isLoaded(): Promise<boolean> {
+    return Promise.resolve(this.loaded);
+  }
+  loadedPid(): Promise<number | null> {
+    return Promise.resolve(this.loaded ? process.pid : null);
+  }
+  ownsRuntime(): Promise<boolean> {
+    return Promise.resolve(this.loaded);
+  }
+  uninstallRecoveryAction(): string {
+    return 'test';
+  }
 }
 
 export class TestLifecycleEffectOwner implements LifecycleExternalEffectNativeOwner {
@@ -94,16 +121,30 @@ export class TestLifecycleEffectOwner implements LifecycleExternalEffectNativeOw
   constructor(private readonly objectRef = '/isolated/codex/plugin') {}
   plan(): Promise<LifecycleExternalEffect> {
     return Promise.resolve({
-      kind: this.kind, objectRef: this.objectRef,
+      kind: this.kind,
+      objectRef: this.objectRef,
       definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
     });
   }
-  apply(expected: LifecycleExternalEffect): Promise<void> { this.current = expected; return Promise.resolve(); }
+  apply(expected: LifecycleExternalEffect): Promise<void> {
+    this.current = expected;
+    return Promise.resolve();
+  }
   query(objectRef: string): Promise<LifecycleExternalEffect | null> {
     return Promise.resolve(this.current?.objectRef === objectRef ? this.current : null);
   }
-  remove(): Promise<void> { this.current = null; return Promise.resolve(); }
-  clear(): void { this.current = null; }
-  seed(): Promise<void> { return this.apply({ kind: this.kind, objectRef: this.objectRef,
-    definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}` }); }
+  remove(): Promise<void> {
+    this.current = null;
+    return Promise.resolve();
+  }
+  clear(): void {
+    this.current = null;
+  }
+  seed(): Promise<void> {
+    return this.apply({
+      kind: this.kind,
+      objectRef: this.objectRef,
+      definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
+    });
+  }
 }

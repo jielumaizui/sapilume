@@ -1,14 +1,7 @@
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import type {
-  CredentialCleanupClaim,
-  ModelProfileRepository,
-} from '../modules/user-control/user-control.js';
+import type { CredentialCleanupClaim, ModelProfileRepository } from '../modules/user-control/user-control.js';
 import type { DeletionRetryPolicy } from '../modules/data-lifecycle/data-lifecycle.js';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../support/durable-work/owner-work-contract.js';
 
 export interface CredentialCleanupTerminalFailure {
   readonly cleanupId: string;
@@ -22,18 +15,18 @@ export class ModelCredentialCleanup implements OwnerWorkParticipant {
   readonly participantId = 'user-control.credential-cleanup';
   readonly lane = 'MAINTENANCE' as const;
 
-  constructor(private readonly dependencies: {
-    repository: ModelProfileRepository;
-    credentials: SecureCredentialStore;
-    retryPolicy: DeletionRetryPolicy;
-    claimLeaseMs: number;
-    onTerminalFailure: (failure: CredentialCleanupTerminalFailure) => void;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      repository: ModelProfileRepository;
+      credentials: SecureCredentialStore;
+      retryPolicy: DeletionRetryPolicy;
+      claimLeaseMs: number;
+      onTerminalFailure: (failure: CredentialCleanupTerminalFailure) => void;
+    },
+  ) {}
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    return this.dependencies.repository
-      .claimCredentialCleanups(nowMs, limit, this.dependencies.claimLeaseMs)
-      .map((claim) => this.toOwnerClaim(claim));
+    return this.dependencies.repository.claimCredentialCleanups(nowMs, limit, this.dependencies.claimLeaseMs).map((claim) => this.toOwnerClaim(claim));
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
@@ -55,14 +48,14 @@ export class ModelCredentialCleanup implements OwnerWorkParticipant {
     const attempts = cleanup.attemptCount + 1;
     const terminal = attempts >= this.dependencies.retryPolicy.maxAttempts;
     const failedAtMs = Date.now();
-    if (!this.dependencies.repository.failCredentialCleanupClaim({
-      claimToken: claim.claimToken,
-      failedAtMs,
-      errorCode: failure.errorCode,
-      nextDueAtMs: terminal
-        ? null
-        : failedAtMs + this.dependencies.retryPolicy.delayMs(attempts, cleanup.cleanupId),
-    })) {
+    if (
+      !this.dependencies.repository.failCredentialCleanupClaim({
+        claimToken: claim.claimToken,
+        failedAtMs,
+        errorCode: failure.errorCode,
+        nextDueAtMs: terminal ? null : failedAtMs + this.dependencies.retryPolicy.delayMs(attempts, cleanup.cleanupId),
+      })
+    ) {
       throw new Error('credential cleanup claim was lost before failure commit');
     }
     if (terminal) {

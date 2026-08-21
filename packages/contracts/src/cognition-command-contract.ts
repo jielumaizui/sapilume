@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-export const CognitionCommandKindSchema = z.enum([
-  'REMEMBER',
-  'DISTILL',
-  'CORRECT',
-  'FORGET',
-]);
+export const CognitionCommandKindSchema = z.enum(['REMEMBER', 'DISTILL', 'CORRECT', 'FORGET']);
 export type CognitionCommandKind = z.infer<typeof CognitionCommandKindSchema>;
 
 export const COGNITION_COMMAND_TEXT_MAX_CHARS = 2_000;
@@ -20,10 +15,7 @@ export interface CognitionCommandIntentFacts {
 }
 
 /** The single semantic refinement shared by Domain, Browser and Connector DTOs. */
-export function refineCognitionCommandIntent(
-  command: CognitionCommandIntentFacts,
-  context: z.RefinementCtx,
-): void {
+export function refineCognitionCommandIntent(command: CognitionCommandIntentFacts, context: z.RefinementCtx): void {
   if (command.evidenceRefs !== null && command.exactQuote !== null) {
     context.addIssue({
       code: 'custom',
@@ -31,9 +23,7 @@ export function refineCognitionCommandIntent(
       message: 'a command carries at most one target hint',
     });
   }
-  const direct =
-    command.operation === 'CORRECT' ||
-    command.operation === 'FORGET';
+  const direct = command.operation === 'CORRECT' || command.operation === 'FORGET';
   if (direct && command.cognitionId === null) {
     context.addIssue({
       code: 'custom',

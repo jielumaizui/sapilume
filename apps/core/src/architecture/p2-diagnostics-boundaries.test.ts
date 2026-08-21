@@ -31,16 +31,14 @@ describe('P2-06G diagnostics owner boundaries', () => {
     expect(child).toContain('dl_portable_restore_operations');
     expect(child).not.toMatch(/node:(?:net|http|https|worker_threads|child_process)|fetch\(|from ['"][^'"]*(?:remote-model|cognition-model)|sqlite-vec/gu);
     expect(runner).toContain("from '../composition/bounded-child-process.js'");
-    expect(runner).toContain("'--permission', '--allow-addons'");
+    expect(runner).toMatch(/'--permission',\s*'--allow-addons'/u);
     expect(runner).toContain('stdoutLimitBytes: 256 * 1024');
     expect(runner).not.toMatch(/spawn\(|\.kill\(/gu);
     expect(runner.match(/Promise\.race/gu)).toHaveLength(1);
     expect(`${doctor}\n${child}\n${runner}`).not.toMatch(/doctor --fix|autoFix|\/fix['"]/gu);
     const rootPackage = readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8');
     expect(rootPackage).toContain('&& pnpm test:performance:p2-platform-reliability');
-    expect(readFileSync(
-      new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url), 'utf8',
-    )).toContain("'p2-diagnostics-gate.mjs'");
+    expect(readFileSync(new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url), 'utf8')).toContain("'p2-diagnostics-gate.mjs'");
     const sessionProvider = readFileSync(new URL('../../../control-center/src/session/SessionProvider.tsx', import.meta.url), 'utf8');
     expect(sessionProvider).not.toMatch(/recheckDiagnostics|fullRecheck|diagnosticsClient/gu);
     const readModel = source('support/diagnostics-read-model.ts');
@@ -49,10 +47,10 @@ describe('P2-06G diagnostics owner boundaries', () => {
     expect(readModel).toContain("from './diagnostic-catalog.js'");
     expect(catalog.match(/new DiagnosticRegistry</gu)).toHaveLength(1);
     expect(catalog).toContain("checkId: 'ONLINE_SUMMARY'");
-    expect(catalog).toContain("checkId: 'ONLINE_SUMMARY', area: 'RUNTIME', mode: 'ONLINE', cost: 'SUMMARY'");
+    expect(catalog).toMatch(/checkId:\s*'ONLINE_SUMMARY',[\s\S]*?area:\s*'RUNTIME',[\s\S]*?mode:\s*'ONLINE',[\s\S]*?cost:\s*'SUMMARY'/u);
     expect(catalog).toContain("checkId: 'OFFLINE_STATE'");
     expect(readModel).not.toContain('new DiagnosticRegistry');
-    expect(readModel).toContain("reasonCode: 'STALE_RETRY_REQUIRED', recoveryAction: 'RETRY' as const");
+    expect(readModel).toMatch(/reasonCode:\s*'STALE_RETRY_REQUIRED',[\s\S]*?recoveryAction:\s*'RETRY' as const/u);
     const supportRedaction = source('composition/support-redaction.ts');
     expect(supportRedaction).toContain('SupportBundleEnvelopeSchema.safeParse');
     expect(doctor).toContain('new InstallationLifecycleStore(options.lifecycle.storePath)');

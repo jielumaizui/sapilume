@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  Installation,
-  InstallationRepository,
-  SettingsRepository,
-} from '../../composition/installation.js';
+import type { Installation, InstallationRepository, SettingsRepository } from '../../composition/installation.js';
 import type { SqliteDatabase } from './database.js';
 
 interface InstallationRow {
@@ -55,12 +51,7 @@ export class SqliteInstallationRepository implements InstallationRepository {
     this.db.run('UPDATE app_installations SET control_center_port = ?', controlCenterPort);
   }
 
-  bindActivePair(input: {
-    installationId: string;
-    controlCenterPort: number;
-    dataGenerationId: string;
-    activePairBindingId: string;
-  }): void {
+  bindActivePair(input: { installationId: string; controlCenterPort: number; dataGenerationId: string; activePairBindingId: string }): void {
     const result = this.db.run(
       `UPDATE app_installations
        SET control_center_port = ?, data_generation_id = ?, active_pair_binding_id = ?
@@ -72,26 +63,26 @@ export class SqliteInstallationRepository implements InstallationRepository {
     );
     if (result.changes !== 1) {
       const current = this.get();
-      if (current?.installationId === input.installationId
-        && current.controlCenterPort === input.controlCenterPort
-        && current.dataGenerationId === input.dataGenerationId
-        && current.activePairBindingId === input.activePairBindingId) return;
+      if (
+        current?.installationId === input.installationId &&
+        current.controlCenterPort === input.controlCenterPort &&
+        current.dataGenerationId === input.dataGenerationId &&
+        current.activePairBindingId === input.activePairBindingId
+      )
+        return;
       throw new Error('INSTALLATION_ACTIVE_PAIR_BINDING_TARGET_MISMATCH');
     }
   }
 
-  assertActivePairBinding(input: {
-    installationId: string;
-    controlCenterPort: number;
-    dataGenerationId: string;
-    activePairBindingId: string;
-  }): void {
+  assertActivePairBinding(input: { installationId: string; controlCenterPort: number; dataGenerationId: string; activePairBindingId: string }): void {
     const current = this.get();
-    if (current === null
-      || current.installationId !== input.installationId
-      || current.controlCenterPort !== input.controlCenterPort
-      || current.dataGenerationId !== input.dataGenerationId
-      || current.activePairBindingId !== input.activePairBindingId) {
+    if (
+      current === null ||
+      current.installationId !== input.installationId ||
+      current.controlCenterPort !== input.controlCenterPort ||
+      current.dataGenerationId !== input.dataGenerationId ||
+      current.activePairBindingId !== input.activePairBindingId
+    ) {
       throw new Error('INSTALLATION_ACTIVE_PAIR_BINDING_MISMATCH');
     }
   }
@@ -102,10 +93,7 @@ export class SqliteSettingsRepository implements SettingsRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   get(key: string): string | null {
-    return (
-      this.db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', key)?.value ??
-      null
-    );
+    return this.db.get<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', key)?.value ?? null;
   }
 
   set(key: string, value: string): void {

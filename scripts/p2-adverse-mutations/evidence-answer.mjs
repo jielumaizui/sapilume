@@ -160,9 +160,7 @@ export const mutations = [
   {
     name: 'Evidence Answer rechecks owners after credential resolution',
     target: 'apps/core/src/modules/context/evidence-answer-stage.ts',
-    search: `      if (!await input.recheck() ||
-        !this.answerBindingIsCurrent(binding, mode, bindingDigest) ||
-        !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    search: `      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);`,
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);`,
@@ -171,9 +169,7 @@ export const mutations = [
   {
     name: 'Evidence Answer drops a stale result after remote egress',
     target: 'apps/core/src/modules/context/evidence-answer-stage.ts',
-    search: `      if (!await input.recheck() ||
-        !this.answerBindingIsCurrent(binding, mode, bindingDigest) ||
-        !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    search: `      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
       const receipt = {`,
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const receipt = {`,

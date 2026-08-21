@@ -36,9 +36,7 @@ export const ConfigurationEntryViewSchema = z
   .strict();
 export type ConfigurationEntryView = z.infer<typeof ConfigurationEntryViewSchema>;
 
-export const ConfigurationCatalogResponseSchema = z
-  .object({ entries: z.array(ConfigurationEntryViewSchema) })
-  .strict();
+export const ConfigurationCatalogResponseSchema = z.object({ entries: z.array(ConfigurationEntryViewSchema) }).strict();
 export type ConfigurationCatalogResponse = z.infer<typeof ConfigurationCatalogResponseSchema>;
 
 export const ConfigurationChangesCommandSchema = z
@@ -59,9 +57,7 @@ export const ConfigurationChangesCommandSchema = z
   .strict();
 export type ConfigurationChangesCommand = z.infer<typeof ConfigurationChangesCommandSchema>;
 
-export const ConfigurationResetCommandSchema = z
-  .object({ key: z.string().min(1), expectedRevision: z.number().int().nonnegative() })
-  .strict();
+export const ConfigurationResetCommandSchema = z.object({ key: z.string().min(1), expectedRevision: z.number().int().nonnegative() }).strict();
 export type ConfigurationResetCommand = z.infer<typeof ConfigurationResetCommandSchema>;
 
 export const ConfigurationRevisionViewSchema = z
@@ -74,20 +70,13 @@ export const ConfigurationRevisionViewSchema = z
     appliedRevision: z.number().int().nonnegative(),
     applyMode: z.enum(['HOT', 'NEXT_RUN', 'NEXT_OPERATION', 'REBUILD_REQUIRED', 'RESTART_REQUIRED']),
     result: z.enum(['applied', 'rejected']),
-    reasonCode: z.enum([
-      'APPLIED',
-      'VALUE_INVALID',
-      'REVISION_CONFLICT',
-      'HISTORICAL_REJECTED_REASON_UNAVAILABLE',
-    ]),
+    reasonCode: z.enum(['APPLIED', 'VALUE_INVALID', 'REVISION_CONFLICT', 'HISTORICAL_REJECTED_REASON_UNAVAILABLE']),
     createdAtMs: z.number().int().nonnegative(),
   })
   .strict();
 export type ConfigurationRevisionView = z.infer<typeof ConfigurationRevisionViewSchema>;
 
-export const ConfigurationHistoryResponseSchema = z
-  .object({ revisions: z.array(ConfigurationRevisionViewSchema) })
-  .strict();
+export const ConfigurationHistoryResponseSchema = z.object({ revisions: z.array(ConfigurationRevisionViewSchema) }).strict();
 export type ConfigurationHistoryResponse = z.infer<typeof ConfigurationHistoryResponseSchema>;
 
 /** A role's model profile as the Settings card renders it; the secret never appears. */
@@ -108,19 +97,17 @@ export const ModelProfileViewSchema = z
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
     /** Active only: exact remote model-processing purposes granted (null otherwise). */
-    remoteProcessingGrants: z.array(z.enum([
-      'COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION',
-      'EMBEDDING_INDEX', 'EMBEDDING_QUERY', 'RERANK', 'EVIDENCE_ANSWER',
-    ])).max(3).nullable(),
+    remoteProcessingGrants: z
+      .array(z.enum(['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'EMBEDDING_INDEX', 'EMBEDDING_QUERY', 'RERANK', 'EVIDENCE_ANSWER']))
+      .max(3)
+      .nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })
   .strict();
 export type ModelProfileView = z.infer<typeof ModelProfileViewSchema>;
 
-export const ModelProfileResponseSchema = z
-  .object({ profile: ModelProfileViewSchema.nullable() })
-  .strict();
+export const ModelProfileResponseSchema = z.object({ profile: ModelProfileViewSchema.nullable() }).strict();
 export type ModelProfileResponse = z.infer<typeof ModelProfileResponseSchema>;
 
 /** All three role cards; roles without a consumer report their honest null. */
@@ -144,17 +131,20 @@ const ModelProfileCredentialCommandSchema = z.discriminatedUnion('action', [
 ]);
 
 const ModelProfileCommandBaseSchema = z.object({
-    profileId: z.string().min(1).optional(),
-    expectedGeneration: z.number().int().min(1).optional(),
-    endpointUrl: z.string().min(1).max(2048),
-    modelId: z.string().min(1).max(256),
-    credential: ModelProfileCredentialCommandSchema,
+  profileId: z.string().min(1).optional(),
+  expectedGeneration: z.number().int().min(1).optional(),
+  endpointUrl: z.string().min(1).max(2048),
+  modelId: z.string().min(1).max(256),
+  credential: ModelProfileCredentialCommandSchema,
 });
 
-function requireProfileCasPair(command: {
-  readonly profileId?: string | undefined;
-  readonly expectedGeneration?: number | undefined;
-}, context: z.core.$RefinementCtx): void {
+function requireProfileCasPair(
+  command: {
+    readonly profileId?: string | undefined;
+    readonly expectedGeneration?: number | undefined;
+  },
+  context: z.core.$RefinementCtx,
+): void {
   if ((command.profileId === undefined) !== (command.expectedGeneration === undefined)) {
     context.addIssue({
       code: 'custom',
@@ -164,30 +154,27 @@ function requireProfileCasPair(command: {
   }
 }
 
-export const ModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
-  .extend({
-    inputBudgetTokens: z.number().int().min(1).max(1_000_000),
-    outputBudgetTokens: z.number().int().min(1).max(1_000_000),
-    timeoutMs: z.number().int().min(1_000).max(120_000),
-  })
+export const ModelProfilePutCommandSchema = ModelProfileCommandBaseSchema.extend({
+  inputBudgetTokens: z.number().int().min(1).max(1_000_000),
+  outputBudgetTokens: z.number().int().min(1).max(1_000_000),
+  timeoutMs: z.number().int().min(1_000).max(120_000),
+})
   .strict()
   .superRefine(requireProfileCasPair);
 export type ModelProfilePutCommand = z.infer<typeof ModelProfilePutCommandSchema>;
 
-export const EmbeddingModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
-  .extend({
-    dimension: z.number().int().min(1).max(16_384),
-    timeoutMs: z.number().int().min(1_000).max(120_000),
-  })
+export const EmbeddingModelProfilePutCommandSchema = ModelProfileCommandBaseSchema.extend({
+  dimension: z.number().int().min(1).max(16_384),
+  timeoutMs: z.number().int().min(1_000).max(120_000),
+})
   .strict()
   .superRefine(requireProfileCasPair);
 export type EmbeddingModelProfilePutCommand = z.infer<typeof EmbeddingModelProfilePutCommandSchema>;
 
-export const RerankerModelProfilePutCommandSchema = ModelProfileCommandBaseSchema
-  .extend({
-    candidateLimit: z.number().int().min(1).max(RERANKER_CANDIDATE_LIMIT_MAX),
-    timeoutMs: z.number().int().min(1_000).max(120_000),
-  })
+export const RerankerModelProfilePutCommandSchema = ModelProfileCommandBaseSchema.extend({
+  candidateLimit: z.number().int().min(1).max(RERANKER_CANDIDATE_LIMIT_MAX),
+  timeoutMs: z.number().int().min(1_000).max(120_000),
+})
   .strict()
   .superRefine(requireProfileCasPair);
 export type RerankerModelProfilePutCommand = z.infer<typeof RerankerModelProfilePutCommandSchema>;
@@ -210,22 +197,26 @@ export const ModelProfileActivateCommandSchema = z
   .strict();
 export type ModelProfileActivateCommand = z.infer<typeof ModelProfileActivateCommandSchema>;
 
-const VectorGenerationSchema = z.object({
-  generationId: z.string().min(1),
-  profileId: z.string().min(1),
-  profileGeneration: z.number().int().min(1),
-  dimension: z.number().int().min(1).max(16_384),
-  expectedItemCount: z.number().int().nonnegative(),
-  status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'RETIRED']),
-  lastErrorCode: z.string().nullable(),
-  createdAtMs: z.number().int().nonnegative(),
-  activatedAtMs: z.number().int().nonnegative().nullable(),
-}).strict();
+const VectorGenerationSchema = z
+  .object({
+    generationId: z.string().min(1),
+    profileId: z.string().min(1),
+    profileGeneration: z.number().int().min(1),
+    dimension: z.number().int().min(1).max(16_384),
+    expectedItemCount: z.number().int().nonnegative(),
+    status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'RETIRED']),
+    lastErrorCode: z.string().nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+    activatedAtMs: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
 
-export const VectorIndexStatusResponseSchema = z.object({
-  readiness: z.enum(['UNAVAILABLE', 'BUILDING', 'CURRENT', 'STALE']),
-  active: VectorGenerationSchema.nullable(),
-  building: VectorGenerationSchema.nullable(),
-  failed: VectorGenerationSchema.nullable(),
-}).strict();
+export const VectorIndexStatusResponseSchema = z
+  .object({
+    readiness: z.enum(['UNAVAILABLE', 'BUILDING', 'CURRENT', 'STALE']),
+    active: VectorGenerationSchema.nullable(),
+    building: VectorGenerationSchema.nullable(),
+    failed: VectorGenerationSchema.nullable(),
+  })
+  .strict();
 export type VectorIndexStatusResponse = z.infer<typeof VectorIndexStatusResponseSchema>;

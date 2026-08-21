@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
 import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import {
-  GLOBAL_SCHEMA_FAMILY,
-  GLOBAL_SCHEMA_PAYLOAD_KIND,
-} from './migrations.js';
+import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
 
@@ -32,21 +29,7 @@ export interface CurrentSecuritySnapshot {
   readonly restoreEpoch: number;
 }
 
-const NON_TERMINAL_COGNITION_STATES = [
-  'received',
-  'waiting_for_evidence',
-  'target_resolved',
-  'interpreting',
-  'retry_pending',
-  'applying',
-] as const;
-
-export function checkpointTruncate(db: SqliteDatabase): void {
-  const result = db.all<{ busy: number; log: number; checkpointed: number }>(
-    'PRAGMA wal_checkpoint(TRUNCATE)',
-  );
-  if (result[0]?.busy !== 0) throw new Error('SQLITE_CHECKPOINT_BUSY');
-}
+const NON_TERMINAL_COGNITION_STATES = ['received', 'waiting_for_evidence', 'target_resolved', 'interpreting', 'retry_pending', 'applying'] as const;
 
 export function databaseIntegrityOk(db: SqliteDatabase): boolean {
   const quick = db.get<{ quick_check: string }>('PRAGMA quick_check');
@@ -66,25 +49,19 @@ export function databaseReadable(db: SqliteDatabase): boolean {
 }
 
 export function readSchemaMetadata(db: SqliteDatabase): SchemaMetadata | null {
-  const hasTable = db.get<{ count: number }>(
-    `SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='sl_schema_metadata'`,
-  );
+  const hasTable = db.get<{ count: number }>(`SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='sl_schema_metadata'`);
   if (hasTable?.count !== 1) return null;
-  const rows = db.all<SchemaMetadata>(
-    `SELECT schema_family, payload_kind, schema_version, restore_epoch FROM sl_schema_metadata`,
-  );
+  const rows = db.all<SchemaMetadata>(`SELECT schema_family, payload_kind, schema_version, restore_epoch FROM sl_schema_metadata`);
   if (rows.length !== 1) return null;
   return rows[0]!;
 }
 
 export function maxAppliedMigrationVersion(db: SqliteDatabase): number {
-  return db.get<{ version: number }>('SELECT coalesce(max(version), 0) AS version FROM sl_schema_migrations')
-    ?.version ?? 0;
+  return db.get<{ version: number }>('SELECT coalesce(max(version), 0) AS version FROM sl_schema_migrations')?.version ?? 0;
 }
 
 export function readBackupInventory(db: SqliteDatabase): BackupInventory {
-  const count = (sql: string, ...parameters: SqliteValue[]): number =>
-    db.get<{ count: number }>(sql, ...parameters)?.count ?? 0;
+  const count = (sql: string, ...parameters: SqliteValue[]): number => db.get<{ count: number }>(sql, ...parameters)?.count ?? 0;
   const cognitionStates = NON_TERMINAL_COGNITION_STATES.map(() => '?').join(',');
   return {
     sources: count('SELECT count(*) AS count FROM se_sources'),
@@ -101,25 +78,16 @@ export function readBackupInventory(db: SqliteDatabase): BackupInventory {
   };
 }
 
-export function backupInventoryDisagrees(
-  db: SqliteDatabase,
-  expected: BackupInventory,
-): boolean {
+export function backupInventoryDisagrees(db: SqliteDatabase, expected: BackupInventory): boolean {
   return JSON.stringify(readBackupInventory(db)) !== JSON.stringify(expected);
 }
 
-export function restorableDatabaseIssue(
-  db: SqliteDatabase,
-  expectedInstallationId?: string | null,
-): string | null {
+export function restorableDatabaseIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
   if (!databaseIntegrityOk(db)) return 'SQLite integrity or foreign-key check failed';
   return restorableDatabaseStateIssue(db, expectedInstallationId);
 }
 
-export function restorableDatabaseStateIssue(
-  db: SqliteDatabase,
-  expectedInstallationId?: string | null,
-): string | null {
+export function restorableDatabaseStateIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
   const metadata = readSchemaMetadata(db);
   if (
     metadata === null ||
@@ -138,13 +106,8 @@ export function restorableDatabaseStateIssue(
   return null;
 }
 
-export function restorableDatabaseLogicalIssue(
-  db: SqliteDatabase,
-  expectedInstallationId?: string | null,
-): string | null {
-  return databaseForeignKeysOk(db)
-    ? restorableDatabaseStateIssue(db, expectedInstallationId)
-    : 'SQLite foreign-key check failed';
+export function restorableDatabaseLogicalIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
+  return databaseForeignKeysOk(db) ? restorableDatabaseStateIssue(db, expectedInstallationId) : 'SQLite foreign-key check failed';
 }
 
 function rows(db: SqliteDatabase, table: string): Row[] {
@@ -181,10 +144,7 @@ export function captureCurrentSecurityState(db: SqliteDatabase): CurrentSecurity
 function insertRow(db: SqliteDatabase, table: string, row: Row, mode: 'INSERT' | 'INSERT OR REPLACE' = 'INSERT'): void {
   const columns = Object.keys(row);
   if (columns.length === 0) return;
-  db.run(
-    `${mode} INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`,
-    ...columns.map((column) => row[column] ?? null),
-  );
+  db.run(`${mode} INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`, ...columns.map((column) => row[column] ?? null));
 }
 
 function replaceRows(db: SqliteDatabase, table: string, replacement: readonly Row[]): void {
@@ -193,8 +153,7 @@ function replaceRows(db: SqliteDatabase, table: string, replacement: readonly Ro
 }
 
 function registrationExists(db: SqliteDatabase, id: SqliteValue): boolean {
-  return typeof id === 'string' &&
-    db.get('SELECT 1 FROM uc_agent_registrations WHERE agent_registration_id = ?', id) !== undefined;
+  return typeof id === 'string' && db.get('SELECT 1 FROM uc_agent_registrations WHERE agent_registration_id = ?', id) !== undefined;
 }
 
 function sourceExists(db: SqliteDatabase, id: SqliteValue): boolean {
@@ -210,16 +169,21 @@ function reconcileIdentityAndAuthorization(
   db.run('DELETE FROM app_web_sessions');
 
   if (current === null) {
-    replaceRows(db, 'app_installations', [{
-      installation_id: fallbackInstallation.installationId,
-      control_center_port: fallbackInstallation.controlCenterPort,
-      created_at_ms: now,
-    }]);
+    replaceRows(db, 'app_installations', [
+      {
+        installation_id: fallbackInstallation.installationId,
+        control_center_port: fallbackInstallation.controlCenterPort,
+        created_at_ms: now,
+      },
+    ]);
     db.run('DELETE FROM uc_local_agent_bindings');
     db.run(`UPDATE uc_agent_connection_preferences SET preference = 'disabled', updated_at_ms = ?`, now);
-    db.run(`UPDATE uc_cognition_model_profiles
+    db.run(
+      `UPDATE uc_cognition_model_profiles
       SET credential_ref = NULL, credential_fingerprint = NULL, state = 'candidate',
-          generation = generation + 1, updated_at_ms = ?, capability_fingerprint = NULL`, now);
+          generation = generation + 1, updated_at_ms = ?, capability_fingerprint = NULL`,
+      now,
+    );
     db.run('DELETE FROM dl_data_use_grants');
   } else {
     replaceRows(db, 'app_installations', current.installation);
@@ -244,27 +208,16 @@ function reconcileIdentityAndAuthorization(
     }
   }
 
-  const currentGenerations = new Map(
-    (current?.dataUseGenerations ?? []).map((row) => [String(row['use_kind']), Number(row['current_generation'])]),
-  );
+  const currentGenerations = new Map((current?.dataUseGenerations ?? []).map((row) => [String(row['use_kind']), Number(row['current_generation'])]));
   for (const row of rows(db, 'dl_data_use_generations')) {
     const useKind = String(row['use_kind']);
     const generation = Math.max(Number(row['current_generation']), currentGenerations.get(useKind) ?? 0) + 1;
-    db.run(
-      'UPDATE dl_data_use_generations SET current_generation = ?, updated_at_ms = ? WHERE use_kind = ?',
-      generation,
-      now,
-      useKind,
-    );
+    db.run('UPDATE dl_data_use_generations SET current_generation = ?, updated_at_ms = ? WHERE use_kind = ?', generation, now, useKind);
     db.run('UPDATE dl_data_use_grants SET generation = ? WHERE use_kind = ?', generation, useKind);
   }
 }
 
-function reconcileDeletionState(
-  db: SqliteDatabase,
-  current: CurrentSecuritySnapshot | null,
-  now: number,
-): void {
+function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnapshot | null, now: number): void {
   for (const row of current?.deletionGenerations ?? []) {
     const existing = db.get<{ generation: number }>(
       'SELECT generation FROM dl_deletion_generations WHERE target_type = ? AND target_key = ?',
@@ -276,18 +229,20 @@ function reconcileDeletionState(
       `INSERT INTO dl_deletion_generations (target_type, target_key, generation, updated_at_ms)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(target_type, target_key) DO UPDATE SET generation=excluded.generation, updated_at_ms=excluded.updated_at_ms`,
-      row['target_type']!, row['target_key']!, generation, now,
+      row['target_type']!,
+      row['target_key']!,
+      generation,
+      now,
     );
   }
   for (const row of current?.deletionTombstones ?? []) {
     const existing = db.get<{ generation: number }>(
       'SELECT generation FROM dl_deletion_tombstones WHERE target_type = ? AND target_key = ?',
-      row['target_type']!, row['target_key']!,
+      row['target_type']!,
+      row['target_key']!,
     );
     const candidateSourceId = row['source_id'] ?? null;
-    const sourceId = candidateSourceId !== null && sourceExists(db, candidateSourceId)
-      ? candidateSourceId
-      : null;
+    const sourceId = candidateSourceId !== null && sourceExists(db, candidateSourceId) ? candidateSourceId : null;
     const generation = Math.max(existing?.generation ?? 0, Number(row['generation']));
     db.run(
       `INSERT INTO dl_deletion_tombstones
@@ -297,8 +252,13 @@ function reconcileDeletionState(
          generation=excluded.generation,
          source_generation=max(coalesce(dl_deletion_tombstones.source_generation,0),coalesce(excluded.source_generation,0)),
          source_id=coalesce(dl_deletion_tombstones.source_id,excluded.source_id)`,
-      String(row['tombstone_id'] ?? randomUUID()), row['target_type']!, row['target_key']!, generation,
-      row['source_generation'] ?? null, sourceId, row['created_at_ms'] ?? now,
+      String(row['tombstone_id'] ?? randomUUID()),
+      row['target_type']!,
+      row['target_key']!,
+      generation,
+      row['source_generation'] ?? null,
+      sourceId,
+      row['created_at_ms'] ?? now,
     );
   }
   db.run(`UPDATE se_sources SET lifecycle_state='CONTENT_REMOVED'
@@ -306,33 +266,36 @@ function reconcileDeletionState(
       SELECT coalesce(source_id, target_key) FROM dl_deletion_tombstones
       WHERE source_id IS NOT NULL OR target_type IN ('SOURCE','source')
     )`);
-  db.run(`UPDATE se_content_objects SET payload=NULL, removed_at_ms=coalesce(removed_at_ms, ?)
+  db.run(
+    `UPDATE se_content_objects SET payload=NULL, removed_at_ms=coalesce(removed_at_ms, ?)
     WHERE content_id IN (
       SELECT sr.content_id FROM se_source_revisions sr
       JOIN se_sources s ON s.source_id=sr.source_id
       WHERE s.lifecycle_state='CONTENT_REMOVED' AND sr.content_id IS NOT NULL
-    )`, now);
+    )`,
+    now,
+  );
 }
 
-function reconcileCredentialCleanups(
-  db: SqliteDatabase,
-  current: CurrentSecuritySnapshot | null,
-  now: number,
-): void {
+function reconcileCredentialCleanups(db: SqliteDatabase, current: CurrentSecuritySnapshot | null, now: number): void {
   if (current === null) return;
   db.run('DELETE FROM uc_credential_cleanup_operations');
   for (const row of current.credentialCleanups) {
     const claimed = row['status'] === 'CLAIMED';
-    insertRow(db, 'uc_credential_cleanup_operations', claimed
-      ? {
-          ...row,
-          status: 'PENDING',
-          due_at_ms: now,
-          claim_token: null,
-          lease_until_ms: null,
-          last_error_code: 'CREDENTIAL_CLEANUP_RESTORED',
-        }
-      : row);
+    insertRow(
+      db,
+      'uc_credential_cleanup_operations',
+      claimed
+        ? {
+            ...row,
+            status: 'PENDING',
+            due_at_ms: now,
+            claim_token: null,
+            lease_until_ms: null,
+            last_error_code: 'CREDENTIAL_CLEANUP_RESTORED',
+          }
+        : row,
+    );
   }
 }
 
@@ -340,26 +303,48 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   // SAPBK02 carries SQLite owner truth, not the external plaintext scratch
   // files bound to portable operations. Such rows cannot survive a restore.
   discardRestoredPortableArchiveOperations(db);
-  db.run(`UPDATE se_connector_inbox SET status='discarded', payload=NULL, processed_at_ms=?,
+  db.run(
+    `UPDATE se_connector_inbox SET status='discarded', payload=NULL, processed_at_ms=?,
     claim_token=NULL, claimed_at_ms=NULL, lease_until_ms=NULL, last_error_code='DISCARDED_BY_RESTORE'
-    WHERE status IN ('accepted','running','retry_wait')`, now);
-  db.run(`UPDATE cg_operations SET state='discarded_by_restore', terminal_at_ms=?, updated_at_ms=?,
+    WHERE status IN ('accepted','running','retry_wait')`,
+    now,
+  );
+  db.run(
+    `UPDATE cg_operations SET state='discarded_by_restore', terminal_at_ms=?, updated_at_ms=?,
     claim_token=NULL, claimed_at_ms=NULL, lease_until_ms=NULL, last_error_code='DISCARDED_BY_RESTORE'
     WHERE state IN (${NON_TERMINAL_COGNITION_STATES.map(() => '?').join(',')})`,
-    now, now, ...NON_TERMINAL_COGNITION_STATES);
-  db.run(`UPDATE dl_lifecycle_operations SET status='FAILED', failed_at_ms=coalesce(failed_at_ms, ?)
-    WHERE status IN ('WAITING','PARTIAL')`, now);
-  db.run(`UPDATE dl_lifecycle_participant_results SET status='failed', failed_at_ms=coalesce(failed_at_ms, ?),
+    now,
+    now,
+    ...NON_TERMINAL_COGNITION_STATES,
+  );
+  db.run(
+    `UPDATE dl_lifecycle_operations SET status='FAILED', failed_at_ms=coalesce(failed_at_ms, ?)
+    WHERE status IN ('WAITING','PARTIAL')`,
+    now,
+  );
+  db.run(
+    `UPDATE dl_lifecycle_participant_results SET status='failed', failed_at_ms=coalesce(failed_at_ms, ?),
     claim_token=NULL, lease_until_ms=NULL, last_error_code='DISCARDED_BY_RESTORE'
-    WHERE status IN ('pending','processing')`, now);
+    WHERE status IN ('pending','processing')`,
+    now,
+  );
   db.run(`UPDATE uc_credential_cleanup_operations SET status='FAILED', claim_token=NULL, lease_until_ms=NULL,
     last_error_code='DISCARDED_BY_RESTORE' WHERE status IN ('PENDING','CLAIMED')`);
-  db.run(`UPDATE ct_work_receipts SET state='failed', completed_at_ms=?, last_error_code='DISCARDED_BY_RESTORE'
-    WHERE state='pending'`, now);
-  db.run(`UPDATE ar_run_coordination_records SET state='DISCARDED_BY_RESTORE', closed_at_ms=coalesce(closed_at_ms, ?)
-    WHERE closed_at_ms IS NULL`, now);
-  db.run(`UPDATE ct_context_packs SET invalidated_at_ms=coalesce(invalidated_at_ms, ?),
-    invalidation_reason=coalesce(invalidation_reason,'RESTORED_EPOCH_CHANGED')`, now);
+  db.run(
+    `UPDATE ct_work_receipts SET state='failed', completed_at_ms=?, last_error_code='DISCARDED_BY_RESTORE'
+    WHERE state='pending'`,
+    now,
+  );
+  db.run(
+    `UPDATE ar_run_coordination_records SET state='DISCARDED_BY_RESTORE', closed_at_ms=coalesce(closed_at_ms, ?)
+    WHERE closed_at_ms IS NULL`,
+    now,
+  );
+  db.run(
+    `UPDATE ct_context_packs SET invalidated_at_ms=coalesce(invalidated_at_ms, ?),
+    invalidation_reason=coalesce(invalidation_reason,'RESTORED_EPOCH_CHANGED')`,
+    now,
+  );
 
   db.run('DELETE FROM app_cognition_vector_items');
   db.run('DELETE FROM app_cognition_vector_generations');
@@ -377,26 +362,37 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
   db.run('DELETE FROM app_cognition_moc_nodes');
   db.run(`DELETE FROM app_needs_attention WHERE code='COGNITION_QUALITY_FINDING'`);
   db.run('DELETE FROM cg_quality_evaluation_seen');
-  db.run(`UPDATE cg_quality_evaluation_state
+  db.run(
+    `UPDATE cg_quality_evaluation_state
     SET status='PENDING', due_at_ms=?, claim_token=NULL, lease_until_ms=NULL,
         last_evaluated_at_ms=NULL, last_error_code='RESTORED_REEVALUATION_REQUIRED',
         sweep_token=NULL, sweep_stage='IDLE', scan_after_key=NULL,
         sweep_cognition_watermark=NULL, sweep_source_watermark=NULL,
         last_cognition_watermark=NULL, last_source_watermark=NULL
-    WHERE state_id=1`, now);
+    WHERE state_id=1`,
+    now,
+  );
   db.run('DELETE FROM app_garden_operation_contributions');
   db.run('DELETE FROM app_garden_cognition_contributions');
-  db.run(`UPDATE app_garden_summary
+  db.run(
+    `UPDATE app_garden_summary
     SET forming_operations=0, forming_proposals=0,
         active_cognitions=0, deliverable_influences=0, updated_at_ms=?
-    WHERE summary_id=1`, now);
+    WHERE summary_id=1`,
+    now,
+  );
   db.run('DELETE FROM app_cognition_fts_work_receipts');
   db.run(`DELETE FROM app_cognition_fts`);
-  db.run(`INSERT INTO app_projection_work_receipts
+  db.run(
+    `INSERT INTO app_projection_work_receipts
     (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark, status, due_at_ms, created_at_ms)
     SELECT 'SOURCES', 'restore-source:' || source_id, 'SOURCE', source_id,
-           row_number() OVER (ORDER BY source_id), 'pending', ?, ? FROM se_sources`, now, now);
-  db.run(`WITH changes(receipt_id, owner_kind, owner_object_id, sort_group, sort_key) AS (
+           row_number() OVER (ORDER BY source_id), 'pending', ?, ? FROM se_sources`,
+    now,
+    now,
+  );
+  db.run(
+    `WITH changes(receipt_id, owner_kind, owner_object_id, sort_group, sort_key) AS (
       SELECT 'restore-operation:' || operation_id, 'OPERATION', operation_id, 0, operation_id
       FROM cg_operations
       UNION ALL
@@ -411,8 +407,12 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
       (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
        status, due_at_ms, created_at_ms)
     SELECT 'WORKSHOP', receipt_id, owner_kind, owner_object_id, watermark, 'pending', ?, ?
-    FROM numbered`, now, now);
-  db.run(`WITH clock(now_ms) AS (SELECT ?),
+    FROM numbered`,
+    now,
+    now,
+  );
+  db.run(
+    `WITH clock(now_ms) AS (SELECT ?),
     changes(receipt_id, owner_kind, owner_object_id, status, due_at_ms, sort_group) AS (
       SELECT 'restore-cognition:' || cognition.cognition_id,
              'COGNITION', cognition.cognition_id, 'pending', clock.now_ms, 0
@@ -448,8 +448,12 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
       (projection_kind, receipt_id, owner_kind, owner_object_id, owner_watermark,
        status, due_at_ms, created_at_ms)
     SELECT 'HIVE', receipt_id, owner_kind, owner_object_id, watermark,
-           status, due_at_ms, ? FROM numbered`, now, now);
-  db.run(`WITH clock(now_ms) AS (SELECT ?),
+           status, due_at_ms, ? FROM numbered`,
+    now,
+    now,
+  );
+  db.run(
+    `WITH clock(now_ms) AS (SELECT ?),
     changes(receipt_id, owner_kind, owner_object_id, status, due_at_ms, created_at_ms, sort_group) AS (
       SELECT 'restore-garden-operation:' || operation.operation_id,
              'OPERATION', operation.operation_id, 'pending', clock.now_ms, clock.now_ms, 0
@@ -488,14 +492,21 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
        status, due_at_ms, created_at_ms)
     SELECT 'GARDEN', receipt_id, owner_kind, owner_object_id, watermark,
            status, due_at_ms, created_at_ms
-    FROM numbered`, now);
-  db.run(`INSERT INTO app_cognition_fts_work_receipts
+    FROM numbered`,
+    now,
+  );
+  db.run(
+    `INSERT INTO app_cognition_fts_work_receipts
     (receipt_id, owner_kind, owner_object_id, owner_watermark, supersedes_revision_id, status, due_at_ms, created_at_ms)
     SELECT 'restore-revision:' || r.cognitive_revision_id, 'COGNITION_REVISION', r.cognitive_revision_id,
            row_number() OVER (ORDER BY r.cognitive_revision_id), NULL, 'pending', ?, ?
     FROM cg_revisions r JOIN cg_cognitions c ON c.current_revision_id=r.cognitive_revision_id
-    WHERE c.lifecycle_state='ACTIVE' AND r.lifecycle_state='ACTIVE'`, now, now);
-  db.run(`UPDATE app_projection_watermarks SET owner_watermark=0,
+    WHERE c.lifecycle_state='ACTIVE' AND r.lifecycle_state='ACTIVE'`,
+    now,
+    now,
+  );
+  db.run(
+    `UPDATE app_projection_watermarks SET owner_watermark=0,
     garden_source_count=CASE WHEN projection_kind='SOURCES' THEN (
       SELECT count(*) FROM se_sources WHERE lifecycle_state='ACTIVE'
     ) ELSE garden_source_count END,
@@ -512,17 +523,25 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
       FROM app_projection_work_receipts w
       WHERE w.projection_kind=app_projection_watermarks.projection_kind),
-    last_error_code=NULL, updated_at_ms=?`, now);
-  db.run(`UPDATE app_cognition_fts_watermark SET owner_watermark=0,
+    last_error_code=NULL, updated_at_ms=?`,
+    now,
+  );
+  db.run(
+    `UPDATE app_cognition_fts_watermark SET owner_watermark=0,
     readiness=CASE WHEN (SELECT count(*) FROM app_cognition_fts_work_receipts)=0 THEN 'CURRENT' ELSE 'UPDATING' END,
     backlog_count=(SELECT count(*) FROM app_cognition_fts_work_receipts),
     pending_count=(SELECT count(*) FROM app_cognition_fts_work_receipts),
     processing_count=0, failed_count=0,
     latest_written_owner_watermark=(SELECT COALESCE(MAX(owner_watermark), 0)
       FROM app_cognition_fts_work_receipts),
-    updated_at_ms=?`, now);
-  db.run(`UPDATE app_cognition_hive_layout_meta
-    SET layout_version=layout_version+1, next_position_seq=0, updated_at_ms=?`, now);
+    updated_at_ms=?`,
+    now,
+  );
+  db.run(
+    `UPDATE app_cognition_hive_layout_meta
+    SET layout_version=layout_version+1, next_position_seq=0, updated_at_ms=?`,
+    now,
+  );
   db.run(`UPDATE app_display_cache_epochs SET epoch=epoch+1, updated_at_ms=?`, now);
 }
 
@@ -538,15 +557,11 @@ export function reconcileRestoredDatabase(input: {
   if (archiveMetadata === null) throw new Error('staging metadata missing');
   const restoreEpoch = Math.max(archiveMetadata.restore_epoch, input.current?.restoreEpoch ?? 0) + 1;
   input.staging.transaction(() => {
-    reconcileIdentityAndAuthorization(
-      input.staging,
-      input.current,
-      { installationId: input.installationId, controlCenterPort: input.controlCenterPort },
-      now,
-    );
+    reconcileIdentityAndAuthorization(input.staging, input.current, { installationId: input.installationId, controlCenterPort: input.controlCenterPort }, now);
     reconcileDeletionState(input.staging, input.current, now);
-    if (input.staging.run(
-      `UPDATE dl_owner_generation_watermarks
+    if (
+      input.staging.run(
+        `UPDATE dl_owner_generation_watermarks
        SET permission_generation = (
              SELECT COALESCE(SUM(current_generation), 0) FROM dl_data_use_generations
            ),
@@ -555,8 +570,10 @@ export function reconcileRestoredDatabase(input: {
            ),
            updated_at_ms = ?
        WHERE metadata_id = 1`,
-      now,
-    ).changes !== 1) throw new Error('staging owner generation metadata missing');
+        now,
+      ).changes !== 1
+    )
+      throw new Error('staging owner generation metadata missing');
     discardRestoredWorkAndProjections(input.staging, now);
     // Archive owner-work is never current external authority. Restore the
     // verified live cleanup ledger only after archive work has been retired,

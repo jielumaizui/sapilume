@@ -1,11 +1,15 @@
 import { canonicalJsonScj1 } from './canonical-json.js';
-import { DIAGNOSTIC_COSTS, DIAGNOSTIC_EXECUTION_KINDS, DIAGNOSTIC_MODES,
-  type DiagnosticCheck, type DiagnosticCost, type DiagnosticMode } from './diagnostic-check.js';
+import {
+  DIAGNOSTIC_COSTS,
+  DIAGNOSTIC_EXECUTION_KINDS,
+  DIAGNOSTIC_MODES,
+  type DiagnosticCheck,
+  type DiagnosticCost,
+  type DiagnosticMode,
+} from './diagnostic-check.js';
 
 const CHECK_ID = /^[A-Z][A-Z0-9_]{0,127}$/u;
-const EXACT_KEYS = [
-  'area', 'budget', 'checkId', 'cost', 'executionKind', 'mode', 'resultSchema', 'run',
-].sort().join(',');
+const EXACT_KEYS = ['area', 'budget', 'checkId', 'cost', 'executionKind', 'mode', 'resultSchema', 'run'].sort().join(',');
 const AREAS = new Set<DiagnosticCheck['area']>(['INSTALLATION', 'STORAGE', 'PROJECTIONS', 'PORTABLE', 'RUNTIME', 'BRIDGE', 'BUILD']);
 
 function boundedInteger(value: number, minimum: number, maximum: number, name: string): void {
@@ -22,7 +26,11 @@ export class DiagnosticRegistry<Context = unknown> {
     if (checks.length < 1 || checks.length > 256) throw new Error('DIAGNOSTIC_REGISTRY_SIZE_INVALID');
     const ids = new Set<string>();
     for (const check of checks) {
-      if (Object.keys(check as object).sort().join(',') !== EXACT_KEYS) {
+      if (
+        Object.keys(check as object)
+          .sort()
+          .join(',') !== EXACT_KEYS
+      ) {
         throw new Error('DIAGNOSTIC_REGISTRY_CHECK_KEYS_INVALID');
       }
       if (!CHECK_ID.test(check.checkId)) throw new Error('DIAGNOSTIC_REGISTRY_CHECK_ID_INVALID');
@@ -43,14 +51,15 @@ export class DiagnosticRegistry<Context = unknown> {
   }
 
   select(mode: DiagnosticMode, cost: DiagnosticCost): readonly DiagnosticCheck<Context>[] {
-    return this.checks.filter((check) => check.mode === mode && (
-      cost === 'FULL' || check.cost === 'SUMMARY'
-    ));
+    return this.checks.filter((check) => check.mode === mode && (cost === 'FULL' || check.cost === 'SUMMARY'));
   }
 
   validateResult(check: DiagnosticCheck<Context>, value: unknown): Readonly<Record<string, unknown>> {
     const parsed = check.resultSchema.parse(value);
-    const bytes = Buffer.byteLength(canonicalJsonScj1(parsed, (detail) => new Error(detail)), 'utf8');
+    const bytes = Buffer.byteLength(
+      canonicalJsonScj1(parsed, (detail) => new Error(detail)),
+      'utf8',
+    );
     if (bytes > check.budget.maximumFactBytes) throw new Error('DIAGNOSTIC_RESULT_FACTS_OVERSIZE');
     return Object.freeze(parsed);
   }

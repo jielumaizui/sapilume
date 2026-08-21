@@ -1,16 +1,8 @@
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import type {
-  CognitionRelationType,
-  CognitionType,
-} from '../../modules/cognition/cognition-domain-contract.js';
+import type { CognitionRelationType, CognitionType } from '../../modules/cognition/cognition-domain-contract.js';
 import { cognitionFreshness } from '../../modules/cognition/cognition-quality-contract.js';
 import { hiveCoordinateForPosition, shortestHivePath } from './hive-layout.js';
-import type {
-  HiveCell,
-  HiveEdge,
-  HiveEdgeOmissionReason,
-  HiveTile,
-} from './read-model-contract.js';
+import type { HiveCell, HiveEdge, HiveEdgeOmissionReason, HiveTile } from './read-model-contract.js';
 
 interface CurrentCognitionRow {
   cognition_id: string;
@@ -117,9 +109,7 @@ export const HIVE_VIEWPORT_EDGES_SQL = `WITH
 
 function shortTitle(statement: string): string {
   const trimmed = statement.normalize('NFC').trim();
-  const compact = /\s{2,}|[^\S ]/u.test(trimmed)
-    ? trimmed.replaceAll(/\s+/gu, ' ')
-    : trimmed;
+  const compact = /\s{2,}|[^\S ]/u.test(trimmed) ? trimmed.replaceAll(/\s+/gu, ' ') : trimmed;
   if (compact.length === 0) throw new Error('HIVE_CELL_TITLE_EMPTY');
   // A string with at most 120 UTF-16 code units cannot exceed 120 Unicode
   // scalars. Avoid allocating a scalar array for the overwhelmingly common
@@ -144,7 +134,10 @@ export class CognitionHiveReadModel {
          ON revision.created_by_operation_id = CAST(selected.value AS TEXT)`,
       JSON.stringify(ids),
     );
-    this.applyCognitions(rows.map((row) => row.cognition_id), nowMs);
+    this.applyCognitions(
+      rows.map((row) => row.cognition_id),
+      nowMs,
+    );
   }
 
   applyCognitions(cognitionIds: readonly string[], nowMs = Date.now()): void {
@@ -188,20 +181,21 @@ export class CognitionHiveReadModel {
     // Receipt watermark order, not the current scheduler batch size, owns the
     // stable append order. Full rebuilds reset the layout epoch in migration/
     // restore; incremental projection never moves an existing cell.
-    const layout = newIds.length > 0
-      ? this.db.get<{ layout_version: number; first_position: number }>(
-        `UPDATE app_cognition_hive_layout_meta
+    const layout =
+      newIds.length > 0
+        ? this.db.get<{ layout_version: number; first_position: number }>(
+            `UPDATE app_cognition_hive_layout_meta
          SET next_position_seq = next_position_seq + ?, updated_at_ms = ?
          WHERE metadata_id = 1
          RETURNING layout_version, next_position_seq - ? AS first_position`,
-        newIds.length,
-        nowMs,
-        newIds.length,
-      )
-      : this.db.get<{ layout_version: number; first_position: number }>(
-        `SELECT layout_version, next_position_seq AS first_position
+            newIds.length,
+            nowMs,
+            newIds.length,
+          )
+        : this.db.get<{ layout_version: number; first_position: number }>(
+            `SELECT layout_version, next_position_seq AS first_position
          FROM app_cognition_hive_layout_meta WHERE metadata_id = 1`,
-      );
+          );
     if (layout === undefined) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
     for (const [index, id] of newIds.entries()) {
       currentById.get(id)!.position_seq = layout.first_position + index;
@@ -222,11 +216,14 @@ export class CognitionHiveReadModel {
         tileR: Math.floor(coordinate.r / TILE_SIZE),
         layoutVersion: layout.layout_version,
         position,
-        freshnessStatus: cognitionFreshness({
-          openFindingCount: row.open_finding_count,
-          firstActiveFromMs: row.first_active_from_ms,
-          firstTemporalReviewAtMs: row.first_temporal_review_at_ms,
-        }, nowMs),
+        freshnessStatus: cognitionFreshness(
+          {
+            openFindingCount: row.open_finding_count,
+            firstActiveFromMs: row.first_active_from_ms,
+            firstTemporalReviewAtMs: row.first_temporal_review_at_ms,
+          },
+          nowMs,
+        ),
         qualityFindingCount: row.open_finding_count,
       };
     });
@@ -254,7 +251,6 @@ export class CognitionHiveReadModel {
         JSON.stringify(rows.slice(offset, offset + HIVE_WRITE_BATCH_SIZE)),
       );
     }
-
   }
 
   /** Applies accepted revision relations independently from cell changes. */
@@ -299,45 +295,29 @@ export class CognitionHiveReadModel {
     );
   }
 
-  tile(input: {
-    minTileQ: number;
-    maxTileQ: number;
-    minTileR: number;
-    maxTileR: number;
-    limit: number;
-    edgeLimit?: number;
-  }): HiveTile {
-    const layoutVersion = this.db.get<{ layout_version: number }>(
-      'SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1',
-    )?.layout_version ?? 1;
+  tile(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number; limit: number; edgeLimit?: number }): HiveTile {
+    const layoutVersion =
+      this.db.get<{ layout_version: number }>('SELECT layout_version FROM app_cognition_hive_layout_meta WHERE metadata_id = 1')?.layout_version ?? 1;
     const viewport = hiveCellViewportQuery(input);
-    const cells = this.db.all<HiveCell>(
-      viewport.sql,
-      ...viewport.parameters,
-    );
+    const cells = this.db.all<HiveCell>(viewport.sql, ...viewport.parameters);
     const requestedEdgeLimit = Math.min(input.edgeLimit ?? HIVE_EDGE_LIMIT, HIVE_EDGE_LIMIT);
-    if (cells.length === 0) return {
-      layoutVersion,
-      cells,
-      edges: [],
-      edgeWindow: {
-        requestedLimit: requestedEdgeLimit,
-        returnedCount: 0,
-        hasMore: false,
-        pathsOmitted: false,
-        omissionReasons: [],
-      },
-    };
+    if (cells.length === 0)
+      return {
+        layoutVersion,
+        cells,
+        edges: [],
+        edgeWindow: {
+          requestedLimit: requestedEdgeLimit,
+          returnedCount: 0,
+          hasMore: false,
+          pathsOmitted: false,
+          omissionReasons: [],
+        },
+      };
     const selected = new Set(cells.map((cell) => cell.cognitionId));
     const payload = JSON.stringify([...selected]);
     const probeEdgeLimit = requestedEdgeLimit + 1;
-    const rows = this.db.all<EdgeViewportRow>(
-      HIVE_VIEWPORT_EDGES_SQL,
-      payload,
-      probeEdgeLimit,
-      probeEdgeLimit,
-      probeEdgeLimit,
-    );
+    const rows = this.db.all<EdgeViewportRow>(HIVE_VIEWPORT_EDGES_SQL, payload, probeEdgeLimit, probeEdgeLimit, probeEdgeLimit);
     const externalIds = new Set<string>();
     const edges: HiveEdge[] = [];
     const omissionReasons = new Set<HiveEdgeOmissionReason>();
@@ -347,10 +327,7 @@ export class CognitionHiveReadModel {
     const endpointCounts = new Map<string, number>();
     for (const row of rows) {
       endpointCounts.set(row.cognition_id, (endpointCounts.get(row.cognition_id) ?? 0) + 1);
-      endpointCounts.set(
-        row.related_cognition_id,
-        (endpointCounts.get(row.related_cognition_id) ?? 0) + 1,
-      );
+      endpointCounts.set(row.related_cognition_id, (endpointCounts.get(row.related_cognition_id) ?? 0) + 1);
     }
     const highFanout = hasMore && [...endpointCounts.values()].some((count) => count > requestedEdgeLimit);
     if (hasMore) omissionReasons.add(highFanout ? 'HIGH_FANOUT_SUMMARY' : 'EDGE_LIMIT');
@@ -365,15 +342,9 @@ export class CognitionHiveReadModel {
         continue;
       }
       const candidatePath = includePaths
-        ? shortestHivePath(
-          { q: row.source_q, r: row.source_r },
-          { q: row.target_q, r: row.target_r },
-          HIVE_EDGE_PATH_LIMIT,
-        )
+        ? shortestHivePath({ q: row.source_q, r: row.source_r }, { q: row.target_q, r: row.target_r }, HIVE_EDGE_PATH_LIMIT)
         : undefined;
-      const path = candidatePath !== undefined && pathPoints + candidatePath.length <= HIVE_TOTAL_PATH_LIMIT
-        ? candidatePath
-        : undefined;
+      const path = candidatePath !== undefined && pathPoints + candidatePath.length <= HIVE_TOTAL_PATH_LIMIT ? candidatePath : undefined;
       if (candidatePath !== undefined && path === undefined) {
         pathsOmitted = true;
         omissionReasons.add('PATH_POINT_BUDGET');
@@ -389,9 +360,11 @@ export class CognitionHiveReadModel {
         axialR: row.source_r,
         relatedAxialQ: row.target_q,
         relatedAxialR: row.target_r,
-        ...(path === undefined ? {} : {
-          path: path.map((point) => ({ axialQ: point.q, axialR: point.r })),
-        }),
+        ...(path === undefined
+          ? {}
+          : {
+              path: path.map((point) => ({ axialQ: point.q, axialR: point.r })),
+            }),
       });
     }
     return {
@@ -457,5 +430,4 @@ export class CognitionHiveReadModel {
       JSON.stringify(ids),
     );
   }
-
 }

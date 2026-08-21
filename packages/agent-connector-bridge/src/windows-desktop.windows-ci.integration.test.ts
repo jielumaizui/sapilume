@@ -53,16 +53,19 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
 
     await writeFile(
       scriptPath,
-      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(runtimePath)}, JSON.stringify({ pid: process.pid, parentPid: process.ppid }));\nsetTimeout(() => {}, 60_000);\n`,
+      [
+        `import { writeFileSync } from 'node:fs';`,
+        `writeFileSync(${JSON.stringify(runtimePath)}, JSON.stringify({ pid: process.pid, parentPid: process.ppid }));`,
+        `setTimeout(() => {}, 60_000);`,
+        '',
+      ].join('\n'),
       'utf8',
     );
     try {
       credentials.create(credentialService, 'installation', 'runner-secret-✓');
       expect(credentials.read(credentialService, 'installation')).toBe('runner-secret-✓');
-      expect(() => credentials.create(credentialService, 'installation', 'replacement'))
-        .toThrow('SECURE_CREDENTIAL_ALREADY_EXISTS');
-      expect(() => credentials.create(credentialService, 'empty', ''))
-        .toThrow('WINDOWS_CREDENTIAL_INVALID');
+      expect(() => credentials.create(credentialService, 'installation', 'replacement')).toThrow('SECURE_CREDENTIAL_ALREADY_EXISTS');
+      expect(() => credentials.create(credentialService, 'empty', '')).toThrow('WINDOWS_CREDENTIAL_INVALID');
 
       await service.install(descriptor);
       expect(windowsDesktopNative.describeWindowsCoreTask(service.definitionPath)).toMatchObject({
@@ -122,24 +125,12 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
     const foreignMetadata = `foreign-${nonce}`;
 
     try {
-      windowsDesktopNative.installWindowsCoreTask(
-        definitionRef,
-        rendered.program,
-        rendered.arguments,
-        rendered.workingDirectory,
-        foreignMetadata,
-      );
+      windowsDesktopNative.installWindowsCoreTask(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata);
 
       await expect(service.install(descriptor)).rejects.toThrow('WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION');
       expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)?.metadata).toBe(foreignMetadata);
     } finally {
-      windowsDesktopNative.removeWindowsCoreTaskIfExact(
-        definitionRef,
-        rendered.program,
-        rendered.arguments,
-        rendered.workingDirectory,
-        foreignMetadata,
-      );
+      windowsDesktopNative.removeWindowsCoreTaskIfExact(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata);
       await rm(temporaryDir, { recursive: true, force: true });
     }
     expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)).toBeNull();

@@ -13,45 +13,9 @@ export const defaultRestoreSchemaClassificationPath = join(repoRootDir, 'scripts
 export const defaultControlCenterUiDir = join(repoRootDir, 'apps', 'control-center', 'dist');
 export const databaseIntegrityEntrypoint = join(corePackageDir, 'dist', 'adapters', 'sqlite', 'database-integrity-entry.js');
 export const codexPluginTemplatesDir = join(repoRootDir, 'integrations', 'codex-marketplace');
-export const defaultCodexBridgeMainPath = join(
-  repoRootDir,
-  'apps',
-  'codex-connector',
-  'dist',
-  'main.js',
-);
-export const defaultClaudeCodeBridgeMainPath = join(
-  repoRootDir,
-  'apps',
-  'claude-code-connector',
-  'dist',
-  'main.js',
-);
-export const defaultOpenCodeBridgePluginPath = join(
-  repoRootDir,
-  'apps',
-  'opencode-connector',
-  'dist',
-  'plugin.js',
-);
-export const defaultHermesBridgeMainPath = join(
-  repoRootDir,
-  'apps',
-  'hermes-connector',
-  'dist',
-  'main.js',
-);
-export const defaultClineBridgePluginPath = join(
-  repoRootDir,
-  'apps',
-  'cline-connector',
-  'dist',
-  'plugin.js',
-);
-export const defaultOpenClawBridgePluginPath = join(
-  repoRootDir,
-  'apps',
-  'openclaw-connector',
-  'dist',
-  'plugin.js',
-);
+export const defaultCodexBridgeMainPath = join(repoRootDir, 'apps', 'codex-connector', 'dist', 'main.js');
+export const defaultClaudeCodeBridgeMainPath = join(repoRootDir, 'apps', 'claude-code-connector', 'dist', 'main.js');
+export const defaultOpenCodeBridgePluginPath = join(repoRootDir, 'apps', 'opencode-connector', 'dist', 'plugin.js');
+export const defaultHermesBridgeMainPath = join(repoRootDir, 'apps', 'hermes-connector', 'dist', 'main.js');
+export const defaultClineBridgePluginPath = join(repoRootDir, 'apps', 'cline-connector', 'dist', 'plugin.js');
+export const defaultOpenClawBridgePluginPath = join(repoRootDir, 'apps', 'openclaw-connector', 'dist', 'plugin.js');

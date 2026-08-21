@@ -9,10 +9,7 @@ import {
   isExpectedClaudeCodeHook,
   type ClaudeCodeHookExpectation,
 } from './claude-code-hook-definition.js';
-import {
-  assertNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
 export type { ClaudeCodeHookExpectation } from './claude-code-hook-definition.js';
 
@@ -41,10 +38,18 @@ export class FileClaudeCodeHookProbe implements ClaudeCodeHookProbe {
       }
       const parsed: unknown = JSON.parse(content);
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        return Promise.resolve({ configured: false, definitionDigest: null, error: 'Claude Code settings must be an object' });
+        return Promise.resolve({
+          configured: false,
+          definitionDigest: null,
+          error: 'Claude Code settings must be an object',
+        });
       }
       if (this.expectation === undefined || !isAbsolute(this.expectation.nodePath) || !isAbsolute(this.expectation.bridgeMainPath)) {
-        return Promise.resolve({ configured: false, definitionDigest: null, error: 'Hook expectation requires absolute runtime paths' });
+        return Promise.resolve({
+          configured: false,
+          definitionDigest: null,
+          error: 'Hook expectation requires absolute runtime paths',
+        });
       }
       const hooks = (parsed as Record<string, unknown>)['hooks'];
       if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) {
@@ -52,9 +57,11 @@ export class FileClaudeCodeHookProbe implements ClaudeCodeHookProbe {
       }
       const configured = CLAUDE_CODE_HOOK_EVENTS.every((event) => {
         const entries = (hooks as Record<string, unknown>)[event];
-        return Array.isArray(entries) &&
+        return (
+          Array.isArray(entries) &&
           entries.filter((entry) => isClaudeCodeSapilumeHookEntry(entry, this.expectation!)).length === 1 &&
-          entries.filter((entry) => isExpectedClaudeCodeHook(entry, this.expectation!, event)).length === 1;
+          entries.filter((entry) => isExpectedClaudeCodeHook(entry, this.expectation!, event)).length === 1
+        );
       });
       return Promise.resolve({
         configured,

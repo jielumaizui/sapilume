@@ -6,12 +6,7 @@ import { userControlClient } from '../api/user-control-client';
 import { commandErrorText } from '../api/command-error';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
-import {
-  CONTROL_CENTER_ROUTES,
-  NAVIGATION_GROUP_LABEL_KEYS,
-  routeForPath,
-  type NavigationGroup,
-} from './route-registry';
+import { CONTROL_CENTER_ROUTES, NAVIGATION_GROUP_LABEL_KEYS, routeForPath, type NavigationGroup } from './route-registry';
 import { pathForRoute } from './route-paths';
 import { writeInspectorDescriptor, type InspectorDescriptor } from '../inspector/inspector-model';
 import { retrievalDegradationMessage } from './retrieval-degradation';
@@ -52,28 +47,31 @@ function firstSearchResult(response: GlobalSearchResponse | null): SearchSelecti
 }
 
 function searchResultPath(selection: SearchSelection): string {
-  const target = selection.group === 'cognitions'
-    ? { route: 'hive' as const, descriptor: { kind: 'cognition', id: selection.result.id } satisfies InspectorDescriptor }
-    : selection.group === 'sources'
-      ? { route: 'sources' as const, descriptor: { kind: 'source', id: selection.result.id } satisfies InspectorDescriptor }
-      : {
-          route: 'workshop' as const,
-          descriptor: {
-            kind: 'cognition-operation',
-            id: 'operationId' in selection.result ? selection.result.operationId : selection.result.id,
-          } satisfies InspectorDescriptor,
-        };
+  const target =
+    selection.group === 'cognitions'
+      ? {
+          route: 'hive' as const,
+          descriptor: { kind: 'cognition', id: selection.result.id } satisfies InspectorDescriptor,
+        }
+      : selection.group === 'sources'
+        ? {
+            route: 'sources' as const,
+            descriptor: { kind: 'source', id: selection.result.id } satisfies InspectorDescriptor,
+          }
+        : {
+            route: 'workshop' as const,
+            descriptor: {
+              kind: 'cognition-operation',
+              id: 'operationId' in selection.result ? selection.result.operationId : selection.result.id,
+            } satisfies InspectorDescriptor,
+          };
   const parameters = writeInspectorDescriptor(new URLSearchParams(), target.descriptor);
   return `${pathForRoute(target.route)}?${parameters.toString()}`;
 }
 
 function searchProjectionState(response: GlobalSearchResponse | null) {
   if (response === null) return null;
-  const states = [
-    response.projections.cognitions,
-    response.projections.sources.readiness,
-    response.projections.workshop.readiness,
-  ];
+  const states = [response.projections.cognitions, response.projections.sources.readiness, response.projections.workshop.readiness];
   if (states.includes('FAILED')) return 'FAILED';
   if (states.includes('DEGRADED')) return 'DEGRADED';
   if (states.includes('UPDATING')) return 'UPDATING';
@@ -96,8 +94,7 @@ export function AppShell() {
   const currentRoute = routeForPath(location.pathname);
 
   useEffect(() => {
-    const title =
-      currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.titleKey, locale);
+    const title = currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.titleKey, locale);
     document.title = `${title} · Sapilume`;
   }, [currentRoute, locale]);
 
@@ -105,12 +102,7 @@ export function AppShell() {
     document.documentElement.dataset['locale'] = locale;
     const focusSearch = (event: KeyboardEvent) => {
       const target = event.target;
-      if (
-        event.key === '/' &&
-        !(target instanceof HTMLInputElement) &&
-        !(target instanceof HTMLTextAreaElement) &&
-        !(target instanceof HTMLSelectElement)
-      ) {
+      if (event.key === '/' && !(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement) && !(target instanceof HTMLSelectElement)) {
         event.preventDefault();
         searchRef.current?.focus();
       }
@@ -135,9 +127,10 @@ export function AppShell() {
       void import('../api/discovery-client')
         .then(({ discoveryClient }) => discoveryClient.search(normalized, controller.signal))
         .then(
-        (response) => !controller.signal.aborted && setSearchResponse(response),
-        (failure) => !controller.signal.aborted && setSearchError(failure),
-      ).finally(() => !controller.signal.aborted && setSearchBusy(false));
+          (response) => !controller.signal.aborted && setSearchResponse(response),
+          (failure) => !controller.signal.aborted && setSearchError(failure),
+        )
+        .finally(() => !controller.signal.aborted && setSearchBusy(false));
     }, 180);
     return () => {
       globalThis.clearTimeout(timeout);
@@ -166,28 +159,45 @@ export function AppShell() {
     setQuery('');
   };
   const projectionState = searchProjectionState(searchResponse);
-  const projectionMessage = projectionState === 'FAILED'
-    ? t('searchProjectionFailed', locale)
-    : projectionState === 'DEGRADED'
-      ? t('searchProjectionDegraded', locale)
-      : projectionState === 'UPDATING'
-        ? t('searchProjectionUpdating', locale)
-        : null;
-  const retrievalMessage = searchResponse?.cognitionRetrieval.state === 'INDEX_STALE'
-    ? (locale === 'zh' ? '认知索引正在更新；当前仍显示来源与形成过程结果。' : 'The cognition index is updating; Sources and Formation results remain available.')
-    : searchResponse?.cognitionRetrieval.state === 'UNAVAILABLE'
-      ? (locale === 'zh' ? '认知检索暂时不可用；当前仍显示来源与形成过程结果。' : 'Cognition retrieval is temporarily unavailable; Sources and Formation results remain available.')
-      : retrievalDegradationMessage(searchResponse?.cognitionRetrieval.trace ?? null, locale);
+  const projectionMessage =
+    projectionState === 'FAILED'
+      ? t('searchProjectionFailed', locale)
+      : projectionState === 'DEGRADED'
+        ? t('searchProjectionDegraded', locale)
+        : projectionState === 'UPDATING'
+          ? t('searchProjectionUpdating', locale)
+          : null;
+  const retrievalMessage =
+    searchResponse?.cognitionRetrieval.state === 'INDEX_STALE'
+      ? locale === 'zh'
+        ? '认知索引正在更新；当前仍显示来源与形成过程结果。'
+        : 'The cognition index is updating; Sources and Formation results remain available.'
+      : searchResponse?.cognitionRetrieval.state === 'UNAVAILABLE'
+        ? locale === 'zh'
+          ? '认知检索暂时不可用；当前仍显示来源与形成过程结果。'
+          : 'Cognition retrieval is temporarily unavailable; Sources and Formation results remain available.'
+        : retrievalDegradationMessage(searchResponse?.cognitionRetrieval.trace ?? null, locale);
 
   return (
     <div className={styles.shell}>
-      <a className={styles.skipLink} href="#main-content">{t('skipToContent', locale)}</a>
+      <a className={styles.skipLink} href="#main-content">
+        {t('skipToContent', locale)}
+      </a>
       <aside className={styles.sidebar} aria-label={t('appName', locale)}>
         <Link className={styles.brand} to={pathForRoute('garden')} aria-label={t('appName', locale)}>
-          <span className={styles.brandFlower} aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          <span className={styles.brandFlower} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
           <span>
             <strong>Sapilume</strong>
-            <small>LUMEN GARDEN ·<br />COGNITION SPACES</small>
+            <small>
+              LUMEN GARDEN ·<br />
+              COGNITION SPACES
+            </small>
           </span>
         </Link>
 
@@ -203,40 +213,37 @@ export function AppShell() {
               {CONTROL_CENTER_ROUTES.filter((route) => route.group === group)
                 .sort((left, right) => ROUTE_INDEX[left.id].localeCompare(ROUTE_INDEX[right.id]))
                 .map((route) => (
-                <NavLink
-                  key={route.id}
-                  to={route.path}
-                  end
-                  caseSensitive
-                  aria-label={t(route.titleKey, locale)}
-                  className={({ isActive }) => (isActive ? styles.activeNav : styles.navItem)}
-                >
-                  <span className={styles.navIndex} aria-hidden="true">{ROUTE_INDEX[route.id]}</span>
-                  <span>{t(route.labelKey, locale)}</span>
-                </NavLink>
+                  <NavLink
+                    key={route.id}
+                    to={route.path}
+                    end
+                    caseSensitive
+                    aria-label={t(route.titleKey, locale)}
+                    className={({ isActive }) => (isActive ? styles.activeNav : styles.navItem)}
+                  >
+                    <span className={styles.navIndex} aria-hidden="true">
+                      {ROUTE_INDEX[route.id]}
+                    </span>
+                    <span>{t(route.labelKey, locale)}</span>
+                  </NavLink>
                 ))}
             </div>
           ))}
         </nav>
 
         <div className={styles.localStatus}>
-          <strong><span className={styles.statusDot} aria-hidden="true" />{t('localCoreLabel', locale)} · {t('localCoreConnected', locale)}</strong>
-          <small>
-            {locale === 'zh'
-              ? '真实数据与操作均受权限和生命周期边界约束。'
-              : 'Real data and actions remain bounded by permission and lifecycle.'}
-          </small>
-          <Link to={pathForRoute('settings')}>
-            {locale === 'zh' ? '查看视觉与动效设置' : 'View visual & motion settings'}
-          </Link>
+          <strong>
+            <span className={styles.statusDot} aria-hidden="true" />
+            {t('localCoreLabel', locale)} · {t('localCoreConnected', locale)}
+          </strong>
+          <small>{locale === 'zh' ? '真实数据与操作均受权限和生命周期边界约束。' : 'Real data and actions remain bounded by permission and lifecycle.'}</small>
+          <Link to={pathForRoute('settings')}>{locale === 'zh' ? '查看视觉与动效设置' : 'View visual & motion settings'}</Link>
         </div>
       </aside>
 
       <div className={styles.workspace}>
         <header className={styles.topbar}>
-          <strong className={styles.breadcrumb}>
-            {currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.labelKey, locale)}
-          </strong>
+          <strong className={styles.breadcrumb}>{currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.labelKey, locale)}</strong>
           <div className={styles.topActions}>
             <form
               className={styles.search}
@@ -262,16 +269,10 @@ export function AppShell() {
               />
               <kbd>/</kbd>
               {query.trim() === '' ? null : (
-                <div
-                  className={styles.searchResults}
-                  role="region"
-                  aria-label={t('searchResultsLabel', locale)}
-                >
+                <div className={styles.searchResults} role="region" aria-label={t('searchResultsLabel', locale)}>
                   {searchBusy ? <p>{locale === 'zh' ? '正在搜索…' : 'Searching…'}</p> : null}
                   {searchError === null ? null : <p role="alert">{commandErrorText(searchError, locale)}</p>}
-                  {projectionMessage === null ? null : (
-                    <p role={projectionState === 'FAILED' ? 'alert' : 'status'}>{projectionMessage}</p>
-                  )}
+                  {projectionMessage === null ? null : <p role={projectionState === 'FAILED' ? 'alert' : 'status'}>{projectionMessage}</p>}
                   {retrievalMessage === null ? null : <p role="status">{retrievalMessage}</p>}
                   {searchResponse === null ? null : (
                     <EvidenceAnswerResults
@@ -279,7 +280,8 @@ export function AppShell() {
                       locale={locale}
                       onOpenEvidence={(target) => {
                         const parameters = writeInspectorDescriptor(new URLSearchParams(), {
-                          kind: 'source', id: target.sourceId,
+                          kind: 'source',
+                          id: target.sourceId,
                           evidenceSpanId: target.evidenceSpanId,
                         });
                         void navigate(`${pathForRoute('sources')}?${parameters.toString()}`);
@@ -287,36 +289,39 @@ export function AppShell() {
                       }}
                     />
                   )}
-                  {!searchBusy && searchError === null && searchResponse !== null
-                    && firstSearchResult(searchResponse) === undefined
-                    ? <p>{locale === 'zh' ? '没有匹配的认知、来源或过程产物' : 'No matching cognition, source, or formation artifact'}</p>
-                    : null}
-                  {searchResponse === null ? null : SEARCH_GROUPS.map((group) => {
-                    const results = searchResponse.groups[group.key];
-                    if (results.length === 0) return null;
-                    return (
-                      <section key={group.key} aria-label={group.label[locale]}>
-                        <p>{group.label[locale]}</p>
-                        {results.map((result) => (
-                          <button
-                            type="button"
-                            key={`${group.key}:${result.id}`}
-                            onClick={() => {
-                              void navigate(searchResultPath({ group: group.key, result }));
-                              setQuery('');
-                            }}
-                          >
-                            <span>{group.index}</span>
-                            <strong>{result.title}</strong>
-                            <small>{result.detail}{'evidenceSpans' in result
-                              ? ` · ${t('searchExactEvidenceCount', locale)
-                                .replace('{count}', String(result.evidenceSpans.length))}`
-                              : ''}</small>
-                          </button>
-                        ))}
-                      </section>
-                    );
-                  })}
+                  {!searchBusy && searchError === null && searchResponse !== null && firstSearchResult(searchResponse) === undefined ? (
+                    <p>{locale === 'zh' ? '没有匹配的认知、来源或过程产物' : 'No matching cognition, source, or formation artifact'}</p>
+                  ) : null}
+                  {searchResponse === null
+                    ? null
+                    : SEARCH_GROUPS.map((group) => {
+                        const results = searchResponse.groups[group.key];
+                        if (results.length === 0) return null;
+                        return (
+                          <section key={group.key} aria-label={group.label[locale]}>
+                            <p>{group.label[locale]}</p>
+                            {results.map((result) => (
+                              <button
+                                type="button"
+                                key={`${group.key}:${result.id}`}
+                                onClick={() => {
+                                  void navigate(searchResultPath({ group: group.key, result }));
+                                  setQuery('');
+                                }}
+                              >
+                                <span>{group.index}</span>
+                                <strong>{result.title}</strong>
+                                <small>
+                                  {result.detail}
+                                  {'evidenceSpans' in result
+                                    ? ` · ${t('searchExactEvidenceCount', locale).replace('{count}', String(result.evidenceSpans.length))}`
+                                    : ''}
+                                </small>
+                              </button>
+                            ))}
+                          </section>
+                        );
+                      })}
                 </div>
               )}
             </form>
@@ -347,9 +352,13 @@ export function AppShell() {
           </div>
         </header>
         {localeError === null ? null : (
-          <p className={styles.topError} role="alert">{commandErrorText(localeError, locale)}</p>
+          <p className={styles.topError} role="alert">
+            {commandErrorText(localeError, locale)}
+          </p>
         )}
-        <main id="main-content" className={styles.main} tabIndex={-1}><Outlet /></main>
+        <main id="main-content" className={styles.main} tabIndex={-1}>
+          <Outlet />
+        </main>
       </div>
     </div>
   );

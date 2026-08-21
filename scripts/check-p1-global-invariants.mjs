@@ -7,28 +7,28 @@ import { analyzeRepository, validateAnalysis, validateGovernance } from './p1-gl
 const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 
 function repositoryPaths() {
-  const output = execFileSync(
-    'git',
-    ['-C', repoRoot, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard'],
-    { encoding: 'utf8' },
-  );
+  const output = execFileSync('git', ['-C', repoRoot, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard'], {
+    encoding: 'utf8',
+  });
   return output.split('\n').filter(Boolean).sort();
 }
 
 function readRepository() {
-  return Object.fromEntries(repositoryPaths().flatMap((path) => {
-    const candidate = resolve(repoRoot, path);
-    if (!existsSync(candidate)) return [];
-    const stat = lstatSync(candidate);
-    if (!stat.isFile()) throw new Error(`invariant input is not a regular file: ${path}`);
-    const target = realpathSync(candidate);
-    if (!target.startsWith(`${repoRoot}/`)) throw new Error(`invariant input escapes repository: ${path}`);
-    try {
-      return [[path, readFileSync(target, 'utf8')]];
-    } catch {
-      return [];
-    }
-  }));
+  return Object.fromEntries(
+    repositoryPaths().flatMap((path) => {
+      const candidate = resolve(repoRoot, path);
+      if (!existsSync(candidate)) return [];
+      const stat = lstatSync(candidate);
+      if (!stat.isFile()) throw new Error(`invariant input is not a regular file: ${path}`);
+      const target = realpathSync(candidate);
+      if (!target.startsWith(`${repoRoot}/`)) throw new Error(`invariant input escapes repository: ${path}`);
+      try {
+        return [[path, readFileSync(target, 'utf8')]];
+      } catch {
+        return [];
+      }
+    }),
+  );
 }
 
 const files = readRepository();

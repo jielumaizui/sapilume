@@ -1,28 +1,12 @@
 import { createHash } from 'node:crypto';
-import {
-  dataUseGrantCovers,
-  exactDataUseScope,
-  parseDataUseScopeJson,
-} from '../../data-lifecycle/data-lifecycle-contract.js';
-import type {
-  RetrievalEligibilityRejectionCounts,
-  RetrievalLexicalState,
-  RetrievalRelationState,
-  RetrievalVectorState,
-} from '../context-contract.js';
-import {
-  CognitionVectorQueryCapacityExceeded,
-  SqliteCognitionVectorStore,
-} from '../../../adapters/sqlite/cognition-vector-store.js';
+import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../data-lifecycle/data-lifecycle-contract.js';
+import type { RetrievalEligibilityRejectionCounts, RetrievalLexicalState, RetrievalRelationState, RetrievalVectorState } from '../context-contract.js';
+import { CognitionVectorQueryCapacityExceeded, SqliteCognitionVectorStore } from '../../../adapters/sqlite/cognition-vector-store.js';
 import type { SqliteDatabase, SqliteValue } from '../../../adapters/sqlite/database.js';
 import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 import type { ModelDestinationPolicy } from '../../user-control/user-control-contract.js';
 import { retrievalEligibilityDecision } from '../retrieval-eligibility-sql.js';
-import type {
-  ContextWorkerRecheckRequest,
-  ContextWorkerResponse,
-  ContextWorkerSelectionRequest,
-} from './context-worker-protocol.js';
+import type { ContextWorkerRecheckRequest, ContextWorkerResponse, ContextWorkerSelectionRequest } from './context-worker-protocol.js';
 
 interface OwnerState {
   watermark: number;
@@ -62,20 +46,14 @@ const LANE_OVERSAMPLE = 4;
  * eligible relation is canonical SQL composed before either score lane; the
  * vector adapter receives the complete exact relation and never post-filters
  * ANN output. */
-export function selectContextCandidates(
-  db: SqliteDatabase,
-  request: ContextWorkerSelectionRequest,
-): ContextWorkerResponse {
+export function selectContextCandidates(db: SqliteDatabase, request: ContextWorkerSelectionRequest): ContextWorkerResponse {
   return db.transaction(() => selectFromSnapshot(db, request));
 }
 
 /** Rechecks the same owner eligibility family immediately before and after
  * remote reranking. It never re-scores and therefore cannot become a second
  * ranking path. */
-export function recheckContextCandidateSelection(
-  db: SqliteDatabase,
-  request: ContextWorkerRecheckRequest,
-): ContextWorkerResponse {
+export function recheckContextCandidateSelection(db: SqliteDatabase, request: ContextWorkerRecheckRequest): ContextWorkerResponse {
   return db.transaction(() => {
     const base = {
       kind: 'RESULT' as const,
@@ -95,15 +73,13 @@ export function recheckContextCandidateSelection(
       owner.context_watermark !== request.contextWatermark ||
       deletionGeneration !== request.deletionGeneration ||
       !exactCandidateRefsEligible(db, request, request.recheckedAtMs)
-    ) return { ...base, outcome: 'STALE' as const };
+    )
+      return { ...base, outcome: 'STALE' as const };
     return { ...base, outcome: 'CURRENT' as const };
   });
 }
 
-function selectFromSnapshot(
-  db: SqliteDatabase,
-  request: ContextWorkerSelectionRequest,
-): ContextWorkerResponse {
+function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionRequest): ContextWorkerResponse {
   const base = {
     kind: 'RESULT' as const,
     requestId: request.requestId,
@@ -115,9 +91,7 @@ function selectFromSnapshot(
   const snapshot = captureEligibilitySnapshot(db, request);
   if (snapshot === null) return { ...base, outcome: 'INDEX_STALE' };
   const laneLimit = Math.min(400, request.limit * LANE_OVERSAMPLE);
-  const lexicalState: RetrievalLexicalState = request.terms.length === 0
-    ? 'NOT_USED_EMPTY_QUERY'
-    : 'USED';
+  const lexicalState: RetrievalLexicalState = request.terms.length === 0 ? 'NOT_USED_EMPTY_QUERY' : 'USED';
   const lexical = lexicalCandidates(db, request, snapshot.relation, laneLimit);
   let vectorState: RetrievalVectorState = request.vectorState;
   let vector: readonly RankedCandidate[] = [];
@@ -127,12 +101,14 @@ function selectFromSnapshot(
       vectorState = 'DISABLED_STALE';
     } else {
       try {
-        vector = new SqliteCognitionVectorStore(db).query({
-          generationId: request.vectorQuery.generationId,
-          eligibleRevisionIds: snapshot.eligible.map((candidate) => candidate.revisionId),
-          queryVector: validated,
-          limit: laneLimit,
-        }).map((candidate, rank) => ({ ...candidate, score: reciprocalRank(rank) }));
+        vector = new SqliteCognitionVectorStore(db)
+          .query({
+            generationId: request.vectorQuery.generationId,
+            eligibleRevisionIds: snapshot.eligible.map((candidate) => candidate.revisionId),
+            queryVector: validated,
+            limit: laneLimit,
+          })
+          .map((candidate, rank) => ({ ...candidate, score: reciprocalRank(rank) }));
       } catch (error) {
         if (!(error instanceof CognitionVectorQueryCapacityExceeded)) throw error;
         vectorState = 'DISABLED_CAPACITY';
@@ -140,28 +116,10 @@ function selectFromSnapshot(
     }
   }
   const relationSeeds = mergeLaneScores(lexical, vector);
-  const relation = relationCandidates(
-    db,
-    snapshot.relation,
-    relationSeeds,
-    laneLimit,
-  );
-  const relationState: RetrievalRelationState = relationSeeds.length === 0
-    ? 'NOT_USED_NO_SEEDS'
-    : relation.length === 0
-      ? 'NOT_USED_NO_MATCHES'
-      : 'USED';
-  const continuous = request.consumer === 'CONTEXT'
-    ? continuousCandidates(db, snapshot.relation, request.limit)
-    : [];
-  const candidateRefs = rankCandidates(
-    db,
-    request,
-    lexical,
-    vector,
-    relation,
-    continuous,
-  );
+  const relation = relationCandidates(db, snapshot.relation, relationSeeds, laneLimit);
+  const relationState: RetrievalRelationState = relationSeeds.length === 0 ? 'NOT_USED_NO_SEEDS' : relation.length === 0 ? 'NOT_USED_NO_MATCHES' : 'USED';
+  const continuous = request.consumer === 'CONTEXT' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
+  const candidateRefs = rankCandidates(db, request, lexical, vector, relation, continuous);
   return {
     ...base,
     outcome: 'READY',
@@ -178,19 +136,22 @@ function selectFromSnapshot(
       lexicalState,
       vectorCandidateCount: vector.length,
       vectorState,
-      vectorReceipt: vectorState === 'USED' && request.vectorQuery !== null ? {
-        generationId: request.vectorQuery.generationId,
-        profileId: request.vectorQuery.profileId,
-        profileGeneration: request.vectorQuery.profileGeneration,
-        modelId: request.vectorQuery.modelId,
-        dimension: request.vectorQuery.dimension,
-        destinationFingerprint: request.vectorQuery.destinationFingerprint,
-        capabilityFingerprint: request.vectorQuery.capabilityFingerprint,
-        indexPermissionId: request.vectorQuery.indexPermissionId,
-        indexPermissionGeneration: request.vectorQuery.indexPermissionGeneration,
-        queryPermissionId: request.vectorQuery.queryPermissionId,
-        queryPermissionGeneration: request.vectorQuery.queryPermissionGeneration,
-      } : null,
+      vectorReceipt:
+        vectorState === 'USED' && request.vectorQuery !== null
+          ? {
+              generationId: request.vectorQuery.generationId,
+              profileId: request.vectorQuery.profileId,
+              profileGeneration: request.vectorQuery.profileGeneration,
+              modelId: request.vectorQuery.modelId,
+              dimension: request.vectorQuery.dimension,
+              destinationFingerprint: request.vectorQuery.destinationFingerprint,
+              capabilityFingerprint: request.vectorQuery.capabilityFingerprint,
+              indexPermissionId: request.vectorQuery.indexPermissionId,
+              indexPermissionGeneration: request.vectorQuery.indexPermissionGeneration,
+              queryPermissionId: request.vectorQuery.queryPermissionId,
+              queryPermissionGeneration: request.vectorQuery.queryPermissionGeneration,
+            }
+          : null,
       relationCandidateCount: relation.length,
       relationState,
     },
@@ -199,10 +160,7 @@ function selectFromSnapshot(
 
 function hasContextDelivery(
   db: SqliteDatabase,
-  request: Extract<
-    ContextWorkerSelectionRequest | ContextWorkerRecheckRequest,
-    { consumer: 'CONTEXT' }
-  >,
+  request: Extract<ContextWorkerSelectionRequest | ContextWorkerRecheckRequest, { consumer: 'CONTEXT' }>,
 ): boolean {
   const permissionGeneration = db.get<{ current_generation: number }>(
     `SELECT current_generation FROM dl_data_use_generations
@@ -210,21 +168,17 @@ function hasContextDelivery(
   )?.current_generation;
   if (permissionGeneration !== request.contextPermissionGeneration) return false;
   const scope = exactDataUseScope({ agent: request.agentRegistrationId });
-  return db.all<{ scope_json: string }>(
-    `SELECT scope_json FROM dl_data_use_grants
+  return db
+    .all<{ scope_json: string }>(
+      `SELECT scope_json FROM dl_data_use_grants
      WHERE use_kind = 'CONTEXT_DELIVERY' AND state = 'granted' AND user_id = ?`,
-    request.userId,
-  ).some((row) => dataUseGrantCovers(
-    'CONTEXT_DELIVERY',
-    parseDataUseScopeJson(row.scope_json),
-    scope,
-  ));
+      request.userId,
+    )
+    .some((row) => dataUseGrantCovers('CONTEXT_DELIVERY', parseDataUseScopeJson(row.scope_json), scope));
 }
 
 function currentIndexOwner(db: SqliteDatabase): OwnerState | null {
-  const owner = db.get<OwnerState>(
-    `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
-  );
+  const owner = db.get<OwnerState>(`SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`);
   const lexical = db.get<{
     owner_watermark: number;
     readiness: string;
@@ -235,17 +189,17 @@ function currentIndexOwner(db: SqliteDatabase): OwnerState | null {
             latest_written_owner_watermark AS latest_written
      FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
   );
-  return owner !== undefined && lexical !== undefined && lexical.readiness === 'CURRENT' &&
-    lexical.backlog_count === 0 && lexical.owner_watermark === lexical.latest_written &&
+  return owner !== undefined &&
+    lexical !== undefined &&
+    lexical.readiness === 'CURRENT' &&
+    lexical.backlog_count === 0 &&
+    lexical.owner_watermark === lexical.latest_written &&
     lexical.owner_watermark === owner.watermark
     ? owner
     : null;
 }
 
-function captureEligibilitySnapshot(
-  db: SqliteDatabase,
-  request: EligibilityRequest,
-): RetrievalEligibilitySnapshot | null {
+function captureEligibilitySnapshot(db: SqliteDatabase, request: EligibilityRequest): RetrievalEligibilitySnapshot | null {
   const owner = currentIndexOwner(db);
   const deletionGeneration = db.get<{ deletion_generation: number }>(
     `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
@@ -256,10 +210,7 @@ function captureEligibilitySnapshot(
     revision_id: string;
     cognition_id: string;
     decision: keyof RetrievalEligibilityRejectionCounts | 'ELIGIBLE';
-  }>(
-    `${evaluation.sql} ORDER BY revision_id`,
-    ...evaluation.parameters,
-  );
+  }>(`${evaluation.sql} ORDER BY revision_id`, ...evaluation.parameters);
   const rejectionCounts: Record<keyof RetrievalEligibilityRejectionCounts, number> = {
     DELIVERY_DENIED: 0,
     INFLUENCE_NOT_RETRIEVAL: 0,
@@ -273,9 +224,7 @@ function captureEligibilitySnapshot(
     }
     return [{ revisionId: row.revision_id, cognitionId: row.cognition_id }];
   });
-  const eligibleRelationJson = JSON.stringify(
-    eligible.map((candidate) => [candidate.revisionId, candidate.cognitionId]),
-  );
+  const eligibleRelationJson = JSON.stringify(eligible.map((candidate) => [candidate.revisionId, candidate.cognitionId]));
   const relation = {
     sql: `SELECT revision_id, cognition_id FROM (${evaluation.sql})
           WHERE decision = 'ELIGIBLE'`,
@@ -283,10 +232,14 @@ function captureEligibilitySnapshot(
   };
   const digest = createHash('sha256')
     .update('sapilume-retrieval-eligibility-v1\0')
-    .update(String(owner.watermark)).update('\0')
-    .update(String(owner.context_watermark)).update('\0')
-    .update(String(deletionGeneration)).update('\0')
-    .update(String(request.evaluatedAtMs)).update('\0')
+    .update(String(owner.watermark))
+    .update('\0')
+    .update(String(owner.context_watermark))
+    .update('\0')
+    .update(String(deletionGeneration))
+    .update('\0')
+    .update(String(request.evaluatedAtMs))
+    .update('\0')
     .update(eligibleRelationJson)
     .digest('hex');
   return {
@@ -331,17 +284,11 @@ function eligibilityEvaluation(request: EligibilityRequest): {
        AND revision.cognition_id = cognition.cognition_id
       ${exceptionJoin}
       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'`,
-    parameters: deliveryScoped
-      ? [request.evaluatedAtMs, request.evaluatedAtMs, request.agentRegistrationId]
-      : [request.evaluatedAtMs, request.evaluatedAtMs],
+    parameters: deliveryScoped ? [request.evaluatedAtMs, request.evaluatedAtMs, request.agentRegistrationId] : [request.evaluatedAtMs, request.evaluatedAtMs],
   };
 }
 
-function exactCandidateRefsEligible(
-  db: SqliteDatabase,
-  request: ContextWorkerRecheckRequest,
-  evaluatedAtMs: number,
-): boolean {
+function exactCandidateRefsEligible(db: SqliteDatabase, request: ContextWorkerRecheckRequest, evaluatedAtMs: number): boolean {
   if (new Set(request.candidateRefs.map(({ revisionId }) => revisionId)).size !== request.candidateRefs.length) {
     return false;
   }
@@ -368,33 +315,30 @@ function lexicalCandidates(
   limit: number,
 ): readonly RankedCandidate[] {
   if (request.terms.length === 0) return [];
-  const match = request.consumer === 'GLOBAL_SEARCH'
-    ? request.terms.map((term) => `${ftsTerm(term)}*`).join(' AND ')
-    : request.terms.map(ftsTerm).join(' OR ');
-  return db.all<{ revision_id: string; cognition_id: string }>(
-    `WITH eligible AS (${eligibleRelation.sql})
+  const match = request.consumer === 'GLOBAL_SEARCH' ? request.terms.map((term) => `${ftsTerm(term)}*`).join(' AND ') : request.terms.map(ftsTerm).join(' OR ');
+  return db
+    .all<{ revision_id: string; cognition_id: string }>(
+      `WITH eligible AS (${eligibleRelation.sql})
      SELECT eligible.revision_id, eligible.cognition_id
      FROM eligible
      JOIN app_cognition_fts AS lexical ON lexical.revision_id = eligible.revision_id
      WHERE app_cognition_fts MATCH ?
      ORDER BY bm25(app_cognition_fts), eligible.revision_id LIMIT ?`,
-    ...eligibleRelation.parameters,
-    match,
-    limit,
-  ).map((row, rank) => ({
-    revisionId: row.revision_id,
-    cognitionId: row.cognition_id,
-    score: reciprocalRank(rank),
-  }));
+      ...eligibleRelation.parameters,
+      match,
+      limit,
+    )
+    .map((row, rank) => ({
+      revisionId: row.revision_id,
+      cognitionId: row.cognition_id,
+      score: reciprocalRank(rank),
+    }));
 }
 
-function continuousCandidates(
-  db: SqliteDatabase,
-  eligibleRelation: RetrievalEligibilitySnapshot['relation'],
-  limit: number,
-): readonly RankedCandidate[] {
-  return db.all<{ revision_id: string; cognition_id: string; cognition_type: string }>(
-    `WITH eligible AS (${eligibleRelation.sql})
+function continuousCandidates(db: SqliteDatabase, eligibleRelation: RetrievalEligibilitySnapshot['relation'], limit: number): readonly RankedCandidate[] {
+  return db
+    .all<{ revision_id: string; cognition_id: string; cognition_type: string }>(
+      `WITH eligible AS (${eligibleRelation.sql})
      SELECT eligible.revision_id, eligible.cognition_id, revision.cognition_type
      FROM eligible
      JOIN cg_revisions AS revision ON revision.cognitive_revision_id = eligible.revision_id
@@ -402,18 +346,17 @@ function continuousCandidates(
      ORDER BY CASE revision.cognition_type
                 WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1 ELSE 2 END,
               revision.created_at_ms DESC, eligible.revision_id LIMIT ?`,
-    ...eligibleRelation.parameters,
-    limit,
-  ).map((row, rank) => ({
-    revisionId: row.revision_id,
-    cognitionId: row.cognition_id,
-    score: reciprocalRank(rank + 20),
-  }));
+      ...eligibleRelation.parameters,
+      limit,
+    )
+    .map((row, rank) => ({
+      revisionId: row.revision_id,
+      cognitionId: row.cognition_id,
+      score: reciprocalRank(rank + 20),
+    }));
 }
 
-function mergeLaneScores(
-  ...lanes: readonly (readonly RankedCandidate[])[]
-): readonly RankedCandidate[] {
+function mergeLaneScores(...lanes: readonly (readonly RankedCandidate[])[]): readonly RankedCandidate[] {
   const merged = new Map<string, RankedCandidate>();
   for (const lane of lanes) {
     for (const candidate of lane) {
@@ -424,8 +367,7 @@ function mergeLaneScores(
       });
     }
   }
-  return [...merged.values()].sort((left, right) =>
-    right.score - left.score || left.revisionId.localeCompare(right.revisionId));
+  return [...merged.values()].sort((left, right) => right.score - left.score || left.revisionId.localeCompare(right.revisionId));
 }
 
 /** One-hop expansion over admitted canonical relations. Both the seed and its
@@ -438,12 +380,10 @@ function relationCandidates(
   limit: number,
 ): readonly RankedCandidate[] {
   if (seeds.length === 0) return [];
-  const seedJson = JSON.stringify(seeds.map((candidate, ordinal) => [
-    candidate.revisionId,
-    ordinal,
-  ]));
-  return db.all<{ revision_id: string; cognition_id: string }>(
-    `WITH eligible AS (${eligibleRelation.sql}), seeds AS (
+  const seedJson = JSON.stringify(seeds.map((candidate, ordinal) => [candidate.revisionId, ordinal]));
+  return db
+    .all<{ revision_id: string; cognition_id: string }>(
+      `WITH eligible AS (${eligibleRelation.sql}), seeds AS (
        SELECT json_extract(value, '$[0]') AS revision_id,
               CAST(json_extract(value, '$[1]') AS INTEGER) AS ordinal
        FROM json_each(?)
@@ -472,21 +412,18 @@ function relationCandidates(
      SELECT bounded.revision_id, eligible.cognition_id
      FROM bounded JOIN eligible USING (revision_id)
      ORDER BY bounded.seed_ordinal, bounded.relation_id, bounded.revision_id`,
-    ...eligibleRelation.parameters,
-    seedJson,
-    limit,
-  ).map((row, rank) => ({
-    revisionId: row.revision_id,
-    cognitionId: row.cognition_id,
-    score: reciprocalRank(rank + limit),
-  }));
+      ...eligibleRelation.parameters,
+      seedJson,
+      limit,
+    )
+    .map((row, rank) => ({
+      revisionId: row.revision_id,
+      cognitionId: row.cognition_id,
+      score: reciprocalRank(rank + limit),
+    }));
 }
 
-function validateVectorQuery(
-  db: SqliteDatabase,
-  request: ContextWorkerSelectionRequest,
-  owner: OwnerState,
-): Float32Array | null {
+function validateVectorQuery(db: SqliteDatabase, request: ContextWorkerSelectionRequest, owner: OwnerState): Float32Array | null {
   const proof = request.vectorQuery;
   if (proof === null) return null;
   const bytes = Buffer.from(proof.vectorBase64, 'base64');
@@ -526,12 +463,15 @@ function validateVectorQuery(
      JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
      WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'`,
   )?.count;
-  if (generation === undefined || generation.status !== 'ACTIVE' ||
+  if (
+    generation === undefined ||
+    generation.status !== 'ACTIVE' ||
     generation.profile_id !== proof.profileId ||
     generation.profile_generation !== proof.profileGeneration ||
     generation.destination_fingerprint !== proof.destinationFingerprint ||
     generation.capability_fingerprint !== proof.capabilityFingerprint ||
-    generation.model_id !== proof.modelId || generation.dimension !== proof.dimension ||
+    generation.model_id !== proof.modelId ||
+    generation.dimension !== proof.dimension ||
     generation.permission_id !== proof.indexPermissionId ||
     generation.permission_generation !== proof.indexPermissionGeneration ||
     generation.deletion_generation !== proof.deletionGeneration ||
@@ -539,7 +479,9 @@ function validateVectorQuery(
     generation.current_head_digest !== proof.currentHeadDigest ||
     owner.watermark !== proof.cognitionWatermark ||
     deletionGeneration !== proof.deletionGeneration ||
-    activeHeadCount !== generation.expected_item_count) return null;
+    activeHeadCount !== generation.expected_item_count
+  )
+    return null;
   const profile = db.get<{
     model_role: string;
     model_id: string;
@@ -554,13 +496,17 @@ function validateVectorQuery(
      FROM uc_cognition_model_profiles WHERE profile_id = ?`,
     proof.profileId,
   );
-  if (profile === undefined || profile.model_role !== 'EMBEDDING' || profile.state !== 'active' ||
-    profile.generation !== proof.profileGeneration || profile.model_id !== proof.modelId ||
+  if (
+    profile === undefined ||
+    profile.model_role !== 'EMBEDDING' ||
+    profile.state !== 'active' ||
+    profile.generation !== proof.profileGeneration ||
+    profile.model_id !== proof.modelId ||
     profile.capability_fingerprint !== proof.capabilityFingerprint ||
     JSON.parse(profile.limits_json).dimension !== proof.dimension ||
-    modelDestinationFingerprint(
-      JSON.parse(profile.destination_json) as ModelDestinationPolicy,
-    ) !== proof.destinationFingerprint) return null;
+    modelDestinationFingerprint(JSON.parse(profile.destination_json) as ModelDestinationPolicy) !== proof.destinationFingerprint
+  )
+    return null;
   const expectedBase = {
     processingLocation: 'REMOTE',
     provider: proof.profileId,
@@ -574,34 +520,30 @@ function validateVectorQuery(
     request.userId,
   );
   return exactGrantCovers(
-    grants, proof.indexPermissionId, proof.indexPermissionGeneration,
+    grants,
+    proof.indexPermissionId,
+    proof.indexPermissionGeneration,
     exactDataUseScope({
       ...expectedBase,
       modelPurpose: 'EMBEDDING_INDEX',
     }),
-  ) && exactGrantCovers(
-    grants, proof.queryPermissionId, proof.queryPermissionGeneration,
-    exactDataUseScope({
-      ...expectedBase,
-      modelPurpose: 'EMBEDDING_QUERY',
-    }),
-  ) ? vector : null;
+  ) &&
+    exactGrantCovers(
+      grants,
+      proof.queryPermissionId,
+      proof.queryPermissionGeneration,
+      exactDataUseScope({
+        ...expectedBase,
+        modelPurpose: 'EMBEDDING_QUERY',
+      }),
+    )
+    ? vector
+    : null;
 }
 
-function exactGrantCovers(
-  grants: readonly ModelGrantRow[],
-  permissionId: string,
-  generation: number,
-  scope: ReturnType<typeof exactDataUseScope>,
-): boolean {
-  const matching = grants.filter((grant) => dataUseGrantCovers(
-    'MODEL_PROCESSING',
-    parseDataUseScopeJson(grant.scope_json),
-    scope,
-  ));
-  return matching.length === 1 &&
-    matching[0]!.permission_id === permissionId &&
-    matching[0]!.generation === generation;
+function exactGrantCovers(grants: readonly ModelGrantRow[], permissionId: string, generation: number, scope: ReturnType<typeof exactDataUseScope>): boolean {
+  const matching = grants.filter((grant) => dataUseGrantCovers('MODEL_PROCESSING', parseDataUseScopeJson(grant.scope_json), scope));
+  return matching.length === 1 && matching[0]!.permission_id === permissionId && matching[0]!.generation === generation;
 }
 
 function rankCandidates(
@@ -624,10 +566,10 @@ function rankCandidates(
     }
   }
   if (combined.size === 0) return [];
-  const candidates = [...combined.values()].sort((left, right) =>
-    right.score - left.score || left.revisionId.localeCompare(right.revisionId));
-  return db.all<{ revision_id: string; cognition_id: string }>(
-    `WITH ranked AS (
+  const candidates = [...combined.values()].sort((left, right) => right.score - left.score || left.revisionId.localeCompare(right.revisionId));
+  return db
+    .all<{ revision_id: string; cognition_id: string }>(
+      `WITH ranked AS (
        SELECT json_extract(value, '$.revisionId') AS revision_id,
               json_extract(value, '$.cognitionId') AS cognition_id,
               CAST(json_extract(value, '$.score') AS REAL) AS lane_score
@@ -679,10 +621,11 @@ function rankCandidates(
               applicability_score DESC, organization_score DESC, relation_score DESC,
               CASE assertion_status WHEN 'USER_CONFIRMED' THEN 0 ELSE 1 END,
               created_at_ms DESC, revision_id LIMIT ?`,
-    JSON.stringify(candidates),
-    JSON.stringify(request.terms),
-    request.limit,
-  ).map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
+      JSON.stringify(candidates),
+      JSON.stringify(request.terms),
+      request.limit,
+    )
+    .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
 }
 
 function reciprocalRank(rank: number): number {

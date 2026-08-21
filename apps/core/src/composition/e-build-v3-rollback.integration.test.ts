@@ -15,7 +15,9 @@ import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 const invalid = (detail: string): Error => new Error(detail);
 
 describe('repaired E build rollback bootstrap', () => {
@@ -58,8 +60,16 @@ describe('repaired E build rollback bootstrap', () => {
         `;
         buildSync({
           stdin: { contents: source, resolveDir: repoRoot, sourcefile: 'e-stable-bootstrap.ts', loader: 'ts' },
-          outfile: output, bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'bundle',
-          sourcemap: false, minify: true, legalComments: 'none', logLevel: 'silent',
+          outfile: output,
+          bundle: true,
+          platform: 'node',
+          format: 'esm',
+          target: 'node24',
+          packages: 'bundle',
+          sourcemap: false,
+          minify: true,
+          legalComments: 'none',
+          logLevel: 'silent',
         });
         chmodSync(output, 0o700);
       },
@@ -75,7 +85,9 @@ describe('repaired E build rollback bootstrap', () => {
     chmodSync(runtimeNode, 0o700);
     writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
     const runtimeContract = stableRuntimeContract({
-      nodeVersion: '24.19.0', platform, arch,
+      nodeVersion: '24.19.0',
+      platform,
+      arch,
       files: walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: new Set(['bin/node']) }),
     });
     scenario.store.compareAndSwap(0, scenario.baton, (current) => ({
@@ -84,9 +96,12 @@ describe('repaired E build rollback bootstrap', () => {
         ...current.launcherControl,
         storeRevision: 1,
         stableRuntime: {
-          root: runtimeRoot, entrypointRelative: runtimeContract.entrypointRelative,
-          inventoryDigest: runtimeContract.inventoryDigest, nodeVersion: '24.19.0',
-          platform, arch,
+          root: runtimeRoot,
+          entrypointRelative: runtimeContract.entrypointRelative,
+          inventoryDigest: runtimeContract.inventoryDigest,
+          nodeVersion: '24.19.0',
+          platform,
+          arch,
         },
         stableLauncher: {
           path: launcher,
@@ -103,18 +118,24 @@ describe('repaired E build rollback bootstrap', () => {
     scenario.liveDatabase.close();
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT', 'HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS'] as const) {
-      stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-        control: stable.launcherControl, transition, nowMs: 50,
-        ...(transition === 'WRITE_TARGET_INTENT' ? { attemptId: '00000000-0000-4000-8000-000000000011' } : {}),
-      }), scenario.baton);
+      stable = writeStableLauncherStoreFile(
+        scenario.store.path,
+        stable.launcherControl.storeRevision,
+        applyStableLauncherTransition({
+          control: stable.launcherControl,
+          transition,
+          nowMs: 50,
+          ...(transition === 'WRITE_TARGET_INTENT' ? { attemptId: '00000000-0000-4000-8000-000000000011' } : {}),
+        }),
+        scenario.baton,
+      );
     }
     const opaqueBefore = stable.coordinatorPayloadScj1;
     const previousFiles = walkArtifactFilesV1({ root: scenario.previousPair.executableRoot, invalid });
     const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
     expect(previousContract.executableInventoryDigest).toBe(scenario.previousPair.executableInventoryDigest);
     expect(previousContract.buildIdentity).toBe(scenario.previousPair.buildIdentity);
-    expect(previousFiles.find(({ path }) => path === scenario.previousPair.entrypointRelative)?.sha256)
-      .toBe(scenario.previousPair.entrypointDigest);
+    expect(previousFiles.find(({ path }) => path === scenario.previousPair.entrypointRelative)?.sha256).toBe(scenario.previousPair.entrypointDigest);
     scenario.baton.release();
     const result = spawnSync(runtimeNode, [launcher, '--installation-root', scenario.installationRoot], {
       cwd: scenario.installationRoot,
@@ -122,7 +143,10 @@ describe('repaired E build rollback bootstrap', () => {
       encoding: 'utf8',
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
-    expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ pairId: scenario.previousPair.pairId, storeVersionIgnored: true });
+    expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({
+      pairId: scenario.previousPair.pairId,
+      storeVersionIgnored: true,
+    });
     const after = readStableLauncherStoreFile(scenario.store.path);
     expect(after.storeVersion).toBe(3);
     expect(after.coordinatorPayloadScj1).toBe(opaqueBefore);

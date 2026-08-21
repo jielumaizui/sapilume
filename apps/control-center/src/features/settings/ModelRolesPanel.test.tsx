@@ -46,11 +46,17 @@ describe('ModelRolesPanel', () => {
     document.body.append(container);
     root = createRoot(container);
     vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
-      readiness: 'UNAVAILABLE', active: null, building: null, failed: null,
+      readiness: 'UNAVAILABLE',
+      active: null,
+      building: null,
+      failed: null,
     });
     vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
-      state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-      modelIdentityKind: null, expiresAtMs: null,
+      state: 'UNQUALIFIED',
+      qualifiedModes: 0,
+      executableModes: 1,
+      modelIdentityKind: null,
+      expiresAtMs: null,
     });
   });
 
@@ -61,25 +67,26 @@ describe('ModelRolesPanel', () => {
   });
 
   it('shows loading until the real three-role overview hydrates all cards', async () => {
-    let resolveOverview: ((overview: {
-      llm: ModelProfileView | null;
-      embedding: ModelProfileView | null;
-      reranker: ModelProfileView | null;
-    }) => void) | undefined;
+    let resolveOverview:
+      | ((overview: { llm: ModelProfileView | null; embedding: ModelProfileView | null; reranker: ModelProfileView | null }) => void)
+      | undefined;
     vi.spyOn(userControlClient, 'modelProfilesOverview').mockReturnValue(
-      new Promise((resolve) => { resolveOverview = resolve; }),
+      new Promise((resolve) => {
+        resolveOverview = resolve;
+      }),
     );
 
     await act(async () => root.render(<ModelRolesPanel locale="en" />));
     expect(container.textContent).toContain('Connecting to the local service…');
 
-    await act(async () => resolveOverview?.({
-      llm: LLM_PROFILE,
-      embedding: null,
-      reranker: null,
-    }));
-    expect(container.querySelector<HTMLInputElement>('[aria-label="Model ID"]')?.value)
-      .toBe('qwen3-production');
+    await act(async () =>
+      resolveOverview?.({
+        llm: LLM_PROFILE,
+        embedding: null,
+        reranker: null,
+      }),
+    );
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Model ID"]')?.value).toBe('qwen3-production');
     expect(container.textContent).toContain('EMBEDDING');
     expect(container.textContent).toContain('RERANKER');
     expect(container.querySelector('[data-testid="model-profile-reranker"]')).not.toBeNull();
@@ -88,15 +95,12 @@ describe('ModelRolesPanel', () => {
   });
 
   it('renders a command error when the overview request fails', async () => {
-    vi.spyOn(userControlClient, 'modelProfilesOverview')
-      .mockRejectedValue(new Error('overview unavailable'));
+    vi.spyOn(userControlClient, 'modelProfilesOverview').mockRejectedValue(new Error('overview unavailable'));
 
     await act(async () => {
       root.render(<ModelRolesPanel locale="en" />);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'The change was not saved.',
-    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The change was not saved.');
   });
 });

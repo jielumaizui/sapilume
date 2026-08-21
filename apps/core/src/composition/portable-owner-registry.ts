@@ -1,10 +1,5 @@
 import type { PortableExportOriginFact } from './portable-export-origins.js';
-import type {
-  PortableOwnerCodec,
-  PortableOwnerExportSources,
-  PortableOwnerRestoreRecord,
-  PortableOwnerRestoreWritePort,
-} from './portable-owner-records.js';
+import type { PortableOwnerCodec, PortableOwnerExportSources, PortableOwnerRestoreRecord, PortableOwnerRestoreWritePort } from './portable-owner-records.js';
 
 const OWNER_IDS = ['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const;
 
@@ -16,17 +11,19 @@ function validateRegistry(codecs: readonly PortableOwnerCodec[]): void {
   if (codecs.length !== OWNER_IDS.length) throw new Error('PORTABLE_OWNER_REGISTRY_INVALID');
   for (const [ordinal, codec] of codecs.entries()) {
     if (
-      codec.ownerId !== OWNER_IDS[ordinal] || codec.ownerOrdinal !== ordinal || codec.segmentVersion !== 1
-      || codec.criticality !== 'CANONICAL_CRITICAL' || codec.writeCompatibility !== 1
-      || codec.readCompatibility.length !== 1 || codec.readCompatibility[0] !== 1
-    ) throw new Error('PORTABLE_OWNER_REGISTRY_INVALID');
+      codec.ownerId !== OWNER_IDS[ordinal] ||
+      codec.ownerOrdinal !== ordinal ||
+      codec.segmentVersion !== 1 ||
+      codec.criticality !== 'CANONICAL_CRITICAL' ||
+      codec.writeCompatibility !== 1 ||
+      codec.readCompatibility.length !== 1 ||
+      codec.readCompatibility[0] !== 1
+    )
+      throw new Error('PORTABLE_OWNER_REGISTRY_INVALID');
   }
 }
 
-export function collectPortableOriginFacts(
-  codecs: readonly PortableOwnerCodec[],
-  sources: PortableOwnerExportSources,
-): Iterable<PortableExportOriginFact> {
+export function collectPortableOriginFacts(codecs: readonly PortableOwnerCodec[], sources: PortableOwnerExportSources): Iterable<PortableExportOriginFact> {
   validateRegistry(codecs);
   return (function* (): Iterable<PortableExportOriginFact> {
     for (const codec of codecs) yield* codec.collectOriginFacts(sources);

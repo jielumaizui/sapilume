@@ -6,21 +6,11 @@ import {
   PortableArchiveStatusResponseSchema,
   type PortableArchivePreview,
 } from './contracts/portable-archive.js';
-import {
-  PORTABLE_ARCHIVE_PREVIEW_TTL_MS,
-  PortableArchiveExportError,
-  type PortableArchiveCutPreview,
-} from '../../composition/portable-archive-export.js';
-import {
-  PORTABLE_ARCHIVE_MAX_BYTES,
-  PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS,
-} from '../../modules/data-lifecycle/portable-archive-limits.js';
+import { PORTABLE_ARCHIVE_PREVIEW_TTL_MS, PortableArchiveExportError, type PortableArchiveCutPreview } from '../../composition/portable-archive-export.js';
+import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle/portable-archive-limits.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type PortableArchiveRouteContext = VerticalRouteContext<
-  'portableArchive' | 'userControl',
-  'requireWebSession' | 'runMutationExclusive'
->;
+type PortableArchiveRouteContext = VerticalRouteContext<'portableArchive' | 'userControl', 'requireWebSession' | 'runMutationExclusive'>;
 
 function previewView(preview: PortableArchiveCutPreview): PortableArchivePreview {
   return {
@@ -103,7 +93,9 @@ export function registerPortableArchiveRoutes(context: PortableArchiveRouteConte
     const before = options.portableArchive.status({ userId: currentUserId(), operationId: params.data.operationId });
     if (before === null) return sendError(reply, 404, 'PORTABLE_ARCHIVE_OPERATION_NOT_FOUND');
     const status = options.portableArchive.cancel({
-      userId: currentUserId(), operationId: params.data.operationId, nowMs: Date.now(),
+      userId: currentUserId(),
+      operationId: params.data.operationId,
+      nowMs: Date.now(),
     });
     if (status === null) return sendError(reply, 404, 'PORTABLE_ARCHIVE_OPERATION_NOT_FOUND');
     if (status.state === before.state && status.state !== 'CANCELLED') {

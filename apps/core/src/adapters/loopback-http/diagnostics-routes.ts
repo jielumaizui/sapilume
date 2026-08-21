@@ -8,10 +8,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 import { SupportBundleInvalid } from '../../composition/support-bundle.js';
 
-type DiagnosticsRouteContext = VerticalRouteContext<
-  'diagnosticsReadModel' | 'supportBundle',
-  'requireWebSession'
->;
+type DiagnosticsRouteContext = VerticalRouteContext<'diagnosticsReadModel' | 'supportBundle', 'requireWebSession'>;
 
 /** Sole HTTP owner for every diagnostics route. */
 export function registerDiagnosticsRoutes(context: DiagnosticsRouteContext): void {

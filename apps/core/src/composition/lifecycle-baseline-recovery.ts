@@ -18,33 +18,35 @@ export interface BaselineRetirementFacts {
 }
 
 /** Reads only immutable facts needed to finish an already-attested retirement. */
-export function readBaselineRetirementFacts(
-  layout: InstallLayout,
-  payload: CurrentInstallationLifecyclePayload,
-): BaselineRetirementFacts {
+export function readBaselineRetirementFacts(layout: InstallLayout, payload: CurrentInstallationLifecyclePayload): BaselineRetirementFacts {
   const operation = payload.coordinatorPayload.currentOperation;
-  if (operation?.kind !== 'BASELINE_ADOPT' || operation.phasePayload.operationArtifact === null
-    || payload.launcherControl.installationState.mode !== 'ACTIVE') {
+  if (
+    operation?.kind !== 'BASELINE_ADOPT' ||
+    operation.phasePayload.operationArtifact === null ||
+    payload.launcherControl.installationState.mode !== 'ACTIVE'
+  ) {
     throw invalid('retirement has no complete baseline operation');
   }
   const descriptor = operation.phasePayload.operationArtifact;
   const facts = readLifecycleOperationFacts({
-    descriptor, operationId: operation.operationId, kind: 'BASELINE_ADOPT',
+    descriptor,
+    operationId: operation.operationId,
+    kind: 'BASELINE_ADOPT',
     operationsRoot: payload.coordinatorPayload.roots.operationsRoot,
   });
   const targetPair = ActivePairSchema.parse(facts['targetPair']);
-  if (canonicalJsonScj1(targetPair, invalid)
-    !== canonicalJsonScj1(payload.launcherControl.installationState.activePair, invalid)) {
+  if (canonicalJsonScj1(targetPair, invalid) !== canonicalJsonScj1(payload.launcherControl.installationState.activePair, invalid)) {
     throw invalid('artifact target pair differs from the active store pair');
   }
   const actions = readLifecycleActionPlan({
-    descriptor, operationId: operation.operationId, kind: 'BASELINE_ADOPT',
+    descriptor,
+    operationId: operation.operationId,
+    kind: 'BASELINE_ADOPT',
     operationsRoot: payload.coordinatorPayload.roots.operationsRoot,
     planRef: facts['rollbackActionsRef'],
   });
   const deletedIdentity = (path: string): Buffer => {
-    const matches = actions.filter(({ ownerKind, actionKind, objectRef }) => ownerKind === 'IDENTITY'
-      && actionKind === 'DELETE' && objectRef === path);
+    const matches = actions.filter(({ ownerKind, actionKind, objectRef }) => ownerKind === 'IDENTITY' && actionKind === 'DELETE' && objectRef === path);
     if (matches.length !== 1 || matches[0]!.before === null) throw invalid(`identity action for ${path} is absent`);
     return Buffer.from(matches[0]!.before);
   };
@@ -52,15 +54,16 @@ export function readBaselineRetirementFacts(
   const identityPath = join(legacyRoot, 'installation.identity.json');
   const inventoryPath = join(legacyRoot, 'external-change-inventory.json');
   const fencePath = join(legacyRoot, LEGACY_ADOPTION_FENCE_FILENAME);
-  const fence = actions.filter(({ ownerKind, actionKind, objectRef }) => ownerKind === 'IDENTITY'
-    && actionKind === 'CREATE' && objectRef === fencePath);
-  if (fence.length !== 1 || fence[0]!.after === null
-    || Buffer.from(fence[0]!.after).toString('utf8') !== canonicalJsonScj1(facts['fence'], invalid)) {
+  const fence = actions.filter(({ ownerKind, actionKind, objectRef }) => ownerKind === 'IDENTITY' && actionKind === 'CREATE' && objectRef === fencePath);
+  if (fence.length !== 1 || fence[0]!.after === null || Buffer.from(fence[0]!.after).toString('utf8') !== canonicalJsonScj1(facts['fence'], invalid)) {
     throw invalid('fence action differs from the baseline facts');
   }
   return Object.freeze({
-    identityPath, identityBytes: deletedIdentity(identityPath),
-    inventoryPath, inventoryBytes: deletedIdentity(inventoryPath),
-    fencePath, fenceBytes: Buffer.from(fence[0]!.after).toString('utf8'),
+    identityPath,
+    identityBytes: deletedIdentity(identityPath),
+    inventoryPath,
+    inventoryBytes: deletedIdentity(inventoryPath),
+    fencePath,
+    fenceBytes: Buffer.from(fence[0]!.after).toString('utf8'),
   });
 }

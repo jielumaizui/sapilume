@@ -38,11 +38,26 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   for (const table of [
-    'uc_users', 'uc_cognition_model_profiles', 'dl_deletion_generations', 'dl_deletion_tombstones',
-    'se_sources', 'se_source_revisions', 'se_evidence', 'se_content_objects', 'se_portable_origins',
-    'cg_cognitions', 'cg_revisions', 'cg_relations', 'cg_topics', 'dl_portable_restore_operations',
-    'uc_agent_registrations', 'dl_data_use_grants', 'cg_operations', 'ct_context_packs',
-    'ar_run_coordination_records', 'app_installations',
+    'uc_users',
+    'uc_cognition_model_profiles',
+    'dl_deletion_generations',
+    'dl_deletion_tombstones',
+    'se_sources',
+    'se_source_revisions',
+    'se_evidence',
+    'se_content_objects',
+    'se_portable_origins',
+    'cg_cognitions',
+    'cg_revisions',
+    'cg_relations',
+    'cg_topics',
+    'dl_portable_restore_operations',
+    'uc_agent_registrations',
+    'dl_data_use_grants',
+    'cg_operations',
+    'ct_context_packs',
+    'ar_run_coordination_records',
+    'app_installations',
   ]) {
     if (database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count !== 0) {
       throw new Error('PORTABLE_STAGING_NOT_FRESH');
@@ -67,9 +82,13 @@ function assertPortableRoundTrip(database: SqliteDatabase, archive: PortableArch
     for (const [ordinal, codec] of codecs.entries()) {
       const actual = codec.estimate(sources, origins);
       const expected = archive.owners[ordinal]?.estimate;
-      if (expected === undefined || actual.recordCount !== expected.recordCount
-        || actual.contentRefCount !== expected.contentRefCount || actual.logicalBytes !== expected.logicalBytes
-        || actual.recordTypes.join('\0') !== expected.recordTypes.join('\0')) {
+      if (
+        expected === undefined ||
+        actual.recordCount !== expected.recordCount ||
+        actual.contentRefCount !== expected.contentRefCount ||
+        actual.logicalBytes !== expected.logicalBytes ||
+        actual.recordTypes.join('\0') !== expected.recordTypes.join('\0')
+      ) {
         throw new Error('PORTABLE_STAGING_ROUND_TRIP_INVALID');
       }
     }
@@ -121,13 +140,16 @@ export function verifyPortableAutoincrementSeeds(database: SqliteDatabase): void
   const rows = database.all<{ name: string; seq: number }>('SELECT name, seq FROM sqlite_sequence ORDER BY name');
   for (const row of rows) {
     const key = primaryKeys.get(row.name);
-    if (key === undefined || database.get<{ maximum: number }>(
-      `SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${row.name}`,
-    )?.maximum !== row.seq || row.seq < 1) throw new Error('PORTABLE_STAGING_SEQUENCE_INVALID');
+    if (
+      key === undefined ||
+      database.get<{ maximum: number }>(`SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${row.name}`)?.maximum !== row.seq ||
+      row.seq < 1
+    )
+      throw new Error('PORTABLE_STAGING_SEQUENCE_INVALID');
   }
   for (const [table, key] of primaryKeys) {
     const maximum = database.get<{ maximum: number }>(`SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${table}`)?.maximum;
-    if (maximum === undefined || (maximum > 0) !== rows.some(({ name }) => name === table)) {
+    if (maximum === undefined || maximum > 0 !== rows.some(({ name }) => name === table)) {
       throw new Error('PORTABLE_STAGING_SEQUENCE_INVALID');
     }
   }
@@ -151,9 +173,7 @@ export async function restorePortableArchiveToStaging(input: {
 }): Promise<PortableStagingRestoreReceipt> {
   assertFreshStagingDatabase(input.database);
   const userControl = new SqliteUserControlPortableRestoreRepository(input.database);
-  const dataLifecycle = new SqliteDataLifecyclePortableRestoreRepository(
-    input.database, input.restoredAtMs, input.targetRestoreEpoch,
-  );
+  const dataLifecycle = new SqliteDataLifecyclePortableRestoreRepository(input.database, input.restoredAtMs, input.targetRestoreEpoch);
   const sourceEvidence = new SqliteSourceEvidencePortableRestoreRepository(input.database);
   const cognition = new SqliteCognitionPortableRestoreRepository(input.database);
   input.database.exec('BEGIN IMMEDIATE');

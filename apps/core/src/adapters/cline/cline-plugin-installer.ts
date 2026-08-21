@@ -1,30 +1,70 @@
 import { dirname, join } from 'node:path';
-import { createUtf8RegularFileIfMissingOrExact, ensureNonSymlinkDirectory, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
+import {
+  createUtf8RegularFileIfMissingOrExact,
+  ensureNonSymlinkDirectory,
+  readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
+} from '@sapilume/agent-connector-bridge/safe-files';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
-import { clinePluginSource, clineSessionShutdownHookSource, isClinePluginExpectationAbsolute, type ClinePluginExpectation, CLINE_PLUGIN_FILENAME, CLINE_SESSION_SHUTDOWN_HOOK_FILENAME } from './cline-plugin-definition.js';
+import {
+  clinePluginSource,
+  clineSessionShutdownHookSource,
+  isClinePluginExpectationAbsolute,
+  type ClinePluginExpectation,
+  CLINE_PLUGIN_FILENAME,
+  CLINE_SESSION_SHUTDOWN_HOOK_FILENAME,
+} from './cline-plugin-definition.js';
 import { FileClinePluginProbe } from './cline-plugin-probe.js';
 
 export class ClinePluginInstallFailed extends Error {
   readonly code = 'CLINE_PLUGIN_INSTALL_FAILED';
-  constructor(detail: string) { super(`Sapilume Cline plugin installation failed: ${detail}`); }
+  constructor(detail: string) {
+    super(`Sapilume Cline plugin installation failed: ${detail}`);
+  }
 }
 
 function optionalRegularFile(path: string, maxBytes: number): string | null {
-  try { return readUtf8RegularFileNoFollow(path, maxBytes).content; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  try {
+    return readUtf8RegularFileNoFollow(path, maxBytes).content;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 /** Owns only Sapilume's exact entry and identity in Cline's public global plugin directory. */
 export class ClinePluginInstaller {
-  constructor(private readonly pluginDir: string, private readonly expectation: ClinePluginExpectation) {}
-  pluginPath(): string { return join(this.pluginDir, CLINE_PLUGIN_FILENAME); }
-  hookDir(): string { return join(dirname(this.pluginDir), 'hooks'); }
-  sessionShutdownHookPath(): string { return join(this.hookDir(), CLINE_SESSION_SHUTDOWN_HOOK_FILENAME); }
-  installationIdPath(): string { return join(this.pluginDir, CLINE_INSTALLATION_ID_FILENAME); }
-  private expected(): ClinePluginExpectation { return { ...this.expectation, installationIdPath: this.installationIdPath() }; }
-  pluginDefinition(): Readonly<{ path: string; content: string }> { return Object.freeze({ path: this.pluginPath(), content: clinePluginSource(this.expected()) }); }
-  sessionShutdownHookDefinition(): Readonly<{ path: string; content: string }> { return Object.freeze({ path: this.sessionShutdownHookPath(), content: clineSessionShutdownHookSource(this.expected()) }); }
-  installationIdentityDefinition(): Readonly<{ path: string; content: string }> { return Object.freeze({ path: this.installationIdPath(), content: `${this.expected().installationId}\n` }); }
+  constructor(
+    private readonly pluginDir: string,
+    private readonly expectation: ClinePluginExpectation,
+  ) {}
+  pluginPath(): string {
+    return join(this.pluginDir, CLINE_PLUGIN_FILENAME);
+  }
+  hookDir(): string {
+    return join(dirname(this.pluginDir), 'hooks');
+  }
+  sessionShutdownHookPath(): string {
+    return join(this.hookDir(), CLINE_SESSION_SHUTDOWN_HOOK_FILENAME);
+  }
+  installationIdPath(): string {
+    return join(this.pluginDir, CLINE_INSTALLATION_ID_FILENAME);
+  }
+  private expected(): ClinePluginExpectation {
+    return { ...this.expectation, installationIdPath: this.installationIdPath() };
+  }
+  pluginDefinition(): Readonly<{ path: string; content: string }> {
+    return Object.freeze({ path: this.pluginPath(), content: clinePluginSource(this.expected()) });
+  }
+  sessionShutdownHookDefinition(): Readonly<{ path: string; content: string }> {
+    return Object.freeze({
+      path: this.sessionShutdownHookPath(),
+      content: clineSessionShutdownHookSource(this.expected()),
+    });
+  }
+  installationIdentityDefinition(): Readonly<{ path: string; content: string }> {
+    return Object.freeze({ path: this.installationIdPath(), content: `${this.expected().installationId}\n` });
+  }
   private applyDefinition(definition: Readonly<{ path: string; content: string }>, maxBytes: number): void {
     const current = optionalRegularFile(definition.path, maxBytes);
     if (current !== null && current !== definition.content) throw new ClinePluginInstallFailed(`refusing to overwrite non-Sapilume file: ${definition.path}`);
@@ -39,15 +79,36 @@ export class ClinePluginInstaller {
     const current = optionalRegularFile(definition.path, maxBytes);
     if (current !== null) removeUtf8RegularFileIfExact(definition.path, definition.content);
   }
-  applyPluginDefinition(): void { ensureNonSymlinkDirectory(this.pluginDir); this.applyDefinition(this.pluginDefinition(), 64 * 1024); }
-  applySessionShutdownHook(): void { ensureNonSymlinkDirectory(this.hookDir()); this.applyDefinition(this.sessionShutdownHookDefinition(), 64 * 1024); }
-  applyInstallationIdentity(): void { ensureNonSymlinkDirectory(this.pluginDir); this.applyDefinition(this.installationIdentityDefinition(), 4 * 1024); }
-  queryPluginDefinition(): boolean { return this.queryDefinition(this.pluginDefinition(), 64 * 1024); }
-  querySessionShutdownHook(): boolean { return this.queryDefinition(this.sessionShutdownHookDefinition(), 64 * 1024); }
-  queryInstallationIdentity(): boolean { return this.queryDefinition(this.installationIdentityDefinition(), 4 * 1024); }
-  removePluginDefinition(): void { this.removeDefinition(this.pluginDefinition(), 64 * 1024); }
-  removeSessionShutdownHook(): void { this.removeDefinition(this.sessionShutdownHookDefinition(), 64 * 1024); }
-  removeInstallationIdentity(): void { this.removeDefinition(this.installationIdentityDefinition(), 4 * 1024); }
+  applyPluginDefinition(): void {
+    ensureNonSymlinkDirectory(this.pluginDir);
+    this.applyDefinition(this.pluginDefinition(), 64 * 1024);
+  }
+  applySessionShutdownHook(): void {
+    ensureNonSymlinkDirectory(this.hookDir());
+    this.applyDefinition(this.sessionShutdownHookDefinition(), 64 * 1024);
+  }
+  applyInstallationIdentity(): void {
+    ensureNonSymlinkDirectory(this.pluginDir);
+    this.applyDefinition(this.installationIdentityDefinition(), 4 * 1024);
+  }
+  queryPluginDefinition(): boolean {
+    return this.queryDefinition(this.pluginDefinition(), 64 * 1024);
+  }
+  querySessionShutdownHook(): boolean {
+    return this.queryDefinition(this.sessionShutdownHookDefinition(), 64 * 1024);
+  }
+  queryInstallationIdentity(): boolean {
+    return this.queryDefinition(this.installationIdentityDefinition(), 4 * 1024);
+  }
+  removePluginDefinition(): void {
+    this.removeDefinition(this.pluginDefinition(), 64 * 1024);
+  }
+  removeSessionShutdownHook(): void {
+    this.removeDefinition(this.sessionShutdownHookDefinition(), 64 * 1024);
+  }
+  removeInstallationIdentity(): void {
+    this.removeDefinition(this.installationIdentityDefinition(), 4 * 1024);
+  }
   async installOrRepair(): Promise<string> {
     try {
       const expected = this.expected();
@@ -63,18 +124,26 @@ export class ClinePluginInstaller {
         this.applySessionShutdownHook();
         this.applyInstallationIdentity();
         const observed = await new FileClinePluginProbe(this.pluginDir, expected, this.hookDir()).probeClinePlugin();
-        if (!observed.configured || observed.definitionDigest === null || observed.error !== null) throw new ClinePluginInstallFailed(observed.error ?? 'written plugin entry could not be verified');
+        if (!observed.configured || observed.definitionDigest === null || observed.error !== null)
+          throw new ClinePluginInstallFailed(observed.error ?? 'written plugin entry could not be verified');
       } catch (error) {
         for (let index = definitions.length - 1; index >= 0; index -= 1) {
           if (!existed[index]) {
             const [definition] = definitions[index]!;
-            try { removeUtf8RegularFileIfExact(definition.path, definition.content); } catch { /* Preserve concurrently changed bytes. */ }
+            try {
+              removeUtf8RegularFileIfExact(definition.path, definition.content);
+            } catch {
+              /* Preserve concurrently changed bytes. */
+            }
           }
         }
         throw error;
       }
       return expected.installationId;
-    } catch (error) { if (error instanceof ClinePluginInstallFailed) throw error; throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error)); }
+    } catch (error) {
+      if (error instanceof ClinePluginInstallFailed) throw error;
+      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error));
+    }
   }
   uninstall(): void {
     try {
@@ -85,7 +154,10 @@ export class ClinePluginInstaller {
       this.removeSessionShutdownHook();
       this.removePluginDefinition();
       if (this.residue().length > 0) throw new ClinePluginInstallFailed('uninstall left Sapilume-owned residue');
-    } catch (error) { if (error instanceof ClinePluginInstallFailed) throw error; throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error)); }
+    } catch (error) {
+      if (error instanceof ClinePluginInstallFailed) throw error;
+      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error));
+    }
   }
   residue(): readonly string[] {
     const source = optionalRegularFile(this.pluginPath(), 64 * 1024);
@@ -93,7 +165,8 @@ export class ClinePluginInstaller {
     const identity = optionalRegularFile(this.installationIdPath(), 4 * 1024);
     if (source === null && shutdownHook === null && identity === null) return [];
     const expected = this.expected();
-    if (source !== clinePluginSource(expected) || shutdownHook !== clineSessionShutdownHookSource(expected) || identity !== `${expected.installationId}\n`) throw new ClinePluginInstallFailed('plugin entry, SessionShutdown hook and installation identity are not the exact Sapilume-owned set');
+    if (source !== clinePluginSource(expected) || shutdownHook !== clineSessionShutdownHookSource(expected) || identity !== `${expected.installationId}\n`)
+      throw new ClinePluginInstallFailed('plugin entry, SessionShutdown hook and installation identity are not the exact Sapilume-owned set');
     return [CLINE_PLUGIN_FILENAME, CLINE_SESSION_SHUTDOWN_HOOK_FILENAME, CLINE_INSTALLATION_ID_FILENAME];
   }
 }

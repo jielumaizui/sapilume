@@ -31,17 +31,11 @@ export function createClaudeCodeHistoryIntegration(input: {
   } | null;
 }) {
   const claudeDir = input.claudeDir ?? process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude');
-  const reader = new ClaudeCodeConversationHistoryReader(
-    input.source ?? new ClaudeCodeNativeHistorySource(join(claudeDir, 'projects')),
-  );
+  const reader = new ClaudeCodeConversationHistoryReader(input.source ?? new ClaudeCodeNativeHistorySource(join(claudeDir, 'projects')));
   const integration: ClaudeCodeHistoryDiscovery & {
     readonly agentType: typeof CLAUDE_CODE_AGENT_TYPE;
     readonly reader: ClaudeCodeConversationHistoryReader;
-    observeSession(input: {
-      readonly agentRegistrationId: string;
-      readonly connectorInstallationId: string;
-      readonly nativeSessionId: string;
-    }): void;
+    observeSession(input: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void;
   } = {
     agentType: CLAUDE_CODE_AGENT_TYPE,
     reader,

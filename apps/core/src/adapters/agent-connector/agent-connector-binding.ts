@@ -15,10 +15,7 @@ import type { AgentTypeId, LocalAgentBinding } from '../../modules/user-control/
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import type { AgentSessionRecord } from '../../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentSessionStore } from '../../gateway/local-agent-gateway/gateway-ports.js';
-import {
-  AgentBindingInvalid,
-  LocalAgentGatewayNotSynced,
-} from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 
 function sha256Hex(secret: string): string {
   return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
@@ -67,18 +64,17 @@ export class AgentConnectorBinding {
     if (
       identity.agentType !== this.dependencies.agentType ||
       identity.surfaceId !== this.dependencies.surfaceId ||
-      identity.capabilityFingerprint !== agentConnectorCapabilityFingerprint({
-        agentType: this.dependencies.agentType,
-        surfaceId: this.dependencies.surfaceId,
-      })
+      identity.capabilityFingerprint !==
+        agentConnectorCapabilityFingerprint({
+          agentType: this.dependencies.agentType,
+          surfaceId: this.dependencies.surfaceId,
+        })
     ) {
       throw new AgentBindingInvalid();
     }
   }
 
-  async bootstrap(
-    request: AgentConnectorBootstrapRequest,
-  ): Promise<AgentConnectorBootstrapResponse> {
+  async bootstrap(request: AgentConnectorBootstrapRequest): Promise<AgentConnectorBootstrapResponse> {
     this.assertIdentity(request);
     const connection = this.currentConnection();
     const base = {
@@ -95,9 +91,7 @@ export class AgentConnectorBinding {
       };
     }
     return this.serialized(async () => {
-      let binding = this.dependencies.userControl.getActiveLocalAgentBinding(
-        connection.agentRegistrationId,
-      );
+      let binding = this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
       const observedIntegrationDigest = this.dependencies.observedIntegrationDigest();
       let reasonCode: 'BINDING_AUTO_REPAIRED' | null = null;
       if (binding !== null && binding.agentInstallationId !== request.connectorInstallationId) {
@@ -113,11 +107,7 @@ export class AgentConnectorBinding {
         const keychainAccount = this.dependencies.bindingCredentialAccount();
         const secret = randomBytes(32).toString('base64url');
         await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, keychainAccount);
-        await this.dependencies.credentials.create(
-          AGENT_BINDING_CREDENTIAL_SERVICE,
-          keychainAccount,
-          secret,
-        );
+        await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, keychainAccount, secret);
         binding = this.dependencies.userControl.createLocalAgentBinding({
           agentRegistrationId: connection.agentRegistrationId,
           agentInstallationId: request.connectorInstallationId,
@@ -126,32 +116,16 @@ export class AgentConnectorBinding {
           observedPluginDefinitionDigest: observedIntegrationDigest,
         });
       } else {
-        const secret = await this.dependencies.credentials.read(
-          AGENT_BINDING_CREDENTIAL_SERVICE,
-          binding.keychainAccount,
-        );
+        const secret = await this.dependencies.credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
         if (secret === null || sha256Hex(secret) !== binding.secretHash) {
           const regenerated = randomBytes(32).toString('base64url');
-          await this.dependencies.credentials.delete(
-            AGENT_BINDING_CREDENTIAL_SERVICE,
-            binding.keychainAccount,
-          );
-          await this.dependencies.credentials.create(
-            AGENT_BINDING_CREDENTIAL_SERVICE,
-            binding.keychainAccount,
-            regenerated,
-          );
-          this.dependencies.userControl.replaceLocalAgentBindingCredential(
-            binding.bindingId,
-            binding.keychainAccount,
-            sha256Hex(regenerated),
-          );
+          await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
+          await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount, regenerated);
+          this.dependencies.userControl.replaceLocalAgentBindingCredential(binding.bindingId, binding.keychainAccount, sha256Hex(regenerated));
           reasonCode = 'BINDING_AUTO_REPAIRED';
         }
       }
-      const currentPreference = this.dependencies.userControl.getPrimaryAgentConnection(
-        this.dependencies.agentType,
-      )?.preference;
+      const currentPreference = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType)?.preference;
       if (currentPreference !== 'enabled') {
         return {
           ...base,
@@ -162,20 +136,10 @@ export class AgentConnectorBinding {
           sessionGeneration: null,
         };
       }
-      if (
-        observedIntegrationDigest !== null &&
-        binding.observedPluginDefinitionDigest !== observedIntegrationDigest
-      ) {
-        binding = this.dependencies.userControl.observeLocalAgentBindingPluginDefinition(
-          binding.bindingId,
-          observedIntegrationDigest,
-        );
+      if (observedIntegrationDigest !== null && binding.observedPluginDefinitionDigest !== observedIntegrationDigest) {
+        binding = this.dependencies.userControl.observeLocalAgentBindingPluginDefinition(binding.bindingId, observedIntegrationDigest);
       }
-      const session = this.ensureOpenSession(
-        connection.agentRegistrationId,
-        request.connectorInstallationId,
-        request.nativeSessionId,
-      );
+      const session = this.ensureOpenSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
       return {
         ...base,
         outcome: 'CONNECTED' as const,
@@ -186,17 +150,13 @@ export class AgentConnectorBinding {
     });
   }
 
-  sessionEnded(
-    request: AgentConnectorSessionEndedRequest,
-  ): AgentConnectorSessionEndedResponse {
+  sessionEnded(request: AgentConnectorSessionEndedRequest): AgentConnectorSessionEndedResponse {
     this.assertIdentity(request);
     const connection = this.currentConnection();
     if (connection.preference === 'disabled') {
       return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'AGENT_DISABLED' };
     }
-    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
-      connection.agentRegistrationId,
-    );
+    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
     if (binding === null || binding.agentInstallationId !== request.connectorInstallationId) {
       return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'REBIND_REQUIRED' };
     }
@@ -216,19 +176,12 @@ export class AgentConnectorBinding {
     }
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType);
     if (connection === null || connection.preference === 'disabled') return false;
-    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(
-      connection.agentRegistrationId,
-    );
+    const binding = this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
     if (binding?.agentInstallationId !== identity.connectorInstallationId) return false;
-    return this.dependencies.sessions.findOpen(connection.agentRegistrationId)
-      ?.activeNativeSessionIds.includes(identity.nativeSessionId) ?? false;
+    return this.dependencies.sessions.findOpen(connection.agentRegistrationId)?.activeNativeSessionIds.includes(identity.nativeSessionId) ?? false;
   }
 
-  authenticateBinding(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    presentedSecret: string | undefined,
-  ): LocalAgentBinding {
+  authenticateBinding(agentRegistrationId: string, connectorInstallationId: string, presentedSecret: string | undefined): LocalAgentBinding {
     const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
     if (
       binding === null ||
@@ -247,11 +200,7 @@ export class AgentConnectorBinding {
   ): { agentRegistrationId: string; preference: 'enabled' | 'disabled' } {
     this.assertIdentity(identity);
     const connection = this.currentConnection();
-    this.authenticateBinding(
-      connection.agentRegistrationId,
-      identity.connectorInstallationId,
-      presentedSecret,
-    );
+    this.authenticateBinding(connection.agentRegistrationId, identity.connectorInstallationId, presentedSecret);
     return {
       agentRegistrationId: connection.agentRegistrationId,
       preference: connection.preference,
@@ -267,36 +216,20 @@ export class AgentConnectorBinding {
       const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
       let existingSecret: string | null = null;
       if (binding !== null) {
-        existingSecret = await this.dependencies.credentials.read(
-          AGENT_BINDING_CREDENTIAL_SERVICE,
-          binding.keychainAccount,
-        );
+        existingSecret = await this.dependencies.credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
         try {
-          await this.dependencies.credentials.delete(
-            AGENT_BINDING_CREDENTIAL_SERVICE,
-            binding.keychainAccount,
-          );
+          await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
         } catch (error) {
           if (existingSecret !== null) {
             try {
-              const afterFailure = await this.dependencies.credentials.read(
-                AGENT_BINDING_CREDENTIAL_SERVICE,
-                binding.keychainAccount,
-              );
+              const afterFailure = await this.dependencies.credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
               if (afterFailure === null) {
-                await this.dependencies.credentials.create(
-                  AGENT_BINDING_CREDENTIAL_SERVICE,
-                  binding.keychainAccount,
-                  existingSecret,
-                );
+                await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount, existingSecret);
               } else if (afterFailure !== existingSecret) {
                 throw new Error('binding credential changed during failed deletion');
               }
             } catch (compensationError) {
-              throw new AggregateError(
-                [error, compensationError],
-                'binding credential deletion failed and the active credential could not be preserved',
-              );
+              throw new AggregateError([error, compensationError], 'binding credential deletion failed and the active credential could not be preserved');
             }
           }
           throw error;
@@ -310,16 +243,9 @@ export class AgentConnectorBinding {
       } catch (error) {
         if (binding !== null && existingSecret !== null) {
           try {
-            await this.dependencies.credentials.create(
-              AGENT_BINDING_CREDENTIAL_SERVICE,
-              binding.keychainAccount,
-              existingSecret,
-            );
+            await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount, existingSecret);
           } catch (compensationError) {
-            throw new AggregateError(
-              [error, compensationError],
-              'binding revocation failed and its credential could not be restored',
-            );
+            throw new AggregateError([error, compensationError], 'binding revocation failed and its credential could not be restored');
           }
         }
         throw error;
@@ -327,11 +253,7 @@ export class AgentConnectorBinding {
     });
   }
 
-  ensureOpenSession(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    nativeSessionId: string,
-  ): AgentSessionRecord {
+  ensureOpenSession(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string): AgentSessionRecord {
     const current = this.dependencies.sessions.findOpen(agentRegistrationId);
     if (current !== null) {
       if (current.connectorInstallationId !== connectorInstallationId) throw new AgentBindingInvalid();
@@ -347,12 +269,7 @@ export class AgentConnectorBinding {
       connectorInstallationId,
       nativeSessionId,
     });
-    return this.dependencies.sessions.openNext(
-      agentRegistrationId,
-      connectorInstallationId,
-      randomUUID(),
-      nativeSessionId,
-    );
+    return this.dependencies.sessions.openNext(agentRegistrationId, connectorInstallationId, randomUUID(), nativeSessionId);
   }
 
   private currentConnection() {

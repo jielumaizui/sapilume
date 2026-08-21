@@ -6,8 +6,5 @@ export const EMBEDDING_QUERY_MODEL_PURPOSE = 'EMBEDDING_QUERY';
 
 /** Narrow remote Embedding port. It has no permission, deletion or storage authority. */
 export interface EmbeddingModelPort {
-  embed(
-    input: string,
-    options: CognitionModelCallOptions,
-  ): Promise<Float32Array>;
+  embed(input: string, options: CognitionModelCallOptions): Promise<Float32Array>;
 }

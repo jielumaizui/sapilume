@@ -79,24 +79,21 @@ export const config = {
     value: 256,
     unit: 'native-sessions',
     owner: 'local-agent-gateway',
-    defaultSource:
-      'F0-05 bound for the transient native-session last-seen map; an evicted session is re-observed on its next event',
+    defaultSource: 'F0-05 bound for the transient native-session last-seen map; an evicted session is re-observed on its next event',
     adjustableBy: 'owning slice after measurement',
   }),
   codexHostProcessMaxWatches: entry({
     value: 64,
     unit: 'host-processes',
     owner: 'session-end-watcher',
-    defaultSource:
-      'F0-12 bounded fallback registry for Codex surfaces that omit SessionEnd; repeated Hook observations coalesce by native session',
+    defaultSource: 'F0-12 bounded fallback registry for Codex surfaces that omit SessionEnd; repeated Hook observations coalesce by native session',
     adjustableBy: 'owning slice after measurement',
   }),
   codexHostProcessPollIntervalMs: entry({
     value: 500,
     unit: 'ms',
     owner: 'session-end-watcher',
-    defaultSource:
-      'F0-12 bounded process-exit observation cadence; every poll reads all watched PIDs in one ps invocation',
+    defaultSource: 'F0-12 bounded process-exit observation cadence; every poll reads all watched PIDs in one ps invocation',
     adjustableBy: 'owning slice after measurement',
   }),
   codexHostProcessProbeTimeoutMs: entry({
@@ -124,8 +121,7 @@ export const config = {
     value: 24 * 60 * 60 * 1000,
     unit: 'ms',
     owner: 'local-agent-gateway',
-    defaultSource:
-      'F0-07 24h bridge-retry window; canonical user-event idempotency remains in SourceEvidence',
+    defaultSource: 'F0-07 24h bridge-retry window; canonical user-event idempotency remains in SourceEvidence',
     adjustableBy: 'owning slice after measurement',
   }),
   durableWorkMaxAttempts: entry({
@@ -167,16 +163,14 @@ export const config = {
     value: 30_000,
     unit: 'ms',
     owner: 'support',
-    defaultSource:
-      'F1-03 bound on one claimed owner transaction; restart recovery recycles only expired leases',
+    defaultSource: 'F1-03 bound on one claimed owner transaction; restart recovery recycles only expired leases',
     adjustableBy: 'owning slice after measurement',
   }),
   cognitionCommandInteractiveBudgetMs: entry({
     value: 8000,
     unit: 'ms',
     owner: 'cognition',
-    defaultSource:
-      'F1-05 bounded interactive wait of one explicit command submit before the honest PROCESSING receipt',
+    defaultSource: 'F1-05 bounded interactive wait of one explicit command submit before the honest PROCESSING receipt',
     adjustableBy: 'owning slice after measurement',
   }),
   importMultipartMaxFields: entry({

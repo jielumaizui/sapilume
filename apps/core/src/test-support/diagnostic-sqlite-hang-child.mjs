@@ -43,4 +43,6 @@ if (point === 'NATIVE_CALL') {
   db.close();
 }
 if (point === 'AFTER_OUTPUT') process.stdout.write('{}');
-await new Promise(() => { setInterval(() => undefined, 1_000); });
+await new Promise(() => {
+  setInterval(() => undefined, 1_000);
+});

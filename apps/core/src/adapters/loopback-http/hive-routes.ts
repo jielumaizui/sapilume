@@ -23,11 +23,7 @@ type HiveRouteContext = VerticalRouteContext<
 const HIVE_RESPONSE_BYTE_LIMIT = 2 * 1024 * 1024;
 
 /** The wire owner serializes once so the byte budget is the actual HTTP body. */
-export function encodeHiveTileResponse(
-  tile: HiveTile,
-  readModel: ReadModelStatus,
-  byteLimit = HIVE_RESPONSE_BYTE_LIMIT,
-): string | null {
+export function encodeHiveTileResponse(tile: HiveTile, readModel: ReadModelStatus, byteLimit = HIVE_RESPONSE_BYTE_LIMIT): string | null {
   const responseFor = (edgeCount: number, byteTrimmed: boolean): HiveTileResponse => {
     const edges = tile.edges.slice(0, edgeCount);
     const omissionReasons = byteTrimmed
@@ -49,8 +45,7 @@ export function encodeHiveTileResponse(
       readModel,
     };
   };
-  const encode = (edgeCount: number, byteTrimmed: boolean) =>
-    JSON.stringify(responseFor(edgeCount, byteTrimmed));
+  const encode = (edgeCount: number, byteTrimmed: boolean) => JSON.stringify(responseFor(edgeCount, byteTrimmed));
   const complete = encode(tile.edges.length, false);
   if (Buffer.byteLength(complete) <= byteLimit) return complete;
 
@@ -77,11 +72,14 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
 
   app.get('/api/v1/cognitions', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      cursor: z.string().min(1).optional(),
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-      type: z.string().min(1).optional(),
-    }).strict().safeParse(request.query);
+    const parsed = z
+      .object({
+        cursor: z.string().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+        type: z.string().min(1).optional(),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
     const projectedRows = options.cognitionHiveReadModel.list({
       limit: parsed.data.limit + 1,
@@ -91,14 +89,17 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
     const rows = projectedRows.slice(0, parsed.data.limit);
     return CognitionListResponseSchema.parse({
       rows,
-      nextCursor: projectedRows.length > parsed.data.limit ? rows.at(-1)?.cognitionId ?? null : null,
+      nextCursor: projectedRows.length > parsed.data.limit ? (rows.at(-1)?.cognitionId ?? null) : null,
       readModel: options.readModelStatus.status('hive'),
     });
   });
 
   app.get('/api/v1/cognitions/:cognitionId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ cognitionId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ cognitionId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'COGNITION_QUERY_INVALID');
     const detail = options.cognition.inspectCurrentCognition(params.data.cognitionId);
     if (detail === null) return sendError(reply, 404, 'COGNITION_NOT_FOUND');
@@ -123,33 +124,37 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
 
   app.get('/api/v1/cognition-hive/tiles', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      minTileQ: z.coerce.number().int().default(-1),
-      maxTileQ: z.coerce.number().int().default(1),
-      minTileR: z.coerce.number().int().default(-1),
-      maxTileR: z.coerce.number().int().default(1),
-      limit: z.coerce.number().int().min(1).max(1200).default(600),
-      edgeLimit: z.coerce.number().int().min(1).max(2400).default(1200),
-    }).strict().superRefine((query, refinement) => {
-      if (query.minTileQ > query.maxTileQ || query.minTileR > query.maxTileR) {
-        refinement.addIssue({ code: 'custom', message: 'tile bounds are inverted' });
-      }
-    }).safeParse(request.query);
+    const parsed = z
+      .object({
+        minTileQ: z.coerce.number().int().default(-1),
+        maxTileQ: z.coerce.number().int().default(1),
+        minTileR: z.coerce.number().int().default(-1),
+        maxTileR: z.coerce.number().int().default(1),
+        limit: z.coerce.number().int().min(1).max(1200).default(600),
+        edgeLimit: z.coerce.number().int().min(1).max(2400).default(1200),
+      })
+      .strict()
+      .superRefine((query, refinement) => {
+        if (query.minTileQ > query.maxTileQ || query.minTileR > query.maxTileR) {
+          refinement.addIssue({ code: 'custom', message: 'tile bounds are inverted' });
+        }
+      })
+      .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_TILE_INVALID');
-    const encoded = encodeHiveTileResponse(
-      options.cognitionHiveReadModel.tile(parsed.data),
-      options.readModelStatus.status('hive'),
-    );
+    const encoded = encodeHiveTileResponse(options.cognitionHiveReadModel.tile(parsed.data), options.readModelStatus.status('hive'));
     if (encoded === null) return sendError(reply, 503, 'HIVE_TILE_RESPONSE_BUDGET_EXHAUSTED');
     return reply.type('application/json; charset=utf-8').send(encoded);
   });
 
   app.get('/api/v1/cognition-hive/moc', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      cursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
-      limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
-    }).strict().safeParse(request.query);
+    const parsed = z
+      .object({
+        cursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+        limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'HIVE_MOC_QUERY_INVALID');
     try {
       return CognitionMocNodesResponseSchema.parse({
@@ -169,15 +174,21 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
 
   app.get('/api/v1/cognition-hive/moc/:nodeKind/:nodeId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({
-      nodeKind: z.enum(['TOPIC', 'COLLECTION']),
-      nodeId: z.string().min(1),
-    }).strict().safeParse(request.params);
-    const query = z.object({
-      membershipCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
-      collectionRelationCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
-      limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
-    }).strict().safeParse(request.query);
+    const params = z
+      .object({
+        nodeKind: z.enum(['TOPIC', 'COLLECTION']),
+        nodeId: z.string().min(1),
+      })
+      .strict()
+      .safeParse(request.params);
+    const query = z
+      .object({
+        membershipCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+        collectionRelationCursor: z.string().min(1).max(COGNITION_MOC_CURSOR_MAX_CHARS).optional(),
+        limit: z.coerce.number().int().min(1).max(COGNITION_MOC_PAGE_LIMIT_MAX).default(50),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!params.success || !query.success) return sendError(reply, 400, 'HIVE_MOC_QUERY_INVALID');
     try {
       const detail = options.cognitionMocReadModel.detail({
@@ -198,5 +209,4 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
       throw error;
     }
   });
-
 }

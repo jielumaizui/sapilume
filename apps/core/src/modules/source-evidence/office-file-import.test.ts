@@ -18,15 +18,9 @@ import {
 } from '../../test-support/office-import-fixture.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { IngestFileCommand } from './source-evidence-contract.js';
-import {
-  SourceEvidence,
-} from './source-evidence.js';
+import { SourceEvidence } from './source-evidence.js';
 import { SourceExactQuoteIndexWork } from './source-exact-quote-index-work.js';
-import {
-  SourceFileImportInvalid,
-  SourceFileImportUnsupported,
-  SourceFileParseTimeout,
-} from './source-evidence-values.js';
+import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParseTimeout } from './source-evidence-values.js';
 import { OfficeParseWorkerPool } from './office-worker-pool.js';
 import type { OfficeParsePort } from './source-parsers.js';
 
@@ -47,12 +41,7 @@ function harness(officeParser: OfficeParsePort = new InProcessOfficeParsePort())
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
-  const sourceEvidence = new SourceEvidence(
-    repository,
-    { deletionBarrierFor: () => null },
-    null,
-    officeParser,
-  );
+  const sourceEvidence = new SourceEvidence(repository, { deletionBarrierFor: () => null }, null, officeParser);
   return { database, repository, sourceEvidence, exactQuoteIndex };
 }
 
@@ -97,9 +86,7 @@ function realWorkerPool(): OfficeParseWorkerPool {
   directories.push(tempDir);
   const pool = new OfficeParseWorkerPool({
     tempDir: join(tempDir, 'staging'),
-    workerEntryPath: fileURLToPath(
-      new URL('../../../dist/modules/source-evidence/worker/office-worker-entry.js', import.meta.url),
-    ),
+    workerEntryPath: fileURLToPath(new URL('../../../dist/modules/source-evidence/worker/office-worker-entry.js', import.meta.url)),
   });
   pools.push(pool);
   return pool;
@@ -109,23 +96,22 @@ describe('office file import owner chain', () => {
   it('imports DOCX into representation, paragraph spans, locators and exact quote', async () => {
     const { sourceEvidence, exactQuoteIndex } = harness();
     const bytes = await buildDocx(['Quarterly revenue grew', 'Outlook stays positive']);
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes),
-    ));
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)),
+    );
     expect(committed.outcome).toBe('COMMITTED');
 
     const detail = sourceEvidence.inspectSource(committed.sourceId);
-    expect(detail?.spans.map((span) => span.quote)).toEqual([
-      'Quarterly revenue grew',
-      'Outlook stays positive',
-    ]);
+    expect(detail?.spans.map((span) => span.quote)).toEqual(['Quarterly revenue grew', 'Outlook stays positive']);
     const representation = sourceEvidence.sourceRepresentation(committed.sourceRevisionId);
     expect(representation).toMatchObject({ parserId: 'docx', parserVersion: 1, warnings: [] });
     expect(representation?.inputSha256).not.toBe(representation?.outputSha256);
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      detail!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        detail!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([
       { format: 'docx', paragraph: 1 },
       { format: 'docx', paragraph: 2 },
     ]);
@@ -138,15 +124,24 @@ describe('office file import owner chain', () => {
   it('imports XLSX cells as one span per non-empty cell with sheet/cell locators', async () => {
     const { sourceEvidence } = harness();
     const bytes = await buildXlsx([
-      { name: 'Summary', cells: [['A1', 'Revenue'], ['B1', '42']] },
+      {
+        name: 'Summary',
+        cells: [
+          ['A1', 'Revenue'],
+          ['B1', '42'],
+        ],
+      },
       { name: 'Detail', cells: [['C3', 'Note']] },
     ]);
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('book.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes),
-    ));
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('book.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes)),
+    );
     const detail = sourceEvidence.inspectSource(committed.sourceId);
     expect(detail?.spans.map((span) => span.quote)).toEqual(['Revenue', '42', 'Note']);
-    const locators = locatorRowsForSpans(sourceEvidence, detail!.spans.map((span) => span.evidenceSpanId));
+    const locators = locatorRowsForSpans(
+      sourceEvidence,
+      detail!.spans.map((span) => span.evidenceSpanId),
+    );
     expect(locators).toEqual([
       { format: 'xlsx', sheet: 'Summary', cell: 'A1' },
       { format: 'xlsx', sheet: 'Summary', cell: 'B1' },
@@ -156,31 +151,34 @@ describe('office file import owner chain', () => {
 
   it('imports PPTX shapes and HTML blocks with their native locators', async () => {
     const { sourceEvidence } = harness();
-    const pptx = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command(
-        'deck.pptx',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        await buildPptx([{ shapes: [['Title 1', 'Launch plan']] }]),
-        'import-pptx',
+    const pptx = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command(
+          'deck.pptx',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          await buildPptx([{ shapes: [['Title 1', 'Launch plan']] }]),
+          'import-pptx',
+        ),
       ),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(pptx.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'pptx', slide: 1, shape: 'Title 1' }]);
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(pptx.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'pptx', slide: 1, shape: 'Title 1' }]);
 
-    const html = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command(
-        'page.html',
-        'text/html',
-        Buffer.from('<html><body><h1>Doc title</h1><p>Body copy</p></body></html>', 'utf8'),
-        'import-html',
+    const html = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command('page.html', 'text/html', Buffer.from('<html><body><h1>Doc title</h1><p>Body copy</p></body></html>', 'utf8'), 'import-html'),
       ),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(html.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(html.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([
       { format: 'html', elementPath: 'html/body/h1[1]' },
       { format: 'html', elementPath: 'html/body/p[1]' },
     ]);
@@ -188,55 +186,66 @@ describe('office file import owner chain', () => {
 
   it('imports PDF text with page locators and rejects a no-text-layer PDF with zero writes', async () => {
     const { database, sourceEvidence } = harness();
-    const pdf = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('paper.pdf', 'application/pdf', buildPdf(['A real text layer']), 'import-pdf'),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(pdf.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'pdf', page: 1 }]);
+    const pdf = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('paper.pdf', 'application/pdf', buildPdf(['A real text layer']), 'import-pdf')),
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(pdf.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'pdf', page: 1 }]);
 
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'import-scan'),
-    )).rejects.toMatchObject({
+    await expect(sourceEvidence.prepareFileIngestion(command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'import-scan'))).rejects.toMatchObject({
       code: 'SOURCE_FILE_UNSUPPORTED',
       reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER',
     });
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'import-scan'),
-    )).rejects.toBeInstanceOf(SourceFileImportUnsupported);
+    await expect(sourceEvidence.prepareFileIngestion(command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'import-scan'))).rejects.toBeInstanceOf(
+      SourceFileImportUnsupported,
+    );
     expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 1 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_span_native_locators')).toEqual({ count: 1 });
   });
 
   it('rejects malformed, nested-archive and ratio-bomb uploads with zero writes', async () => {
     const { database, sourceEvidence } = harness();
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('broken.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Buffer.from('not a zip', 'utf8'), 'import-broken'),
-    )).rejects.toBeInstanceOf(SourceFileImportInvalid);
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('macro.xlsm', 'application/vnd.ms-excel.sheet.macroEnabled.12',
-        Buffer.from('x', 'utf8'), 'import-macro'),
-    )).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(
+      sourceEvidence.prepareFileIngestion(
+        command('broken.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('not a zip', 'utf8'), 'import-broken'),
+      ),
+    ).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(
+      sourceEvidence.prepareFileIngestion(command('macro.xlsm', 'application/vnd.ms-excel.sheet.macroEnabled.12', Buffer.from('x', 'utf8'), 'import-macro')),
+    ).rejects.toBeInstanceOf(SourceFileImportInvalid);
 
     const { default: JSZip } = await import('jszip');
     const nestedZip = await JSZip.loadAsync(await buildDocx(['nested host']));
     nestedZip.file('word/embeddings/evil.zip', new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('nested.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Buffer.from(await nestedZip.generateAsync({ type: 'uint8array' })), 'import-nested'),
-    )).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(
+      sourceEvidence.prepareFileIngestion(
+        command(
+          'nested.docx',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          Buffer.from(await nestedZip.generateAsync({ type: 'uint8array' })),
+          'import-nested',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(SourceFileImportInvalid);
 
     const bomb = new JSZip();
     bomb.file('[Content_Types].xml', '<Types/>');
     bomb.file('word/document.xml', '<w:document><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body></w:document>');
     bomb.file('filler.txt', 'a'.repeat(300_000));
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('bomb.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Buffer.from(await bomb.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 9 } })),
-        'import-bomb'),
-    )).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(
+      sourceEvidence.prepareFileIngestion(
+        command(
+          'bomb.docx',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          Buffer.from(await bomb.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 9 } })),
+          'import-bomb',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(SourceFileImportInvalid);
 
     expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_span_native_locators')).toEqual({ count: 0 });
@@ -244,45 +253,51 @@ describe('office file import owner chain', () => {
 
   it('records EXTERNAL_REFERENCE_SKIPPED instead of fetching the external target', async () => {
     const { sourceEvidence } = harness();
-    const bytes = await withExternalRelationship(
-      await buildDocx(['Local only']),
-      'word/_rels/document.xml.rels',
+    const bytes = await withExternalRelationship(await buildDocx(['Local only']), 'word/_rels/document.xml.rels');
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('linked.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)),
     );
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('linked.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes),
-    ));
-    expect(sourceEvidence.sourceRepresentation(committed.sourceRevisionId))
-      .toMatchObject({ parserId: 'docx', warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+    expect(sourceEvidence.sourceRepresentation(committed.sourceRevisionId)).toMatchObject({
+      parserId: 'docx',
+      warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
+    });
   });
 
   it('replays the same import request idempotently with identical spans and locators', async () => {
     const { database, sourceEvidence } = harness();
     const bytes = await buildDocx(['Stable body']);
-    const first = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('again.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes),
-    ));
-    const second = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('again.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes),
-    ));
-    expect(second).toMatchObject({ outcome: 'REPLAYED', sourceId: first.sourceId, evidenceSpanId: first.evidenceSpanId });
+    const first = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('again.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)),
+    );
+    const second = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('again.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)),
+    );
+    expect(second).toMatchObject({
+      outcome: 'REPLAYED',
+      sourceId: first.sourceId,
+      evidenceSpanId: first.evidenceSpanId,
+    });
     expect(database.get('SELECT COUNT(*) AS count FROM se_evidence_spans')).toEqual({ count: 1 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_span_native_locators')).toEqual({ count: 1 });
   });
 
   it('keeps locator coordinates while content removal erases payloads', async () => {
     const { database, sourceEvidence } = harness();
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('gone.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        await buildDocx(['Vanishing body'])),
-    ));
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command('gone.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await buildDocx(['Vanishing body'])),
+      ),
+    );
     sourceEvidence.markSourceDeletePending(committed.sourceId, 1);
     sourceEvidence.removeSourceContent(committed.sourceId, 2);
-    expect(database.get(
-      `SELECT payload FROM se_content_objects AS content
+    expect(
+      database.get(
+        `SELECT payload FROM se_content_objects AS content
        JOIN se_source_revisions AS revision USING (content_id)
        WHERE revision.source_revision_id = ?`,
-      committed.sourceRevisionId,
-    )).toEqual({ payload: null });
+        committed.sourceRevisionId,
+      ),
+    ).toEqual({ payload: null });
     // Locators are coordinates, not content: they stay, like the span rows.
     expect(database.get('SELECT COUNT(*) AS count FROM se_span_native_locators')).toEqual({ count: 1 });
   });
@@ -292,10 +307,11 @@ describe('office file import owner chain', () => {
       parse: () => Promise.reject(new SourceFileParseTimeout()),
     };
     const { database, sourceEvidence } = harness(timeoutPort);
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('late.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Buffer.from('x', 'utf8')),
-    )).rejects.toBeInstanceOf(SourceFileParseTimeout);
+    await expect(
+      sourceEvidence.prepareFileIngestion(
+        command('late.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('x', 'utf8')),
+      ),
+    ).rejects.toBeInstanceOf(SourceFileParseTimeout);
     expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_import_receipts')).toEqual({ count: 0 });
   });
@@ -306,9 +322,9 @@ describe('office file import owner chain', () => {
     const bytes = await buildDocx(paragraphs);
     expect(bytes.byteLength).toBeGreaterThan(900_000);
     const startedAt = performance.now();
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('big.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes),
-    ));
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('big.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)),
+    );
     expect(performance.now() - startedAt).toBeLessThan(5_000);
     expect(committed.outcome).toBe('COMMITTED');
     expect(sourceEvidence.inspectSource(committed.sourceId)?.evidenceSpanCount).toBe(4_000);
@@ -317,46 +333,68 @@ describe('office file import owner chain', () => {
   it('parses through the real worker child and its staged temp files', async () => {
     const pool = realWorkerPool();
     const { database, sourceEvidence } = harness(pool);
-    const committed = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('real.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        await buildDocx(['Through the real worker'])),
-    ));
+    const committed = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command('real.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await buildDocx(['Through the real worker'])),
+      ),
+    );
     expect(committed.outcome).toBe('COMMITTED');
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(committed.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'docx', paragraph: 1 }]);
-    const pdf = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('real.pdf', 'application/pdf', buildPdf(['Sandboxed PDF text']), 'real-pdf'),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(pdf.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'pdf', page: 1 }]);
-    const xlsx = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('real.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        await buildXlsx([{ name: 'Summary', cells: [['A1', 'Sandboxed XLSX']] }]), 'real-xlsx'),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(xlsx.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'xlsx', sheet: 'Summary', cell: 'A1' }]);
-    const pptx = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('real.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        await buildPptx([{ shapes: [['Shape 1', 'Sandboxed PPTX']] }]), 'real-pptx'),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(pptx.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'pptx', slide: 1, shape: 'Shape 1' }]);
-    const html = sourceEvidence.commitPreparedFile(await sourceEvidence.prepareFileIngestion(
-      command('real.html', 'text/html',
-        Buffer.from('<html><body><p>Sandboxed HTML</p></body></html>'), 'real-html'),
-    ));
-    expect(locatorRowsForSpans(
-      sourceEvidence,
-      sourceEvidence.inspectSource(html.sourceId)!.spans.map((span) => span.evidenceSpanId),
-    )).toEqual([{ format: 'html', elementPath: 'html/body/p[1]' }]);
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(committed.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'docx', paragraph: 1 }]);
+    const pdf = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('real.pdf', 'application/pdf', buildPdf(['Sandboxed PDF text']), 'real-pdf')),
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(pdf.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'pdf', page: 1 }]);
+    const xlsx = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command(
+          'real.xlsx',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          await buildXlsx([{ name: 'Summary', cells: [['A1', 'Sandboxed XLSX']] }]),
+          'real-xlsx',
+        ),
+      ),
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(xlsx.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'xlsx', sheet: 'Summary', cell: 'A1' }]);
+    const pptx = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(
+        command(
+          'real.pptx',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          await buildPptx([{ shapes: [['Shape 1', 'Sandboxed PPTX']] }]),
+          'real-pptx',
+        ),
+      ),
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(pptx.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'pptx', slide: 1, shape: 'Shape 1' }]);
+    const html = sourceEvidence.commitPreparedFile(
+      await sourceEvidence.prepareFileIngestion(command('real.html', 'text/html', Buffer.from('<html><body><p>Sandboxed HTML</p></body></html>'), 'real-html')),
+    );
+    expect(
+      locatorRowsForSpans(
+        sourceEvidence,
+        sourceEvidence.inspectSource(html.sourceId)!.spans.map((span) => span.evidenceSpanId),
+      ),
+    ).toEqual([{ format: 'html', elementPath: 'html/body/p[1]' }]);
     expect(locatorRows(database)).toHaveLength(5);
     // The staging directory is empty again after the commit path read back.
     expect(
@@ -369,16 +407,23 @@ describe('office file import owner chain', () => {
   it('maps real worker typed failures to typed import errors, never 503s', async () => {
     const pool = realWorkerPool();
     const { database, sourceEvidence } = harness(pool);
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'real-scan'),
-    )).rejects.toBeInstanceOf(SourceFileImportUnsupported);
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'real-scan'),
-    )).rejects.toMatchObject({ code: 'SOURCE_FILE_UNSUPPORTED', reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER' });
-    await expect(sourceEvidence.prepareFileIngestion(
-      command('broken.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        Buffer.from('definitely not a zip', 'utf8'), 'real-broken'),
-    )).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(sourceEvidence.prepareFileIngestion(command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'real-scan'))).rejects.toBeInstanceOf(
+      SourceFileImportUnsupported,
+    );
+    await expect(sourceEvidence.prepareFileIngestion(command('scan.pdf', 'application/pdf', buildPdfWithoutTextLayer(), 'real-scan'))).rejects.toMatchObject({
+      code: 'SOURCE_FILE_UNSUPPORTED',
+      reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER',
+    });
+    await expect(
+      sourceEvidence.prepareFileIngestion(
+        command(
+          'broken.docx',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          Buffer.from('definitely not a zip', 'utf8'),
+          'real-broken',
+        ),
+      ),
+    ).rejects.toBeInstanceOf(SourceFileImportInvalid);
     // A typed rejection is a prepare-time refusal: zero business writes.
     expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
     expect(database.get('SELECT COUNT(*) AS count FROM se_import_receipts')).toEqual({ count: 0 });
@@ -398,8 +443,10 @@ function locatorRowsForSpans(sourceEvidence: SourceEvidence, evidenceSpanIds: re
 function findLocator(sourceEvidence: SourceEvidence, evidenceSpanId: string): string | null {
   // SourceEvidence exposes no public locator read; tests go through the
   // repository seam the owner itself uses.
-  const repository = (sourceEvidence as unknown as {
-    repository: { findSpanNativeLocator(id: string): string | null };
-  }).repository;
+  const repository = (
+    sourceEvidence as unknown as {
+      repository: { findSpanNativeLocator(id: string): string | null };
+    }
+  ).repository;
   return repository.findSpanNativeLocator(evidenceSpanId);
 }

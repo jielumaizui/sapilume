@@ -1,0 +1,86 @@
+#pragma once
+
+#include "secure_files_common.h"
+
+namespace sapilume::secure_files {
+
+#ifndef _WIN32
+napi_value assert_directory(napi_env, napi_callback_info);
+napi_value ensure_directory(napi_env, napi_callback_info);
+napi_value read_file(napi_env, napi_callback_info);
+napi_value append_bounded_file(napi_env, napi_callback_info);
+napi_value replace_file(napi_env, napi_callback_info);
+napi_value create_file_if_missing_or_exact(napi_env, napi_callback_info);
+napi_value remove_file_if_exact(napi_env, napi_callback_info);
+napi_value describe_directory(napi_env, napi_callback_info);
+napi_value describe_publish_directory(napi_env, napi_callback_info);
+napi_value ensure_owner_only_directory(napi_env, napi_callback_info);
+napi_value create_owner_only_directory(napi_env, napi_callback_info);
+napi_value publish_owner_only_directory(napi_env, napi_callback_info);
+napi_value ensure_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value create_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value describe_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value describe_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value create_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value create_owner_only_scratch_regular_file(napi_env, napi_callback_info);
+napi_value stabilize_owner_only_scratch_regular_file(napi_env, napi_callback_info);
+napi_value open_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value remove_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value remove_owner_only_artifact_regular_file(napi_env, napi_callback_info);
+napi_value leaf_is_absent(napi_env, napi_callback_info);
+napi_value publish_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value available_bytes(napi_env, napi_callback_info);
+napi_value owner_only_directory_entries(napi_env, napi_callback_info);
+napi_value owner_only_scratch_directory_entries(napi_env, napi_callback_info);
+napi_value sync_directory(napi_env, napi_callback_info);
+napi_value sync_regular_file(napi_env, napi_callback_info);
+napi_value remove_owner_only_directory(napi_env, napi_callback_info);
+napi_value remove_owner_only_scratch_directory(napi_env, napi_callback_info);
+#else
+napi_value windows_assert_directory(napi_env, napi_callback_info);
+napi_value windows_ensure_directory(napi_env, napi_callback_info);
+napi_value windows_read_file(napi_env, napi_callback_info);
+napi_value windows_append_bounded_file(napi_env, napi_callback_info);
+napi_value windows_replace_file(napi_env, napi_callback_info);
+napi_value windows_create_file_if_missing_or_exact(napi_env, napi_callback_info);
+napi_value windows_remove_file_if_exact(napi_env, napi_callback_info);
+napi_value windows_describe_directory(napi_env, napi_callback_info);
+napi_value windows_describe_publish_directory(napi_env, napi_callback_info);
+napi_value windows_ensure_owner_only_directory(napi_env, napi_callback_info);
+napi_value windows_create_owner_only_directory(napi_env, napi_callback_info);
+napi_value windows_publish_owner_only_directory(napi_env, napi_callback_info);
+napi_value windows_ensure_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value windows_create_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value windows_describe_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value windows_describe_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value windows_create_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value windows_create_owner_only_scratch_regular_file(napi_env, napi_callback_info);
+napi_value windows_stabilize_owner_only_scratch_regular_file(napi_env, napi_callback_info);
+napi_value windows_open_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value windows_remove_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value windows_remove_owner_only_artifact_regular_file(napi_env, napi_callback_info);
+napi_value windows_owner_only_leaf_is_absent(napi_env, napi_callback_info);
+napi_value windows_publish_owner_only_regular_file(napi_env, napi_callback_info);
+napi_value windows_available_bytes(napi_env, napi_callback_info);
+napi_value windows_owner_only_directory_entries(napi_env, napi_callback_info);
+napi_value windows_owner_only_scratch_directory_entries(napi_env, napi_callback_info);
+napi_value windows_sync_directory(napi_env, napi_callback_info);
+napi_value windows_sync_regular_file(napi_env, napi_callback_info);
+napi_value windows_remove_owner_only_directory(napi_env, napi_callback_info);
+napi_value windows_remove_owner_only_scratch_directory(napi_env, napi_callback_info);
+napi_value windows_seal_owner_only_path(napi_env, napi_callback_info);
+napi_value windows_assert_owner_only_path(napi_env, napi_callback_info);
+napi_value windows_read_credential(napi_env, napi_callback_info);
+napi_value windows_create_credential(napi_env, napi_callback_info);
+napi_value windows_delete_credential(napi_env, napi_callback_info);
+napi_value windows_describe_core_task(napi_env, napi_callback_info);
+napi_value windows_install_core_task(napi_env, napi_callback_info);
+napi_value windows_replace_core_task_if_exact(napi_env, napi_callback_info);
+napi_value windows_run_core_task(napi_env, napi_callback_info);
+napi_value windows_stop_core_task(napi_env, napi_callback_info);
+napi_value windows_remove_core_task_if_exact(napi_env, napi_callback_info);
+#endif
+
+napi_value init(napi_env env, napi_value exports);
+
+} // namespace sapilume::secure_files

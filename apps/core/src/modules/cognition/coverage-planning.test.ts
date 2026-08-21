@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  packOverlapUnits,
-  planFileWindow,
-  planStreamWindow,
-  type CoverageTurnFacts,
-  type CoverageUnitFacts,
-} from './coverage-planning.js';
+import { packOverlapUnits, planFileWindow, planStreamWindow, type CoverageTurnFacts, type CoverageUnitFacts } from './coverage-planning.js';
 
 /**
  * F1-06: the pure window algebra (design §11, plan §20): budget-driven
@@ -109,19 +103,31 @@ describe('coverage window planning (F1-06)', () => {
     const bigTurn = turn('t1', 1, [900, 20]);
     const paragraphs = [unit(1, 256, 'p1'), unit(1, 256, 'p2')];
     const promptWindow = planStreamWindow({
-      turns: [bigTurn], currentCursor: 0, partialThroughOrdinal: 0,
-      targetTokens: 512, maxSpans: 32, splitRevision: () => paragraphs,
+      turns: [bigTurn],
+      currentCursor: 0,
+      partialThroughOrdinal: 0,
+      targetTokens: 512,
+      maxSpans: 32,
+      splitRevision: () => paragraphs,
     });
     expect(promptWindow).toMatchObject({
-      kind: 'WINDOW', coveredThroughSeq: 0, partialThroughOrdinal: 2,
+      kind: 'WINDOW',
+      coveredThroughSeq: 0,
+      partialThroughOrdinal: 2,
       boundaryCloseAllowed: false,
     });
     const stopWindow = planStreamWindow({
-      turns: [bigTurn], currentCursor: 0, partialThroughOrdinal: 2,
-      targetTokens: 512, maxSpans: 32, splitRevision: () => paragraphs,
+      turns: [bigTurn],
+      currentCursor: 0,
+      partialThroughOrdinal: 2,
+      targetTokens: 512,
+      maxSpans: 32,
+      splitRevision: () => paragraphs,
     });
     expect(stopWindow).toMatchObject({
-      kind: 'WINDOW', coveredThroughSeq: 2, partialThroughOrdinal: 0,
+      kind: 'WINDOW',
+      coveredThroughSeq: 2,
+      partialThroughOrdinal: 0,
       boundaryCloseAllowed: true,
     });
     if (stopWindow.kind === 'WINDOW') {
@@ -154,9 +160,7 @@ describe('coverage window planning (F1-06)', () => {
 
   it('chunks a 10 MiB file into bounded paragraph windows in canonical order', () => {
     // 10 MiB as 5120 two-KiB paragraphs ≈ 512 tokens each.
-    const paragraphs = Array.from({ length: 5120 }, (_, index) =>
-      unit(index + 1, 512, `file-span-${index}`),
-    );
+    const paragraphs = Array.from({ length: 5120 }, (_, index) => unit(index + 1, 512, `file-span-${index}`));
     const covered: string[] = [];
     let cursor = 0;
     for (let guard = 0; guard < 400; guard += 1) {

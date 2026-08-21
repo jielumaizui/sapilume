@@ -30,10 +30,7 @@ export function nodeGypShim(platform, nodeExecutable, nodeGypEntrypoint) {
   if (platform === 'win32') {
     return Object.freeze({
       filename: 'node-gyp.cmd',
-      bytes: Buffer.from(
-        `@echo off\r\n${quotedWindowsCommandArgument(nodeExecutable)} ${quotedWindowsCommandArgument(nodeGypEntrypoint)} %*\r\n`,
-        'utf8',
-      ),
+      bytes: Buffer.from(`@echo off\r\n${quotedWindowsCommandArgument(nodeExecutable)} ${quotedWindowsCommandArgument(nodeGypEntrypoint)} %*\r\n`, 'utf8'),
     });
   }
   const shellQuote = (value) => `'${value.replaceAll("'", "'\"'\"'")}'`;

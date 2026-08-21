@@ -6,13 +6,7 @@ import { translate as t } from '../../i18n';
 
 type DiagnosticActivity = ControlCenterSession['diagnostics']['recentActivity'][number];
 
-export function DiagnosticActivityInspectorContent({
-  activity,
-  locale,
-}: {
-  activity: DiagnosticActivity;
-  locale: Locale;
-}) {
+export function DiagnosticActivityInspectorContent({ activity, locale }: { activity: DiagnosticActivity; locale: Locale }) {
   return (
     <div className={inspector.stack}>
       <section>
@@ -22,9 +16,22 @@ export function DiagnosticActivityInspectorContent({
       <section>
         <p className={primitives.eyebrow}>{t('technicalDetailsTitle', locale)}</p>
         <dl className={inspector.factList}>
-          <div><dt>{t('activityKindLabel', locale)}</dt><dd><code>{activity.kind}</code></dd></div>
-          <div><dt>{t('activityTimeLabel', locale)}</dt><dd>{new Date(activity.createdAtMs).toLocaleString(locale)}</dd></div>
-          <div><dt>ID</dt><dd><code>{activity.entryId}</code></dd></div>
+          <div>
+            <dt>{t('activityKindLabel', locale)}</dt>
+            <dd>
+              <code>{activity.kind}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('activityTimeLabel', locale)}</dt>
+            <dd>{new Date(activity.createdAtMs).toLocaleString(locale)}</dd>
+          </div>
+          <div>
+            <dt>ID</dt>
+            <dd>
+              <code>{activity.entryId}</code>
+            </dd>
+          </div>
         </dl>
       </section>
     </div>

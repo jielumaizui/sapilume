@@ -7,11 +7,7 @@ import { databaseIntegrityEntrypoint } from '../../composition/paths.js';
  */
 export function databaseFileIntegrityOk(filePath: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [databaseIntegrityEntrypoint, filePath],
-      { stdio: 'ignore' },
-    );
+    const child = spawn(process.execPath, [databaseIntegrityEntrypoint, filePath], { stdio: 'ignore' });
     child.once('error', reject);
     child.once('exit', (code, signal) => {
       if (signal !== null) {

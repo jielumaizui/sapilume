@@ -8,11 +8,7 @@ export function scj1Bytes(value: unknown, invalid: (detail: string) => Error): B
   return Buffer.from(canonicalJsonScj1(value, invalid), 'utf8');
 }
 
-export function lifecycleArtifactEntry(
-  path: string,
-  contentSchema: string,
-  content: Uint8Array,
-): LifecycleOperationArtifactEntry {
+export function lifecycleArtifactEntry(path: string, contentSchema: string, content: Uint8Array): LifecycleOperationArtifactEntry {
   return Object.freeze({ path, contentSchema, content });
 }
 

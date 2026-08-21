@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import {
-  type ArtifactFileV1,
-} from './artifact-tree.js';
+import type { ArtifactFileV1 } from './artifact-tree.js';
 import { parseArtifactPathV1, validateArtifactPathSetV1 } from './fs-target-discipline.js';
 
 export class StableRuntimeInvalid extends Error {
@@ -30,16 +28,21 @@ export function stableRuntimeContract(input: {
   if (input.files.length < 2 || input.files.length > 100_000) {
     throw invalid('runtime must be a dependency-closed tree, not a copied process executable');
   }
-  validateArtifactPathSetV1(input.files.map(({ path }) => path), invalid);
-  const files = [...input.files].sort((left, right) => {
-    const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
-    const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
-    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-  }).map(({ path, bytes, sha256, modeClass }) => Object.freeze({ path, bytes, sha256, modeClass }));
+  validateArtifactPathSetV1(
+    input.files.map(({ path }) => path),
+    invalid,
+  );
+  const files = [...input.files]
+    .sort((left, right) => {
+      const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
+      const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    })
+    .map(({ path, bytes, sha256, modeClass }) => Object.freeze({ path, bytes, sha256, modeClass }));
   let totalBytes = 0;
   for (const file of files) {
-    if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > 2 * 1024 ** 3
-      || !/^[0-9a-f]{64}$/u.test(file.sha256)) throw invalid('runtime file descriptor is malformed');
+    if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > 2 * 1024 ** 3 || !/^[0-9a-f]{64}$/u.test(file.sha256))
+      throw invalid('runtime file descriptor is malformed');
     totalBytes += file.bytes;
     if (totalBytes > 4 * 1024 ** 3) throw invalid('runtime tree exceeds its aggregate byte bound');
   }

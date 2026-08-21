@@ -11,9 +11,7 @@ function productionTypescriptFiles(directory: string): string[] {
     if (statSync(path).isDirectory()) {
       return entry === 'test-support' ? [] : productionTypescriptFiles(path);
     }
-    return /\.tsx?$/.test(entry) && !/\.(?:test|spec)\.tsx?$/.test(entry) && !entry.endsWith('.d.ts')
-      ? [path]
-      : [];
+    return /\.tsx?$/.test(entry) && !/\.(?:test|spec)\.tsx?$/.test(entry) && !entry.endsWith('.d.ts') ? [path] : [];
   });
 }
 
@@ -32,11 +30,12 @@ function relativeImports(source: string): readonly string[] {
 
 function resolveTypescriptImport(importer: string, specifier: string, known: ReadonlySet<string>): string | null {
   const raw = resolve(dirname(importer), specifier);
-  const candidates = extname(raw) === '.js'
-    ? [raw.slice(0, -3) + '.ts', raw.slice(0, -3) + '.tsx']
-    : extname(raw) === '.mjs'
-      ? [raw.slice(0, -4) + '.mts']
-      : [raw, `${raw}.ts`, `${raw}.tsx`, resolve(raw, 'index.ts'), resolve(raw, 'index.tsx')];
+  const candidates =
+    extname(raw) === '.js'
+      ? [raw.slice(0, -3) + '.ts', raw.slice(0, -3) + '.tsx']
+      : extname(raw) === '.mjs'
+        ? [raw.slice(0, -4) + '.mts']
+        : [raw, `${raw}.ts`, `${raw}.tsx`, resolve(raw, 'index.ts'), resolve(raw, 'index.tsx')];
   return candidates.find((candidate) => known.has(candidate)) ?? null;
 }
 

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
-import {
-  cognitionModelPermissionScope,
-  freezeCognitionModelPermission,
-} from './cognition-model-permission.js';
+import { cognitionModelPermissionScope, freezeCognitionModelPermission } from './cognition-model-permission.js';
 
 const destinationFingerprint = `sha256:${'d'.repeat(64)}`;
 const model = {
@@ -43,11 +40,13 @@ describe('Cognition model permission InputCut', () => {
 
   it('freezes one grant identity and complete scope, rejecting ambiguity', () => {
     const exactGrant = grant();
-    expect(freezeCognitionModelPermission(model, {
-      eligible: true,
-      generation: 7,
-      matchedGrants: [exactGrant],
-    })).toEqual({
+    expect(
+      freezeCognitionModelPermission(model, {
+        eligible: true,
+        generation: 7,
+        matchedGrants: [exactGrant],
+      }),
+    ).toEqual({
       contractVersion: 2,
       permissionId: 'grant-1',
       permissionGeneration: 7,
@@ -60,15 +59,19 @@ describe('Cognition model permission InputCut', () => {
       destinationFingerprint,
       capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
     });
-    expect(freezeCognitionModelPermission(model, {
-      eligible: false,
-      generation: 7,
-      matchedGrants: [],
-    })).toBeNull();
-    expect(freezeCognitionModelPermission(model, {
-      eligible: true,
-      generation: 8,
-      matchedGrants: [exactGrant, { ...exactGrant, permissionId: 'grant-2' }],
-    })).toBeNull();
+    expect(
+      freezeCognitionModelPermission(model, {
+        eligible: false,
+        generation: 7,
+        matchedGrants: [],
+      }),
+    ).toBeNull();
+    expect(
+      freezeCognitionModelPermission(model, {
+        eligible: true,
+        generation: 8,
+        matchedGrants: [exactGrant, { ...exactGrant, permissionId: 'grant-2' }],
+      }),
+    ).toBeNull();
   });
 });

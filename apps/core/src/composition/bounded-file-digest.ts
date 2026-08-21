@@ -7,11 +7,7 @@ export interface BoundedRegularFileDigest {
 }
 
 /** Hashes one identity-pinned, single-link regular file without following links. */
-export function hashBoundedRegularFileNoFollow(
-  path: string,
-  maximumBytes: number,
-  invalid: (detail: string) => Error,
-): BoundedRegularFileDigest {
+export function hashBoundedRegularFileNoFollow(path: string, maximumBytes: number, invalid: (detail: string) => Error): BoundedRegularFileDigest {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) throw invalid('regular file byte bound is invalid');
   const before = lstatSync(path, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
@@ -20,12 +16,12 @@ export function hashBoundedRegularFileNoFollow(
   const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(descriptor, { bigint: true });
-    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size
-      || opened.mtimeNs !== before.mtimeNs) throw invalid('regular file changed while opening');
+    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs)
+      throw invalid('regular file changed while opening');
     const hash = createHash('sha256');
     const buffer = Buffer.allocUnsafe(1024 * 1024);
     try {
-      for (let position = 0n; position < opened.size;) {
+      for (let position = 0n; position < opened.size; ) {
         const length = Number(opened.size - position > BigInt(buffer.length) ? BigInt(buffer.length) : opened.size - position);
         const bytes = readSync(descriptor, buffer, 0, length, Number(position));
         if (bytes <= 0) throw invalid('regular file read stalled');
@@ -36,8 +32,8 @@ export function hashBoundedRegularFileNoFollow(
       buffer.fill(0);
     }
     const after = fstatSync(descriptor, { bigint: true });
-    if (after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size
-      || after.mtimeNs !== opened.mtimeNs) throw invalid('regular file changed while hashing');
+    if (after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs)
+      throw invalid('regular file changed while hashing');
     return Object.freeze({ bytes: Number(opened.size), sha256: hash.digest('hex') });
   } finally {
     closeSync(descriptor);

@@ -20,9 +20,7 @@ export interface CognitionDependencies {
   sourceEvidence: CognitionEvidencePort;
   dataLifecycle: CognitionEligibilityPort;
   /** Null selects the current active LLM; a snapshot must resolve that exact frozen profile. */
-  modelResolver: (
-    snapshot: CognitionPermissionSnapshot | null,
-  ) => Promise<CognitionModelResolution | null>;
+  modelResolver: (snapshot: CognitionPermissionSnapshot | null) => Promise<CognitionModelResolution | null>;
   configuration: CognitionConfiguration;
   distillation: DistillationConfiguration;
   relationCandidates: CognitionLexicalCandidatePort;

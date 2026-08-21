@@ -24,8 +24,7 @@ export function Dialog({
       return;
     }
     if (open && !element.open) {
-      returnFocus.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       element.showModal();
       element.querySelector<HTMLElement>('[data-dialog-initial-focus]')?.focus();
     } else if (!open && element.open) {
@@ -66,12 +65,7 @@ export function Dialog({
       <div className={styles.surface}>
         <header>
           <h2 id={titleId}>{title}</h2>
-          <button
-            type="button"
-            data-dialog-initial-focus
-            aria-label={closeLabel}
-            onClick={onClose}
-          >
+          <button type="button" data-dialog-initial-focus aria-label={closeLabel} onClick={onClose}>
             ×
           </button>
         </header>

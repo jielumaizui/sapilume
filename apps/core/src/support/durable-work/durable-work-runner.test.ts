@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkLane,
-  OwnerWorkParticipant,
-} from './owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkLane, OwnerWorkParticipant } from './owner-work-contract.js';
 import { OwnerWorkRegistry } from './owner-work-registry.js';
 import { DurableWorkRunner } from './durable-work-runner.js';
 import { ApplicationAdmissionGate } from '../request-quiescence.js';
@@ -68,8 +64,20 @@ describe('DurableWorkRunner scheduling only', () => {
   it('runs only the requested owner lane and never creates a generic work truth', async () => {
     const trace: string[] = [];
     const work = runner([
-      participant({ id: 'source-capture', lane: 'CAPTURE', execute: async () => { trace.push('capture'); } }),
-      participant({ id: 'read-models', lane: 'MAINTENANCE', execute: async () => { trace.push('maintenance'); } }),
+      participant({
+        id: 'source-capture',
+        lane: 'CAPTURE',
+        execute: async () => {
+          trace.push('capture');
+        },
+      }),
+      participant({
+        id: 'read-models',
+        lane: 'MAINTENANCE',
+        execute: async () => {
+          trace.push('maintenance');
+        },
+      }),
     ]);
 
     expect(await work.runDueNow({ lanes: ['CAPTURE'] })).toBe(1);
@@ -80,16 +88,24 @@ describe('DurableWorkRunner scheduling only', () => {
     const admissionGate = new ApplicationAdmissionGate();
     await admissionGate.enter('portable-cut', 'MUTATION');
     let releaseCut!: () => void;
-    const cutReleased = new Promise<void>((resolve) => { releaseCut = resolve; });
+    const cutReleased = new Promise<void>((resolve) => {
+      releaseCut = resolve;
+    });
     const cut = admissionGate.runExclusive('portable-cut', 'MUTATION', () => cutReleased);
     const trace: string[] = [];
-    const due = runner([
-      participant({
-        id: 'capture',
-        lane: 'CAPTURE',
-        execute: async () => { trace.push('executed'); },
-      }),
-    ], () => undefined, admissionGate).runDueNow();
+    const due = runner(
+      [
+        participant({
+          id: 'capture',
+          lane: 'CAPTURE',
+          execute: async () => {
+            trace.push('executed');
+          },
+        }),
+      ],
+      () => undefined,
+      admissionGate,
+    ).runDueNow();
 
     await Promise.resolve();
     expect(trace).toEqual([]);
@@ -104,13 +120,19 @@ describe('DurableWorkRunner scheduling only', () => {
     const admissionGate = new ApplicationAdmissionGate();
     await admissionGate.enter('restore', 'MUTATION');
     const trace: string[] = [];
-    const work = runner([
-      participant({
-        id: 'capture',
-        lane: 'CAPTURE',
-        execute: async () => { trace.push('executed'); },
-      }),
-    ], () => undefined, admissionGate);
+    const work = runner(
+      [
+        participant({
+          id: 'capture',
+          lane: 'CAPTURE',
+          execute: async () => {
+            trace.push('executed');
+          },
+        }),
+      ],
+      () => undefined,
+      admissionGate,
+    );
 
     await admissionGate.runExclusive('restore', 'ALL', async (admission) => {
       expect(await work.runDueNow({ inheritedExclusive: admission })).toBe(1);
@@ -123,17 +145,23 @@ describe('DurableWorkRunner scheduling only', () => {
   it('suspends new claims and drains an active lane before a portable cut', async () => {
     let releaseClaim!: () => void;
     let claimStarted!: () => void;
-    const started = new Promise<void>((resolve) => { claimStarted = resolve; });
-    const work = runner([participant({
-      id: 'maintenance',
-      lane: 'MAINTENANCE',
-      work: ['one', 'two'],
-      execute: async (held) => {
-        if (held.workId !== 'one') return;
-        claimStarted();
-        await new Promise<void>((resolve) => { releaseClaim = resolve; });
-      },
-    })]);
+    const started = new Promise<void>((resolve) => {
+      claimStarted = resolve;
+    });
+    const work = runner([
+      participant({
+        id: 'maintenance',
+        lane: 'MAINTENANCE',
+        work: ['one', 'two'],
+        execute: async (held) => {
+          if (held.workId !== 'one') return;
+          claimStarted();
+          await new Promise<void>((resolve) => {
+            releaseClaim = resolve;
+          });
+        },
+      }),
+    ]);
 
     const firstPass = work.runDueNow({ lanes: ['MAINTENANCE'] });
     await started;
@@ -153,12 +181,15 @@ describe('DurableWorkRunner scheduling only', () => {
 
   it('keeps MODEL concurrency fixed at one', () => {
     const registry = new OwnerWorkRegistry();
-    expect(() => new DurableWorkRunner({
-      registry,
-      admissionGate: new ApplicationAdmissionGate(),
-      lanes: { ...lanes, MODEL: { claimLimit: 2, concurrency: 2 } },
-      onUnexpectedFailure: () => undefined,
-    })).toThrow('MODEL lane concurrency is fixed at 1');
+    expect(
+      () =>
+        new DurableWorkRunner({
+          registry,
+          admissionGate: new ApplicationAdmissionGate(),
+          lanes: { ...lanes, MODEL: { claimLimit: 2, concurrency: 2 } },
+          onUnexpectedFailure: () => undefined,
+        }),
+    ).toThrow('MODEL lane concurrency is fixed at 1');
   });
 
   it('yields between maintenance claims so loopback work can run during a backlog', async () => {
@@ -183,7 +214,9 @@ describe('DurableWorkRunner scheduling only', () => {
       id: 'maintenance',
       lane: 'MAINTENANCE',
       work: ['one'],
-      execute: async () => { trace.push('apply'); },
+      execute: async () => {
+        trace.push('apply');
+      },
     });
     const claimDue = maintenance.claimDue.bind(maintenance);
     maintenance.claimDue = (...args) => {
@@ -207,10 +240,7 @@ describe('DurableWorkRunner scheduling only', () => {
         lane: 'MAINTENANCE',
         claimDue: (_nowMs, limit) => {
           trace.push(`claim:${id}:${limit}`);
-          const claims = Array.from(
-            { length: Math.min(limit, 3 - next) },
-            () => claim(id, `${id}-${next++}`),
-          );
+          const claims = Array.from({ length: Math.min(limit, 3 - next) }, () => claim(id, `${id}-${next++}`));
           claimedAhead += claims.length;
           maximumClaimedAhead.set(id, Math.max(maximumClaimedAhead.get(id) ?? 0, claimedAhead));
           return claims;
@@ -224,14 +254,17 @@ describe('DurableWorkRunner scheduling only', () => {
       };
     };
 
-    expect(await runner([
-      maintenanceParticipant('exact'),
-      maintenanceParticipant('read-model'),
-    ]).runDueNow({ lanes: ['MAINTENANCE'] })).toBe(6);
-    expect(maximumClaimedAhead).toEqual(new Map([
-      ['exact', 1],
-      ['read-model', 1],
-    ]));
+    expect(
+      await runner([maintenanceParticipant('exact'), maintenanceParticipant('read-model')]).runDueNow({
+        lanes: ['MAINTENANCE'],
+      }),
+    ).toBe(6);
+    expect(maximumClaimedAhead).toEqual(
+      new Map([
+        ['exact', 1],
+        ['read-model', 1],
+      ]),
+    );
     expect(trace.filter((entry) => entry.startsWith('execute:'))).toEqual([
       'execute:exact-0',
       'execute:exact-1',
@@ -246,14 +279,13 @@ describe('DurableWorkRunner scheduling only', () => {
     let next = 0;
     let executed = 0;
     let finish!: () => void;
-    const completed = new Promise<void>((resolve) => { finish = resolve; });
+    const completed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const backlog: OwnerWorkParticipant = {
       participantId: 'backlog',
       lane: 'MAINTENANCE',
-      claimDue: (_nowMs, limit) => Array.from(
-        { length: Math.min(limit, 201 - next) },
-        () => claim('backlog', String(next++)),
-      ),
+      claimDue: (_nowMs, limit) => Array.from({ length: Math.min(limit, 201 - next) }, () => claim('backlog', String(next++))),
       renewClaim: () => true,
       executeClaim: async () => {
         executed += 1;
@@ -287,28 +319,39 @@ describe('DurableWorkRunner scheduling only', () => {
     let releaseFirst!: () => void;
     let firstStarted!: () => void;
     let secondFinished!: () => void;
-    const first = new Promise<void>((resolve) => { firstStarted = resolve; });
-    const second = new Promise<void>((resolve) => { secondFinished = resolve; });
-    const work = runner([participant({
-      id: 'maintenance',
-      lane: 'MAINTENANCE',
-      work: ['one', 'two'],
-      execute: async (held) => {
-        executed.push(held.workId);
-        if (held.workId === 'one') {
-          firstStarted();
-          await new Promise<void>((resolve) => { releaseFirst = resolve; });
-        } else {
-          secondFinished();
-        }
-      },
-    })]);
+    const first = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      secondFinished = resolve;
+    });
+    const work = runner([
+      participant({
+        id: 'maintenance',
+        lane: 'MAINTENANCE',
+        work: ['one', 'two'],
+        execute: async (held) => {
+          executed.push(held.workId);
+          if (held.workId === 'one') {
+            firstStarted();
+            await new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+          } else {
+            secondFinished();
+          }
+        },
+      }),
+    ]);
 
     work.start(60_000, { lanes: ['MAINTENANCE'] });
     await first;
     let releaseForeground!: () => void;
     const foreground = work.withForegroundPriority(
-      () => new Promise<void>((resolve) => { releaseForeground = resolve; }),
+      () =>
+        new Promise<void>((resolve) => {
+          releaseForeground = resolve;
+        }),
     );
     releaseFirst();
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -330,19 +373,22 @@ describe('DurableWorkRunner scheduling only', () => {
     const work = runner([participant({ id: 'maintenance', lane: 'MAINTENANCE' })]);
     const failure = Object.assign(new Error('foreground failed'), { code: 'FOREGROUND_FAILED' });
 
-    await expect(work.withForegroundPriority(() => Promise.reject(failure)))
-      .rejects.toBe(failure);
+    await expect(work.withForegroundPriority(() => Promise.reject(failure))).rejects.toBe(failure);
     expect(await work.runDueNow({ lanes: ['MAINTENANCE'] })).toBe(1);
   });
 
   it('admits due owner work immediately when the live runtime starts', async () => {
     vi.useFakeTimers();
     const trace: string[] = [];
-    const work = runner([participant({
-      id: 'startup-capture',
-      lane: 'CAPTURE',
-      execute: async () => { trace.push('captured'); },
-    })]);
+    const work = runner([
+      participant({
+        id: 'startup-capture',
+        lane: 'CAPTURE',
+        execute: async () => {
+          trace.push('captured');
+        },
+      }),
+    ]);
 
     work.start(60_000, { lanes: ['CAPTURE'] });
     await vi.waitFor(() => expect(trace).toEqual(['captured']));
@@ -353,11 +399,15 @@ describe('DurableWorkRunner scheduling only', () => {
   it('defers a registered lane until its first normal poll without losing due work', async () => {
     vi.useFakeTimers();
     const trace: string[] = [];
-    const work = runner([participant({
-      id: 'startup-maintenance',
-      lane: 'MAINTENANCE',
-      execute: async () => { trace.push('maintained'); },
-    })]);
+    const work = runner([
+      participant({
+        id: 'startup-maintenance',
+        lane: 'MAINTENANCE',
+        execute: async () => {
+          trace.push('maintained');
+        },
+      }),
+    ]);
 
     work.start(60_000, { lanes: ['MAINTENANCE'], initialPass: false });
     await Promise.resolve();
@@ -389,7 +439,9 @@ describe('DurableWorkRunner scheduling only', () => {
     const foreignClaim = participant({
       id: 'cognition',
       lane: 'MODEL',
-      execute: async () => { executed = true; },
+      execute: async () => {
+        executed = true;
+      },
     });
     foreignClaim.claimDue = () => [claim('read-models', 'one')];
 
@@ -404,13 +456,19 @@ describe('DurableWorkRunner scheduling only', () => {
     const broken: OwnerWorkParticipant = {
       participantId: 'broken',
       lane: 'CAPTURE',
-      claimDue: () => { throw Object.assign(new Error('broken'), { code: 'BROKEN_OWNER' }); },
+      claimDue: () => {
+        throw Object.assign(new Error('broken'), { code: 'BROKEN_OWNER' });
+      },
       renewClaim: () => false,
       executeClaim: () => Promise.resolve(),
       failClaim: () => undefined,
     };
     const healthy = participant({
-      id: 'healthy', lane: 'CAPTURE', execute: async () => { trace.push('healthy'); },
+      id: 'healthy',
+      lane: 'CAPTURE',
+      execute: async () => {
+        trace.push('healthy');
+      },
     });
 
     await expect(runner([broken, healthy]).runDueNow()).rejects.toMatchObject({ code: 'BROKEN_OWNER' });
@@ -424,16 +482,25 @@ describe('DurableWorkRunner scheduling only', () => {
     const blocked = participant({
       id: 'blocked',
       lane: 'CAPTURE',
-      execute: (_held, signal) => new Promise<void>((resolve) => {
-        signal.addEventListener('abort', () => { observedAbort = true; }, { once: true });
-        release = resolve;
-      }),
+      execute: (_held, signal) =>
+        new Promise<void>((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              observedAbort = true;
+            },
+            { once: true },
+          );
+          release = resolve;
+        }),
     });
     const work = runner([blocked]);
     work.start(10, { lanes: ['CAPTURE'] });
     await vi.advanceTimersByTimeAsync(10);
     let stopped = false;
-    const stopping = work.stop().then(() => { stopped = true; });
+    const stopping = work.stop().then(() => {
+      stopped = true;
+    });
     await Promise.resolve();
     expect(observedAbort).toBe(true);
     expect(stopped).toBe(false);
@@ -449,13 +516,19 @@ describe('DurableWorkRunner scheduling only', () => {
     const broken: OwnerWorkParticipant = {
       participantId: 'broken-capture',
       lane: 'CAPTURE',
-      claimDue: () => { throw Object.assign(new Error('broken'), { code: 'CAPTURE_BROKEN' }); },
+      claimDue: () => {
+        throw Object.assign(new Error('broken'), { code: 'CAPTURE_BROKEN' });
+      },
       renewClaim: () => false,
       executeClaim: () => Promise.resolve(),
       failClaim: () => undefined,
     };
     const maintenance = participant({
-      id: 'maintenance', lane: 'MAINTENANCE', execute: async () => { maintenanceRan = true; },
+      id: 'maintenance',
+      lane: 'MAINTENANCE',
+      execute: async () => {
+        maintenanceRan = true;
+      },
     });
     const work = runner([broken, maintenance], (lane, code) => failures.push([lane, code]));
     work.start(10, { lanes: ['CAPTURE', 'MAINTENANCE'] });

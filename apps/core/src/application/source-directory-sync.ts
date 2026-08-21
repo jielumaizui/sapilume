@@ -1,13 +1,6 @@
-import {
-  exactDataUseScope,
-  type DataUseGrant,
-} from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { exactDataUseScope, type DataUseGrant } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import type {
-  DirectoryBindingPreview,
-  DirectoryBindingRecord,
-  DirectoryScanOperationRecord,
-} from '../modules/source-evidence/source-directory-contract.js';
+import type { DirectoryBindingPreview, DirectoryBindingRecord, DirectoryScanOperationRecord } from '../modules/source-evidence/source-directory-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 
 /**
@@ -26,18 +19,15 @@ export class SourceDirectorySyncService {
   ) {}
 
   /** Read-only bounded preview; never creates a binding, grant or scan. */
-  previewDirectoryBinding(input: {
-    readonly userId: string;
-    readonly rootPath: string;
-  }): Promise<DirectoryBindingPreview> {
+  previewDirectoryBinding(input: { readonly userId: string; readonly rootPath: string }): Promise<DirectoryBindingPreview> {
     return this.dependencies.sourceEvidence.directorySync.previewDirectoryBinding(input);
   }
 
   /** Binds the canonical root and grants DIRECTORY_SYNC scoped to that exact binding. */
-  authorizeAndBindDirectory(input: {
-    readonly userId: string;
-    readonly rootPath: string;
-  }): { binding: DirectoryBindingRecord; grant: DataUseGrant } {
+  authorizeAndBindDirectory(input: { readonly userId: string; readonly rootPath: string }): {
+    binding: DirectoryBindingRecord;
+    grant: DataUseGrant;
+  } {
     return this.dependencies.transact(() => {
       const binding = this.dependencies.sourceEvidence.directorySync.bindDirectory(input);
       const grant = this.dependencies.dataLifecycle.grantUse({
@@ -54,10 +44,11 @@ export class SourceDirectorySyncService {
    * scan request commit in one cross-owner transaction. Repeating it with the
    * same root replays the existing binding, grant and active scan.
    */
-  authorizeBindAndScan(input: {
-    readonly userId: string;
-    readonly rootPath: string;
-  }): { binding: DirectoryBindingRecord; grant: DataUseGrant; scan: DirectoryScanOperationRecord } {
+  authorizeBindAndScan(input: { readonly userId: string; readonly rootPath: string }): {
+    binding: DirectoryBindingRecord;
+    grant: DataUseGrant;
+    scan: DirectoryScanOperationRecord;
+  } {
     return this.dependencies.transact(() => {
       const { binding, grant } = this.authorizeAndBindDirectory(input);
       const scan = this.dependencies.sourceEvidence.directorySync.requestDirectoryScan({

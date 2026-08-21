@@ -35,10 +35,12 @@ test('classifies every schema object and binds every index and trigger to a clas
 
 test('rejects missing, duplicate and incorrectly bound FTS entries', async (context) => {
   await context.test('missing object', () => {
-    const path = mutatedRegistry((objects) => objects.splice(
-      objects.findIndex((entry) => entry.objectName === 'cg_operations'),
-      1,
-    ));
+    const path = mutatedRegistry((objects) =>
+      objects.splice(
+        objects.findIndex((entry) => entry.objectName === 'cg_operations'),
+        1,
+      ),
+    );
     assert.throws(() => checkClassification({ registryPath: path }), /registry has 137 objects but schema has 138/u);
   });
   await context.test('duplicate object', () => {

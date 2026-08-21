@@ -10,10 +10,7 @@ import {
   type ConversationHistoryRangeReport,
   type ConversationHistoryReader,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
-import {
-  freePort,
-  loopbackHttp as http,
-} from '../../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -36,13 +33,16 @@ class RouteTestHistoryReader implements ConversationHistoryReader {
     nextCursor: string | null;
     complete: boolean;
   }> = [];
-  readonly events = new Map<string, readonly {
-    nativeTurnId: string;
-    eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
-    payload: string;
-    occurredAtMs: number | null;
-    stopCycle: number | null;
-  }[]>();
+  readonly events = new Map<
+    string,
+    readonly {
+      nativeTurnId: string;
+      eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED';
+      payload: string;
+      occurredAtMs: number | null;
+      stopCycle: number | null;
+    }[]
+  >();
   readonly describeCalls: Array<string | null> = [];
 
   async describeRanges(input: Parameters<ConversationHistoryReader['describeRanges']>[0]) {
@@ -52,9 +52,7 @@ class RouteTestHistoryReader implements ConversationHistoryReader {
     return {
       ranges: page.ranges.map((range) => {
         const rangeEvents = this.events.get(range.nativeRangeKey);
-        return rangeEvents === undefined || range.fidelity === 'UNAVAILABLE'
-          ? range
-          : { ...range, ...historyEventContentCut(rangeEvents) };
+        return rangeEvents === undefined || range.fidelity === 'UNAVAILABLE' ? range : { ...range, ...historyEventContentCut(rangeEvents) };
       }),
       nextCursor: page.nextCursor,
       complete: page.complete,
@@ -70,20 +68,12 @@ class RouteTestHistoryReader implements ConversationHistoryReader {
   }
 }
 
-function rangeReport(
-  nativeRangeKey: string,
-  fidelity: ConversationHistoryRangeReport['fidelity'],
-  plannedEventCount: number,
-): ConversationHistoryRangeReport {
-  const contentCut = fidelity === 'UNAVAILABLE'
-    ? { contentSha256: null, contentByteLength: 0 }
-    : historyEventContentCut([]);
+function rangeReport(nativeRangeKey: string, fidelity: ConversationHistoryRangeReport['fidelity'], plannedEventCount: number): ConversationHistoryRangeReport {
+  const contentCut = fidelity === 'UNAVAILABLE' ? { contentSha256: null, contentByteLength: 0 } : historyEventContentCut([]);
   return {
     nativeRangeKey,
     fidelity,
-    missingReason: fidelity === 'UNAVAILABLE' || fidelity === 'ORIGINAL_PARTIAL'
-      ? 'native log segment rotated away'
-      : null,
+    missingReason: fidelity === 'UNAVAILABLE' || fidelity === 'ORIGINAL_PARTIAL' ? 'native log segment rotated away' : null,
     compressionSource: fidelity === 'COMPRESSED' ? 'native compaction marker' : null,
     estimatedLossNote: fidelity === 'COMPRESSED' ? 'tool outputs folded into the summary' : null,
     plannedEventCount,
@@ -167,11 +157,7 @@ async function seedStream(core: RunningCore, reader: RouteTestHistoryReader, com
   }
 }
 
-async function operationTerminal(
-  core: RunningCore,
-  headers: Record<string, string>,
-  operationId: string,
-) {
+async function operationTerminal(core: RunningCore, headers: Record<string, string>, operationId: string) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const result = await http({
       port: core.port,
@@ -190,11 +176,13 @@ describe('conversation history routes', () => {
   it('discovers prior native sessions through the production composition after explicit authorization', async () => {
     const reader = new RouteTestHistoryReader();
     const source: CodexHistorySource = {
-      listSessions: async () => [{
-        nativeSessionId: 'prior-session',
-        archived: false,
-        updatedAtMs: 1,
-      }],
+      listSessions: async () => [
+        {
+          nativeSessionId: 'prior-session',
+          archived: false,
+          updatedAtMs: 1,
+        },
+      ],
       read: async ({ nativeSessionId }) => ({
         nativeSessionId,
         source: 'THREAD_READ',
@@ -247,8 +235,7 @@ describe('conversation history routes', () => {
     });
     const { core, commandHeaders } = await fixture(reader);
     const { stream } = await seedStream(core, reader, false);
-    const overview = core.stack.dataLifecycle.listUseOverviews()
-      .find(({ useKind }) => useKind === 'CONVERSATION_HISTORY_READ')!;
+    const overview = core.stack.dataLifecycle.listUseOverviews().find(({ useKind }) => useKind === 'CONVERSATION_HISTORY_READ')!;
     const grant = overview.grants.find(({ state }) => state === 'granted')!;
     core.stack.dataLifecycle.revokeGrant(grant.permissionId);
     reader.pages.push({ ranges: [], nextCursor: null, complete: true });
@@ -267,11 +254,7 @@ describe('conversation history routes', () => {
   it('lists streams, pages ranges and rejects unknown or unauthorized reads', async () => {
     const reader = new RouteTestHistoryReader();
     reader.pages.push({
-      ranges: [
-        rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 2),
-        rangeReport('compacted', 'COMPRESSED', 1),
-        rangeReport('lost', 'UNAVAILABLE', 0),
-      ],
+      ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 2), rangeReport('compacted', 'COMPRESSED', 1), rangeReport('lost', 'UNAVAILABLE', 0)],
       nextCursor: null,
       complete: true,
     });
@@ -382,8 +365,7 @@ describe('conversation history routes', () => {
     ]);
     const { core, readHeaders, commandHeaders } = await fixture(reader);
     const { stream } = await seedStream(core, reader);
-    const [range] = core.stack.sourceEvidence.conversationHistory
-      .listHistoryRanges(stream.historyStreamId);
+    const [range] = core.stack.sourceEvidence.conversationHistory.listHistoryRanges(stream.historyStreamId);
 
     const imported = await http({
       port: core.port,
@@ -401,13 +383,8 @@ describe('conversation history routes', () => {
 
     const terminal = await operationTerminal(core, readHeaders, operation.operationId);
     expect(terminal).toMatchObject({ state: 'COMPLETED', importedEventCount: 2 });
-    const revisions = core.stack.db.all<{ origin: string }>(
-      `SELECT origin FROM se_source_revisions ORDER BY revision_seq`,
-    );
-    expect(revisions.map((revision) => revision.origin)).toEqual([
-      'HISTORY_BACKFILL',
-      'HISTORY_BACKFILL',
-    ]);
+    const revisions = core.stack.db.all<{ origin: string }>(`SELECT origin FROM se_source_revisions ORDER BY revision_seq`);
+    expect(revisions.map((revision) => revision.origin)).toEqual(['HISTORY_BACKFILL', 'HISTORY_BACKFILL']);
 
     // A settled range refuses a second import with the 409 contract.
     const again = await http({
@@ -428,19 +405,20 @@ describe('conversation history routes', () => {
       nextCursor: null,
       complete: true,
     });
-    reader.events.set('compacted', [{
-      nativeTurnId: 'turn-summary',
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      payload: 'native summary',
-      occurredAtMs: 1,
-      stopCycle: 1,
-    }]);
+    reader.events.set('compacted', [
+      {
+        nativeTurnId: 'turn-summary',
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        payload: 'native summary',
+        occurredAtMs: 1,
+        stopCycle: 1,
+      },
+    ]);
     const { core, readHeaders, commandHeaders } = await fixture(reader);
     const { stream } = await seedStream(core, reader);
 
     // A COMPRESSED range refuses the direct import command.
-    const [range] = core.stack.sourceEvidence.conversationHistory
-      .listHistoryRanges(stream.historyStreamId);
+    const [range] = core.stack.sourceEvidence.conversationHistory.listHistoryRanges(stream.historyStreamId);
     const direct = await http({
       port: core.port,
       path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/imports`,
@@ -472,14 +450,16 @@ describe('conversation history routes', () => {
       connectorInstallationId: 'installation-1',
       surfaceId: 'tui',
       nativeSessionId: 'session-1',
-      ranges: [{
-        nativeRangeKey: 'compacted',
-        fidelity: 'COMPRESSED',
-        missingReason: null,
-        compressionSource: 'native compaction marker',
-        estimatedLossNote: 'tool outputs folded into the summary',
-        plannedEventCount: 1,
-      }],
+      ranges: [
+        {
+          nativeRangeKey: 'compacted',
+          fidelity: 'COMPRESSED',
+          missingReason: null,
+          compressionSource: 'native compaction marker',
+          estimatedLossNote: 'tool outputs folded into the summary',
+          plannedEventCount: 1,
+        },
+      ],
     });
     // The idempotent replay returns the same preview.
     const replay = await http({

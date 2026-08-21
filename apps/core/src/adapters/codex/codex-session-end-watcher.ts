@@ -40,17 +40,12 @@ interface SessionWatch {
   readonly request: CodexSessionEndWatchRequest;
 }
 
-function watchKey(
-  request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>,
-): string {
+function watchKey(request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>): string {
   return `${request.connectorInstallationId}\u0000${request.nativeSessionId}`;
 }
 
 function sameProcess(left: SessionWatch, right: CodexSessionEndWatchRequest): boolean {
-  return (
-    left.request.hostProcess.pid === right.hostProcess.pid &&
-    left.request.hostProcess.startedAt === right.hostProcess.startedAt
-  );
+  return left.request.hostProcess.pid === right.hostProcess.pid && left.request.hostProcess.startedAt === right.hostProcess.startedAt;
 }
 
 /**
@@ -110,9 +105,7 @@ export class SessionEndWatcher {
   }
 
   /** A real SessionEnd owns closure and retires the supplemental host-exit watch. */
-  async cancel(
-    request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>,
-  ): Promise<void> {
+  async cancel(request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>): Promise<void> {
     this.watches.delete(watchKey(request));
     this.clearTimerWhenIdle();
     if (this.watches.size === 0) await this.finishFailureEpisode();
@@ -158,9 +151,7 @@ export class SessionEndWatcher {
     if (snapshot.length === 0) return;
     let markers: ReadonlyMap<number, string>;
     try {
-      markers = await this.probe.readStartMarkers([
-        ...new Set(snapshot.map(([, watch]) => watch.request.hostProcess.pid)),
-      ]);
+      markers = await this.probe.readStartMarkers([...new Set(snapshot.map(([, watch]) => watch.request.hostProcess.pid))]);
     } catch (error) {
       const stillRelevant = snapshot.some(([key, watch]) => this.watches.get(key) === watch);
       if (!stillRelevant) {
@@ -170,19 +161,11 @@ export class SessionEndWatcher {
       await this.reportError(error);
       return;
     }
-    const results = await Promise.all(
-      snapshot.map(([key, watch]) =>
-        this.pollOne(key, watch, markers.get(watch.request.hostProcess.pid) ?? null),
-      ),
-    );
+    const results = await Promise.all(snapshot.map(([key, watch]) => this.pollOne(key, watch, markers.get(watch.request.hostProcess.pid) ?? null)));
     if (results.every(Boolean)) await this.finishFailureEpisode();
   }
 
-  private async pollOne(
-    key: string,
-    watch: SessionWatch,
-    marker: string | null,
-  ): Promise<boolean> {
+  private async pollOne(key: string, watch: SessionWatch, marker: string | null): Promise<boolean> {
     if (marker === watch.request.hostProcess.startedAt) return true;
     // A later Stop may have replaced this native session's host identity while
     // the old probe was in flight. Only the currently registered watch closes.

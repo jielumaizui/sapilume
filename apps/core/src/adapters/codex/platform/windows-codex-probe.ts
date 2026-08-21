@@ -1,16 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  CodexInstallationProbe,
-  CodexProbeResult,
-  CodexSurfaceProbe,
-} from '../codex-observation.js';
+import type { CodexInstallationProbe, CodexProbeResult, CodexSurfaceProbe } from '../codex-observation.js';
 import { probeCodexCliVersion } from '../codex-cli-process.js';
-import {
-  parseCodexVersionOutput,
-  probeCodexIdeExtension,
-  probeCodexInstallationId,
-} from './codex-probe-support.js';
+import { parseCodexVersionOutput, probeCodexIdeExtension, probeCodexInstallationId } from './codex-probe-support.js';
 
 const ABSENT_SURFACE: CodexSurfaceProbe = { version: null, error: null };
 
@@ -39,10 +31,7 @@ export class WindowsCodexProbe implements CodexInstallationProbe {
     };
   }
 
-  private cliSurface(input: {
-    versionOutput: string | null;
-    error: string | null;
-  }): CodexSurfaceProbe {
+  private cliSurface(input: { versionOutput: string | null; error: string | null }): CodexSurfaceProbe {
     if (input.error !== null) return { version: null, error: input.error };
     if (input.versionOutput === null) return ABSENT_SURFACE;
     const version = parseCodexVersionOutput(input.versionOutput);

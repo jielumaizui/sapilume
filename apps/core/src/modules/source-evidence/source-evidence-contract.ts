@@ -3,19 +3,10 @@ import type { SourceParserId } from './source-import-formats.js';
 import type { SourceParseWarning } from './source-parsers.js';
 import type { SourceSpanNativeLocator } from './source-span-locators.js';
 
-export const SourceKindSchema = z.enum([
-  'AGENT_CONVERSATION',
-  'FILE',
-  'VERIFIED_OBSERVATION',
-  'USER_COMMAND',
-]);
+export const SourceKindSchema = z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
-export const SourceLifecycleStateSchema = z.enum([
-  'ACTIVE',
-  'DELETE_PENDING',
-  'CONTENT_REMOVED',
-]);
+export const SourceLifecycleStateSchema = z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']);
 export type SourceLifecycleState = z.infer<typeof SourceLifecycleStateSchema>;
 
 export const SourceRecordSchema = z
@@ -34,24 +25,28 @@ export const SourceRecordSchema = z
   .strict();
 export type SourceRecord = z.infer<typeof SourceRecordSchema>;
 
-export const SourceOrganizationRecordSchema = z.object({
-  sourceId: z.string().min(1),
-  displayName: z.string().min(1).max(512).nullable(),
-  folderId: z.string().min(1).nullable(),
-  observedPathHint: z.string().min(1).nullable(),
-  organizationRevision: z.number().int().min(1),
-  updatedAtMs: z.number().int().nonnegative(),
-}).strict();
+export const SourceOrganizationRecordSchema = z
+  .object({
+    sourceId: z.string().min(1),
+    displayName: z.string().min(1).max(512).nullable(),
+    folderId: z.string().min(1).nullable(),
+    observedPathHint: z.string().min(1).nullable(),
+    organizationRevision: z.number().int().min(1),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
 export type SourceOrganizationRecord = z.infer<typeof SourceOrganizationRecordSchema>;
 
-export const SourceFolderRecordSchema = z.object({
-  folderId: z.string().min(1),
-  parentFolderId: z.string().min(1).nullable(),
-  displayName: z.string().min(1).max(512),
-  folderRevision: z.number().int().min(1),
-  createdAtMs: z.number().int().nonnegative(),
-  updatedAtMs: z.number().int().nonnegative(),
-}).strict();
+export const SourceFolderRecordSchema = z
+  .object({
+    folderId: z.string().min(1),
+    parentFolderId: z.string().min(1).nullable(),
+    displayName: z.string().min(1).max(512),
+    folderRevision: z.number().int().min(1),
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+  })
+  .strict();
 export type SourceFolderRecord = z.infer<typeof SourceFolderRecordSchema>;
 
 export const RevisionKindSchema = z.enum([
@@ -91,13 +86,7 @@ export const SourceRevisionRecordSchema = z
   .strict();
 export type SourceRevisionRecord = z.infer<typeof SourceRevisionRecordSchema>;
 
-export const EvidenceRoleSchema = z.enum([
-  'USER',
-  'AGENT_GENERATED',
-  'DOCUMENT',
-  'OBSERVATION',
-  'COMMAND',
-]);
+export const EvidenceRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']);
 export type EvidenceRole = z.infer<typeof EvidenceRoleSchema>;
 
 export const EvidenceRecordSchema = z
@@ -281,14 +270,7 @@ export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('EXACT_SPANS'),
-      purpose: z.enum([
-        'EXPLICIT_COMMAND',
-        'USER_INSPECTION',
-        'AUTOMATIC_COVERAGE',
-        'COGNITION_CONSOLIDATION',
-        'CONTEXT_ELIGIBILITY',
-        'CONTEXT_PACKAGING',
-      ]),
+      purpose: z.enum(['EXPLICIT_COMMAND', 'USER_INSPECTION', 'AUTOMATIC_COVERAGE', 'COGNITION_CONSOLIDATION', 'CONTEXT_ELIGIBILITY', 'CONTEXT_PACKAGING']),
       evidenceSpanIds: z.array(z.string().min(1)).min(1).max(EVIDENCE_READ_MAX_SPANS),
     })
     .strict(),
@@ -440,8 +422,14 @@ export const FileImportReceiptSchema = z
     primaryEvidenceSpanId: z.string().min(1),
     fileOriginId: z.string().min(1),
     mode: ImportFileModeSchema,
-    originalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullable(),
-    canonicalSha256: z.string().regex(/^sha256:[a-f0-9]{64}$/).nullable(),
+    originalSha256: z
+      .string()
+      .regex(/^sha256:[a-f0-9]{64}$/)
+      .nullable(),
+    canonicalSha256: z
+      .string()
+      .regex(/^sha256:[a-f0-9]{64}$/)
+      .nullable(),
     distillationOperationId: z.string().min(1).nullable(),
     terminalResult: z.string().min(1).nullable(),
     createdAtMs: z.number().int().nonnegative(),
@@ -462,10 +450,13 @@ export const IngestFileCommandSchema = z
     fileName: z.string().min(1).max(512),
     declaredMimeType: z.string().min(1).max(200),
     originalBytes: z.instanceof(Buffer),
-    target: z.object({
-      sourceId: z.string().min(1),
-      expectedSourceRevisionId: z.string().min(1),
-    }).strict().nullable(),
+    target: z
+      .object({
+        sourceId: z.string().min(1),
+        expectedSourceRevisionId: z.string().min(1),
+      })
+      .strict()
+      .nullable(),
     receivedAtMs: z.number().int().nonnegative(),
   })
   .strict()

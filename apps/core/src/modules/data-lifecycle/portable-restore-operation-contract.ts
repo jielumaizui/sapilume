@@ -1,8 +1,14 @@
 import type { PortableArchiveFileIdentityV1 } from '../../composition/portable-archive-file-identity.js';
 
 export const PORTABLE_RESTORE_OPERATION_STATES = [
-  'PREVIEWED', 'CONFIRMED', 'STAGING', 'VALIDATED',
-  'HANDOFF_PREPARED', 'HANDED_OFF', 'FAILED', 'CLEANUP_PENDING',
+  'PREVIEWED',
+  'CONFIRMED',
+  'STAGING',
+  'VALIDATED',
+  'HANDOFF_PREPARED',
+  'HANDED_OFF',
+  'FAILED',
+  'CLEANUP_PENDING',
 ] as const;
 
 export type PortableRestoreOperationState = (typeof PORTABLE_RESTORE_OPERATION_STATES)[number];
@@ -53,12 +59,7 @@ export interface PortableRestoreOperationStore {
     targetEmptyStateDigest: string;
     confirmedAtMs: number;
   }): boolean;
-  beginStaging(input: {
-    operationId: string;
-    stagingDataGenerationId: string;
-    stagingGenerationPathToken: string;
-    nowMs: number;
-  }): boolean;
+  beginStaging(input: { operationId: string; stagingDataGenerationId: string; stagingGenerationPathToken: string; nowMs: number }): boolean;
   markValidated(operationId: string, nowMs: number): boolean;
   prepareHandoff(operationId: string, handoffDigest: string, nowMs: number): boolean;
   markHandedOff(operationId: string, nowMs: number): boolean;

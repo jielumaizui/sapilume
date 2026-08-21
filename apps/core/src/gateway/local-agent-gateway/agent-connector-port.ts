@@ -21,21 +21,12 @@ export interface AgentConnectorPort {
   status(): AgentConnectorStatusResponse;
   bootstrap(request: AgentConnectorBootstrapRequest): Promise<AgentConnectorBootstrapResponse>;
   sessionEnded(request: AgentConnectorSessionEndedRequest): AgentConnectorSessionEndedResponse;
-  exchangePreflight(
-    request: AgentConnectorPreflightRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorPreflightResponse>;
-  exchangeEvent(
-    envelope: AgentConnectorEventEnvelope,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorAcceptance>;
+  exchangePreflight(request: AgentConnectorPreflightRequest, presentedSecret: string | undefined): Promise<AgentConnectorPreflightResponse>;
+  exchangeEvent(envelope: AgentConnectorEventEnvelope, presentedSecret: string | undefined): Promise<AgentConnectorAcceptance>;
   deliverContext(
     request: AgentConnectorContextDeliveryRequest,
     presentedSecret: string | undefined,
     signal: AbortSignal,
   ): Promise<AgentConnectorContextDeliveryResponse>;
-  replayContext(
-    request: AgentConnectorContextReplayRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorContextDeliveryResponse>;
+  replayContext(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse>;
 }

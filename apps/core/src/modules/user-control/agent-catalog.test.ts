@@ -1,32 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import {
-  AgentTypeIdSchema,
-  agentTypeId,
-} from './user-control-contract.js';
-import {
-  SUPPORTED_AGENT_CATALOG,
-  createSupportedAgentCatalog,
-} from './agent-catalog.js';
-import {
-  AgentProviderRegistry,
-  type AgentProvider,
-} from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import { AgentTypeIdSchema, agentTypeId } from './user-control-contract.js';
+import { SUPPORTED_AGENT_CATALOG, createSupportedAgentCatalog } from './agent-catalog.js';
+import { AgentProviderRegistry, type AgentProvider } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
-const CURRENT_SUPPORTED_AGENT_TYPES = [
-  'claude-code',
-  'codex',
-  'openclaw',
-  'hermes',
-  'opencode',
-  'cline',
-] as const;
+const CURRENT_SUPPORTED_AGENT_TYPES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'] as const;
 
-function provider(
-  id: string,
-  surfaceId = 'tui',
-  contractVersion = id === 'codex' ? String(AGENT_CONNECTOR_CONTRACT_VERSION) : 'test-v1',
-): AgentProvider {
+function provider(id: string, surfaceId = 'tui', contractVersion = id === 'codex' ? String(AGENT_CONNECTOR_CONTRACT_VERSION) : 'test-v1'): AgentProvider {
   const observation = {
     usable: false,
     installationId: null,
@@ -60,9 +40,7 @@ function provider(
 describe('open AgentTypeId and build-time catalog', () => {
   it('keeps the type vocabulary open while the current supported catalog is exact', () => {
     expect(AgentTypeIdSchema.parse('future-agent')).toBe('future-agent');
-    expect(SUPPORTED_AGENT_CATALOG.list().map((entry) => entry.agentType)).toEqual(
-      CURRENT_SUPPORTED_AGENT_TYPES,
-    );
+    expect(SUPPORTED_AGENT_CATALOG.list().map((entry) => entry.agentType)).toEqual(CURRENT_SUPPORTED_AGENT_TYPES);
     expect(SUPPORTED_AGENT_CATALOG.descriptor(agentTypeId('future-agent'))).toBeNull();
   });
 
@@ -83,18 +61,17 @@ describe('open AgentTypeId and build-time catalog', () => {
   });
 
   it('pins the current product, surface and version denominator exactly', () => {
-    expect(SUPPORTED_AGENT_CATALOG.list().map((descriptor) => [
-      descriptor.agentType,
-      descriptor.displayName,
-      descriptor.surfaces.map((surface) => [
-        surface.surfaceId,
-        surface.kind,
-        [...new Set(surface.evidence.flatMap((entry) => [
-          entry.productVersionRange.minimumInclusive,
-          entry.productVersionRange.maximumInclusive,
-        ]))],
+    expect(
+      SUPPORTED_AGENT_CATALOG.list().map((descriptor) => [
+        descriptor.agentType,
+        descriptor.displayName,
+        descriptor.surfaces.map((surface) => [
+          surface.surfaceId,
+          surface.kind,
+          [...new Set(surface.evidence.flatMap((entry) => [entry.productVersionRange.minimumInclusive, entry.productVersionRange.maximumInclusive]))],
+        ]),
       ]),
-    ])).toEqual([
+    ).toEqual([
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
       ['codex', 'Codex', [['tui', 'TUI', ['0.147.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.7.1-2']]]],
@@ -105,57 +82,55 @@ describe('open AgentTypeId and build-time catalog', () => {
   });
 
   it('preserves the version-bound platform limitations instead of flattening Agent status', () => {
-    const catalog = new Map<
-      string,
-      ReturnType<typeof SUPPORTED_AGENT_CATALOG.list>[number]
-    >(
+    const catalog = new Map<string, ReturnType<typeof SUPPORTED_AGENT_CATALOG.list>[number]>(
       SUPPORTED_AGENT_CATALOG.list().map((descriptor) => [descriptor.agentType, descriptor]),
     );
-    const evidence = (
-      agentType: string,
-      os: 'MACOS' | 'WINDOWS' | 'LINUX',
-      environment: 'NATIVE' | 'WSL' = 'NATIVE',
-    ) => catalog.get(agentType)!.surfaces.flatMap((surface) => surface.evidence)
-      .filter((entry) => entry.platform.os === os && entry.platform.environment === environment);
+    const evidence = (agentType: string, os: 'MACOS' | 'WINDOWS' | 'LINUX', environment: 'NATIVE' | 'WSL' = 'NATIVE') =>
+      catalog
+        .get(agentType)!
+        .surfaces.flatMap((surface) => surface.evidence)
+        .filter((entry) => entry.platform.os === os && entry.platform.environment === environment);
 
-    expect(evidence('codex', 'LINUX').every((entry) =>
-      entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED')).toBe(true);
-    expect(catalog.get('codex')!.surfaces.flatMap(({ evidence: entries }) => entries)
-      .every(({ contractVersion }) => contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION)))
-      .toBe(true);
-    expect(evidence('openclaw', 'MACOS').every((entry) =>
-      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
-      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
-      entry.contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION))).toBe(true);
-    expect(evidence('hermes', 'WINDOWS').every((entry) =>
-      entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);
-    expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) =>
-      entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);
-    expect(evidence('cline', 'MACOS').every((entry) =>
-      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
-      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED'))).toBe(true);
-    expect(evidence('cline', 'WINDOWS').every((entry) =>
-      entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
-      entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
-      entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'))).toBe(true);
+    expect(evidence('codex', 'LINUX').every((entry) => entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED')).toBe(true);
+    expect(
+      catalog
+        .get('codex')!
+        .surfaces.flatMap(({ evidence: entries }) => entries)
+        .every(({ contractVersion }) => contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+    ).toBe(true);
+    expect(
+      evidence('openclaw', 'MACOS').every(
+        (entry) =>
+          entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
+          entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
+          entry.contractVersion === String(AGENT_CONNECTOR_CONTRACT_VERSION),
+      ),
+    ).toBe(true);
+    expect(evidence('hermes', 'WINDOWS').every((entry) => entry.limitations.includes('WINDOWS_EARLY_BETA'))).toBe(true);
+    expect(evidence('opencode', 'WINDOWS', 'WSL').every((entry) => entry.limitations.includes('WSL_OPTION_AVAILABLE'))).toBe(true);
+    expect(
+      evidence('cline', 'MACOS').every(
+        (entry) => entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' && entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED'),
+      ),
+    ).toBe(true);
+    expect(
+      evidence('cline', 'WINDOWS').every(
+        (entry) =>
+          entry.evidenceGrade === 'IMPLEMENTED_VERIFICATION_PENDING' &&
+          entry.limitations.includes('USER_NOTICE_MODEL_MEDIATED') &&
+          entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'),
+      ),
+    ).toBe(true);
   });
 
   it('registers only real providers, rejects unknown/duplicate providers, and accepts a future provider without changing registry code', () => {
     const codex = provider('codex');
     const registry = new AgentProviderRegistry([codex]);
     expect(registry.resolve(agentTypeId('codex'))?.provider).toBe(codex);
-    expect(() => new AgentProviderRegistry([provider('future-agent')])).toThrow(
-      'AGENT_PROVIDER_NOT_IN_CATALOG',
-    );
-    expect(() => new AgentProviderRegistry([codex, codex])).toThrow(
-      'AGENT_PROVIDER_DUPLICATE',
-    );
-    expect(() => new AgentProviderRegistry([provider('codex', 'ide')])).toThrow(
-      'AGENT_PROVIDER_SURFACE_NOT_IN_CATALOG',
-    );
-    expect(() => new AgentProviderRegistry([provider('codex', 'tui', 'future-v1')])).toThrow(
-      'AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED',
-    );
+    expect(() => new AgentProviderRegistry([provider('future-agent')])).toThrow('AGENT_PROVIDER_NOT_IN_CATALOG');
+    expect(() => new AgentProviderRegistry([codex, codex])).toThrow('AGENT_PROVIDER_DUPLICATE');
+    expect(() => new AgentProviderRegistry([provider('codex', 'ide')])).toThrow('AGENT_PROVIDER_SURFACE_NOT_IN_CATALOG');
+    expect(() => new AgentProviderRegistry([provider('codex', 'tui', 'future-v1')])).toThrow('AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED');
 
     const futureBase = SUPPORTED_AGENT_CATALOG.list()[0]!;
     const futureCatalog = createSupportedAgentCatalog([
@@ -173,32 +148,40 @@ describe('open AgentTypeId and build-time catalog', () => {
         })),
       },
     ]);
-    expect(new AgentProviderRegistry([provider('future-agent')], futureCatalog).entries())
-      .toHaveLength(1);
+    expect(new AgentProviderRegistry([provider('future-agent')], futureCatalog).entries()).toHaveLength(1);
   });
 
   it('rejects malformed and duplicate descriptors at the one catalog owner', () => {
-    expect(() => createSupportedAgentCatalog([
-      ...SUPPORTED_AGENT_CATALOG.list(),
-      SUPPORTED_AGENT_CATALOG.list()[0],
-    ])).toThrow('SUPPORTED_AGENT_DUPLICATE');
-    expect(() => createSupportedAgentCatalog([{
-      agentType: 'future-agent',
-      displayName: 'Future Agent',
-      surfaces: [{ surfaceId: 'tui', kind: 'TUI', evidence: [] }],
-    }])).toThrow();
+    expect(() => createSupportedAgentCatalog([...SUPPORTED_AGENT_CATALOG.list(), SUPPORTED_AGENT_CATALOG.list()[0]])).toThrow('SUPPORTED_AGENT_DUPLICATE');
+    expect(() =>
+      createSupportedAgentCatalog([
+        {
+          agentType: 'future-agent',
+          displayName: 'Future Agent',
+          surfaces: [{ surfaceId: 'tui', kind: 'TUI', evidence: [] }],
+        },
+      ]),
+    ).toThrow();
   });
 
   it('rejects duplicate surfaces and duplicate version-bound evidence tuples', () => {
     const base = SUPPORTED_AGENT_CATALOG.list()[0]!;
-    expect(() => createSupportedAgentCatalog([{
-      ...base,
-      surfaces: [base.surfaces[0], base.surfaces[0]],
-    }])).toThrow('SUPPORTED_AGENT_SURFACE_DUPLICATE');
+    expect(() =>
+      createSupportedAgentCatalog([
+        {
+          ...base,
+          surfaces: [base.surfaces[0], base.surfaces[0]],
+        },
+      ]),
+    ).toThrow('SUPPORTED_AGENT_SURFACE_DUPLICATE');
     const surface = base.surfaces[0]!;
-    expect(() => createSupportedAgentCatalog([{
-      ...base,
-      surfaces: [{ ...surface, evidence: [surface.evidence[0], surface.evidence[0]] }],
-    }])).toThrow('SUPPORTED_AGENT_EVIDENCE_DUPLICATE');
+    expect(() =>
+      createSupportedAgentCatalog([
+        {
+          ...base,
+          surfaces: [{ ...surface, evidence: [surface.evidence[0], surface.evidence[0]] }],
+        },
+      ]),
+    ).toThrow('SUPPORTED_AGENT_EVIDENCE_DUPLICATE');
   });
 });

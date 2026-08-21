@@ -41,30 +41,16 @@ describe('directory sync panel model', () => {
   });
 
   it('renders the binding scope as the bound root path, never the raw UUID', () => {
-    const rootPaths = bindingRootPathById([
-      { bindingId: '9b1c2d5e-0000-4000-8000-000000000001', rootPath: '/Users/x/notes' },
-    ]);
-    expect(formatScopeBinding(
-      { mode: 'EXACT', value: '9b1c2d5e-0000-4000-8000-000000000001' },
-      rootPaths,
-      'any',
-    )).toBe('/Users/x/notes');
+    const rootPaths = bindingRootPathById([{ bindingId: '9b1c2d5e-0000-4000-8000-000000000001', rootPath: '/Users/x/notes' }]);
+    expect(formatScopeBinding({ mode: 'EXACT', value: '9b1c2d5e-0000-4000-8000-000000000001' }, rootPaths, 'any')).toBe('/Users/x/notes');
     // An unknown binding id falls back to the raw value (defensive honesty).
-    expect(formatScopeBinding({ mode: 'EXACT', value: 'binding-unknown' }, rootPaths, 'any'))
-      .toBe('binding-unknown');
+    expect(formatScopeBinding({ mode: 'EXACT', value: 'binding-unknown' }, rootPaths, 'any')).toBe('binding-unknown');
     expect(formatScopeBinding({ mode: 'ANY' }, rootPaths, 'any')).toBe('any');
   });
 
   it('marks the retire confirmation as a labelled alertdialog', () => {
     const markup = renderToStaticMarkup(
-      <RetireConfirmDialog
-        locale="en"
-        titleId="retire-title"
-        drainSourceCount={3}
-        busy={false}
-        onConfirm={() => undefined}
-        onCancel={() => undefined}
-      />,
+      <RetireConfirmDialog locale="en" titleId="retire-title" drainSourceCount={3} busy={false} onConfirm={() => undefined} onCancel={() => undefined} />,
     );
     expect(markup).toContain('role="alertdialog"');
     expect(markup).toContain('aria-labelledby="retire-title"');

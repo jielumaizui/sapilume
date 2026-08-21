@@ -20,11 +20,12 @@ async function unusedLoopbackPort() {
   assert.notEqual(address, null);
   assert.equal(typeof address, 'object');
   const port = address.port;
-  await new Promise((resolveClose, reject) => server.close((error) => error === undefined ? resolveClose() : reject(error)));
+  await new Promise((resolveClose, reject) => server.close((error) => (error === undefined ? resolveClose() : reject(error))));
   return port;
 }
 
 const childSource = `
+  const { request } = await import('node:http');
   const root = process.env.SAPILUME_SMOKE_ROOT;
   const dataDir = process.env.SAPILUME_SMOKE_DATA;
   const port = Number(process.env.SAPILUME_SMOKE_PORT);
@@ -44,10 +45,25 @@ const childSource = `
   };
   const core = await module.executeServeCommand({ dataDir, port, noOpen: true }, platform);
   try {
-    const health = await fetch(new URL('/health/live', core.url));
-    const ui = await fetch(core.url);
-    const html = await ui.text();
-    if (!health.ok || !ui.ok || !html.includes('<div id="root"></div>')) throw new Error('health or UI smoke failed');
+    const canonical = new URL(core.url);
+    const get = (path) => new Promise((resolve, reject) => {
+      const outgoing = request({
+        hostname: '127.0.0.1',
+        port,
+        path,
+        method: 'GET',
+        headers: { host: canonical.host },
+      }, (incoming) => {
+        const chunks = [];
+        incoming.on('data', (chunk) => chunks.push(chunk));
+        incoming.on('end', () => resolve({ status: incoming.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      outgoing.on('error', reject);
+      outgoing.end();
+    });
+    const health = await get('/health/live');
+    const ui = await get('/');
+    if (health.status !== 200 || ui.status !== 200 || !ui.body.includes('<div id="root"></div>')) throw new Error('health or UI smoke failed');
     process.stdout.write(JSON.stringify({ schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: health.status, ui: ui.status }));
   } finally {
     await core.close();
@@ -79,34 +95,36 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     cpSync(sourceRoot, copiedRoot, { recursive: true, dereference: false, verbatimSymlinks: true });
     mkdirSync(dataDir, { mode: 0o700 });
     const port = await unusedLoopbackPort();
-    const networkPermission = process.allowedNodeEnvironmentFlags.has('--allow-net')
-      ? ['--allow-net=127.0.0.1']
-      : [];
-    const result = spawnSync(process.execPath, [
-      '--permission',
-      `--allow-fs-read=${copiedRoot}`,
-      `--allow-fs-read=${dataDir}`,
-      `--allow-fs-write=${dataDir}`,
-      '--allow-child-process',
-      '--allow-addons',
-      ...networkPermission,
-      '--input-type=module',
-      '-e',
-      childSource,
-    ], {
-      cwd: sandbox,
-      encoding: 'utf8',
-      timeout: 25_000,
-      env: {
-        HOME: sandbox,
-        PATH: '',
-        NODE_PATH: '',
-        TMPDIR: sandbox,
-        SAPILUME_SMOKE_ROOT: copiedRoot,
-        SAPILUME_SMOKE_DATA: dataDir,
-        SAPILUME_SMOKE_PORT: String(port),
+    const networkPermission = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net=127.0.0.1'] : [];
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--permission',
+        `--allow-fs-read=${copiedRoot}`,
+        `--allow-fs-read=${dataDir}`,
+        `--allow-fs-write=${dataDir}`,
+        '--allow-child-process',
+        '--allow-addons',
+        ...networkPermission,
+        '--input-type=module',
+        '-e',
+        childSource,
+      ],
+      {
+        cwd: sandbox,
+        encoding: 'utf8',
+        timeout: 25_000,
+        env: {
+          HOME: sandbox,
+          PATH: '',
+          NODE_PATH: '',
+          TMPDIR: sandbox,
+          SAPILUME_SMOKE_ROOT: copiedRoot,
+          SAPILUME_SMOKE_DATA: dataDir,
+          SAPILUME_SMOKE_PORT: String(port),
+        },
       },
-    });
+    );
     assert.equal(result.signal, null, result.stderr);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: 200, ui: 200 });

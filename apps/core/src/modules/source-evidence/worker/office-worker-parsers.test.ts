@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildDocx,
-  buildPdf,
-  buildPdfWithoutTextLayer,
-  buildPptx,
-  buildXlsx,
-  withExternalRelationship,
-} from '../../../test-support/office-import-fixture.js';
-import {
-  OfficeParseInvalid,
-  OfficeParseNoTextLayer,
-  parseOfficeBlocks,
-} from './office-worker-parsers.js';
+import { buildDocx, buildPdf, buildPdfWithoutTextLayer, buildPptx, buildXlsx, withExternalRelationship } from '../../../test-support/office-import-fixture.js';
+import { OfficeParseInvalid, OfficeParseNoTextLayer, parseOfficeBlocks } from './office-worker-parsers.js';
 
 describe('office worker parsers', () => {
   it('extracts one canonical block per non-empty DOCX paragraph with paragraph locators', async () => {
@@ -26,7 +15,14 @@ describe('office worker parsers', () => {
 
   it('extracts one canonical block per non-empty XLSX cell with sheet/cell locators', async () => {
     const bytes = await buildXlsx([
-      { name: 'Summary', cells: [['A1', 'Alpha'], ['B1', 'Beta'], ['C1', '']] },
+      {
+        name: 'Summary',
+        cells: [
+          ['A1', 'Alpha'],
+          ['B1', 'Beta'],
+          ['C1', ''],
+        ],
+      },
       { name: 'Detail', cells: [['A2', 'Gamma']] },
     ]);
     const parsed = await parseOfficeBlocks('xlsx', bytes);
@@ -39,7 +35,12 @@ describe('office worker parsers', () => {
 
   it('extracts one canonical block per non-empty PPTX shape in presentation order', async () => {
     const bytes = await buildPptx([
-      { shapes: [['Title 1', 'Hello slide'], ['Notes 2', '']] },
+      {
+        shapes: [
+          ['Title 1', 'Hello slide'],
+          ['Notes 2', ''],
+        ],
+      },
       { shapes: [['Body 1', 'Second slide body']] },
     ]);
     const parsed = await parseOfficeBlocks('pptx', bytes);
@@ -51,9 +52,9 @@ describe('office worker parsers', () => {
 
   it('extracts HTML block text without scripts, styles or any network fetch', async () => {
     const bytes = Buffer.from(
-      '<!doctype html><html><head><title>Skipped title</title><style>p{color:red}</style></head>'
-      + '<body><h1>Heading</h1><div><p>First <b>bold</b> block</p><p>Second block</p></div>'
-      + '<script>fetch("https://evil.example")</script>loose inline</body></html>',
+      '<!doctype html><html><head><title>Skipped title</title><style>p{color:red}</style></head>' +
+        '<body><h1>Heading</h1><div><p>First <b>bold</b> block</p><p>Second block</p></div>' +
+        '<script>fetch("https://evil.example")</script>loose inline</body></html>',
       'utf8',
     );
     const parsed = await parseOfficeBlocks('html', bytes);
@@ -66,10 +67,7 @@ describe('office worker parsers', () => {
   });
 
   it('ignores a deceptive non-UTF-8 charset declaration and records a warning', async () => {
-    const bytes = Buffer.from(
-      '<html><head><meta charset="GBK"></head><body><p>中文正文</p></body></html>',
-      'utf8',
-    );
+    const bytes = Buffer.from('<html><head><meta charset="GBK"></head><body><p>中文正文</p></body></html>', 'utf8');
     const parsed = await parseOfficeBlocks('html', bytes);
     expect(parsed.warnings).toEqual(['HTML_FOREIGN_CHARSET_IGNORED']);
     expect(parsed.blocks[0]).toEqual({
@@ -93,13 +91,11 @@ describe('office worker parsers', () => {
   });
 
   it('rejects a PDF without a text layer as UNSUPPORTED instead of importing emptiness', async () => {
-    await expect(parseOfficeBlocks('pdf', buildPdfWithoutTextLayer()))
-      .rejects.toBeInstanceOf(OfficeParseNoTextLayer);
+    await expect(parseOfficeBlocks('pdf', buildPdfWithoutTextLayer())).rejects.toBeInstanceOf(OfficeParseNoTextLayer);
   });
 
   it('rejects bytes that are not a readable OOXML zip', async () => {
-    await expect(parseOfficeBlocks('docx', Buffer.from('not a zip at all', 'utf8')))
-      .rejects.toBeInstanceOf(OfficeParseInvalid);
+    await expect(parseOfficeBlocks('docx', Buffer.from('not a zip at all', 'utf8'))).rejects.toBeInstanceOf(OfficeParseInvalid);
   });
 
   it('rejects an OOXML zip whose required part is missing', async () => {
@@ -155,14 +151,9 @@ describe('office worker parsers', () => {
   });
 
   it('never fetches external OOXML relationships and records one warning', async () => {
-    const bytes = await withExternalRelationship(
-      await buildDocx(['Local body']),
-      'word/_rels/document.xml.rels',
-    );
+    const bytes = await withExternalRelationship(await buildDocx(['Local body']), 'word/_rels/document.xml.rels');
     const parsed = await parseOfficeBlocks('docx', bytes);
     expect(parsed.warnings).toEqual(['EXTERNAL_REFERENCE_SKIPPED']);
-    expect(parsed.blocks).toEqual([
-      { text: 'Local body', locator: { format: 'docx', paragraph: 1 } },
-    ]);
+    expect(parsed.blocks).toEqual([{ text: 'Local body', locator: { format: 'docx', paragraph: 1 } }]);
   });
 });

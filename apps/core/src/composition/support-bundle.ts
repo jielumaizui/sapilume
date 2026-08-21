@@ -106,9 +106,13 @@ export class SupportBundleService {
     const seed = randomBytes(32);
     const summary = receiptSummary(receipt);
     const checks = receipt.checks.slice(0, 256).map((check) => ({
-      checkId: check.checkId, area: check.area, status: check.status,
-      reasonCode: check.reasonCode, recoveryAction: check.recoveryAction,
-      durationMs: check.durationMs, facts: numericFacts(check.facts),
+      checkId: check.checkId,
+      area: check.area,
+      status: check.status,
+      reasonCode: check.reasonCode,
+      recoveryAction: check.recoveryAction,
+      durationMs: check.durationMs,
+      facts: numericFacts(check.facts),
     }));
     return {
       schema: 'SAPILUME_SUPPORT_BUNDLE_V1',
@@ -124,23 +128,35 @@ export class SupportBundleService {
         stale: receipt.stale,
       },
       summary: {
-        pendingJobs: summary.pendingJobs, failedJobs: summary.failedJobs,
+        pendingJobs: summary.pendingJobs,
+        failedJobs: summary.failedJobs,
         cognitionPending: summary.cognition.pendingOperations,
         cognitionFailed: summary.cognition.failedOperations,
-        readModels: Object.fromEntries(Object.entries(summary.readModels).map(([space, status]) => [space, {
-          ownerWatermark: status.ownerWatermark,
-          latestWrittenOwnerWatermark: status.latestWrittenOwnerWatermark,
-          backlogCount: status.backlogCount,
-          readiness: status.readiness,
-        }])),
+        readModels: Object.fromEntries(
+          Object.entries(summary.readModels).map(([space, status]) => [
+            space,
+            {
+              ownerWatermark: status.ownerWatermark,
+              latestWrittenOwnerWatermark: status.latestWrittenOwnerWatermark,
+              backlogCount: status.backlogCount,
+              readiness: status.readiness,
+            },
+          ]),
+        ),
       },
       checks,
-      findings: checks.filter((check) => check.status !== 'PASS').slice(0, 100).map((check) => ({
-        checkId: check.checkId, status: check.status, reasonCode: check.reasonCode,
-        recoveryAction: check.recoveryAction,
-      })),
+      findings: checks
+        .filter((check) => check.status !== 'PASS')
+        .slice(0, 100)
+        .map((check) => ({
+          checkId: check.checkId,
+          status: check.status,
+          reasonCode: check.reasonCode,
+          recoveryAction: check.recoveryAction,
+        })),
       events: summary.recentActivity.slice(0, 200).map((event) => ({
-        kind: event.kind, createdAtMs: event.createdAtMs,
+        kind: event.kind,
+        createdAtMs: event.createdAtMs,
       })),
     };
   }
@@ -176,7 +192,10 @@ export class SupportBundleService {
       if (!verified.equals(bytes)) throw invalid('independent reopen differs');
       scanSupportBundle(verified);
       const published = publishRegularFileNoFollow({
-        stagingPath: staged.path, stagingIdentity: staged, destination, invalid,
+        stagingPath: staged.path,
+        stagingIdentity: staged,
+        destination,
+        invalid,
       });
       unlinkRegularFileNoFollow(staged.path, staged, invalid);
       staged = null;

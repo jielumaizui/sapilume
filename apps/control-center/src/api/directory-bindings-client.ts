@@ -12,7 +12,7 @@ import {
   type DirectoryScanResponse,
   type RetireDirectoryBindingResponse,
 } from '@sapilume/core/control-center/directory-bindings-contract';
-import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
 /** Browser client for the directory binding vertical (P2-01C). */
 export class DirectoryBindingsClient {
@@ -20,9 +20,8 @@ export class DirectoryBindingsClient {
 
   previewDirectoryBinding(rootPath: string): Promise<DirectoryBindingPreviewResponse> {
     return this.transport.enqueueCommand('directory-binding-preview', async () =>
-      DirectoryBindingPreviewResponseSchema.parse(
-        await this.transport.command('/api/v1/directory-bindings/preview', { rootPath }),
-      ));
+      DirectoryBindingPreviewResponseSchema.parse(await this.transport.command('/api/v1/directory-bindings/preview', { rootPath })),
+    );
   }
 
   bindDirectory(input: { rootPath: string }): Promise<DirectoryBindingMutationResponse> {
@@ -32,16 +31,12 @@ export class DirectoryBindingsClient {
           rootPath: input.rootPath,
           confirm: true,
         }),
-      ));
+      ),
+    );
   }
 
   directoryBindings(signal?: AbortSignal): Promise<DirectoryBindingsResponse> {
-    return this.transport.read(
-      DirectoryBindingsResponseSchema,
-      '/api/v1/directory-bindings',
-      undefined,
-      signal,
-    );
+    return this.transport.read(DirectoryBindingsResponseSchema, '/api/v1/directory-bindings', undefined, signal);
   }
 
   directoryBinding(
@@ -49,36 +44,28 @@ export class DirectoryBindingsClient {
     input: { cursor?: string | undefined; limit?: number | undefined } = {},
     signal?: AbortSignal,
   ): Promise<DirectoryBindingDetailResponse> {
-    return this.transport.read(
-      DirectoryBindingDetailResponseSchema,
-      `/api/v1/directory-bindings/${encodeURIComponent(bindingId)}`,
-      queryOf(input),
-      signal,
-    );
+    return this.transport.read(DirectoryBindingDetailResponseSchema, `/api/v1/directory-bindings/${encodeURIComponent(bindingId)}`, queryOf(input), signal);
   }
 
   requestDirectoryScan(bindingId: string): Promise<DirectoryScanResponse> {
     return this.transport.enqueueCommand(`directory-scan:${bindingId}`, async () =>
       DirectoryScanResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/directory-bindings/${encodeURIComponent(bindingId)}/scans`,
-          { confirm: true },
-        ),
-      ));
+        await this.transport.command(`/api/v1/directory-bindings/${encodeURIComponent(bindingId)}/scans`, {
+          confirm: true,
+        }),
+      ),
+    );
   }
 
-  retireDirectoryBinding(
-    bindingId: string,
-    confirm: boolean,
-    expectedDrainSourceCount?: number,
-  ): Promise<RetireDirectoryBindingResponse> {
+  retireDirectoryBinding(bindingId: string, confirm: boolean, expectedDrainSourceCount?: number): Promise<RetireDirectoryBindingResponse> {
     return this.transport.enqueueCommand(`directory-retire:${bindingId}`, async () =>
       RetireDirectoryBindingResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/directory-bindings/${encodeURIComponent(bindingId)}/retire`,
-          { confirm, ...(expectedDrainSourceCount === undefined ? {} : { expectedDrainSourceCount }) },
-        ),
-      ));
+        await this.transport.command(`/api/v1/directory-bindings/${encodeURIComponent(bindingId)}/retire`, {
+          confirm,
+          ...(expectedDrainSourceCount === undefined ? {} : { expectedDrainSourceCount }),
+        }),
+      ),
+    );
   }
 }
 

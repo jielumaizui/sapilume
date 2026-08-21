@@ -14,13 +14,7 @@ import { diagnosticsClient } from '../api/diagnostics-client';
 import type { DiagnosticsFullResponse } from '@sapilume/core/control-center/diagnostics-contract';
 
 export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: PageEntryProps) {
-  const {
-    session,
-    loadMoreNeedsAttention,
-    refreshFailed,
-    cacheMaintenanceFailed,
-    refreshedAtMs,
-  } = useSession();
+  const { session, loadMoreNeedsAttention, refreshFailed, cacheMaintenanceFailed, refreshedAtMs } = useSession();
   const [checking, setChecking] = useState(false);
   const [loadingAttention, setLoadingAttention] = useState(false);
   const [attentionLoadFailed, setAttentionLoadFailed] = useState(false);
@@ -71,8 +65,7 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
       />
       {checkReceipt === null && !checkRequestFailed ? null : (
         <p aria-live="polite" className={primitives.hint}>
-          {t(checkRequestFailed || checkReceipt?.status === 'FAIL'
-            ? 'diagnosticsChecksFailed' : 'diagnosticsChecksComplete', locale)}
+          {t(checkRequestFailed || checkReceipt?.status === 'FAIL' ? 'diagnosticsChecksFailed' : 'diagnosticsChecksComplete', locale)}
         </p>
       )}
       {checkReceipt === null ? null : (
@@ -82,16 +75,16 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
             {checkReceipt.checks.map((check) => (
               <li key={check.checkId} data-diagnostic-status={check.status}>
                 <strong>{check.checkId}</strong>
-                <span>{check.status} · {check.reasonCode} · {check.recoveryAction}</span>
+                <span>
+                  {check.status} · {check.reasonCode} · {check.recoveryAction}
+                </span>
               </li>
             ))}
           </ul>
         </section>
       )}
       {refreshFailed ? <p role="alert">{t('refreshFailed', locale)}</p> : null}
-      {cacheMaintenanceFailed
-        ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p>
-        : null}
+      {cacheMaintenanceFailed ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p> : null}
       <DiagnosticsSummary session={session} locale={locale} observedAtMs={refreshedAtMs} />
       <NeedsAttentionPanel
         issues={session.needsAttention.issues}

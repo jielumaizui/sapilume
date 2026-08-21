@@ -9,9 +9,7 @@ if (process.platform !== 'darwin') {
   throw new Error('test:macos-real is supported only on macOS');
 }
 if (process.env[authorizationVariable] !== '1') {
-  throw new Error(
-    `real macOS integration is opt-in; review its Keychain/launchd scope, then rerun with ${authorizationVariable}=1`,
-  );
+  throw new Error(`real macOS integration is opt-in; review its Keychain/launchd scope, then rerun with ${authorizationVariable}=1`);
 }
 
 const uid = process.getuid?.() ?? 501;
@@ -48,29 +46,17 @@ for (const [signal, exitCode] of signalHandlers) {
 }
 
 try {
-  child = spawn(
-    'pnpm',
-    [
-      '--filter',
-      '@sapilume/core',
-      'exec',
-      'vitest',
-      'run',
-      '--config',
-      'vitest.macos-real.config.ts',
-    ],
-    {
-      cwd: resolve(import.meta.dirname, '..'),
-      env: {
-        ...process.env,
-        SAPILUME_MACOS_REAL_TESTS: '1',
-        SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,
-        SAPILUME_MACOS_REAL_KEYCHAIN: keychainPath,
-        SAPILUME_MACOS_REAL_LAUNCHD_LABEL: launchdLabel,
-      },
-      stdio: 'inherit',
+  child = spawn('pnpm', ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'], {
+    cwd: resolve(import.meta.dirname, '..'),
+    env: {
+      ...process.env,
+      SAPILUME_MACOS_REAL_TESTS: '1',
+      SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,
+      SAPILUME_MACOS_REAL_KEYCHAIN: keychainPath,
+      SAPILUME_MACOS_REAL_LAUNCHD_LABEL: launchdLabel,
     },
-  );
+    stdio: 'inherit',
+  });
   const exitCode = await new Promise((resolveExit, rejectExit) => {
     child.once('error', rejectExit);
     child.once('exit', (code, signal) => {

@@ -16,7 +16,9 @@ function codec(ownerId: PortableOwnerId, ownerOrdinal: number): PortableOwnerCod
     writeCompatibility: 1,
     readCompatibility: [1],
     collectOriginFacts: function* () {},
-    estimate: () => { throw new Error('not used by registry validation'); },
+    estimate: () => {
+      throw new Error('not used by registry validation');
+    },
     records: () => [],
     restore: () => {},
   };
@@ -36,12 +38,12 @@ describe('portable owner registry', () => {
     const cases: readonly PortableOwnerCodec[][] = [
       valid.slice(0, 3),
       [...valid, codec('cognition', 3)],
-      valid.map((entry, index) => index === 1 ? { ...entry, ownerId: 'user-control' } as PortableOwnerCodec : entry),
-      valid.map((entry, index) => index === 2 ? { ...entry, ownerOrdinal: 3 } as PortableOwnerCodec : entry),
-      valid.map((entry, index) => index === 0 ? { ...entry, segmentVersion: 2 } as unknown as PortableOwnerCodec : entry),
-      valid.map((entry, index) => index === 3 ? { ...entry, criticality: 'BEST_EFFORT' } as unknown as PortableOwnerCodec : entry),
-      valid.map((entry, index) => index === 1 ? { ...entry, writeCompatibility: 2 } as unknown as PortableOwnerCodec : entry),
-      valid.map((entry, index) => index === 2 ? { ...entry, readCompatibility: [2] } as unknown as PortableOwnerCodec : entry),
+      valid.map((entry, index) => (index === 1 ? ({ ...entry, ownerId: 'user-control' } as PortableOwnerCodec) : entry)),
+      valid.map((entry, index) => (index === 2 ? ({ ...entry, ownerOrdinal: 3 } as PortableOwnerCodec) : entry)),
+      valid.map((entry, index) => (index === 0 ? ({ ...entry, segmentVersion: 2 } as unknown as PortableOwnerCodec) : entry)),
+      valid.map((entry, index) => (index === 3 ? ({ ...entry, criticality: 'BEST_EFFORT' } as unknown as PortableOwnerCodec) : entry)),
+      valid.map((entry, index) => (index === 1 ? ({ ...entry, writeCompatibility: 2 } as unknown as PortableOwnerCodec) : entry)),
+      valid.map((entry, index) => (index === 2 ? ({ ...entry, readCompatibility: [2] } as unknown as PortableOwnerCodec) : entry)),
     ];
 
     for (const candidate of cases) {

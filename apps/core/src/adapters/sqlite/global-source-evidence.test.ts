@@ -5,10 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
-import {
-  SourceEvidenceEventConflict,
-  SourceFileImportDeleted,
-} from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceEvidenceEventConflict, SourceFileImportDeleted } from '../../modules/source-evidence/source-evidence-values.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
@@ -44,14 +41,8 @@ function harness() {
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
-  database.run(
-    `INSERT INTO uc_users VALUES (?, 'en', 'done', 1, 1)`,
-    'user-1',
-  );
-  database.run(
-    `INSERT INTO uc_agent_registrations VALUES (?, 'codex', 'primary', 1, 1)`,
-    'agent-1',
-  );
+  database.run(`INSERT INTO uc_users VALUES (?, 'en', 'done', 1, 1)`, 'user-1');
+  database.run(`INSERT INTO uc_agent_registrations VALUES (?, 'codex', 'primary', 1, 1)`, 'agent-1');
   const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   const exactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: repository.exactQuoteIndex,
@@ -84,44 +75,50 @@ describe('global SourceEvidence owner', () => {
     const { database, sourceEvidence } = harness();
     const payload = 'hello global cognition';
     const payloadHash = sha256(payload);
-    const accepted = sourceEvidence.connectorCapture.accept({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: 'request-1',
-      agentSessionGeneration: 1,
-      permissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: payloadHash,
-      payload,
-      cwdHint: '/synthetic/hint',
-      occurredAtMs: 1,
-      capturedAtMs: 2,
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-    const replayAcceptance = sourceEvidence.connectorCapture.accept({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: 'request-2',
-      agentSessionGeneration: 2,
-      permissionGeneration: 2,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: payloadHash,
-      payload,
-      cwdHint: '/changed/relevance/hint',
-      occurredAtMs: 1,
-      capturedAtMs: 3,
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    const accepted = sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        origin: 'LIVE',
+        bridgeRequestId: 'request-1',
+        agentSessionGeneration: 1,
+        permissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: payloadHash,
+        payload,
+        cwdHint: '/synthetic/hint',
+        occurredAtMs: 1,
+        capturedAtMs: 2,
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
+    const replayAcceptance = sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        origin: 'LIVE',
+        bridgeRequestId: 'request-2',
+        agentSessionGeneration: 2,
+        permissionGeneration: 2,
+        deletionGenerationObserved: 0,
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: payloadHash,
+        payload,
+        cwdHint: '/changed/relevance/hint',
+        occurredAtMs: 1,
+        capturedAtMs: 3,
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
     expect(replayAcceptance).toEqual({ ...accepted, outcome: 'NO_CHANGE_IDEMPOTENT' });
 
     const command = {
@@ -145,35 +142,34 @@ describe('global SourceEvidence owner', () => {
     const replayed = sourceEvidence.connectorCapture.capture(command);
 
     const claim = sourceEvidence.connectorCapture.claim(accepted.inboxId!, 30_000)!;
-    sourceEvidence.connectorCapture.complete(
-      accepted.inboxId!,
-      claim.claimToken,
-      committed.sourceRevisionId,
-    );
+    sourceEvidence.connectorCapture.complete(accepted.inboxId!, claim.claimToken, committed.sourceRevisionId);
     expect(sourceEvidence.connectorCapture.inbox(accepted.inboxId!)).toMatchObject({
       status: 'committed',
       payload: null,
     });
     expect(sourceEvidence.connectorCapture.purgeTerminal(Date.now() + 1, 10)).toBe(1);
-    const replayAfterReceiptPurge = sourceEvidence.connectorCapture.accept({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: 'request-after-purge',
-      agentSessionGeneration: 3,
-      permissionGeneration: 3,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: payloadHash,
-      payload,
-      cwdHint: null,
-      occurredAtMs: 1,
-      capturedAtMs: 4,
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    const replayAfterReceiptPurge = sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        origin: 'LIVE',
+        bridgeRequestId: 'request-after-purge',
+        agentSessionGeneration: 3,
+        permissionGeneration: 3,
+        deletionGenerationObserved: 0,
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: payloadHash,
+        payload,
+        cwdHint: null,
+        occurredAtMs: 1,
+        capturedAtMs: 4,
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
 
     expect(committed.outcome).toBe('COMMITTED');
     expect(replayed).toEqual({ ...committed, outcome: 'REPLAYED' });
@@ -187,11 +183,13 @@ describe('global SourceEvidence owner', () => {
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_connector_inbox')?.count).toBe(0);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_sources')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_source_revisions')?.count).toBe(1);
-    expect(sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'USER_INSPECTION',
-      evidenceSpanIds: [committed.evidenceSpanId],
-    }).spans[0]).toMatchObject({ quote: payload, eligibleForCognition: true });
+    expect(
+      sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        purpose: 'USER_INSPECTION',
+        evidenceSpanIds: [committed.evidenceSpanId],
+      }).spans[0],
+    ).toMatchObject({ quote: payload, eligibleForCognition: true });
   });
 
   it('persists an adapter continuity cursor or typed gap with the canonical connector turn', () => {
@@ -216,30 +214,41 @@ describe('global SourceEvidence owner', () => {
       capturedAtMs: 1,
     };
 
-    const accepted = sourceEvidence.connectorCapture.accept({ ...common, nativeCursor: 'cursor-9' }, {
-      maxPendingEvents: 10,
-      maxPendingPayloadBytes: 10_000,
-    });
+    const accepted = sourceEvidence.connectorCapture.accept(
+      { ...common, nativeCursor: 'cursor-9' },
+      {
+        maxPendingEvents: 10,
+        maxPendingPayloadBytes: 10_000,
+      },
+    );
     expect(sourceEvidence.connectorCapture.findEvent(common)).toMatchObject({
       connectorTurnId: accepted.connectorTurnId,
       nativeCursor: 'cursor-9',
       continuityGap: null,
     });
-    sourceEvidence.connectorCapture.accept({
-      ...common,
-      nativeTurnId: 'native-turn-gap',
-      bridgeRequestId: 'request-gap',
-      nativeCursor: null,
-      continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-9' },
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    sourceEvidence.connectorCapture.accept(
+      {
+        ...common,
+        nativeTurnId: 'native-turn-gap',
+        bridgeRequestId: 'request-gap',
+        nativeCursor: null,
+        continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-9' },
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
     expect(sourceEvidence.connectorCapture.findEvent({ ...common, nativeTurnId: 'native-turn-gap' })).toMatchObject({
       nativeCursor: null,
       continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-9' },
     });
-    expect(() => sourceEvidence.connectorCapture.accept({
-      ...common,
-      continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-8' },
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 })).toThrow(SourceEvidenceEventConflict);
+    expect(() =>
+      sourceEvidence.connectorCapture.accept(
+        {
+          ...common,
+          continuityGap: { code: 'CORE_UNREACHABLE', afterCursor: 'cursor-8' },
+        },
+        { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+      ),
+    ).toThrow(SourceEvidenceEventConflict);
   });
 
   it('orders one native turn before its Stop and recovers an expired owner claim', () => {
@@ -257,24 +266,30 @@ describe('global SourceEvidence owner', () => {
       capturedAtMs: 1,
       origin: 'LIVE',
     } as const;
-    const prompt = sourceEvidence.connectorCapture.accept({
-      ...common,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      bridgeRequestId: 'request-user',
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: sha256('prompt'),
-      payload: 'prompt',
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-    const stop = sourceEvidence.connectorCapture.accept({
-      ...common,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      bridgeRequestId: 'request-stop',
-      stopCycle: 1,
-      stopHookActive: true,
-      payloadSha256: sha256('answer'),
-      payload: 'answer',
-    }, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    const prompt = sourceEvidence.connectorCapture.accept(
+      {
+        ...common,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        bridgeRequestId: 'request-user',
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: sha256('prompt'),
+        payload: 'prompt',
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
+    const stop = sourceEvidence.connectorCapture.accept(
+      {
+        ...common,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        bridgeRequestId: 'request-stop',
+        stopCycle: 1,
+        stopHookActive: true,
+        payloadSha256: sha256('answer'),
+        payload: 'answer',
+      },
+      { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 },
+    );
 
     expect(sourceEvidence.connectorCapture.hasEarlierEvent(stop.inboxId!)).toBe(true);
     expect(sourceEvidence.connectorCapture.claim(stop.inboxId!, 30_000)).toBeNull();
@@ -356,21 +371,22 @@ describe('global SourceEvidence owner', () => {
       limit: 1,
     })!;
     expect(focusedPage.focusEvidenceSpanId).toBe(secondPage.spans[0]!.evidenceSpanId);
-    expect(focusedPage.spans.map((span) => span.evidenceSpanId)).toEqual([
-      secondPage.spans[0]!.evidenceSpanId,
-      firstPage.spans[0]!.evidenceSpanId,
-    ]);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_exact_quote_documents AS document
+    expect(focusedPage.spans.map((span) => span.evidenceSpanId)).toEqual([secondPage.spans[0]!.evidenceSpanId, firstPage.spans[0]!.evidenceSpanId]);
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM se_exact_quote_documents AS document
        JOIN se_source_revisions AS revision
          ON revision.source_revision_id = document.source_revision_id
        WHERE revision.source_id = ?`,
-      committed.sourceId,
-    )?.count).toBe(0);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_exact_quote_index
+        committed.sourceId,
+      )?.count,
+    ).toBe(0);
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM se_exact_quote_index
        WHERE se_exact_quote_index MATCH '"alpha"'`,
-    )?.count).toBe(0);
+      )?.count,
+    ).toBe(0);
     await expect(commitFileFixture(sourceEvidence, command)).rejects.toThrow(SourceFileImportDeleted);
     const recreated = await commitFileFixture(sourceEvidence, {
       ...command,
@@ -386,19 +402,21 @@ describe('global SourceEvidence owner', () => {
       sourceDeletedAtMs: expect.any(Number),
     });
     // The representation survives content removal; only the payload is erased.
-    expect(database.get(
-      `SELECT representation.output_content_object_id AS contentId, content.payload AS payload
+    expect(
+      database.get(
+        `SELECT representation.output_content_object_id AS contentId, content.payload AS payload
        FROM se_source_representations AS representation
        JOIN se_source_revisions AS revision USING (source_revision_id)
        JOIN se_content_objects AS content
          ON content.content_id = representation.output_content_object_id
        WHERE revision.source_id = ?`,
-      committed.sourceId,
-    )).toEqual({ contentId: expect.any(String), payload: null });
-    expect(database.get(
-      'SELECT display_name, observed_path_hint FROM se_source_organizations WHERE source_id = ?',
-      committed.sourceId,
-    )).toEqual({ display_name: 'notes.md', observed_path_hint: null });
+        committed.sourceId,
+      ),
+    ).toEqual({ contentId: expect.any(String), payload: null });
+    expect(database.get('SELECT display_name, observed_path_hint FROM se_source_organizations WHERE source_id = ?', committed.sourceId)).toEqual({
+      display_name: 'notes.md',
+      observed_path_hint: null,
+    });
   });
 
   it('derives exactly one representation per FILE revision through the parser registry', async () => {
@@ -421,12 +439,14 @@ describe('global SourceEvidence owner', () => {
       'SELECT content_id FROM se_source_revisions WHERE source_revision_id = ?',
       committed.sourceRevisionId,
     )!;
-    expect(database.get(
-      `SELECT parser_id, parser_version, input_byte_length, input_sha256,
+    expect(
+      database.get(
+        `SELECT parser_id, parser_version, input_byte_length, input_sha256,
               output_content_object_id, output_sha256, warnings_json, created_at_ms
        FROM se_source_representations WHERE source_revision_id = ?`,
-      committed.sourceRevisionId,
-    )).toEqual({
+        committed.sourceRevisionId,
+      ),
+    ).toEqual({
       parser_id: 'markdown',
       parser_version: 1,
       input_byte_length: original.length,
@@ -448,14 +468,14 @@ describe('global SourceEvidence owner', () => {
       displayName: 'plain.txt',
     });
     const textCommitted = await commitFileFixture(sourceEvidence, textCommand);
-    expect(database.get(
-      `SELECT parser_id, warnings_json FROM se_source_representations
+    expect(
+      database.get(
+        `SELECT parser_id, warnings_json FROM se_source_representations
        WHERE source_revision_id = ?`,
-      textCommitted.sourceRevisionId,
-    )).toEqual({ parser_id: 'text', warnings_json: '[]' });
-    expect(database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM se_source_representations',
-    )?.count).toBe(2);
+        textCommitted.sourceRevisionId,
+      ),
+    ).toEqual({ parser_id: 'text', warnings_json: '[]' });
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_source_representations')?.count).toBe(2);
     // Every span stays byte-exact against the representation output payload.
     const spans = database.all<{
       quote_sha256: string;
@@ -473,9 +493,7 @@ describe('global SourceEvidence owner', () => {
     );
     expect(spans.length).toBeGreaterThan(0);
     for (const span of spans) {
-      expect(createHash('sha256')
-        .update(span.payload.subarray(span.start_utf8_byte, span.end_utf8_byte))
-        .digest('hex')).toBe(span.quote_sha256);
+      expect(createHash('sha256').update(span.payload.subarray(span.start_utf8_byte, span.end_utf8_byte)).digest('hex')).toBe(span.quote_sha256);
     }
   });
 
@@ -486,8 +504,7 @@ describe('global SourceEvidence owner', () => {
       BEGIN SELECT RAISE(ABORT, 'synthetic representation failure'); END;
     `);
 
-    await expect(commitFileFixture(sourceEvidence, fileCommand('rollback body')))
-      .rejects.toThrow('synthetic representation failure');
+    await expect(commitFileFixture(sourceEvidence, fileCommand('rollback body'))).rejects.toThrow('synthetic representation failure');
 
     for (const table of [
       'se_sources',
@@ -498,8 +515,7 @@ describe('global SourceEvidence owner', () => {
       'se_import_receipts',
       'se_source_representations',
     ] as const) {
-      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
-        .toBe(0);
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
     }
   });
 
@@ -516,28 +532,29 @@ describe('global SourceEvidence owner', () => {
     const second = await commitFileFixture(sourceEvidence, secondCommand);
 
     await convergeExactQuoteIndex(exactQuoteIndex);
-    expect(database.all(
-      `SELECT document.source_revision_id AS revisionId
+    expect(
+      database.all(
+        `SELECT document.source_revision_id AS revisionId
        FROM se_exact_quote_documents AS document
        ORDER BY document.source_revision_id`,
-    )).toEqual([{ revisionId: second.sourceRevisionId }]);
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'first' }))
-      .resolves.toEqual({ outcome: 'NOT_FOUND' });
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'second' }))
-      .resolves.toMatchObject({ outcome: 'UNIQUE' });
+      ),
+    ).toEqual([{ revisionId: second.sourceRevisionId }]);
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'first' })).resolves.toEqual({ outcome: 'NOT_FOUND' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'second' })).resolves.toMatchObject({ outcome: 'UNIQUE' });
 
     expect(second.sourceId).toBe(first.sourceId);
     expect(second.sourceRevisionId).not.toBe(first.sourceRevisionId);
-    expect(database.all(
-      `SELECT source_revision_id AS id, parent_source_revision_id AS parent, revision_seq AS seq
+    expect(
+      database.all(
+        `SELECT source_revision_id AS id, parent_source_revision_id AS parent, revision_seq AS seq
        FROM se_source_revisions WHERE source_id = ? ORDER BY revision_seq`,
-      first.sourceId,
-    )).toEqual([
+        first.sourceId,
+      ),
+    ).toEqual([
       { id: first.sourceRevisionId, parent: null, seq: 1 },
       { id: second.sourceRevisionId, parent: first.sourceRevisionId, seq: 2 },
     ]);
-    expect(sourceEvidence.inspectSource(first.sourceId)?.latestRevision?.sourceRevisionId)
-      .toBe(second.sourceRevisionId);
+    expect(sourceEvidence.inspectSource(first.sourceId)?.latestRevision?.sourceRevisionId).toBe(second.sourceRevisionId);
     await expect(commitFileFixture(sourceEvidence, firstCommand)).resolves.toMatchObject({
       outcome: 'REPLAYED',
       sourceRevisionId: first.sourceRevisionId,
@@ -550,11 +567,16 @@ describe('global SourceEvidence owner', () => {
       evidenceId: second.evidenceId,
       evidenceSpanId: second.evidenceSpanId,
     });
-    await expect(commitFileFixture(sourceEvidence, fileCommand('stale', {
-      importRequestId: 'import-stale',
-      fileOriginId: null,
-      target: { sourceId: first.sourceId, expectedSourceRevisionId: first.sourceRevisionId },
-    }))).rejects.toThrowError(expect.objectContaining({ code: 'SOURCE_FILE_REVISION_CONFLICT' }));
+    await expect(
+      commitFileFixture(
+        sourceEvidence,
+        fileCommand('stale', {
+          importRequestId: 'import-stale',
+          fileOriginId: null,
+          target: { sourceId: first.sourceId, expectedSourceRevisionId: first.sourceRevisionId },
+        }),
+      ),
+    ).rejects.toThrowError(expect.objectContaining({ code: 'SOURCE_FILE_REVISION_CONFLICT' }));
   });
 
   it('rebuilds a failed exact index from its frozen first document identity', async () => {
@@ -566,12 +588,11 @@ describe('global SourceEvidence owner', () => {
     }
     expect(sourceEvidence.exactQuoteIndexReadiness()).toBe('FAILED');
     expect(exactQuoteIndex.rebuildIfFailed(Date.now())).toBe(1);
-    expect(database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM se_exact_quote_documents',
-    )).toEqual({ count: 1 });
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_exact_quote_documents')).toEqual({
+      count: 1,
+    });
     await convergeExactQuoteIndex(exactQuoteIndex);
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'rebuild' }))
-      .resolves.toMatchObject({ outcome: 'UNIQUE' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'rebuild' })).resolves.toMatchObject({ outcome: 'UNIQUE' });
   });
 
   it('uses folder and organization CAS without changing Source or content revision identity', async () => {
@@ -579,12 +600,14 @@ describe('global SourceEvidence owner', () => {
     const imported = await commitFileFixture(sourceEvidence, fileCommand('folder content'));
     const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: ' Root ' });
     const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'Child' });
-    expect(() => sourceEvidence.updateSourceFolder({
-      folderId: root.folderId,
-      parentFolderId: child.folderId,
-      displayName: root.displayName,
-      expectedFolderRevision: root.folderRevision,
-    })).toThrowError(expect.objectContaining({ code: 'SOURCE_FOLDER_CONFLICT' }));
+    expect(() =>
+      sourceEvidence.updateSourceFolder({
+        folderId: root.folderId,
+        parentFolderId: child.folderId,
+        displayName: root.displayName,
+        expectedFolderRevision: root.folderRevision,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'SOURCE_FOLDER_CONFLICT' }));
 
     const organized = sourceEvidence.organizeSource({
       sourceId: imported.sourceId,
@@ -593,20 +616,20 @@ describe('global SourceEvidence owner', () => {
       expectedOrganizationRevision: 1,
     });
     expect(organized).toMatchObject({ organizationRevision: 2, folderId: root.folderId });
-    expect(() => sourceEvidence.organizeSource({
-      sourceId: imported.sourceId,
-      displayName: 'stale.md',
-      folderId: null,
-      expectedOrganizationRevision: 1,
-    })).toThrowError(expect.objectContaining({ code: 'SOURCE_ORGANIZATION_CONFLICT' }));
+    expect(() =>
+      sourceEvidence.organizeSource({
+        sourceId: imported.sourceId,
+        displayName: 'stale.md',
+        folderId: null,
+        expectedOrganizationRevision: 1,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'SOURCE_ORGANIZATION_CONFLICT' }));
 
     sourceEvidence.deleteSourceFolder({
       folderId: root.folderId,
       expectedFolderRevision: root.folderRevision,
     });
-    expect(sourceEvidence.listSourceFolders()).toEqual([
-      expect.objectContaining({ folderId: child.folderId, parentFolderId: null, folderRevision: 2 }),
-    ]);
+    expect(sourceEvidence.listSourceFolders()).toEqual([expect.objectContaining({ folderId: child.folderId, parentFolderId: null, folderRevision: 2 })]);
     expect(sourceEvidence.sourceOrganization(imported.sourceId)).toMatchObject({
       displayName: 'Renamed.md',
       folderId: null,
@@ -618,16 +641,22 @@ describe('global SourceEvidence owner', () => {
   it('resolves exact quote by bounded byte occurrence and rejects undersized targets', async () => {
     const { sourceEvidence, exactQuoteIndex } = harness();
     await commitFileFixture(sourceEvidence, fileCommand('prefix target suffix'));
-    await commitFileFixture(sourceEvidence, fileCommand('emoji 🙂🙃🙂 boundary', {
-      importRequestId: 'import-emoji',
-      fileOriginId: 'file-origin-emoji',
-    }));
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'ab' }))
-      .rejects.toMatchObject({ code: 'EXACT_QUOTE_TOO_SHORT' });
-    await expect(sourceEvidence.resolveExactQuote({ quote: '\ud800\ud801\ud802' }))
-      .rejects.toMatchObject({ code: 'EXACT_QUOTE_TOO_SHORT' });
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' }))
-      .rejects.toMatchObject({ code: 'EXACT_QUOTE_INDEX_UNAVAILABLE' });
+    await commitFileFixture(
+      sourceEvidence,
+      fileCommand('emoji 🙂🙃🙂 boundary', {
+        importRequestId: 'import-emoji',
+        fileOriginId: 'file-origin-emoji',
+      }),
+    );
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'ab' })).rejects.toMatchObject({
+      code: 'EXACT_QUOTE_TOO_SHORT',
+    });
+    await expect(sourceEvidence.resolveExactQuote({ quote: '\ud800\ud801\ud802' })).rejects.toMatchObject({
+      code: 'EXACT_QUOTE_TOO_SHORT',
+    });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).rejects.toMatchObject({
+      code: 'EXACT_QUOTE_INDEX_UNAVAILABLE',
+    });
     await convergeExactQuoteIndex(exactQuoteIndex);
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
@@ -637,23 +666,26 @@ describe('global SourceEvidence owner', () => {
       outcome: 'UNIQUE',
       span: { quote: '🙂🙃🙂', startUtf8Byte: 6, endUtf8Byte: 18 },
     });
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'missing' }))
-      .resolves.toEqual({ outcome: 'NOT_FOUND' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'missing' })).resolves.toEqual({ outcome: 'NOT_FOUND' });
 
-    await commitFileFixture(sourceEvidence, fileCommand('aaaa', {
-      importRequestId: 'import-overlap',
-      fileOriginId: 'file-origin-overlap',
-    }));
+    await commitFileFixture(
+      sourceEvidence,
+      fileCommand('aaaa', {
+        importRequestId: 'import-overlap',
+        fileOriginId: 'file-origin-overlap',
+      }),
+    );
     await convergeExactQuoteIndex(exactQuoteIndex);
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'aaa' }))
-      .resolves.toEqual({ outcome: 'AMBIGUOUS' });
-    await commitFileFixture(sourceEvidence, fileCommand('target target', {
-      importRequestId: 'import-duplicate',
-      fileOriginId: 'file-origin-duplicate',
-    }));
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'aaa' })).resolves.toEqual({ outcome: 'AMBIGUOUS' });
+    await commitFileFixture(
+      sourceEvidence,
+      fileCommand('target target', {
+        importRequestId: 'import-duplicate',
+        fileOriginId: 'file-origin-duplicate',
+      }),
+    );
     await convergeExactQuoteIndex(exactQuoteIndex);
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' }))
-      .resolves.toEqual({ outcome: 'AMBIGUOUS' });
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toEqual({ outcome: 'AMBIGUOUS' });
   });
 
   it('resolves a maximum-length Unicode quote across the 64 KiB index boundary', async () => {
@@ -677,10 +709,13 @@ describe('global SourceEvidence owner', () => {
   it('does not let case-folded or reordered trigram candidates hide the exact byte match', async () => {
     const { sourceEvidence, exactQuoteIndex } = harness();
     await commitFileFixture(sourceEvidence, fileCommand('abc cba a-b'));
-    await commitFileFixture(sourceEvidence, fileCommand('ABC and a"b', {
-      importRequestId: 'import-case-target',
-      fileOriginId: 'file-origin-case-target',
-    }));
+    await commitFileFixture(
+      sourceEvidence,
+      fileCommand('ABC and a"b', {
+        importRequestId: 'import-case-target',
+        fileOriginId: 'file-origin-case-target',
+      }),
+    );
     await convergeExactQuoteIndex(exactQuoteIndex);
 
     await expect(sourceEvidence.resolveExactQuote({ quote: 'ABC' })).resolves.toMatchObject({
@@ -696,31 +731,34 @@ describe('global SourceEvidence owner', () => {
   it('coalesces one bounded small-document quantum before the same owner drains the tail', async () => {
     const { database, sourceEvidence, exactQuoteIndex } = harness();
     for (let index = 0; index < 160; index += 1) {
-      await commitFileFixture(sourceEvidence, fileCommand(`small corpus ${index}`, {
-        importRequestId: `small-import-${index}`,
-        fileOriginId: `small-origin-${index}`,
-      }));
+      await commitFileFixture(
+        sourceEvidence,
+        fileCommand(`small corpus ${index}`, {
+          importRequestId: `small-import-${index}`,
+          fileOriginId: `small-origin-${index}`,
+        }),
+      );
     }
     const claim = exactQuoteIndex.claimDue(Date.now(), 1)[0]!;
     await exactQuoteIndex.executeClaim(claim, new AbortController().signal);
 
-    expect(database.get<{ pending: number; done: number }>(
-      `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
+    expect(
+      database.get<{ pending: number; done: number }>(
+        `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
-    )).toEqual({ pending: 32, done: 128 });
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_exact_quote_documents`,
-    )?.count).toBe(160);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_exact_quote_index`,
-    )?.count).toBe(128);
+      ),
+    ).toEqual({ pending: 96, done: 64 });
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_documents`)?.count).toBe(160);
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_index`)?.count).toBe(64);
     await convergeExactQuoteIndex(exactQuoteIndex);
-    expect(database.get<{ pending: number; done: number }>(
-      `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
+    expect(
+      database.get<{ pending: number; done: number }>(
+        `SELECT COUNT(*) FILTER (WHERE status <> 'done') AS pending,
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
-    )).toEqual({ pending: 0, done: 160 });
+      ),
+    ).toEqual({ pending: 0, done: 160 });
     await expect(sourceEvidence.resolveExactQuote({ quote: 'corpus 159' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
     });

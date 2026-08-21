@@ -33,7 +33,9 @@ export function createCodexHistoryIntegration(input: {
   } | null;
 }) {
   const codexHome = input.codexHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
-  const source = input.source ?? new CodexNativeHistorySource(
+  const source =
+    input.source ??
+    new CodexNativeHistorySource(
       new CodexAppServerThreadClient({
         executable: input.codexExecutable,
         codexHome,
@@ -44,11 +46,7 @@ export function createCodexHistoryIntegration(input: {
   const integration: CodexHistoryDiscovery & {
     readonly agentType: typeof CODEX_AGENT_TYPE;
     reader: CodexConversationHistoryReader;
-    observeSession(observation: {
-      readonly agentRegistrationId: string;
-      readonly connectorInstallationId: string;
-      readonly nativeSessionId: string;
-    }): void;
+    observeSession(observation: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void;
   } = {
     agentType: CODEX_AGENT_TYPE,
     reader,
@@ -76,11 +74,7 @@ export function createCodexHistoryIntegration(input: {
       }
       return { discoveredSessionCount: sessions.length };
     },
-    observeSession(observation: {
-      readonly agentRegistrationId: string;
-      readonly connectorInstallationId: string;
-      readonly nativeSessionId: string;
-    }): void {
+    observeSession(observation: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void {
       input.history.registerHistoryStream({
         userId: input.userId(),
         ...observation,

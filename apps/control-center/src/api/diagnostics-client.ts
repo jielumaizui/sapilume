@@ -5,7 +5,7 @@ import {
   SupportBundlePreviewSchema,
   type DiagnosticsFullResponse,
 } from '@sapilume/core/control-center/diagnostics-contract';
-import { BrowserSessionTransport, browserSessionTransport } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
 /** Lazy System-page client; diagnostics code is absent from session bootstrap. */
 export class DiagnosticsClient {
@@ -25,9 +25,7 @@ export class DiagnosticsClient {
 
   createSupportBundle(previewId: string, destinationPath: string) {
     return this.transport.enqueueCommand('diagnostics-support', async () =>
-      SupportBundleCreateResponseSchema.parse(await this.transport.command(
-        '/api/v1/diagnostics/support/create', { previewId, destinationPath },
-      )),
+      SupportBundleCreateResponseSchema.parse(await this.transport.command('/api/v1/diagnostics/support/create', { previewId, destinationPath })),
     );
   }
 

@@ -1,10 +1,7 @@
 import { scheduler } from 'node:timers/promises';
 import { CognitionStateCorrupt } from './cognition-contract.js';
 import type { CognitionEvidencePort, CognitionRepository, ExclusiveSourceCognitionSnapshot } from './cognition-persistence-contract.js';
-import {
-  SOURCE_CASCADE_PREVIEW_MAX_BYTES,
-  SOURCE_CASCADE_PREVIEW_MAX_ITEMS,
-} from './cognition-persistence-contract.js';
+import { SOURCE_CASCADE_PREVIEW_MAX_BYTES, SOURCE_CASCADE_PREVIEW_MAX_ITEMS } from './cognition-persistence-contract.js';
 
 const CANDIDATE_PAGE_SIZE = 4_096;
 
@@ -28,8 +25,7 @@ export async function exclusiveSourceDeletionSnapshot(input: {
     watermark ??= page.watermark;
     if (page.watermark !== watermark) return null;
     count += page.exclusiveCount;
-    minimumReceiptBytes += page.minimumReceiptItemBytes +
-      (count === page.exclusiveCount ? Math.max(0, page.exclusiveCount - 1) : page.exclusiveCount);
+    minimumReceiptBytes += page.minimumReceiptItemBytes + (count === page.exclusiveCount ? Math.max(0, page.exclusiveCount - 1) : page.exclusiveCount);
     if (count > SOURCE_CASCADE_PREVIEW_MAX_ITEMS || minimumReceiptBytes > SOURCE_CASCADE_PREVIEW_MAX_BYTES) {
       return { watermark, overflow: true, items: [] };
     }

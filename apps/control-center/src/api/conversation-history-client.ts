@@ -14,7 +14,7 @@ import {
   type HistoryImportOperationResponse,
   type HistoryImportPreviewResponse,
 } from '@sapilume/core/control-center/conversation-history-contract';
-import { BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
 /** Browser client for the conversation history vertical (P2-01D). */
 export class ConversationHistoryClient {
@@ -28,43 +28,23 @@ export class ConversationHistoryClient {
     } = {},
     signal?: AbortSignal,
   ): Promise<ConversationHistoryStreamsResponse> {
-    return this.transport.read(
-      ConversationHistoryStreamsResponseSchema,
-      '/api/v1/conversation-history/streams',
-      queryOf(input),
-      signal,
+    return this.transport.read(ConversationHistoryStreamsResponseSchema, '/api/v1/conversation-history/streams', queryOf(input), signal);
+  }
+
+  discoverSessions(agentRegistrationId: string, signal?: AbortSignal): Promise<DiscoverConversationHistorySessionsResponse> {
+    return this.transport.enqueueCommand(`history-session-discovery:${agentRegistrationId}`, async () =>
+      DiscoverConversationHistorySessionsResponseSchema.parse(
+        await this.transport.command('/api/v1/conversation-history/session-discoveries', { agentRegistrationId }, 'POST', signal),
+      ),
     );
   }
 
-  discoverSessions(
-    agentRegistrationId: string,
-    signal?: AbortSignal,
-  ): Promise<DiscoverConversationHistorySessionsResponse> {
-    return this.transport.enqueueCommand(`history-session-discovery:${agentRegistrationId}`, async () =>
-      DiscoverConversationHistorySessionsResponseSchema.parse(
-        await this.transport.command(
-          '/api/v1/conversation-history/session-discoveries',
-          { agentRegistrationId },
-          'POST',
-          signal,
-        ),
-      ));
-  }
-
-  discoverRanges(
-    streamId: string,
-    restart: boolean,
-    signal?: AbortSignal,
-  ): Promise<DiscoverConversationHistoryRangesResponse> {
+  discoverRanges(streamId: string, restart: boolean, signal?: AbortSignal): Promise<DiscoverConversationHistoryRangesResponse> {
     return this.transport.enqueueCommand(`history-range-discovery:${streamId}`, async () =>
       DiscoverConversationHistoryRangesResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/discovery`,
-          { restart },
-          'POST',
-          signal,
-        ),
-      ));
+        await this.transport.command(`/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/discovery`, { restart }, 'POST', signal),
+      ),
+    );
   }
 
   conversationHistoryStream(
@@ -80,46 +60,33 @@ export class ConversationHistoryClient {
     );
   }
 
-  createHistoryImportPreview(
-    streamId: string,
-    requestId: string,
-  ): Promise<HistoryImportPreviewResponse> {
+  createHistoryImportPreview(streamId: string, requestId: string): Promise<HistoryImportPreviewResponse> {
     return this.transport.enqueueCommand(`history-import-preview:${streamId}`, async () =>
       HistoryImportPreviewResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/import-previews`,
-          { requestId },
-        ),
-      ));
+        await this.transport.command(`/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/import-previews`, { requestId }),
+      ),
+    );
   }
 
   confirmHistoryImportPreview(requestId: string): Promise<ConfirmHistoryImportPreviewResponse> {
     return this.transport.enqueueCommand(`history-import-confirm:${requestId}`, async () =>
       ConfirmHistoryImportPreviewResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/conversation-history/import-previews/${encodeURIComponent(requestId)}/confirm`,
-          { confirm: true },
-        ),
-      ));
+        await this.transport.command(`/api/v1/conversation-history/import-previews/${encodeURIComponent(requestId)}/confirm`, { confirm: true }),
+      ),
+    );
   }
 
-  requestHistoryImport(
-    streamId: string,
-    historyRangeIds: readonly string[],
-  ): Promise<HistoryImportOperationResponse> {
+  requestHistoryImport(streamId: string, historyRangeIds: readonly string[]): Promise<HistoryImportOperationResponse> {
     return this.transport.enqueueCommand(`history-import:${streamId}`, async () =>
       HistoryImportOperationResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/imports`,
-          { historyRangeIds: [...historyRangeIds] },
-        ),
-      ));
+        await this.transport.command(`/api/v1/conversation-history/streams/${encodeURIComponent(streamId)}/imports`, {
+          historyRangeIds: [...historyRangeIds],
+        }),
+      ),
+    );
   }
 
-  historyImportOperation(
-    operationId: string,
-    signal?: AbortSignal,
-  ): Promise<HistoryImportOperationResponse> {
+  historyImportOperation(operationId: string, signal?: AbortSignal): Promise<HistoryImportOperationResponse> {
     return this.transport.read(
       HistoryImportOperationResponseSchema,
       `/api/v1/conversation-history/import-operations/${encodeURIComponent(operationId)}`,

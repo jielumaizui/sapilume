@@ -50,14 +50,40 @@ standing：`LOCAL_VERIFIED`。完整本地分母先冻结为稳定 finding ledge
 ### 最终门禁（同一产品工作树）
 
 - 唯一总门：锁定 Node `24.19.0` / pnpm `10.30.3`，官方 archive SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；`check:p2-06-local` 从 offline frozen install 到 H platform mutations 完整退出 `0`。
-- build/typecheck/coverage 全过；root test：Core 249 files / 1261 passed，Control Center 42 files / 164 passed，六个 connectors/bridge 全绿；real/Windows-only skips 保持显式。Chromium E2E `68/68`，bundle entry raw `459,028`、gzip `142,714` bytes。
-- 正式 Web：cold startup p95 `890.502 ms`；Garden/Sources/Workshop/Hive cold p95 分别 `860.434/858.779/858.820/866.764 ms`，hot p95 `827.899/833.372/829.625/832.212 ms`；Hive pan p95 `135.041 ms`，1000-item accessible DOM gate 通过。
-- scale：SAPBK02 2 GiB 五样本与 8 GiB smoke 通过；300k exact-index p95 `6302.110 ms`、Sources CURRENT p95 `22930.524 ms`、32 并发 exact quote p95 `37.933 ms`；200k Hive cold p95 `4954.109 ms`；10k cascade confirm p95 `981.715 ms`。
+- build/typecheck/root test/coverage 全部 workspace 通过，六个 connectors/bridge 全绿；real app-server 与 Windows-only skips 保持显式且不计入本地闭包。Chromium E2E `68/68`，bundle entry raw `459,205`、gzip `142,920` bytes；48 个关键 0% 文件的精确 SHA-256 alternate evidence 全部通过漂移反例。
+- 正式 Web：cold startup p95 `909.115 ms`；Garden/Sources/Workshop/Hive cold p95 分别 `844.505/857.768/860.277/865.459 ms`，hot p95 `825.062/830.177/828.631/828.736 ms`；Hive pan p95 `136.340 ms`，1000-item keyboard/axe/accessible DOM gate 通过，四页最大 long task 均为 `0`。
+- scale：SAPBK02 2 GiB backup/restore p95 `4635.570/3042.588 ms`，8 GiB backup/restore `20490.808/12081.279 ms`；300k exact-index p95 `15153.410 ms`、Sources CURRENT p95 `34614.942 ms`、联合 linkage `50266.475 ms`、32 并发 exact quote p95 `40.834 ms`；200k Hive cold p95 `4768.954 ms`；10k cascade preview/confirm p99 `269.510/1001.673 ms`。所有 corpus、样本数与阈值保持原值。
 - slice gates：portable 31 files/172 Core tests + 10 CC + 5 E2E、lifecycle 8 files/39、restore 17 files/89 + 13 CC + 1 E2E、package 18 files/68、diagnostics 9 files/30 + 5 CC；portable/restore/package/diagnostics mutations 分别 `6/6`、`11/11`、`18/18`、`27/27` 全杀死，lifecycle 的当前 store/CAS adverse path 由 39 项 slice tests 与 global mutations 共同反证。
 - 全局/H 反证：23 static invariants、130 executable adverse files、236/236 global mutations、20/20 platform contract tests、16/16 platform mutations 全过；最终结果 Project/SCC/GET repair/live legacy/large-file/focused-dist denominator 全为零。
 - 500,001 Cognition 根因复现：seed `57.23 s`、峰值/结束 RSS 约 `278 MiB`；修复后隔离 child Core ready `382.9 ms`（显式 GC 后 `399.3 ms`），未通过缩 corpus 或跳过维护取得。
 
 全部 H 验证使用合成内容、隔离临时 data/profile/service/credential roots 与 test trust policy。未读取真实用户内容，未触碰当前 Agent profile/hook/plugin/MCP、LaunchAgent、Keychain 或 Windows startup；未运行 actual reset、macOS-real、Windows remote/physical、production trust/signing、cutover、release 或 push。
+
+### 2026-08-21 P0/P1/P2 全局深度审计根因清理
+
+本轮以桌面审计报告 `Sapilume-P0-P1-P2全局深度审计报告-2026-08-21.md` 的 14 项 finding 作为不可缩分母，先完成代码、脚本、测试、文档、manifest、原生源码和生成物全量发现，再按共同 owner 分三批修复；没有发现一项改一项，也没有用 retry、skip、阈值放宽、缩 corpus、final projection seed 或旧产物换绿。
+
+- AUD-001—003：生成目录发布改为锁内原子 publication/cleanup，并以跨进程竞争反例证明；standing 解析所有 current projection 而非首个命中；蓝图 manifest、活动入口、计划/设计投影统一回到同一 H/I standing owner。
+- AUD-004—005、012：统一 source-quality policy 同时覆盖 TS/JS 与 C/C++ 的物理 bytes/lines/line length；生产 800 行、validation 1300 行边界由同一 owner 提供。`secure_files.cc` 按 POSIX/Windows、security/desktop/credential/task/owner entry 责任拆为独立 translation units，活动 native 最大文件 785 行；Biome 与 clang-format 成为正式 format/lint 门，超长单行、超大函数、浮空 promise、native 逃逸均有失败反例。
+- AUD-006—007：root test/coverage 显式要求全部 workspace，contracts 与 bridge 拥有真实 Vitest/coverage owner；48 个关键 UI/entry/route 文件逐一绑定可执行 coverage owner 或 SHA-256 锁定的 alternate evidence，文件内容或 evidence 漂移即失败，不能再以全局平均覆盖率掩盖 0%。
+- AUD-008—009：P2 Hybrid 不再直写 FTS/手工标 CURRENT，而是从 Cognition owner truth 生成 receipt 并经唯一 lexical owner drain；生产入口 reachability 纳入 invariant，`cwd-identity` 已进入真实 composition consumer，self-test-only 孤岛归零。
+- AUD-010—011、013：Core test support 全部迁入 `src/test-support` 并从 dist/coverage 排除，旧 adapter/sqlite/read-model helper 路径同批删除；活动 scripts 中 1,573 行历史 verifier 集群删除，历史文档引用只保留为时点证据；六 Agent 共用 CLI version、native history integration 与 plugin lifecycle mechanism，Agent-specific native surface、schema、identity、history fidelity 和 permission/delete truth 仍由各 adapter 独立拥有，没有 universal adapter 或第二业务 owner。
+- AUD-014：root build receipt 绑定完整输入与输出 inventory；重复 child build 统一消费 receipt。逆向门进一步发现 portable/restore 的 core-only build 会删除 root receipt 所需 development executable，已改回 receipt-aware root build；正式 platform aggregate 只首次构建，lifecycle/restore/package/diagnostics 后续均输出 `SAPILUME_BUILD_RECEIPT_REUSED`。
+
+加固后的真实门继续暴露原报告未能观察到的产品与验证问题；每次都先冻结同 owner 的完整分母，再根修并从头重跑总门：
+
+- 1000 项虚拟列表在 `End` 触发滚动后，focus effect 没有等待目标进入当前 window，焦点会留在第 0 项。修复位于唯一 `VirtualWindow` owner，effect 显式要求目标位于当前 window；真实 DOM 回归和 Chromium accessible-DOM/axe 门共同证明 Sources 与 Workshop 第 999 项可达，未加 retry。
+- lexical rebuild 在 `UNINDEXED revision_id` 上逐条删除，并为 100k receipt 逐条 claim/complete transaction，形成 O(n²) 和事务放大，Hybrid 门真实阻塞 657 秒。FTS 现在复用 receipt 的单调 `owner_watermark` 作为 rowid，rebuild receipts 与 apply/watermark 在 owner 内有界批处理；live maintenance 仍保持单 claim/yield 的前台体验边界，portable restore、P1 Context 与 P2 Hybrid 三个离线 consumer 删除手写 drain 循环并统一调用 owner。相同 100k/30 秒分母未放宽，最终 Hybrid 两项共 4.54 秒，其中 100k lexical 3.77 秒。
+- Source exact-index 的大批 receipt 会压住 event loop；唯一 worker 的工作量子从 128 收敛到 64、receipt bytes 从 192 KiB 收敛到 96 KiB。Sources read-model 的 canonical claim 从 192 收敛到 128；其余 projection 未随意改动。正式 300k exact-index、Sources、联合 linkage 与 32 并发 quote 均通过原预算。
+- SQLite 默认 auto-checkpoint 与启动遗留 WAL 债务叠加，使 10 MiB import 或后续 Sources 批次承担一次不可预测 checkpoint。没有提高 checkpoint 阈值：保留 `3072` pages，新增唯一 `SqliteDatabase.checkpointWriteAheadLog()` owner，删除旧 `checkpointTruncate` helper，并在 migrations/recovery/CAPTURE/catalog 完成、admission 打开前显式清偿启动 WAL；backup/restore/performance 全部消费同一 owner，单测证明 WAL 从非零归零且 FULL/3072 配置不漂移。
+- Hive cold 五样本暴露 read-model receipt claim `960` 与 canonical `HIVE_WRITE_BATCH_SIZE=1000` 不一致，每 200k corpus 多出 9 次 claim/apply/FULL transaction。修复仅把 Hive claim 对齐唯一 1000 owner，未删除 250 ms 首轮延迟、未改样本或 5 秒阈值；总门 cold p95 `4768.954 ms`、lag p99 `26.110 ms`。
+- Context/Office worker pool 的退休 child 会占住逻辑容量且无法及时补位；两个 pool 统一改为以 active slot 为容量、退出后立即补充，删除竞态补丁。Source HTTP 路径的 ActivityLog 原先在 canonical commit 后再开第二个 SQLite transaction，现由 `recordActivityAfterCommit` 明确承接 post-commit side effect，support projection 统一使用 `transaction`，没有双 owner。
+- 开发可执行体搬移 smoke 的 Node `fetch` 会对 `*.localhost` 走平台 DNS，现由 loopback transport 连接本机并显式保留 Host identity；两项真实 filesystem lifecycle repair 测试获得 15 秒 integration deadline，普通单测仍用默认 5 秒。statement-cache 测试原先把 1000 次写各自 autocommit/fsync 造成自造超时，现由 caller transaction 覆盖完整 1000 + `runMany` 分母，生产 statement owner 未被掩盖。
+- platform mutation runner 的 target 曾依赖 formatter 前空白，导致语义正确但格式后漂移；所有 target 改为语义/格式稳定并在执行前完整 preflight。静态 invariant 的 Source quote batch 预算同步到 canonical owner；最终 236/236 global 与 16/16 platform mutations 全杀，没有字符串脆弱假绿。
+
+逆向清理结果：9 个被替代文件删除；旧 verifier 活动命令、旧 test-support import、direct final projection seed、FTS `revision_id` 删除扫描、离线手写 lexical drain、core-only platform performance build、`checkpointTruncate` 第二 checkpoint owner、临时性能 instrumentation、第二 owner/compat/wrapper/orphan production import 均为零。native 最大文件 785 行，`git diff --check` 与 source-quality 通过；历史文档中的旧文件名只作为明确历史事实或 mutation 输入保留，不是活动路径。
+
+本轮仍只形成 H 的本地工程闭合证据。P2-06I 的 14 个 Windows remote matrix cells、物理 Windows，macOS-real、production trust/signing、真实远程内容、当前用户 Agent effect、视觉签收、actual reset、cutover、release 与 push均未执行，不能由本轮本地 green 代签。
 
 ## P2-06G：Diagnostics and redacted support bundle
 

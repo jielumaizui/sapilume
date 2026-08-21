@@ -29,10 +29,7 @@ export class RegisteredSecureCredentialStore implements SecureCredentialStore {
       try {
         await this.inner.delete(service, account);
       } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          'CREDENTIAL_CREATED_BUT_REGISTRY_AND_ROLLBACK_FAILED',
-        );
+        throw new AggregateError([error, rollbackError], 'CREDENTIAL_CREATED_BUT_REGISTRY_AND_ROLLBACK_FAILED');
       }
       throw error;
     }

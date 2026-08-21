@@ -1,28 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import {
-  createManagedDestination,
-  inside,
-  type TargetDestination,
-} from './fs-target-discipline.js';
-import {
-  EXPORT_STAGING_NAME,
-  ExportDestinationInvalid,
-  ExportDiskSpaceInsufficient,
-  ExportIntegrityViolation,
-  SAFE_FILE_NAME,
-} from './export-contract.js';
+import { createManagedDestination, inside, type TargetDestination } from './fs-target-discipline.js';
+import { EXPORT_STAGING_NAME, ExportDestinationInvalid, ExportDiskSpaceInsufficient, ExportIntegrityViolation, SAFE_FILE_NAME } from './export-contract.js';
 
 /**
  * The export publisher's own filesystem shell (P2-01E): the shared target
@@ -40,11 +20,7 @@ export function fsyncFile(path: string): void {
 }
 
 /** A staging write that fills the filesystem mid-run is the typed disk failure. */
-export function writeStagingBytes(
-  path: string,
-  bytes: Buffer,
-  options: { mode: number; flag?: 'wx' },
-): void {
+export function writeStagingBytes(path: string, bytes: Buffer, options: { mode: number; flag?: 'wx' }): void {
   try {
     writeFileSync(path, bytes, options);
   } catch (error) {
@@ -74,10 +50,7 @@ function defaultExportPath(dataDir: string): string {
   return join(exportsDirectory, `sapilume-export-${stamp}-${randomBytes(3).toString('hex')}`);
 }
 
-export function createExportDestination(
-  dataDir: string,
-  requested: string | undefined,
-): ExportDestination {
+export function createExportDestination(dataDir: string, requested: string | undefined): ExportDestination {
   return createManagedDestination({
     dataDir,
     requested,
@@ -87,11 +60,7 @@ export function createExportDestination(
   });
 }
 
-export function safeStagingRelativePath(
-  stagingDir: string,
-  fileName: string,
-  subdirectory: string,
-): string {
+export function safeStagingRelativePath(stagingDir: string, fileName: string, subdirectory: string): string {
   if (!SAFE_FILE_NAME.test(fileName)) {
     throw new ExportIntegrityViolation(`owner emitted an unsafe export file name: ${fileName}`);
   }

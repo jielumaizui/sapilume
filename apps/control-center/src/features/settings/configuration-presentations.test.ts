@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  F1_CONFIGURATION_KEYS,
-  type ConfigurationEntryView,
-} from '@sapilume/core/control-center/user-control-contract';
-import {
-  assertConfigurationCatalogComplete,
-  CONFIGURATION_PRESENTATIONS,
-} from './configuration-presentations';
+import { F1_CONFIGURATION_KEYS, type ConfigurationEntryView } from '@sapilume/core/control-center/user-control-contract';
+import { assertConfigurationCatalogComplete, CONFIGURATION_PRESENTATIONS } from './configuration-presentations';
 
 function entry(key: string): ConfigurationEntryView {
   return {
@@ -38,16 +32,10 @@ describe('Settings ConfigurationCatalog completeness', () => {
   });
 
   it('fails closed for a missing, duplicate, or unknown catalog key', () => {
-    expect(() => assertConfigurationCatalogComplete(F1_CONFIGURATION_KEYS.slice(1).map(entry))).toThrow(
+    expect(() => assertConfigurationCatalogComplete(F1_CONFIGURATION_KEYS.slice(1).map(entry))).toThrow(/registry mismatch/);
+    expect(() => assertConfigurationCatalogComplete([...F1_CONFIGURATION_KEYS.map(entry), entry(F1_CONFIGURATION_KEYS[0])])).toThrow(/registry mismatch/);
+    expect(() => assertConfigurationCatalogComplete([...F1_CONFIGURATION_KEYS.slice(1).map(entry), entry('future.unpresented.key')])).toThrow(
       /registry mismatch/,
     );
-    expect(() => assertConfigurationCatalogComplete([
-      ...F1_CONFIGURATION_KEYS.map(entry),
-      entry(F1_CONFIGURATION_KEYS[0]),
-    ])).toThrow(/registry mismatch/);
-    expect(() => assertConfigurationCatalogComplete([
-      ...F1_CONFIGURATION_KEYS.slice(1).map(entry),
-      entry('future.unpresented.key'),
-    ])).toThrow(/registry mismatch/);
   });
 });

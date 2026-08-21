@@ -34,32 +34,82 @@ export interface ClinePluginBridgeEnvironment {
   readonly credentialReader?: CredentialReader | undefined;
   readonly bridgeRequestId: () => string;
 }
-export interface ClinePluginFactoryOptions { readonly bridgeEnvironment?: Partial<ClinePluginBridgeEnvironment>; }
+export interface ClinePluginFactoryOptions {
+  readonly bridgeEnvironment?: Partial<ClinePluginBridgeEnvironment>;
+}
 
-interface ClineMessagePart { readonly type: string; readonly text?: string | undefined; }
-interface ClineMessage { readonly id: string; readonly role: 'user' | 'assistant' | 'tool'; readonly content: readonly ClineMessagePart[]; readonly createdAt: number; }
-interface ClineSnapshot { readonly messages: readonly ClineMessage[]; }
-interface ClinePluginSetupContext { readonly session?: { readonly sessionId?: string | undefined } | undefined; }
-interface ClineBeforeModelInput { readonly snapshot: ClineSnapshot; readonly request: { readonly messages: readonly ClineMessage[] }; }
-interface ClineAfterModelInput { readonly snapshot: ClineSnapshot; readonly assistantMessage: ClineMessage; readonly finishReason: string; }
+interface ClineMessagePart {
+  readonly type: string;
+  readonly text?: string | undefined;
+}
+interface ClineMessage {
+  readonly id: string;
+  readonly role: 'user' | 'assistant' | 'tool';
+  readonly content: readonly ClineMessagePart[];
+  readonly createdAt: number;
+}
+interface ClineSnapshot {
+  readonly messages: readonly ClineMessage[];
+}
+interface ClinePluginSetupContext {
+  readonly session?: { readonly sessionId?: string | undefined } | undefined;
+}
+interface ClineBeforeModelInput {
+  readonly snapshot: ClineSnapshot;
+  readonly request: { readonly messages: readonly ClineMessage[] };
+}
+interface ClineAfterModelInput {
+  readonly snapshot: ClineSnapshot;
+  readonly assistantMessage: ClineMessage;
+  readonly finishReason: string;
+}
 interface ClinePluginShape {
   readonly name: string;
   readonly manifest: { readonly capabilities: readonly ['hooks'] };
   setup(_api: unknown, context: ClinePluginSetupContext): void;
-  readonly hooks: { beforeModel(input: ClineBeforeModelInput): Promise<{ readonly messages: readonly ClineMessage[] } | undefined>; afterModel(input: ClineAfterModelInput): Promise<void>; };
+  readonly hooks: {
+    beforeModel(input: ClineBeforeModelInput): Promise<{ readonly messages: readonly ClineMessage[] } | undefined>;
+    afterModel(input: ClineAfterModelInput): Promise<void>;
+  };
 }
-interface PreparedTurn { readonly connectorInstallationId: string; readonly client: AgentConnectorCoreClient; readonly bindingSecret: string; readonly decision: AgentConnectorPreflightResponse; }
-interface TrackedTurn { readonly prepared: PreparedTurn; readonly contextText: string | null; readonly payload: string; }
+interface PreparedTurn {
+  readonly connectorInstallationId: string;
+  readonly client: AgentConnectorCoreClient;
+  readonly bindingSecret: string;
+  readonly decision: AgentConnectorPreflightResponse;
+}
+interface TrackedTurn {
+  readonly prepared: PreparedTurn;
+  readonly contextText: string | null;
+  readonly payload: string;
+}
 
 export function defaultClinePluginBridgeEnvironment(): ClinePluginBridgeEnvironment {
   const home = process.env['HOME'] ?? homedir();
-  return { dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(), installationIdPath: join(home, '.cline', 'plugins', CLINE_INSTALLATION_ID_FILENAME), bridgeRequestId: randomUUID };
+  return {
+    dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
+    installationIdPath: join(home, '.cline', 'plugins', CLINE_INSTALLATION_ID_FILENAME),
+    bridgeRequestId: randomUUID,
+  };
 }
-function errorCode(error: unknown, defaultCode: string): string { const code = error instanceof CoreClientError ? error.code : defaultCode; return /^[A-Z0-9_]+$/u.test(code) ? code : defaultCode; }
+function errorCode(error: unknown, defaultCode: string): string {
+  const code = error instanceof CoreClientError ? error.code : defaultCode;
+  return /^[A-Z0-9_]+$/u.test(code) ? code : defaultCode;
+}
 function gap(environment: ClinePluginBridgeEnvironment, eventKind: string, error: unknown, defaultCode: string): void {
-  if (!appendAgentConnectorGapMarker(environment.dataDir, { agentType: CLINE_CONNECTOR_IDENTITY.agentType, source: 'cline-native-plugin', eventKind, errorCode: errorCode(error, defaultCode) })) process.stderr.write(`sapilume-cline plugin: gap marker could not be persisted (${defaultCode})\n`);
+  if (
+    !appendAgentConnectorGapMarker(environment.dataDir, {
+      agentType: CLINE_CONNECTOR_IDENTITY.agentType,
+      source: 'cline-native-plugin',
+      eventKind,
+      errorCode: errorCode(error, defaultCode),
+    })
+  )
+    process.stderr.write(`sapilume-cline plugin: gap marker could not be persisted (${defaultCode})\n`);
 }
-function validIdentifier(value: string): boolean { return value.length > 0 && !value.startsWith('-') && Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH; }
+function validIdentifier(value: string): boolean {
+  return value.length > 0 && !value.startsWith('-') && Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH;
+}
 function visibleText(parts: readonly ClineMessagePart[]): string | null {
   const text: string[] = [];
   let bytes = 0;
@@ -78,7 +128,8 @@ function currentUser(messages: readonly ClineMessage[]): ClineMessage | null {
 }
 export function readClineInstallationId(path: string): string {
   const value = readUtf8RegularFileNoFollow(path, 4 * 1024).content.trim();
-  if (!CLINE_INSTALLATION_ID_PATTERN.test(value)) throw new CoreClientError('CLINE_INSTALLATION_IDENTITY_INVALID', 'Cline plugin installation identity is invalid');
+  if (!CLINE_INSTALLATION_ID_PATTERN.test(value))
+    throw new CoreClientError('CLINE_INSTALLATION_IDENTITY_INVALID', 'Cline plugin installation identity is invalid');
   return value;
 }
 async function secret(handshake: { readonly bindingKeychainAccount: string | null }, environment: ClinePluginBridgeEnvironment): Promise<string> {
@@ -90,30 +141,114 @@ async function secret(handshake: { readonly bindingKeychainAccount: string | nul
 
 class ClinePluginBridge {
   constructor(private readonly environment: ClinePluginBridgeEnvironment) {}
-  private async withCore<T>(operation: () => Promise<T>): Promise<T> { return withDesktopCoreAvailability({ dataDir: this.environment.dataDir }, operation); }
+  private async withCore<T>(operation: () => Promise<T>): Promise<T> {
+    return withDesktopCoreAvailability({ dataDir: this.environment.dataDir }, operation);
+  }
   async prepare(nativeSessionId: string, nativeTurnId: string): Promise<PreparedTurn | null> {
     const connectorInstallationId = readClineInstallationId(this.environment.installationIdPath);
     return this.withCore(async () => {
-      const client = await AgentConnectorCoreClient.connect({ dataDir: this.environment.dataDir, credentialReader: this.environment.credentialReader ?? defaultCredentialReader() });
-      const handshake = await client.bootstrap({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId, nativeSessionId, lifecycleSource: 'STARTUP' });
+      const client = await AgentConnectorCoreClient.connect({
+        dataDir: this.environment.dataDir,
+        credentialReader: this.environment.credentialReader ?? defaultCredentialReader(),
+      });
+      const handshake = await client.bootstrap({
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId,
+        nativeSessionId,
+        lifecycleSource: 'STARTUP',
+      });
       if (handshake.outcome !== 'CONNECTED') return null;
       const bindingSecret = await secret(handshake, this.environment);
-      const decision = await client.preflight({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId, nativeSessionId, nativeTurnId, eventKind: 'USER_PROMPT_SUBMITTED', cwdHint: null }, bindingSecret);
+      const decision = await client.preflight(
+        {
+          ...CLINE_CONNECTOR_IDENTITY,
+          connectorInstallationId,
+          nativeSessionId,
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          cwdHint: null,
+        },
+        bindingSecret,
+      );
       return { connectorInstallationId, client, bindingSecret, decision };
     });
   }
   async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<string | null> {
     let contextText: string | null = null;
-    if (prepared.decision.contextEligible) contextText = (await prepared.client.deliverContext({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId: prepared.connectorInstallationId, nativeSessionId, nativeTurnId, taskText: payload, cwdHint: null }, prepared.bindingSecret)).contextText;
-    if (prepared.decision.captureEligible) await prepared.client.event({ schemaVersion: 2, ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId: prepared.connectorInstallationId, nativeSessionId, nativeTurnId, eventKind: 'USER_PROMPT_SUBMITTED', role: 'USER', finality: null, bridgeRequestId: this.environment.bridgeRequestId(), cursor: null, gap: null, cwdHint: null, payload, occurredAtMs: null, capturedAtMs: Date.now() }, prepared.bindingSecret);
+    if (prepared.decision.contextEligible)
+      contextText = (
+        await prepared.client.deliverContext(
+          {
+            ...CLINE_CONNECTOR_IDENTITY,
+            connectorInstallationId: prepared.connectorInstallationId,
+            nativeSessionId,
+            nativeTurnId,
+            taskText: payload,
+            cwdHint: null,
+          },
+          prepared.bindingSecret,
+        )
+      ).contextText;
+    if (prepared.decision.captureEligible)
+      await prepared.client.event(
+        {
+          schemaVersion: 2,
+          ...CLINE_CONNECTOR_IDENTITY,
+          connectorInstallationId: prepared.connectorInstallationId,
+          nativeSessionId,
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: this.environment.bridgeRequestId(),
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        prepared.bindingSecret,
+      );
     return contextText;
   }
   async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string, occurredAtMs: number): Promise<void> {
-    const decision = await prepared.client.preflight({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId: prepared.connectorInstallationId, nativeSessionId, nativeTurnId, eventKind: 'ASSISTANT_STOP_OBSERVED', cwdHint: null }, prepared.bindingSecret);
+    const decision = await prepared.client.preflight(
+      {
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId: prepared.connectorInstallationId,
+        nativeSessionId,
+        nativeTurnId,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        cwdHint: null,
+      },
+      prepared.bindingSecret,
+    );
     if (!decision.captureEligible) return;
-    await prepared.client.event({ schemaVersion: 2, ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId: prepared.connectorInstallationId, nativeSessionId, nativeTurnId, eventKind: 'ASSISTANT_STOP_OBSERVED', role: 'ASSISTANT', finality: 'TERMINAL', bridgeRequestId: this.environment.bridgeRequestId(), cursor: null, gap: null, cwdHint: null, payload, occurredAtMs, capturedAtMs: Date.now() }, prepared.bindingSecret);
+    await prepared.client.event(
+      {
+        schemaVersion: 2,
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId: prepared.connectorInstallationId,
+        nativeSessionId,
+        nativeTurnId,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        role: 'ASSISTANT',
+        finality: 'TERMINAL',
+        bridgeRequestId: this.environment.bridgeRequestId(),
+        cursor: null,
+        gap: null,
+        cwdHint: null,
+        payload,
+        occurredAtMs,
+        capturedAtMs: Date.now(),
+      },
+      prepared.bindingSecret,
+    );
   }
-  recordGap(eventKind: string, error: unknown, defaultCode: string): void { gap(this.environment, eventKind, error, defaultCode); }
+  recordGap(eventKind: string, error: unknown, defaultCode: string): void {
+    gap(this.environment, eventKind, error, defaultCode);
+  }
 }
 
 /**
@@ -130,53 +265,105 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
   const enqueue = async <T>(operation: () => Promise<T>): Promise<T> => {
     const previous = serial;
     let release!: () => void;
-    serial = new Promise<void>((resolve) => { release = resolve; });
+    serial = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await previous;
-    try { return await operation(); } finally { release(); }
-  };
-  const beforeModel = async ({ snapshot, request }: ClineBeforeModelInput): Promise<{ readonly messages: readonly ClineMessage[] } | undefined> => enqueue(async () => {
-    if (nativeSessionId === null || !validIdentifier(nativeSessionId)) { bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline setup did not provide a session id'), 'CLINE_SESSION_ID_UNAVAILABLE'); return undefined; }
-    const user = currentUser(snapshot.messages);
-    if (user === null) { bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline model request has no native user message'), 'CLINE_USER_TURN_UNAVAILABLE'); return undefined; }
-    let tracked = turns.get(user.id);
-    if (tracked === undefined) {
-      if (turns.size >= MAX_TRACKED_TURNS) { bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline pending turn capacity reached'), 'CLINE_PENDING_TURN_CAPACITY_REACHED'); return undefined; }
-      try {
-        const prepared = await bridge.prepare(nativeSessionId, user.id);
-        if (prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return undefined;
-        // The user payload is accessed only after Core's preflight makes this
-        // particular turn eligible; a denied turn never becomes bridge input.
-        const payload = visibleText(user.content);
-        if (payload === null) { bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline user visible text unavailable'), 'CLINE_USER_VISIBLE_TEXT_UNAVAILABLE'); return undefined; }
-        tracked = { prepared, contextText: await bridge.captureUser(prepared, nativeSessionId, user.id, payload), payload };
-        turns.set(user.id, tracked);
-      } catch (error) { bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_USER_CAPTURE_FAILED'); return undefined; }
-    }
-    // beforeModel is also invoked for tool continuations. Recheck the
-    // canonical permission owner before re-injecting a provider-only message.
     try {
-      const current = await bridge.prepare(nativeSessionId, user.id);
-      if (current === null || !current.decision.contextEligible) return undefined;
-    } catch (error) { bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_CONTEXT_PREFLIGHT_FAILED'); return undefined; }
-    if (tracked.contextText === null) return undefined;
-    return { messages: [{ id: `sapilume-context-${user.id}`, role: 'user', content: [{ type: 'text', text: tracked.contextText }], createdAt: Date.now() }, ...request.messages] };
-  });
-  const afterModel = async ({ snapshot, assistantMessage, finishReason }: ClineAfterModelInput): Promise<void> => enqueue(async () => {
-    if (finishReason !== 'stop' || nativeSessionId === null) return;
-    const user = currentUser(snapshot.messages);
-    if (user === null) { bridge.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline terminal model result has no native user turn'), 'CLINE_ASSISTANT_TURN_UNAVAILABLE'); return; }
-    const tracked = turns.get(user.id);
-    if (tracked === undefined) return;
-    turns.delete(user.id);
-    const payload = visibleText(assistantMessage.content);
-    if (payload === null) { bridge.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline assistant visible text unavailable'), 'CLINE_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE'); return; }
-    try { await bridge.captureAssistant(tracked.prepared, nativeSessionId, user.id, payload, assistantMessage.createdAt); }
-    catch (error) { bridge.recordGap('ASSISTANT_STOP_OBSERVED', error, 'CLINE_ASSISTANT_CAPTURE_FAILED'); }
-  });
+      return await operation();
+    } finally {
+      release();
+    }
+  };
+  const beforeModel = async ({ snapshot, request }: ClineBeforeModelInput): Promise<{ readonly messages: readonly ClineMessage[] } | undefined> =>
+    enqueue(async () => {
+      if (nativeSessionId === null || !validIdentifier(nativeSessionId)) {
+        bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline setup did not provide a session id'), 'CLINE_SESSION_ID_UNAVAILABLE');
+        return undefined;
+      }
+      const user = currentUser(snapshot.messages);
+      if (user === null) {
+        bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline model request has no native user message'), 'CLINE_USER_TURN_UNAVAILABLE');
+        return undefined;
+      }
+      let tracked = turns.get(user.id);
+      if (tracked === undefined) {
+        if (turns.size >= MAX_TRACKED_TURNS) {
+          bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline pending turn capacity reached'), 'CLINE_PENDING_TURN_CAPACITY_REACHED');
+          return undefined;
+        }
+        try {
+          const prepared = await bridge.prepare(nativeSessionId, user.id);
+          if (prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return undefined;
+          // The user payload is accessed only after Core's preflight makes this
+          // particular turn eligible; a denied turn never becomes bridge input.
+          const payload = visibleText(user.content);
+          if (payload === null) {
+            bridge.recordGap('USER_PROMPT_SUBMITTED', new Error('Cline user visible text unavailable'), 'CLINE_USER_VISIBLE_TEXT_UNAVAILABLE');
+            return undefined;
+          }
+          tracked = {
+            prepared,
+            contextText: await bridge.captureUser(prepared, nativeSessionId, user.id, payload),
+            payload,
+          };
+          turns.set(user.id, tracked);
+        } catch (error) {
+          bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_USER_CAPTURE_FAILED');
+          return undefined;
+        }
+      }
+      // beforeModel is also invoked for tool continuations. Recheck the
+      // canonical permission owner before re-injecting a provider-only message.
+      try {
+        const current = await bridge.prepare(nativeSessionId, user.id);
+        if (current === null || !current.decision.contextEligible) return undefined;
+      } catch (error) {
+        bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_CONTEXT_PREFLIGHT_FAILED');
+        return undefined;
+      }
+      if (tracked.contextText === null) return undefined;
+      return {
+        messages: [
+          {
+            id: `sapilume-context-${user.id}`,
+            role: 'user',
+            content: [{ type: 'text', text: tracked.contextText }],
+            createdAt: Date.now(),
+          },
+          ...request.messages,
+        ],
+      };
+    });
+  const afterModel = async ({ snapshot, assistantMessage, finishReason }: ClineAfterModelInput): Promise<void> =>
+    enqueue(async () => {
+      if (finishReason !== 'stop' || nativeSessionId === null) return;
+      const user = currentUser(snapshot.messages);
+      if (user === null) {
+        bridge.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline terminal model result has no native user turn'), 'CLINE_ASSISTANT_TURN_UNAVAILABLE');
+        return;
+      }
+      const tracked = turns.get(user.id);
+      if (tracked === undefined) return;
+      turns.delete(user.id);
+      const payload = visibleText(assistantMessage.content);
+      if (payload === null) {
+        bridge.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline assistant visible text unavailable'), 'CLINE_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE');
+        return;
+      }
+      try {
+        await bridge.captureAssistant(tracked.prepared, nativeSessionId, user.id, payload, assistantMessage.createdAt);
+      } catch (error) {
+        bridge.recordGap('ASSISTANT_STOP_OBSERVED', error, 'CLINE_ASSISTANT_CAPTURE_FAILED');
+      }
+    });
   return {
     name: 'sapilume-cline',
     manifest: { capabilities: ['hooks'] },
-    setup(_api, context): void { const sessionId = context.session?.sessionId; nativeSessionId = typeof sessionId === 'string' && validIdentifier(sessionId) ? sessionId : null; },
+    setup(_api, context): void {
+      const sessionId = context.session?.sessionId;
+      nativeSessionId = typeof sessionId === 'string' && validIdentifier(sessionId) ? sessionId : null;
+    },
     hooks: { beforeModel, afterModel },
   };
 }
@@ -187,15 +374,23 @@ export async function handleClineSessionShutdown(input: unknown, environment: Cl
   const record = input as { sessionContext?: { rootSessionId?: unknown }; taskId?: unknown; reason?: unknown };
   const sessionId = record.sessionContext?.rootSessionId;
   const nativeSessionId = typeof sessionId === 'string' && validIdentifier(sessionId) ? sessionId : null;
-  if (nativeSessionId === null) { gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload has no root session id'), 'CLINE_SESSION_SHUTDOWN_INVALID'); return; }
+  if (nativeSessionId === null) {
+    gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload has no root session id'), 'CLINE_SESSION_SHUTDOWN_INVALID');
+    return;
+  }
   const reason = typeof record.reason === 'string' && record.reason.length > 0 ? record.reason.slice(0, 256) : 'cline_session_shutdown';
   try {
     const connectorInstallationId = readClineInstallationId(environment.installationIdPath);
     await withDesktopCoreAvailability({ dataDir: environment.dataDir }, async () => {
-      const client = await AgentConnectorCoreClient.connect({ dataDir: environment.dataDir, credentialReader: environment.credentialReader ?? defaultCredentialReader() });
+      const client = await AgentConnectorCoreClient.connect({
+        dataDir: environment.dataDir,
+        credentialReader: environment.credentialReader ?? defaultCredentialReader(),
+      });
       await client.sessionEnded({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId, nativeSessionId, reason });
     });
-  } catch (error) { gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_END_FAILED'); }
+  } catch (error) {
+    gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_END_FAILED');
+  }
 }
 
 /** Parses a documented hook payload only after applying the same bounded-input rule as the generated hook. */
@@ -204,8 +399,11 @@ export async function handleClineSessionShutdownPayload(raw: string, environment
     gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload exceeds the bridge limit'), 'CLINE_SESSION_SHUTDOWN_PAYLOAD_TOO_LARGE');
     return;
   }
-  try { await handleClineSessionShutdown(JSON.parse(raw) as unknown, environment); }
-  catch (error) { gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_SHUTDOWN_INVALID'); }
+  try {
+    await handleClineSessionShutdown(JSON.parse(raw) as unknown, environment);
+  } catch (error) {
+    gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_SHUTDOWN_INVALID');
+  }
 }
 
 export default createSapilumeClinePlugin();

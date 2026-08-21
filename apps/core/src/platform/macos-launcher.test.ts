@@ -2,11 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  LaunchctlFailed,
-  MacosCoreService,
-  type LaunchctlRunner,
-} from '@sapilume/agent-connector-bridge/macos-core-service';
+import { LaunchctlFailed, MacosCoreService, type LaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
 import type { CoreLaunchDescriptor } from './platform-adapter.js';
 
 const tempDirs: string[] = [];
@@ -44,9 +40,7 @@ class FakeRunner implements LaunchctlRunner {
       return Promise.reject(new LaunchctlFailed(args, 'simulated failure'));
     }
     if (args[0] === 'print') {
-      return this.loaded
-        ? Promise.resolve(this.printOutput)
-        : Promise.reject(new LaunchctlFailed(args, 'Could not find service "x"'));
+      return this.loaded ? Promise.resolve(this.printOutput) : Promise.reject(new LaunchctlFailed(args, 'Could not find service "x"'));
     }
     if (args[0] === 'bootstrap') {
       this.loaded = true;
@@ -63,7 +57,10 @@ describe('MacosCoreService plist rendering', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
     const launcher = new MacosCoreService(
-      { definitionPath: join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'), serviceId: 'com.sapilume.core' },
+      {
+        definitionPath: join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+        serviceId: 'com.sapilume.core',
+      },
       runner,
     );
     const plist = launcher.renderDefinition(makeDescriptor(dir, '/opt/sapilume/core/dist/main.js'));
@@ -79,10 +76,7 @@ describe('MacosCoreService plist rendering', () => {
 
   it('escapes XML-sensitive characters in paths', () => {
     const dir = makeDir();
-    const launcher = new MacosCoreService(
-      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
-      new FakeRunner(),
-    );
+    const launcher = new MacosCoreService({ definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' }, new FakeRunner());
     const plist = launcher.renderDefinition({
       programArguments: ['/odd & <path>/node'],
       environment: { ODD: 'a<b"&c' },
@@ -95,10 +89,7 @@ describe('MacosCoreService plist rendering', () => {
 
   it('renders a valid plist with an empty environment (the production shape)', () => {
     const dir = makeDir();
-    const launcher = new MacosCoreService(
-      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
-      new FakeRunner(),
-    );
+    const launcher = new MacosCoreService({ definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' }, new FakeRunner());
     const plist = launcher.renderDefinition({
       programArguments: [process.execPath, '/core/main.js', 'serve'],
       environment: {},
@@ -146,10 +137,7 @@ describe('MacosCoreService operations (fake launchctl)', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
     runner.failOn = 'print';
-    const launcher = new MacosCoreService(
-      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
-      runner,
-    );
+    const launcher = new MacosCoreService({ definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' }, runner);
     await expect(launcher.isLoaded()).rejects.toThrow(LaunchctlFailed);
   });
 
@@ -157,10 +145,7 @@ describe('MacosCoreService operations (fake launchctl)', () => {
     const dir = makeDir();
     const runner = new FakeRunner();
     runner.printOutput = 'gui/501/com.sapilume.core = {\n\tpid = 4242\n}';
-    const launcher = new MacosCoreService(
-      { definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' },
-      runner,
-    );
+    const launcher = new MacosCoreService({ definitionPath: join(dir, 'x.plist'), serviceId: 'com.sapilume.core' }, runner);
     runner.loaded = true;
     await expect(launcher.loadedPid()).resolves.toBe(4242);
     runner.loaded = false;

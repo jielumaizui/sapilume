@@ -1,45 +1,22 @@
 import { createServer as createTcpServer } from 'node:net';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
-import {
-  FakePlatformAdapter,
-  InMemorySecureCredentialStore,
-  type SecureCredentialStore,
-} from '../platform/platform-adapter.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { BACKUP_KEY_SERVICE } from './backup-archive.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import {
-  CONTROL_CENTER_BOOTSTRAP_SERVICE,
-  CONNECTOR_BOOTSTRAP_SERVICE,
-} from './control-center-credential.js';
+import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { defaultMigrationsDir } from './paths.js';
 import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
-import {
-  ControlCenterPortConflict,
-  ControlCenterPortInvalid,
-} from './control-center-port-selection.js';
-import {
-  freePort,
-  NOT_DETECTED_PROBE,
-  PLUGIN_NOT_INSTALLED_PROBE,
-  requireAgentProvider,
-  urlHttp as http,
-} from '../test-support/core-start-fixture.js';
+import { ControlCenterPortConflict, ControlCenterPortInvalid } from './control-center-port-selection.js';
+import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider, urlHttp as http } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 
@@ -168,7 +145,13 @@ describe('core lifecycle', () => {
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
 
-    const first = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port });
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+    });
     running.push(first);
     expect(platform.openedUrls).toHaveLength(1);
     expect(new URL(platform.openedUrls[0] as string).origin).toBe(new URL(first.url).origin);
@@ -176,7 +159,12 @@ describe('core lifecycle', () => {
     await first.close();
     running.pop();
 
-    const second = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
+    const second = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+    });
     running.push(second);
     expect(second.port).toBe(port);
     expect(platform.openedUrls).toHaveLength(1);
@@ -189,11 +177,7 @@ describe('core lifecycle', () => {
     const credentials: SecureCredentialStore = {
       read: (service, account) => {
         reads.push({ service, account });
-        const scopedControlReads = reads.filter(
-          (entry) =>
-            entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE &&
-            entry.account === scopedAccount,
-        ).length;
+        const scopedControlReads = reads.filter((entry) => entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE && entry.account === scopedAccount).length;
         return Promise.resolve(scopedControlReads === 1 ? 'A'.repeat(43) : 'B'.repeat(43));
       },
       create: () => Promise.reject(new Error('unexpected create')),
@@ -202,15 +186,15 @@ describe('core lifecycle', () => {
     const platform = new FakePlatformAdapter(dataDir, credentials);
 
     await expect(
-      startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: await freePort() }),
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: await freePort(),
+      }),
     ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
-    expect(
-      reads.filter(
-        (entry) =>
-          entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE &&
-          entry.account === scopedAccount,
-      ),
-    ).toHaveLength(2);
+    expect(reads.filter((entry) => entry.service === CONTROL_CENTER_BOOTSTRAP_SERVICE && entry.account === scopedAccount)).toHaveLength(2);
     expect(platform.openedUrls).toEqual([]);
   });
 
@@ -220,14 +204,34 @@ describe('core lifecycle', () => {
     const originalPort = await freePort();
     const changedPort = await freePort();
 
-    const first = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: originalPort, autoOpen: false });
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: originalPort,
+      autoOpen: false,
+    });
     await first.close();
 
-    const changed = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: changedPort, autoOpen: false });
+    const changed = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: changedPort,
+      autoOpen: false,
+    });
     expect(changed.port).toBe(changedPort);
     await changed.close();
 
-    const restarted = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, autoOpen: false });
+    const restarted = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      autoOpen: false,
+    });
     running.push(restarted);
     expect(restarted.port).toBe(changedPort);
   });
@@ -237,11 +241,19 @@ describe('core lifecycle', () => {
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
 
-    const first = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port });
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+    });
     await first.close();
 
     const release = await occupyPort(port);
-    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform })).rejects.toThrow(ControlCenterPortConflict);
+    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform })).rejects.toThrow(
+      ControlCenterPortConflict,
+    );
     await release();
   });
 
@@ -252,7 +264,8 @@ describe('core lifecycle', () => {
     const secondPort = await freePort();
 
     const first = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform,
       port: firstPort,
@@ -261,7 +274,14 @@ describe('core lifecycle', () => {
     running.push(first);
 
     await expect(
-      startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: secondPort, autoOpen: false }),
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: secondPort,
+        autoOpen: false,
+      }),
     ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
 
     const live = await http('GET', `http://127.0.0.1:${firstPort}/health/live`);
@@ -339,11 +359,20 @@ describe('core lifecycle', () => {
     const databasePath = join(dataDir, 'sapilume.db');
     mkdirSync(databasePath);
 
-    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, autoOpen: false })).rejects.toThrow();
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        autoOpen: false,
+      }),
+    ).rejects.toThrow();
     rmSync(databasePath, { recursive: true, force: true });
 
     const recovered = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform,
       port: await freePort(),
@@ -360,14 +389,10 @@ describe('core lifecycle', () => {
     const probeStarted = new Promise<void>((resolveStarted) => {
       signalProbeStarted = resolveStarted;
     });
-    let releaseProbe: (
-      value: Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>,
-    ) => void = () => {
+    let releaseProbe: (value: Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>) => void = () => {
       throw new Error('probe release was not initialized');
     };
-    const delayedProbeResult = new Promise<
-      Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>
-    >((resolveProbe) => {
+    const delayedProbeResult = new Promise<Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>>((resolveProbe) => {
       releaseProbe = resolveProbe;
     });
     const starting = startCore({
@@ -415,16 +440,14 @@ describe('core lifecycle', () => {
     expect(issue?.detail).not.toContain('initialization');
   });
 
-  it(
-    'projects an exhausted deletion owner as a durable terminal failure instead of retrying forever',
-    async () => {
-      const dataDir = makeDataDir();
-      const platform = new FakePlatformAdapter(dataDir);
-      const databasePath = join(dataDir, 'sapilume.db');
-      const seed = openDatabase(databasePath, 5000);
-      runMigrations(seed, defaultMigrationsDir);
-      const targetKey = 'source-terminal-owner';
-      seed.exec(`
+  it('projects an exhausted deletion owner as a durable terminal failure instead of retrying forever', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const databasePath = join(dataDir, 'sapilume.db');
+    const seed = openDatabase(databasePath, 5000);
+    runMigrations(seed, defaultMigrationsDir);
+    const targetKey = 'source-terminal-owner';
+    seed.exec(`
         INSERT INTO uc_users VALUES ('user-terminal-owner', 'en', 'done', 1, 1);
         INSERT INTO se_sources (
           source_id, user_id, source_kind, stable_origin_key, source_generation,
@@ -432,112 +455,106 @@ describe('core lifecycle', () => {
         ) VALUES ('source-terminal-owner', 'user-terminal-owner', 'FILE', X'01', 1,
           'CONTENT_REMOVED', 1);
       `);
-      seed.run(
-        `INSERT INTO dl_deletion_generations
+    seed.run(
+      `INSERT INTO dl_deletion_generations
            (target_type, target_key, generation, updated_at_ms)
          VALUES ('source', ?, 1, 1)`,
-        targetKey,
-      );
-      seed.run(
-        `INSERT INTO dl_deletion_tombstones
+      targetKey,
+    );
+    seed.run(
+      `INSERT INTO dl_deletion_tombstones
            (tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms)
          VALUES ('tombstone-terminal-owner', 'source', ?, 1, 1, 'source-terminal-owner', 1)`,
-        targetKey,
-      );
-      seed.run(
-        `INSERT INTO dl_lifecycle_operations
+      targetKey,
+    );
+    seed.run(
+      `INSERT INTO dl_lifecycle_operations
            (operation_id, operation_kind, target_type, target_key, source_id,
             deletion_generation, source_generation, status, created_at_ms)
          VALUES ('operation-terminal-owner', 'DELETE_SOURCE_KEEP_COGNITION', 'source', ?,
                  'source-terminal-owner', 1, 1, 'WAITING', 1)`,
-        targetKey,
-      );
-      seed.run(
-        `INSERT INTO dl_lifecycle_participant_results
+      targetKey,
+    );
+    seed.run(
+      `INSERT INTO dl_lifecycle_participant_results
            (operation_id, participant_name, participant_order, status,
             attempts, due_at_ms)
          VALUES ('operation-terminal-owner', 'retired-owner', 0, 'pending', 0, 1)`,
-      );
-      seed.close();
+    );
+    seed.close();
 
-      const core = await startCore({
-        codexProbe: NOT_DETECTED_PROBE,
-        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-        dataDir,
-        platform,
-        port: await freePort(),
-        autoOpen: false,
-      });
-      running.push(core);
-      const observer = openDatabase(databasePath, 5000);
-      let operation: { status: string } | undefined;
-      const deadline = Date.now() + 7_000;
-      while (Date.now() < deadline) {
-        operation = observer.get<{ status: string }>(
-          "SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-terminal-owner'",
-        );
-        if (operation?.status === 'FAILED') {
-          break;
-        }
-        await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+    const observer = openDatabase(databasePath, 5000);
+    let operation: { status: string } | undefined;
+    const deadline = Date.now() + 7_000;
+    while (Date.now() < deadline) {
+      operation = observer.get<{ status: string }>("SELECT status FROM dl_lifecycle_operations WHERE operation_id = 'operation-terminal-owner'");
+      if (operation?.status === 'FAILED') {
+        break;
       }
+      await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
+    }
 
-      expect(operation).toEqual({ status: 'FAILED' });
-      expect(
-        observer.get<{ status: string; attempts: number; due_at_ms: number }>(
-          `SELECT status, attempts, due_at_ms
+    expect(operation).toEqual({ status: 'FAILED' });
+    expect(
+      observer.get<{ status: string; attempts: number; due_at_ms: number }>(
+        `SELECT status, attempts, due_at_ms
            FROM dl_lifecycle_participant_results
            WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
-        ),
-      ).toMatchObject({ status: 'failed', attempts: 5 });
-      expect(
-        observer.get<{ code: string; object_key: string }>(
-          `SELECT code, object_key FROM app_needs_attention
+      ),
+    ).toMatchObject({ status: 'failed', attempts: 5 });
+    expect(
+      observer.get<{ code: string; object_key: string }>(
+        `SELECT code, object_key FROM app_needs_attention
            WHERE code = 'SOURCE_DELETION_FAILED' AND object_key = 'source-deletion'`,
-        ),
-      ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
-      expect(new DiagnosticsReadModel(observer, new ActivityLog(observer)).summary()).toMatchObject({
-        pendingJobs: 0,
-        failedJobs: 1,
-      });
-      await new Promise<void>((resolveWait) => setTimeout(resolveWait, 500));
-      expect(
-        observer.get<{ attempts: number }>(
-          `SELECT attempts FROM dl_lifecycle_participant_results
+      ),
+    ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
+    expect(new DiagnosticsReadModel(observer, new ActivityLog(observer)).summary()).toMatchObject({
+      pendingJobs: 0,
+      failedJobs: 1,
+    });
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, 500));
+    expect(
+      observer.get<{ attempts: number }>(
+        `SELECT attempts FROM dl_lifecycle_participant_results
            WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
-        ),
-      ).toEqual({ attempts: 5 });
-      observer.close();
-      await core.close();
-      running.pop();
+      ),
+    ).toEqual({ attempts: 5 });
+    observer.close();
+    await core.close();
+    running.pop();
 
-      // Needs Attention is a projection. If it is lost, the failed owner row
-      // recreates it at the next boot instead of relying on the callback gap.
-      const withoutProjection = openDatabase(databasePath, 5000);
-      withoutProjection.run(
-        "DELETE FROM app_needs_attention WHERE code = 'SOURCE_DELETION_FAILED'",
-      );
-      withoutProjection.close();
-      const restarted = await startCore({
-        codexProbe: NOT_DETECTED_PROBE,
-        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-        dataDir,
-        platform,
-        port: core.port,
-        autoOpen: false,
-      });
-      running.push(restarted);
-      const afterRestart = openDatabase(databasePath, 5000);
-      expect(
-        afterRestart.get<{ code: string; object_key: string }>(
-          `SELECT code, object_key FROM app_needs_attention
+    // Needs Attention is a projection. If it is lost, the failed owner row
+    // recreates it at the next boot instead of relying on the callback gap.
+    const withoutProjection = openDatabase(databasePath, 5000);
+    withoutProjection.run("DELETE FROM app_needs_attention WHERE code = 'SOURCE_DELETION_FAILED'");
+    withoutProjection.close();
+    const restarted = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port: core.port,
+      autoOpen: false,
+    });
+    running.push(restarted);
+    const afterRestart = openDatabase(databasePath, 5000);
+    expect(
+      afterRestart.get<{ code: string; object_key: string }>(
+        `SELECT code, object_key FROM app_needs_attention
            WHERE code = 'SOURCE_DELETION_FAILED' AND object_key = 'source-deletion'`,
-        ),
-      ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
-      afterRestart.close();
-    },
-    12_000,
-  );
+      ),
+    ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
+    afterRestart.close();
+  }, 12_000);
 
   it('stores the long-lived bootstrap credential only in SecureCredentialStore', async () => {
     const dataDir = makeDataDir();
@@ -545,7 +562,8 @@ describe('core lifecycle', () => {
     const credentialPath = join(dataDir, 'control-center.bootstrap');
 
     const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform,
       port: await freePort(),
@@ -571,10 +589,7 @@ describe('core lifecycle', () => {
       ]),
     );
     expect(
-      await platform.credentials.read(
-        CONTROL_CENTER_BOOTSTRAP_SERVICE,
-        (runtime as { bootstrapCredentialAccount: string }).bootstrapCredentialAccount,
-      ),
+      await platform.credentials.read(CONTROL_CENTER_BOOTSTRAP_SERVICE, (runtime as { bootstrapCredentialAccount: string }).bootstrapCredentialAccount),
     ).toEqual(expect.any(String));
   });
 
@@ -601,16 +616,9 @@ describe('core lifecycle', () => {
     });
 
     await expect(result).rejects.toMatchObject({
-      errors: [
-        expect.any(ControlCenterPortInvalid),
-        expect.any(Error),
-        expect.any(Error),
-      ],
+      errors: [expect.any(ControlCenterPortInvalid), expect.any(Error), expect.any(Error)],
     });
-    expect(deleteAttempts).toEqual([
-      CONTROL_CENTER_BOOTSTRAP_SERVICE,
-      CONNECTOR_BOOTSTRAP_SERVICE,
-    ]);
+    expect(deleteAttempts).toEqual([CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE]);
   });
 
   it('holds new mutations outside the whole online restore, including staging', async () => {
@@ -637,38 +645,18 @@ describe('core lifecycle', () => {
       'content-type': 'application/json',
       'x-sapilume-csrf': browser.csrf,
     };
-    expect((await http(
-      'POST',
-      `${base}/api/v1/user-control/locale`,
-      writeHeaders,
-      JSON.stringify({ locale: 'en' }),
-    )).status).toBe(200);
+    expect((await http('POST', `${base}/api/v1/user-control/locale`, writeHeaders, JSON.stringify({ locale: 'en' }))).status).toBe(200);
     const backupDestination = makeDataDir();
     const backupPath = join(backupDestination, 'before-online-restore.sapbk');
-    const backup = await http(
-      'POST',
-      `${base}/api/v1/backup/create`,
-      writeHeaders,
-      JSON.stringify({ destinationPath: backupPath }),
-    );
+    const backup = await http('POST', `${base}/api/v1/backup/create`, writeHeaders, JSON.stringify({ destinationPath: backupPath }));
     expect(backup.status, backup.body).toBe(200);
 
     const pause = credentials.pauseNextBackupRead();
-    const restoring = http(
-      'POST',
-      `${base}/api/v1/backup/restore`,
-      writeHeaders,
-      JSON.stringify({ path: backupPath }),
-    );
+    const restoring = http('POST', `${base}/api/v1/backup/restore`, writeHeaders, JSON.stringify({ path: backupPath }));
     await pause.started;
 
     let lateMutationSettled = false;
-    const lateMutation = http(
-      'POST',
-      `${base}/api/v1/user-control/locale`,
-      writeHeaders,
-      JSON.stringify({ locale: 'zh' }),
-    ).then((response) => {
+    const lateMutation = http('POST', `${base}/api/v1/user-control/locale`, writeHeaders, JSON.stringify({ locale: 'zh' })).then((response) => {
       lateMutationSettled = true;
       return response;
     });
@@ -682,16 +670,17 @@ describe('core lifecycle', () => {
     // admitted only after restore and therefore cannot mutate with the stale
     // bearer/CSRF pair it presented before publication.
     expect((await lateMutation).status).toBe(401);
-    const restoredSession = (JSON.parse(restored.body) as {
-      session: { sessionToken: string; csrfToken: string };
-    }).session;
+    const restoredSession = (
+      JSON.parse(restored.body) as {
+        session: { sessionToken: string; csrfToken: string };
+      }
+    ).session;
     const session = await http('GET', `${base}/api/v1/session`, {
       host: canonical.host,
       'x-sapilume-web-session': restoredSession.sessionToken,
     });
     expect(session.status).toBe(200);
-    expect((JSON.parse(session.body) as { userControl: { locale: string } }).userControl.locale)
-      .toBe('en');
+    expect((JSON.parse(session.body) as { userControl: { locale: string } }).userControl.locale).toBe('en');
     const currentMutation = await http(
       'POST',
       `${base}/api/v1/user-control/locale`,
@@ -710,7 +699,13 @@ describe('core lifecycle', () => {
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
 
-    const first = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port });
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+    });
     running.push(first);
     const base = `http://127.0.0.1:${port}`;
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
@@ -732,7 +727,12 @@ describe('core lifecycle', () => {
     await first.close();
     running.pop();
 
-    const second = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
+    const second = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+    });
     running.push(second);
 
     const recovered = await http('GET', `${base}/api/v1/session`, {
@@ -750,7 +750,13 @@ describe('core lifecycle', () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
-    const core = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port });
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+    });
     running.push(core);
 
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
@@ -762,7 +768,14 @@ describe('core lifecycle', () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const port = await freePort();
-    const core = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port, autoOpen: false });
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      port,
+      autoOpen: false,
+    });
     running.push(core);
 
     expect(core).not.toHaveProperty('db');
@@ -774,7 +787,14 @@ describe('core lifecycle', () => {
     const corePlatform = new FakePlatformAdapter(dataDir, systemCredentials);
     const launcherPlatform = new FakePlatformAdapter(dataDir, systemCredentials);
     const port = await freePort();
-    const core = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform: corePlatform, port, autoOpen: false });
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform: corePlatform,
+      port,
+      autoOpen: false,
+    });
     running.push(core);
 
     renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
@@ -789,7 +809,8 @@ describe('core lifecycle', () => {
     const dataDir = makeDataDir();
     const corePlatform = new FakePlatformAdapter(dataDir);
     const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform: corePlatform,
       port: await freePort(),
@@ -801,30 +822,44 @@ describe('core lifecycle', () => {
       throw new Error('missing runtime descriptor');
     }
     const wrongCredentials = new InMemorySecureCredentialStore();
-    await wrongCredentials.create(
-      CONTROL_CENTER_BOOTSTRAP_SERVICE,
-      runtime.bootstrapCredentialAccount,
-      'wrong-credential-that-is-long-enough',
-    );
+    await wrongCredentials.create(CONTROL_CENTER_BOOTSTRAP_SERVICE, runtime.bootstrapCredentialAccount, 'wrong-credential-that-is-long-enough');
     const launcherPlatform = new FakePlatformAdapter(dataDir, wrongCredentials);
 
-    await expect(
-      openControlCenter({ runtimeRoot: dataDir }, launcherPlatform),
-    ).rejects.toMatchObject({ code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED' });
+    await expect(openControlCenter({ runtimeRoot: dataDir }, launcherPlatform)).rejects.toMatchObject({
+      code: 'CONTROL_CENTER_BOOTSTRAP_CREDENTIAL_REJECTED',
+    });
   });
 
   it('rejects invalid explicit ports instead of persisting them', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
-    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: 0 })).rejects.toThrow(
-      ControlCenterPortInvalid,
-    );
-    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: Number('abc') })).rejects.toThrow(
-      ControlCenterPortInvalid,
-    );
-    await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform, port: 70000 })).rejects.toThrow(
-      ControlCenterPortInvalid,
-    );
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: 0,
+      }),
+    ).rejects.toThrow(ControlCenterPortInvalid);
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: Number('abc'),
+      }),
+    ).rejects.toThrow(ControlCenterPortInvalid);
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        port: 70000,
+      }),
+    ).rejects.toThrow(ControlCenterPortInvalid);
   });
 
   it('keeps core serving when the browser auto-open fails, and retries next start', async () => {
@@ -838,7 +873,13 @@ describe('core lifecycle', () => {
     const throwing = new ThrowingPlatform(dataDir);
     const port = await freePort();
 
-    const first = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform: throwing, port });
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform: throwing,
+      port,
+    });
     running.push(first);
     expect(throwing.openedUrls).toHaveLength(1);
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
@@ -847,7 +888,12 @@ describe('core lifecycle', () => {
     running.pop();
 
     const healthy = new FakePlatformAdapter(dataDir);
-    const second = await startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform: healthy });
+    const second = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform: healthy,
+    });
     running.push(second);
     expect(healthy.openedUrls).toHaveLength(1);
     expect(new URL(healthy.openedUrls[0] as string).origin).toBe(new URL(second.url).origin);
@@ -865,11 +911,7 @@ describe('core lifecycle', () => {
         codexInstallationIdError: null,
       }),
   };
-  async function fetchAgents(
-    dataDir: string,
-    platform: FakePlatformAdapter,
-    port: number,
-  ): Promise<AgentListEntry[]> {
+  async function fetchAgents(dataDir: string, platform: FakePlatformAdapter, port: number): Promise<AgentListEntry[]> {
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
     const response = await http('GET', `http://127.0.0.1:${port}/api/v1/session`, {
@@ -886,7 +928,8 @@ describe('core lifecycle', () => {
     const port = await freePort();
 
     const core = await startCore({
-      codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform,
       port,
@@ -908,7 +951,8 @@ describe('core lifecycle', () => {
     const port = await freePort();
 
     const first = await startCore({
-      codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       dataDir,
       platform,
       port,
@@ -924,7 +968,12 @@ describe('core lifecycle', () => {
 
     // Codex appears after the first deployment: detection is reported, but
     // the preference stays disabled.
-    const second = await startCore({ codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
+    const second = await startCore({
+      codexProbe: DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+    });
     running.push(second);
     expect(requireAgentProvider(await fetchAgents(dataDir, platform, second.port), 'codex')).toMatchObject({
       preference: 'disabled',
@@ -934,7 +983,12 @@ describe('core lifecycle', () => {
     running.pop();
 
     // The user enables it once; later restarts keep the choice.
-    const third = await startCore({ codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
+    const third = await startCore({
+      codexProbe: DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+    });
     running.push(third);
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
@@ -957,7 +1011,12 @@ describe('core lifecycle', () => {
     await third.close();
     running.pop();
 
-    const fourth = await startCore({ codexProbe: DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform });
+    const fourth = await startCore({
+      codexProbe: DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+    });
     running.push(fourth);
     expect(requireAgentProvider(await fetchAgents(dataDir, platform, fourth.port), 'codex')).toMatchObject({
       preference: 'enabled',

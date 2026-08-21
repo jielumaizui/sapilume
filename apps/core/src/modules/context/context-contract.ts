@@ -1,11 +1,7 @@
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
-import type {
-  EvidenceAnswer,
-  EvidenceAnswerModelIdentityKind,
-  EvidenceQaQualificationStatus,
-} from './evidence-answer-contract.js';
+import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v2';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
@@ -80,16 +76,9 @@ export type RetrievalVectorState =
   | 'UNAVAILABLE_HISTORICAL';
 export type LiveRetrievalVectorState = Exclude<RetrievalVectorState, 'UNAVAILABLE_HISTORICAL'>;
 
-export type RetrievalLexicalState =
-  | 'USED'
-  | 'NOT_USED_EMPTY_QUERY'
-  | 'UNAVAILABLE_HISTORICAL';
+export type RetrievalLexicalState = 'USED' | 'NOT_USED_EMPTY_QUERY' | 'UNAVAILABLE_HISTORICAL';
 
-export type RetrievalRelationState =
-  | 'USED'
-  | 'NOT_USED_NO_SEEDS'
-  | 'NOT_USED_NO_MATCHES'
-  | 'UNAVAILABLE_HISTORICAL';
+export type RetrievalRelationState = 'USED' | 'NOT_USED_NO_SEEDS' | 'NOT_USED_NO_MATCHES' | 'UNAVAILABLE_HISTORICAL';
 
 export type RetrievalRerankState =
   | 'USED'
@@ -162,36 +151,22 @@ export interface RetrievalTrace {
   readonly rerankReceipt: RetrievalRerankReceipt | null;
 }
 
-export function retrievalVectorReceiptMatchesState(trace: Pick<
-  RetrievalTrace,
-  'vectorState' | 'vectorReceipt'
->): boolean {
+export function retrievalVectorReceiptMatchesState(trace: Pick<RetrievalTrace, 'vectorState' | 'vectorReceipt'>): boolean {
   return (trace.vectorState === 'USED') === (trace.vectorReceipt !== null);
 }
 
-export function retrievalRerankReceiptMatchesState(trace: Pick<
-  RetrievalTrace,
-  'rerankState' | 'rerankReceipt'
->): boolean {
+export function retrievalRerankReceiptMatchesState(trace: Pick<RetrievalTrace, 'rerankState' | 'rerankReceipt'>): boolean {
   return (trace.rerankState === 'USED') === (trace.rerankReceipt !== null);
 }
 
-export function retrievalExecutionReceiptsAreConsistent(trace: Pick<
-  RetrievalTrace,
-  'vectorState' | 'vectorReceipt' | 'rerankState' | 'rerankReceipt'
->): boolean {
+export function retrievalExecutionReceiptsAreConsistent(
+  trace: Pick<RetrievalTrace, 'vectorState' | 'vectorReceipt' | 'rerankState' | 'rerankReceipt'>,
+): boolean {
   return retrievalVectorReceiptMatchesState(trace) && retrievalRerankReceiptMatchesState(trace);
 }
 
-export interface LiveRetrievalTrace extends Omit<
-  RetrievalTrace,
-  | 'eligibilityDigest'
-  | 'deletionGeneration'
-  | 'rejectionCounts'
-  | 'lexicalState'
-  | 'vectorState'
-  | 'relationState'
-> {
+export interface LiveRetrievalTrace
+  extends Omit<RetrievalTrace, 'eligibilityDigest' | 'deletionGeneration' | 'rejectionCounts' | 'lexicalState' | 'vectorState' | 'relationState'> {
   readonly eligibilityDigest: string;
   readonly deletionGeneration: number;
   readonly rejectionCounts: RetrievalEligibilityRejectionCounts;
@@ -201,10 +176,7 @@ export interface LiveRetrievalTrace extends Omit<
   readonly rerankState: Exclude<RetrievalRerankState, 'UNAVAILABLE_HISTORICAL'>;
 }
 
-export type PreRerankRetrievalTrace = Omit<
-  LiveRetrievalTrace,
-  'rerankCandidateCount' | 'rerankState' | 'rerankReceipt'
->;
+export type PreRerankRetrievalTrace = Omit<LiveRetrievalTrace, 'rerankCandidateCount' | 'rerankState' | 'rerankReceipt'>;
 
 export interface ContextCandidateSelectorPort {
   select(input: {
@@ -270,9 +242,7 @@ export interface PackagedContextCandidate {
 }
 
 export interface ContextEvidencePackagerPort {
-  package(
-    candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[],
-  ): readonly PackagedContextCandidate[];
+  package(candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[]): readonly PackagedContextCandidate[];
 }
 
 export interface PreparedContextPack {
@@ -340,10 +310,7 @@ export interface ContextPackExplanation {
 
 export interface ContextRepository {
   transact<T>(operation: () => T): T;
-  finalRecheck(
-    prepared: PreparedContextPack,
-    committedAtMs: number,
-  ): 'OK' | 'INDEX_STALE' | 'REJECTED';
+  finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
   persist(prepared: PreparedContextPack): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
@@ -360,10 +327,7 @@ export interface ContextPort {
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
-  explain(input: {
-    packId: string;
-    cognitionId?: string | undefined;
-  }): ContextPackExplanation | null;
+  explain(input: { packId: string; cognitionId?: string | undefined }): ContextPackExplanation | null;
   latestPackForCognition(cognitionId: string): string | null;
   qualifyEvidenceAnswer(input: {
     readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
@@ -386,10 +350,7 @@ export interface ContextDependencies {
       readonly signal: AbortSignal;
       readonly recheck: () => Promise<boolean>;
     }): Promise<EvidenceAnswer>;
-    qualify(input: {
-      readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
-      readonly signal: AbortSignal;
-    }): Promise<void>;
+    qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void>;
     status(): EvidenceQaQualificationStatus;
     isCurrent(answer: EvidenceAnswer): boolean;
   };

@@ -1,12 +1,13 @@
-import Database from 'better-sqlite3';
-import * as sqliteVec from 'sqlite-vec';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import * as sqliteVec from 'sqlite-vec';
 
 export type SqliteValue = string | number | bigint | Buffer | null;
 
 const BACKUP_COPY_BATCH_BYTES = 8 * 1024 * 1024;
 const WRITER_PAGE_CACHE_KIB = 64 * 1024;
+const WAL_AUTOCHECKPOINT_PAGES = 3_072;
 const PREPARED_STATEMENT_CACHE_LIMIT = 512;
 const SQLITE_VEC_VERSION = 'v0.1.9';
 
@@ -38,10 +39,7 @@ export interface SqliteRunResult {
  * mechanics on this side of the seam.
  */
 export class SqliteDatabase {
-  private readonly statements = new Map<
-    string,
-    Database.Statement<SqliteValue[], unknown>
-  >();
+  private readonly statements = new Map<string, Database.Statement<SqliteValue[], unknown>>();
 
   constructor(private readonly driver: Database.Database) {}
 
@@ -104,30 +102,47 @@ export class SqliteDatabase {
 
   /** Called only after the schema-family probe has accepted the database. */
   enableWriteAheadLog(): void {
-    this.driver.pragma('journal_mode = WAL');
+    const journalMode = this.driver.pragma('journal_mode = WAL', { simple: true });
+    this.driver.pragma('synchronous = FULL');
+    this.driver.pragma(`wal_autocheckpoint = ${WAL_AUTOCHECKPOINT_PAGES}`);
+    if (
+      journalMode !== 'wal' ||
+      this.driver.pragma('synchronous', { simple: true }) !== 2 ||
+      this.driver.pragma('wal_autocheckpoint', { simple: true }) !== WAL_AUTOCHECKPOINT_PAGES
+    ) {
+      throw new Error('SQLITE_WAL_POLICY_REJECTED');
+    }
+  }
+
+  /** Clears startup or lifecycle WAL work before the next admitted owner action. */
+  checkpointWriteAheadLog(): void {
+    const result = this.driver.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
+    if (result[0]?.busy !== 0) throw new Error('SQLITE_CHECKPOINT_BUSY');
   }
 
   /** Seals a closed-generation candidate as one self-contained database file. */
   disableWriteAheadLog(): void {
-    this.driver.pragma('wal_checkpoint(TRUNCATE)');
+    this.checkpointWriteAheadLog();
     if (this.driver.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
       throw new Error('SQLITE_DELETE_JOURNAL_MODE_REJECTED');
     }
   }
 
-  async backup(
-    filePath: string,
-    onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
-  ): Promise<void> {
+  async backup(filePath: string, onProgress?: (progress: { totalPages: number; remainingPages: number }) => void): Promise<void> {
     const pagesPerStep = backupPageBatch(this.pragmaValue<number>('page_size'));
-    await this.driver.backup(filePath, onProgress === undefined ? undefined : {
-      progress: (progress) => {
-        onProgress(progress);
-        // better-sqlite3 interprets this return value as the number of pages
-        // copied by its next sqlite3_backup_step(), not as a delay or status.
-        return pagesPerStep;
-      },
-    });
+    await this.driver.backup(
+      filePath,
+      onProgress === undefined
+        ? undefined
+        : {
+            progress: (progress) => {
+              onProgress(progress);
+              // better-sqlite3 interprets this return value as the number of pages
+              // copied by its next sqlite3_backup_step(), not as a delay or status.
+              return pagesPerStep;
+            },
+          },
+    );
   }
 
   close(): void {
@@ -209,10 +224,13 @@ export function openTransientScratchDatabase(input: {
   readonly maximumBytes: number;
 }): SqliteDatabase {
   if (
-    !Number.isSafeInteger(input.busyTimeoutMs) || input.busyTimeoutMs < 0
-    || !Number.isSafeInteger(input.maximumBytes) || input.maximumBytes < 4 * 1024
-    || input.maximumBytes % (4 * 1024) !== 0
-  ) throw new Error('SQLITE_TRANSIENT_SCRATCH_LIMIT_INVALID');
+    !Number.isSafeInteger(input.busyTimeoutMs) ||
+    input.busyTimeoutMs < 0 ||
+    !Number.isSafeInteger(input.maximumBytes) ||
+    input.maximumBytes < 4 * 1024 ||
+    input.maximumBytes % (4 * 1024) !== 0
+  )
+    throw new Error('SQLITE_TRANSIENT_SCRATCH_LIMIT_INVALID');
   const driver = new Database(input.filePath, { fileMustExist: true });
   try {
     if (driver.pragma('page_count', { simple: true }) !== 0) {

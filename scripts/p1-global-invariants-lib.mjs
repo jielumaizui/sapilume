@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { extname, posix } from 'node:path';
 import ts from 'typescript';
+import { PRODUCTION_SOURCE_FILE_LINE_LIMIT } from './source-quality-policy.mjs';
 
 import { analyzeContextContract } from './p1-global-context-invariants.mjs';
 import { analyzeReadModelContracts } from './p1-global-read-model-invariants.mjs';
@@ -11,9 +12,17 @@ import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 // The negative lookaheads keep the gate usable in Support/read-model code while
 // the remaining branches still catch Project, projects, project_id, projectId,
 // ProjectDecision and their SCREAMING_SNAKE_CASE forms.
-const PROJECT_TOKEN = /\b(?:Project(?!ion|ing|ed|able)(?:s|[A-Z0-9_][A-Za-z0-9_]*)?|project(?!ion|ing|ed|able)(?:s|_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9_]*)?|PROJECT(?:S|_[A-Z0-9_]+)?)\b/g;
+const PROJECT_TOKEN = new RegExp(
+  [
+    '\\b(?:Project(?!ion|ing|ed|able)(?:s|[A-Z0-9_][A-Za-z0-9_]*)?',
+    '|project(?!ion|ing|ed|able)(?:s|_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9_]*)?',
+    '|PROJECT(?:S|_[A-Z0-9_]+)?)\\b',
+  ].join(''),
+  'g',
+);
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']);
-const TEXT_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.css', '.json']);
+const LARGE_FILE_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.c', '.cc', '.cpp', '.h', '.hpp']);
+const TEXT_EXTENSIONS = new Set([...LARGE_FILE_EXTENSIONS, '.css', '.json']);
 export const INVARIANT_COMMAND = [
   'node --test scripts/check-p1-global-invariants.test.mjs',
   'node scripts/check-p2-adverse-behavior.mjs',
@@ -86,12 +95,18 @@ function same(left, right) {
 }
 
 export function isTestPath(path) {
-  return path.startsWith('tests/') || path.includes('/test-fixtures/') || path.includes('/test-support/') ||
-    path.includes('/performance/') || /\.(?:integration|test|spec)\.[^.]+$/.test(path);
+  return (
+    path.startsWith('tests/') ||
+    path.includes('/test-fixtures/') ||
+    path.includes('/test-support/') ||
+    path.includes('/performance/') ||
+    /\.(?:integration|test|spec)\.[^.]+$/.test(path)
+  );
 }
 
 export function isProductionPath(path) {
-  return /^(?:apps|packages)\/[^/]+\/src\//.test(path) && TEXT_EXTENSIONS.has(extname(path)) && !isTestPath(path);
+  const productionRoot = /^(?:apps|packages)\/[^/]+\/src\//.test(path) || /^packages\/agent-connector-bridge\/native\//.test(path);
+  return productionRoot && TEXT_EXTENSIONS.has(extname(path)) && !isTestPath(path);
 }
 
 function ownerFor(path) {
@@ -123,8 +138,10 @@ function projectOccurrences(path, source) {
   const isFilesystemPathSegment = (node) => {
     if (!ts.isStringLiteralLike(node) || node.text !== 'projects' || !ts.isCallExpression(node.parent)) return false;
     const expression = node.parent.expression;
-    return (ts.isIdentifier(expression) && (expression.text === 'join' || expression.text === 'resolve')) ||
-      (ts.isPropertyAccessExpression(expression) && (expression.name.text === 'join' || expression.name.text === 'resolve'));
+    return (
+      (ts.isIdentifier(expression) && (expression.text === 'join' || expression.text === 'resolve')) ||
+      (ts.isPropertyAccessExpression(expression) && (expression.name.text === 'join' || expression.name.text === 'resolve'))
+    );
   };
   const visit = (node) => {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) && !isFilesystemPathSegment(node)) count(node.text);
@@ -139,10 +156,7 @@ function projectOccurrences(path, source) {
 
 export function moduleSpecifiers(source) {
   const values = new Set();
-  for (const pattern of [
-    /\b(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-  ]) {
+  for (const pattern of [/\b(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g, /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g]) {
     for (const match of source.matchAll(pattern)) if (match[1]) values.add(match[1]);
   }
   return [...values];
@@ -175,7 +189,7 @@ function resolveImport(importer, specifier, known, exports) {
     ? [`${raw.slice(0, -3)}.ts`, `${raw.slice(0, -3)}.tsx`]
     : raw.endsWith('.mjs')
       ? [`${raw.slice(0, -4)}.mts`]
-    : [raw, `${raw}.ts`, `${raw}.tsx`, posix.join(raw, 'index.ts'), posix.join(raw, 'index.tsx')];
+      : [raw, `${raw}.ts`, `${raw}.tsx`, posix.join(raw, 'index.ts'), posix.join(raw, 'index.tsx')];
   return candidates.find((candidate) => known.has(candidate)) ?? null;
 }
 
@@ -259,21 +273,24 @@ function projectInventory(files, productionPaths) {
 }
 
 function migrationInventory(files) {
-  const active = Object.keys(files).flatMap((path) => {
-    const match = /^db\/(migrations|global-migrations)\/(\d{4})_.+\.sql$/.exec(path);
-    return match === null ? [] : [{ family: match[1], version: Number(match[2]), path }];
-  }).sort((left, right) => left.version - right.version);
+  const active = Object.keys(files)
+    .flatMap((path) => {
+      const match = /^db\/(migrations|global-migrations)\/(\d{4})_.+\.sql$/.exec(path);
+      return match === null ? [] : [{ family: match[1], version: Number(match[2]), path }];
+    })
+    .sort((left, right) => left.version - right.version);
   const global = active.filter((entry) => entry.family === 'global-migrations');
   const firstGlobal = global[0];
   const firstSource = firstGlobal === undefined ? '' : files[firstGlobal.path];
   return {
     mode: global.length > 0 ? 'GLOBAL' : 'BASELINE',
     active,
-    globalMetadataContract: firstGlobal === undefined ? null : (
-      /sapilume-global-v1/.test(firstSource) &&
-      /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?sl_schema_metadata/i.test(firstSource) &&
-      /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?sl_schema_migrations/i.test(firstSource)
-    ),
+    globalMetadataContract:
+      firstGlobal === undefined
+        ? null
+        : /sapilume-global-v1/.test(firstSource) &&
+          /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?sl_schema_metadata/i.test(firstSource) &&
+          /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?sl_schema_migrations/i.test(firstSource),
   };
 }
 
@@ -297,7 +314,15 @@ function getWriteInventory(files, productionPaths) {
 }
 
 function liveLegacyInventory(files, productionPaths) {
-  const pattern = /LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project(?!ion|ing|ed|able)|Project(?!ion|ing|ed|able).{0,80}legacy|legacyInstallationAccount|clearLegacyBootstrapCredential|migrateBindingCredentialOwnership|legacyMarkerId|ensureBootstrapCredential/i;
+  const pattern = new RegExp(
+    [
+      'LEGACY_(?:PROJECT|UNSCOPED)|legacy.{0,80}Project(?!ion|ing|ed|able)',
+      '|Project(?!ion|ing|ed|able).{0,80}legacy|legacyInstallationAccount',
+      '|clearLegacyBootstrapCredential|migrateBindingCredentialOwnership',
+      '|legacyMarkerId|ensureBootstrapCredential',
+    ].join(''),
+    'i',
+  );
   return productionPaths.filter((path) => pattern.test(files[path])).sort();
 }
 
@@ -307,26 +332,18 @@ function lineCount(text) {
 }
 
 function largeFiles(files, productionPaths) {
-  return productionPaths.filter((path) => ['.ts', '.tsx'].includes(extname(path)))
-    .map((path) => ({ path, lines: lineCount(files[path]) })).filter((entry) => entry.lines > 800)
+  return productionPaths
+    .filter((path) => LARGE_FILE_EXTENSIONS.has(extname(path)))
+    .map((path) => ({ path, lines: lineCount(files[path]) }))
+    .filter((entry) => entry.lines > PRODUCTION_SOURCE_FILE_LINE_LIMIT)
     .sort((left, right) => left.path.localeCompare(right.path));
 }
 
 function sourceAliasEntries(source) {
-  const sourceFile = ts.createSourceFile(
-    'vitest.workspace-source-aliases.ts',
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
+  const sourceFile = ts.createSourceFile('vitest.workspace-source-aliases.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const aliases = new Map();
   const visit = (node) => {
-    if (
-      ts.isArrayLiteralExpression(node) &&
-      node.elements.length === 2 &&
-      node.elements.every((element) => ts.isStringLiteral(element))
-    ) {
+    if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && node.elements.every((element) => ts.isStringLiteral(element))) {
       const [specifier, target] = node.elements;
       aliases.set(specifier.text, target.text);
     }
@@ -342,18 +359,10 @@ function callsWorkspaceSourceAliases(source, path) {
   let imported = false;
   let called = false;
   const visit = (node) => {
-    if (
-      ts.isImportDeclaration(node) &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      node.moduleSpecifier.text.endsWith('/vitest.workspace-source-aliases.js')
-    ) {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.endsWith('/vitest.workspace-source-aliases.js')) {
       imported = true;
     }
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'workspaceSourceAliases'
-    ) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'workspaceSourceAliases') {
       called = true;
     }
     ts.forEachChild(node, visit);
@@ -382,10 +391,7 @@ function focusedRuntimeDependencies(files) {
       results.push(`${config}>vitest.workspace-source-aliases.ts`);
     }
   }
-  for (const config of [
-    'apps/core/vitest.macos-real.config.ts',
-    'apps/core/vitest.performance.config.ts',
-  ]) {
+  for (const config of ['apps/core/vitest.macos-real.config.ts', 'apps/core/vitest.performance.config.ts']) {
     if (files[config] !== undefined && !callsWorkspaceSourceAliases(files[config], config)) {
       results.push(`${config}>vitest.workspace-source-aliases.ts`);
     }
@@ -397,12 +403,12 @@ function performanceInventory(files) {
   const core = Object.keys(files).filter((path) => path.startsWith('apps/core/performance/') && /\.test\.ts$/.test(path));
   const browser = Object.keys(files).filter((path) => path.startsWith('tests/performance/') && /\.spec\.ts$/.test(path));
   const all = [...core, ...browser];
-  const source = Object.keys(files).filter((path) => path.startsWith('apps/core/performance/') || path.startsWith('tests/performance/'))
-    .map((path) => files[path]).join('\n');
+  const source = Object.keys(files)
+    .filter((path) => path.startsWith('apps/core/performance/') || path.startsWith('tests/performance/'))
+    .map((path) => files[path])
+    .join('\n');
   const performanceCases = all.map((path) => files[path]).join('\n');
-  const declaredCases =
-    (performanceCases.match(/\b(?:it|test)\s*\(/g)?.length ?? 0) +
-    (performanceCases.match(/\b(?:it|test)\.runIf\s*\(/g)?.length ?? 0);
+  const declaredCases = (performanceCases.match(/\b(?:it|test)\s*\(/g)?.length ?? 0) + (performanceCases.match(/\b(?:it|test)\.runIf\s*\(/g)?.length ?? 0);
   const contextPerformance = files['apps/core/performance/p1-global-context.test.ts'] ?? '';
   return {
     mode: 'BASELINE',
@@ -421,7 +427,12 @@ function performanceInventory(files) {
     limitations: {
       hiveHasNoLatencyAssertion: /initialMs:\s*expect\.any\(Number\)/.test(source),
       contextBypassesDeadline: contextPerformance.includes('Number.MAX_SAFE_INTEGER'),
-      seedsFinalTables: /INSERT INTO app_(?:source_library_rows|source_metadata_fts|cognition_workshop_rows|workshop_fts|cognition_hive_cells|cognition_hive_edges|cognition_fts|garden_summary)/.test(source),
+      seedsFinalTables: new RegExp(
+        [
+          'INSERT INTO app_(?:source_library_rows|source_metadata_fts|cognition_workshop_rows',
+          '|workshop_fts|cognition_hive_cells|cognition_hive_edges|cognition_fts|garden_summary)',
+        ].join(''),
+      ).test(source),
     },
     sourceContract: analyzeSourceContract(files, isProductionPath),
     contextContract: analyzeContextContract(files, isProductionPath),
@@ -469,8 +480,7 @@ export function validateGovernance(files) {
     failures.push('governance: check:p1-global-invariants package entry is missing or changed');
   }
   const invariantSource = files['scripts/p1-global-invariants-lib.mjs'] ?? '';
-  const forbiddenStaticBehaviorClaims = ['test', 'route', 'e2e']
-    .map((prefix) => `${prefix}Proof`);
+  const forbiddenStaticBehaviorClaims = ['test', 'route', 'e2e'].map((prefix) => `${prefix}Proof`);
   if (forbiddenStaticBehaviorClaims.some((claim) => invariantSource.includes(claim))) {
     failures.push('governance: static P2 inventory must not label source tokens as behavior proof');
   }
@@ -494,7 +504,12 @@ export function validateAnalysis(analysis) {
   const expectedFamily = global ? 'global-migrations' : 'migrations';
   const expectedLast = global ? entries.length : 39;
   if (entries.some((entry) => entry.family !== expectedFamily)) failures.push('schema: active migration families are mixed');
-  if (!same(entries.map((entry) => entry.version), Array.from({ length: expectedLast }, (_, index) => index + 1))) {
+  if (
+    !same(
+      entries.map((entry) => entry.version),
+      Array.from({ length: expectedLast }, (_, index) => index + 1),
+    )
+  ) {
     failures.push(`schema: ${expectedFamily} ledger is not continuous 0001..${String(expectedLast).padStart(4, '0')}`);
   }
   if (global) {
@@ -506,7 +521,9 @@ export function validateAnalysis(analysis) {
     if (analysis.getWrites.length > 0) failures.push('http: global production retains request-side read repair');
     if (analysis.liveLegacy.length > 0) failures.push('legacy: global production retains live Project compatibility');
     if (analysis.cognitionInheritance.length > 0) failures.push('cognition: global production retains orchestration inheritance');
-    if (analysis.largeFiles.length > 0) failures.push('size: global production contains files above 800 lines');
+    if (analysis.largeFiles.length > 0) {
+      failures.push(`size: global production contains files above ${PRODUCTION_SOURCE_FILE_LINE_LIMIT} lines`);
+    }
     if (analysis.focusedRuntimeDependencies.length > 0) failures.push('tests: focused tests depend on workspace dist runtime');
   } else {
     for (const [owner, actual] of Object.entries(analysis.projects.owners)) {
@@ -528,6 +545,9 @@ export function validateAnalysis(analysis) {
     }
   }
   if (analysis.performance.forbiddenFocus) failures.push('performance: only/skip is forbidden');
+  if (analysis.performance.limitations.seedsFinalTables) {
+    failures.push('performance: final read-model tables must be populated through their production owners');
+  }
   if (global && entries.some((entry) => entry.version >= 2)) {
     const source = analysis.performance.sourceContract;
     if (!source.runnerCases || source.runnerTitleFilter || !source.executableCases) {
@@ -700,9 +720,14 @@ export function validateAnalysis(analysis) {
     if (!p1r09.gardenRebuild) failures.push('projection: P1R-09 Garden migration or restore rebuild regressed');
   }
   if (!global) {
-    if (analysis.performance.coreFiles !== 2 || analysis.performance.browserFiles !== 1 ||
-      analysis.performance.declaredCases !== 3 || analysis.performance.contextBatches !== 10 ||
-      analysis.performance.runtimeCases !== 12) failures.push('performance: baseline runner denominator changed');
+    if (
+      analysis.performance.coreFiles !== 2 ||
+      analysis.performance.browserFiles !== 1 ||
+      analysis.performance.declaredCases !== 3 ||
+      analysis.performance.contextBatches !== 10 ||
+      analysis.performance.runtimeCases !== 12
+    )
+      failures.push('performance: baseline runner denominator changed');
     if (Object.values(analysis.performance.corpus).some((present) => !present)) failures.push('performance: fixed corpus denominator missing');
   }
   return failures;

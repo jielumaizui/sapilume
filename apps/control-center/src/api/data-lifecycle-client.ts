@@ -5,7 +5,7 @@ import {
   type AgentRunsResponse,
   type DataUseOverview,
 } from '@sapilume/core/control-center/data-lifecycle-contract';
-import { BrowserSessionTransport, browserSessionTransport } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
 type Dimension<V> = { mode: 'ANY' } | { mode: 'EXACT'; value: V };
 
@@ -16,13 +16,10 @@ function dimension<V>(value: V | undefined): Dimension<V> {
 export class DataLifecycleClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
-  grantDataUse(
-    useKind: 'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ',
-    scope: { agentRegistrationId: string },
-  ): Promise<readonly DataUseOverview[]>;
+  grantDataUse(useKind: 'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ', scope: { agentRegistrationId: string }): Promise<readonly DataUseOverview[]>;
   grantDataUse(
     useKind: 'MODEL_PROCESSING',
-    scope: ({
+    scope: {
       processingLocation: 'REMOTE';
       providerId: string;
       profileGeneration: number;
@@ -34,13 +31,10 @@ export class DataLifecycleClient {
         }
       | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' }
       | { modelRole: 'RERANKER'; modelPurpose: 'RERANK' }
-    )),
+    ),
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
-    useKind: Exclude<
-      DataUseOverview['useKind'],
-      'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ' | 'MODEL_PROCESSING'
-    >,
+    useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ' | 'MODEL_PROCESSING'>,
     scope?: {
       agentRegistrationId?: string | undefined;
     },
@@ -57,32 +51,31 @@ export class DataLifecycleClient {
       destinationFingerprint?: string | undefined;
     },
   ): Promise<readonly DataUseOverview[]> {
-    if ((useKind === 'CONTEXT_DELIVERY' || useKind === 'CONVERSATION_HISTORY_READ') &&
-      scope?.agentRegistrationId === undefined) {
+    if ((useKind === 'CONTEXT_DELIVERY' || useKind === 'CONVERSATION_HISTORY_READ') && scope?.agentRegistrationId === undefined) {
       throw new Error('this data use requires one exact Agent registration');
     }
     return this.transport.enqueueCommand(
       'data-use',
-      async () => DataUsesCommandResponseSchema.parse(
-        await this.transport.command('/api/v1/data-use-grants', {
-          useKind,
-          agent: dimension(scope?.agentRegistrationId),
-          processingLocation: dimension(scope?.processingLocation),
-          provider: dimension(scope?.providerId),
-          profileGeneration: dimension(scope?.profileGeneration),
-          modelRole: dimension(scope?.modelRole),
-          modelPurpose: dimension(scope?.modelPurpose),
-          destinationFingerprint: dimension(scope?.destinationFingerprint),
-        }),
-      ).dataUses,
+      async () =>
+        DataUsesCommandResponseSchema.parse(
+          await this.transport.command('/api/v1/data-use-grants', {
+            useKind,
+            agent: dimension(scope?.agentRegistrationId),
+            processingLocation: dimension(scope?.processingLocation),
+            provider: dimension(scope?.providerId),
+            profileGeneration: dimension(scope?.profileGeneration),
+            modelRole: dimension(scope?.modelRole),
+            modelPurpose: dimension(scope?.modelPurpose),
+            destinationFingerprint: dimension(scope?.destinationFingerprint),
+          }),
+        ).dataUses,
     );
   }
 
   revokeDataUse(permissionId: string) {
-    return this.transport.enqueueCommand('data-use', async () =>
-      DataUsesCommandResponseSchema.parse(
-        await this.transport.command('/api/v1/data-use-grants/revoke', { permissionId }),
-      ).dataUses,
+    return this.transport.enqueueCommand(
+      'data-use',
+      async () => DataUsesCommandResponseSchema.parse(await this.transport.command('/api/v1/data-use-grants/revoke', { permissionId })).dataUses,
     );
   }
 
@@ -92,12 +85,7 @@ export class DataLifecycleClient {
 
   stopAgentRun(runId: string) {
     return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
-      AgentRunStopResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`,
-          { confirm: true },
-        ),
-      ),
+      AgentRunStopResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`, { confirm: true })),
     );
   }
 }

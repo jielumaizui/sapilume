@@ -60,9 +60,7 @@ class SmokeContractServer {
   baseUrl = '';
 
   async start(): Promise<void> {
-    this.server = createServer(
-      loopbackHttpsCertificate(),
-      (request: IncomingMessage, response: ServerResponse) => {
+    this.server = createServer(loopbackHttpsCertificate(), (request: IncomingMessage, response: ServerResponse) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -70,20 +68,16 @@ class SmokeContractServer {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           messages: Array<{ role: string; content: string }>;
         };
-        const payload = JSON.parse(
-          body.messages.find((message) => message.role === 'user')?.content ?? '{}',
-        ) as { spans: Array<{ spanId: string; sourceRevisionId: string }> };
+        const payload = JSON.parse(body.messages.find((message) => message.role === 'user')?.content ?? '{}') as {
+          spans: Array<{ spanId: string; sourceRevisionId: string }>;
+        };
         const firstSpan = payload.spans[0];
         const write = (status: number, responseBody: unknown) => {
           response.writeHead(status, { 'content-type': 'application/json' });
           response.end(JSON.stringify(responseBody));
         };
         if (this.script.mode === 'slow') {
-          setTimeout(
-            () =>
-              write(200, chatCompletion('{"interpretations":[]}')),
-            500,
-          );
+          setTimeout(() => write(200, chatCompletion('{"interpretations":[]}')), 500);
           return;
         }
         if (this.script.mode === 'error') {
@@ -124,8 +118,7 @@ class SmokeContractServer {
           ),
         );
       });
-      },
-    );
+    });
     await new Promise<void>((resolveListen) => this.server?.listen(0, '127.0.0.1', resolveListen));
     const address = this.server.address() as AddressInfo;
     this.baseUrl = `https://127.0.0.1:${address.port}`;
@@ -150,20 +143,13 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-f104-profiles-'));
     db = openDatabase(join(dir, 'test.db'), 5000);
     runMigrations(db, defaultMigrationsDir);
-    userControl = new UserControl(
-      new SqliteUserControlRepository(db),
-      new SqliteModelProfileRepository(db),
-    );
-    dataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(db, new ReadModelStore(db)),
-    );
+    userControl = new UserControl(new SqliteUserControlRepository(db), new SqliteModelProfileRepository(db));
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const configurationStore = new SqliteConfigurationRepository(db);
     distillation = new DistillationConfiguration({
       configurationStore,
       activeModelBudgets: () => {
-        const active = userControl
-          .listCognitionModelProfiles()
-          .find((profile) => profile.state === 'active');
+        const active = userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active');
         return active === undefined || active.limits.kind !== 'LLM'
           ? null
           : {
@@ -220,10 +206,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       role: 'LLM',
       endpointUrl,
       modelId: overrides.modelId ?? 'qwen3-synthetic',
-      credential:
-        overrides.withCredential === true
-          ? { action: 'set', secret: 'sk-synthetic-smoke-secret' }
-          : { action: 'clear' },
+      credential: overrides.withCredential === true ? { action: 'set', secret: 'sk-synthetic-smoke-secret' } : { action: 'clear' },
       limits: {
         kind: 'LLM',
         inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
@@ -246,19 +229,18 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     const capabilityBytes =
       `{"adapterKind":"OPENAI_COMPATIBLE","destination":${JSON.stringify(
         canonicalModelDestinationJson(verified.destination),
-      )},"limits":{"inputBudgetTokens":4096,"kind":"LLM",` +
-      `"outputBudgetTokens":1024,"timeoutMs":30000},"modelId":"qwen3-synthetic"}`;
-    expect(verified.capabilityFingerprint).toBe(
-      `sha256:${createHash('sha256').update(capabilityBytes, 'utf8').digest('hex')}`,
-    );
+      )},"limits":{"inputBudgetTokens":4096,"kind":"LLM",` + `"outputBudgetTokens":1024,"timeoutMs":30000},"modelId":"qwen3-synthetic"}`;
+    expect(verified.capabilityFingerprint).toBe(`sha256:${createHash('sha256').update(capabilityBytes, 'utf8').digest('hex')}`);
     expect(service.currentModelProfile('LLM')).toMatchObject({
-      role: 'LLM', profileId: candidate.profileId,
+      role: 'LLM',
+      profileId: candidate.profileId,
       state: 'verified',
       generation: 1,
     });
 
     const activated = await service.activateModelProfile({
-      role: 'LLM', profileId: candidate.profileId,
+      role: 'LLM',
+      profileId: candidate.profileId,
       expectedGeneration: 1,
     });
     expect(activated.state).toBe('active');
@@ -270,15 +252,14 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     const second = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
     await service.smokeModelProfile({ role: 'LLM', profileId: second.profileId });
     const secondActive = await service.activateModelProfile({
-      role: 'LLM', profileId: second.profileId,
+      role: 'LLM',
+      profileId: second.profileId,
       expectedGeneration: 1,
     });
     expect(secondActive.state).toBe('active');
     const stored = userControl.listCognitionModelProfiles();
     expect(stored.filter((profile) => profile.state === 'active')).toHaveLength(1);
-    expect(stored.find((profile) => profile.profileId === candidate.profileId)?.state).toBe(
-      'retired',
-    );
+    expect(stored.find((profile) => profile.profileId === candidate.profileId)?.state).toBe('retired');
   });
 
   it('rejects activation without a same-generation smoke receipt and keeps any old active', async () => {
@@ -287,13 +268,10 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     await service.activateModelProfile({ role: 'LLM', profileId: first.profileId, expectedGeneration: 1 });
 
     const second = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
-    await expect(
-      service.activateModelProfile({ role: 'LLM', profileId: second.profileId, expectedGeneration: 1 }),
-    ).rejects.toBeInstanceOf(ModelProfileVerificationStale);
-    expect(
-      userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')
-        ?.profileId,
-    ).toBe(first.profileId);
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: second.profileId, expectedGeneration: 1 })).rejects.toBeInstanceOf(
+      ModelProfileVerificationStale,
+    );
+    expect(userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')?.profileId).toBe(first.profileId);
   });
 
   it('invalidates the smoke receipt when the candidate changes: edit bumps generation and returns to unverified', async () => {
@@ -314,12 +292,12 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     // The proven capability fingerprint never survives an edit (P2-02A m2).
     expect(edited.capabilityFingerprint).toBeNull();
 
-    await expect(
-      service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 1 }),
-    ).rejects.toBeInstanceOf(ModelProfileGenerationConflict);
-    await expect(
-      service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 2 }),
-    ).rejects.toBeInstanceOf(ModelProfileVerificationStale);
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 1 })).rejects.toBeInstanceOf(
+      ModelProfileGenerationConflict,
+    );
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 2 })).rejects.toBeInstanceOf(
+      ModelProfileVerificationStale,
+    );
     expect(userControl.listCognitionModelProfiles().every((p) => p.state !== 'active')).toBe(true);
   });
 
@@ -333,13 +311,10 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       inputBudgetTokens: 3000,
     });
     await service.smokeModelProfile({ role: 'LLM', profileId: weak.profileId });
-    await expect(
-      service.activateModelProfile({ role: 'LLM', profileId: weak.profileId, expectedGeneration: 1 }),
-    ).rejects.toBeInstanceOf(ModelContextCapabilityInsufficient);
-    expect(
-      userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')
-        ?.profileId,
-    ).toBe(first.profileId);
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: weak.profileId, expectedGeneration: 1 })).rejects.toBeInstanceOf(
+      ModelContextCapabilityInsufficient,
+    );
+    expect(userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')?.profileId).toBe(first.profileId);
   });
 
   it('activation consumes the configured distillation reserves, not fixed defaults (F1-06)', async () => {
@@ -350,27 +325,20 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     await service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId });
     // A manual system reserve of 3072 leaves 4096−3072−2048 < 512.
     distillation.configure('distillation.system_reserve_tokens', 3072, 0);
-    await expect(
-      service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 1 }),
-    ).rejects.toBeInstanceOf(ModelContextCapabilityInsufficient);
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 1 })).rejects.toBeInstanceOf(
+      ModelContextCapabilityInsufficient,
+    );
     // Back under AUTO the same profile activates.
     distillation.reset('distillation.system_reserve_tokens', 1);
     await service.activateModelProfile({ role: 'LLM', profileId: candidate.profileId, expectedGeneration: 1 });
-    expect(
-      userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')
-        ?.profileId,
-    ).toBe(candidate.profileId);
+    expect(userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')?.profileId).toBe(candidate.profileId);
   });
 
   it('keeps the profile a candidate after a failed smoke and reports the transient failure honestly', async () => {
     server.script = { mode: 'error' };
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
-    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(
-      CognitionModelTransientFailure,
-    );
-    const stored = userControl
-      .listCognitionModelProfiles()
-      .find((profile) => profile.profileId === candidate.profileId);
+    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(CognitionModelTransientFailure);
+    const stored = userControl.listCognitionModelProfiles().find((profile) => profile.profileId === candidate.profileId);
     expect(stored?.state).toBe('candidate');
     expect(server.requestCount).toBe(3);
   });
@@ -380,14 +348,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`, {
       timeoutMs: 1_000,
     });
-    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(
-      CognitionModelTransientFailure,
-    );
-    expect(
-      userControl
-        .listCognitionModelProfiles()
-        .find((profile) => profile.profileId === candidate.profileId)?.state,
-    ).toBe('candidate');
+    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(CognitionModelTransientFailure);
+    expect(userControl.listCognitionModelProfiles().find((profile) => profile.profileId === candidate.profileId)?.state).toBe('candidate');
   });
 
   it('makes timeout a generation-bound profile capability instead of a global second owner', async () => {
@@ -416,7 +378,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       capabilityFingerprint: null,
     });
     const reverified = await service.smokeModelProfile({
-      role: 'LLM', profileId: edited.profileId,
+      role: 'LLM',
+      profileId: edited.profileId,
       expectedGeneration: edited.generation,
     });
     expect(reverified.capabilityFingerprint).not.toBe(verified.capabilityFingerprint);
@@ -430,9 +393,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     expect(verified.state).toBe('verified');
 
     await credentials.delete(TEST_CREDENTIAL_SERVICE, `llm-test-${candidate.profileId}`);
-    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(
-      ModelCredentialMissing,
-    );
+    await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(ModelCredentialMissing);
   });
 
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {
@@ -446,7 +407,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       capabilityFingerprint: 'sha256:' + '0'.repeat(64),
     });
     const activated = await service.activateModelProfile({
-      role: 'LLM', profileId: remote.profileId,
+      role: 'LLM',
+      profileId: remote.profileId,
       expectedGeneration: 1,
     });
     expect(activated.state).toBe('active');
@@ -509,7 +471,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     });
     const verified = await service.smokeModelProfile({ role: 'EMBEDDING', profileId: embedding.profileId });
     const active = await service.activateModelProfile({
-      role: 'EMBEDDING', profileId: verified.profileId,
+      role: 'EMBEDDING',
+      profileId: verified.profileId,
       expectedGeneration: verified.generation,
     });
     expect(active.remoteProcessingGrants).toEqual([]);
@@ -530,13 +493,15 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
       scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: active.profileId,
-        profileGeneration: active.generation, modelRole: 'EMBEDDING',
-        modelPurpose: 'EMBEDDING_QUERY', destinationFingerprint: active.destinationFingerprint,
+        processingLocation: 'REMOTE',
+        provider: active.profileId,
+        profileGeneration: active.generation,
+        modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_QUERY',
+        destinationFingerprint: active.destinationFingerprint,
       }),
     });
-    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants)
-      .toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
+    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
     const reranker = await service.saveModelProfile({
       role: 'RERANKER',
       endpointUrl: 'https://models.example.com/v1/rerank',
@@ -546,7 +511,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     });
     const rerankerVerified = await service.smokeModelProfile({ role: 'RERANKER', profileId: reranker.profileId });
     const rerankerActive = await service.activateModelProfile({
-      role: 'RERANKER', profileId: rerankerVerified.profileId,
+      role: 'RERANKER',
+      profileId: rerankerVerified.profileId,
       expectedGeneration: rerankerVerified.generation,
     });
     expect(rerankerActive.remoteProcessingGrants).toEqual([]);
@@ -554,9 +520,12 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
       scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: rerankerActive.profileId,
-        profileGeneration: rerankerActive.generation, modelRole: 'RERANKER',
-        modelPurpose: 'RERANK', destinationFingerprint: rerankerActive.destinationFingerprint,
+        processingLocation: 'REMOTE',
+        provider: rerankerActive.profileId,
+        profileGeneration: rerankerActive.generation,
+        modelRole: 'RERANKER',
+        modelPurpose: 'RERANK',
+        destinationFingerprint: rerankerActive.destinationFingerprint,
       }),
     });
     expect(service.currentModelProfile('RERANKER')).toMatchObject({

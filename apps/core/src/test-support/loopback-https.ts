@@ -38,10 +38,13 @@ export function loopbackHttpsTransport(): ModelTransport {
           // content-length/content-encoding headers exactly like undici.
           const encoding = response.headers['content-encoding'];
           const decoded =
-            encoding === 'gzip' ? response.pipe(createGunzip())
-            : encoding === 'deflate' ? response.pipe(createInflate())
-            : encoding === 'br' ? response.pipe(createBrotliDecompress())
-            : response;
+            encoding === 'gzip'
+              ? response.pipe(createGunzip())
+              : encoding === 'deflate'
+                ? response.pipe(createInflate())
+                : encoding === 'br'
+                  ? response.pipe(createBrotliDecompress())
+                  : response;
           const headers = new Headers();
           for (const [name, value] of Object.entries(response.headers)) {
             if (typeof value !== 'string') continue;
@@ -76,9 +79,7 @@ export function loopbackHttpsTransport(): ModelTransport {
               response.destroy();
             },
           });
-          resolvePromise(
-            new Response(body, { status: response.statusCode ?? 0, headers }),
-          );
+          resolvePromise(new Response(body, { status: response.statusCode ?? 0, headers }));
         },
       );
       const onAbort = (): void => {

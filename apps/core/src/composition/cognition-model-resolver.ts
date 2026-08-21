@@ -25,30 +25,24 @@ interface CognitionModelResolverDependencies {
  * snapshot exists, every field must match that exact still-active profile;
  * the resolver never substitutes a later active profile.
  */
-export function createCognitionModelResolver(
-  dependencies: CognitionModelResolverDependencies,
-): CognitionDependencies['modelResolver'] {
+export function createCognitionModelResolver(dependencies: CognitionModelResolverDependencies): CognitionDependencies['modelResolver'] {
   return async (snapshot) => {
     if (snapshot !== null && !('contractVersion' in snapshot)) return null;
-    const profile = dependencies.profiles().find((candidate) =>
-      candidate.role === 'LLM' &&
-      candidate.state === 'active' &&
-      (snapshot === null || (
-        candidate.profileId === snapshot.providerId &&
-        candidate.generation === snapshot.profileGeneration &&
-        modelDestinationFingerprint(candidate.destination) === snapshot.destinationFingerprint &&
-        candidate.capabilityFingerprint === snapshot.capabilityFingerprint
-      )),
-    );
-    if (
-      profile === undefined ||
-      profile.capabilityFingerprint === null ||
-      profile.limits.kind !== 'LLM'
-    ) return null;
+    const profile = dependencies
+      .profiles()
+      .find(
+        (candidate) =>
+          candidate.role === 'LLM' &&
+          candidate.state === 'active' &&
+          (snapshot === null ||
+            (candidate.profileId === snapshot.providerId &&
+              candidate.generation === snapshot.profileGeneration &&
+              modelDestinationFingerprint(candidate.destination) === snapshot.destinationFingerprint &&
+              candidate.capabilityFingerprint === snapshot.capabilityFingerprint)),
+      );
+    if (profile === undefined || profile.capabilityFingerprint === null || profile.limits.kind !== 'LLM') return null;
 
-    const credentialSecret = profile.credentialRef === null
-      ? null
-      : await dependencies.readCredential(profile.credentialRef);
+    const credentialSecret = profile.credentialRef === null ? null : await dependencies.readCredential(profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) return null;
 
     return {

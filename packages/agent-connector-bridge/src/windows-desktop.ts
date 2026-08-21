@@ -7,13 +7,7 @@ export interface WindowsDesktopNative {
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
   describeWindowsCoreTask(definitionRef: string): WindowsCoreTaskRecord | null;
-  installWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
+  installWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   replaceWindowsCoreTaskIfExact(
     definitionRef: string,
     previousProgram: string,
@@ -25,27 +19,9 @@ export interface WindowsDesktopNative {
     workingDirectory: string,
     metadata: string,
   ): void;
-  runWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
-  stopWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
-  removeWindowsCoreTaskIfExact(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
+  runWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
+  stopWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
+  removeWindowsCoreTaskIfExact(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
 }
 
 export class WindowsDesktopUnavailable extends Error {
@@ -73,9 +49,7 @@ export function windowsCredentialTargetName(service: string, account: string): s
  */
 export class WindowsCredentialManager {
   constructor(
-    private readonly native: Pick<WindowsDesktopNative,
-      'readWindowsCredential' | 'createWindowsCredential' | 'deleteWindowsCredential'
-    > = secureNativeFiles,
+    private readonly native: Pick<WindowsDesktopNative, 'readWindowsCredential' | 'createWindowsCredential' | 'deleteWindowsCredential'> = secureNativeFiles,
     private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 

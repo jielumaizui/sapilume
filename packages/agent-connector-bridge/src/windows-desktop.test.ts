@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import {
-  WindowsCredentialManager,
-  WindowsDesktopUnavailable,
-  windowsCredentialTargetName,
-} from './windows-desktop.js';
+import { WindowsCredentialManager, WindowsDesktopUnavailable, windowsCredentialTargetName } from './windows-desktop.js';
 
 describe('Windows desktop native boundary', () => {
   it('has one deterministic Credential Manager target formatter', () => {
-    expect(windowsCredentialTargetName('service/name', 'account with space'))
-      .toBe('Sapilume/service%2Fname/account%20with%20space');
+    expect(windowsCredentialTargetName('service/name', 'account with space')).toBe('Sapilume/service%2Fname/account%20with%20space');
   });
 
   it('keeps create/read/delete in the same native credential owner', () => {
@@ -39,11 +34,14 @@ describe('Windows desktop native boundary', () => {
   });
 
   it('does not make Credential Manager available through a non-Windows fallback', () => {
-    const credentials = new WindowsCredentialManager({
-      readWindowsCredential: () => null,
-      createWindowsCredential: () => undefined,
-      deleteWindowsCredential: () => undefined,
-    }, 'darwin');
+    const credentials = new WindowsCredentialManager(
+      {
+        readWindowsCredential: () => null,
+        createWindowsCredential: () => undefined,
+        deleteWindowsCredential: () => undefined,
+      },
+      'darwin',
+    );
     expect(() => credentials.read('service', 'account')).toThrow(WindowsDesktopUnavailable);
   });
 });

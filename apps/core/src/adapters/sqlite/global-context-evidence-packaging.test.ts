@@ -32,10 +32,9 @@ describe('Context exact EvidenceSpan production composition', () => {
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const readModels = new ReadModelStore(database);
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(database, readModels),
-      { deletionBarrierFor: () => null },
-    );
+    const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, readModels), {
+      deletionBarrierFor: () => null,
+    });
     const quote = 'Exact owner evidence.';
     const imported = await commitFileFixture(sourceEvidence, {
       importRequestId: 'import-1',
@@ -72,12 +71,7 @@ describe('Context exact EvidenceSpan production composition', () => {
       UPDATE cg_cognitions SET current_revision_id = 'revision-1'
       WHERE cognition_id = 'cognition-1';
     `);
-    database.run(
-      `INSERT INTO cg_revision_evidence VALUES (?, ?, ?, 'BASIS', 0)`,
-      'revision-1',
-      imported.evidenceSpanId,
-      imported.sourceRevisionId,
-    );
+    database.run(`INSERT INTO cg_revision_evidence VALUES (?, ?, ?, 'BASIS', 0)`, 'revision-1', imported.evidenceSpanId, imported.sourceRevisionId);
 
     const cognition = new CognitionContextReadFacade({
       repository: new SqliteCognitionRepository(database, readModels),
@@ -89,9 +83,7 @@ describe('Context exact EvidenceSpan production composition', () => {
       purpose: 'CONTEXT_PACKAGING',
       evidenceSpanIds: [imported.evidenceSpanId],
     }).spans[0]!;
-    const packaged = packager.package([
-      { revisionId: 'revision-1', cognitionId: 'cognition-1' },
-    ])[0]!.evidenceSpans[0]!;
+    const packaged = packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])[0]!.evidenceSpans[0]!;
 
     expect(exact.quote).toBe(quote);
     expect(exact.quoteSha256).toBe(createHash('sha256').update(quote).digest('hex'));
@@ -108,8 +100,6 @@ describe('Context exact EvidenceSpan production composition', () => {
     const target = sourceEvidence.findSourceDeletionTarget(imported.sourceId)!;
     const pending = sourceEvidence.markSourceDeletePending(target.sourceId, target.sourceGeneration);
     sourceEvidence.removeSourceContent(target.sourceId, pending.sourceGeneration);
-    expect(() => packager.package([
-      { revisionId: 'revision-1', cognitionId: 'cognition-1' },
-    ])).toThrow(ContextIndexStale);
+    expect(() => packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])).toThrow(ContextIndexStale);
   });
 });

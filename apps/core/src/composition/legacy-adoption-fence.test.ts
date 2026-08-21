@@ -2,14 +2,12 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  assertLegacyAdoptionFenceAbsent,
-  LEGACY_ADOPTION_FENCE_FILENAME,
-  LegacyAdoptionFenced,
-} from './legacy-adoption-fence.js';
+import { assertLegacyAdoptionFenceAbsent, LEGACY_ADOPTION_FENCE_FILENAME, LegacyAdoptionFenced } from './legacy-adoption-fence.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('legacy adoption fence', () => {
   it('blocks legacy entrypoints before their lock or database mutation', () => {

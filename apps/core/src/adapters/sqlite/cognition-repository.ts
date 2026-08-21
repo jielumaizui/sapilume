@@ -1,8 +1,4 @@
-import {
-  CognitionStateCorrupt,
-  type CognitionLexicalProjection,
-  type CognitionTargetSpanRef,
-} from '../../modules/cognition/cognition-contract.js';
+import { CognitionStateCorrupt, type CognitionLexicalProjection, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
   CognitionExportRevisionPage,
@@ -30,10 +26,7 @@ import { CognitionExportRepository } from './cognition-export-repository.js';
 import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
 import { CognitionConsolidationRepository } from './cognition-consolidation-repository.js';
 import { CognitionDistillationStateRepository } from './cognition-distillation-state-repository.js';
-import type {
-  CognitionConsolidationCutPlan,
-  CognitionConsolidationCutRecord,
-} from '../../modules/cognition/cognition-consolidation-contract.js';
+import type { CognitionConsolidationCutPlan, CognitionConsolidationCutRecord } from '../../modules/cognition/cognition-consolidation-contract.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { temporalColumns } from './cognition-temporal-columns.js';
 import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
@@ -69,8 +62,12 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   planConsolidationCuts(input: { readonly episodeId: string; readonly subjectKey: string }): readonly CognitionConsolidationCutPlan[] {
     return this.consolidations.planCuts(input.episodeId, input.subjectKey);
   }
-  insertConsolidationCut(record: CognitionConsolidationCutRecord): void { this.consolidations.insert(record); }
-  getConsolidationCut(operationId: string): CognitionConsolidationCutRecord | null { return this.consolidations.get(operationId); }
+  insertConsolidationCut(record: CognitionConsolidationCutRecord): void {
+    this.consolidations.insert(record);
+  }
+  getConsolidationCut(operationId: string): CognitionConsolidationCutRecord | null {
+    return this.consolidations.get(operationId);
+  }
   currentConsolidationDeniedAgentIds(ids: readonly string[]): readonly string[] {
     return this.consolidations.currentDeniedAgents(ids);
   }
@@ -78,10 +75,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     this.consolidations.applyDeniedAgents(cognitionId, agentIds, userId, nowMs);
   }
 
-  enumerateExportableRevisions(input: {
-    readonly afterRevisionId: string | null;
-    readonly limit: number;
-  }): CognitionExportRevisionPage {
+  enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage {
     return this.exportEnumeration.enumerateExportableRevisions(input);
   }
 
@@ -163,18 +157,20 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
         ),
       );
     }
-    this.requireOne(this.db.run(
-      `UPDATE cg_cognitions
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_cognitions
        SET current_revision_id = ?,
            current_statement_utf8_bytes = (
              SELECT length(CAST(statement AS BLOB)) FROM cg_revisions
              WHERE cognitive_revision_id = ?
            )
        WHERE cognition_id = ? AND current_revision_id IS NULL`,
-      record.revisionId,
-      record.revisionId,
-      record.cognitionId,
-    ));
+        record.revisionId,
+        record.revisionId,
+        record.cognitionId,
+      ),
+    );
     this.advanceActiveHeadCount(1);
     this.advanceOwnerWatermark();
     this.recordHiveChange(record.cognitionId, record.createdAtMs);
@@ -249,12 +245,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     return this.episodes.contiguousThrough(subjectKey, candidateEndSeq);
   }
 
-  hasCoverageSegment(
-    subjectKey: string,
-    kind: string,
-    gapCode: string,
-    startSeq: number,
-  ): boolean {
+  hasCoverageSegment(subjectKey: string, kind: string, gapCode: string, startSeq: number): boolean {
     return this.episodes.hasSegment(subjectKey, kind, gapCode, startSeq);
   }
 
@@ -281,10 +272,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   }
 
   getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null {
-    const row = this.db.get<CognitionRevisionHeadRow>(
-      `${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id = ?`,
-      revisionId,
-    );
+    const row = this.db.get<CognitionRevisionHeadRow>(`${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id = ?`, revisionId);
     return row === undefined ? null : this.toRevisionHead(row);
   }
 
@@ -295,10 +283,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     }
     const placeholders = uniqueRevisionIds.map(() => '?').join(', ');
     return this.db
-      .all<CognitionRevisionHeadRow>(
-        `${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id IN (${placeholders})`,
-        ...uniqueRevisionIds,
-      )
+      .all<CognitionRevisionHeadRow>(`${REVISION_HEAD_SELECT} WHERE revision.cognitive_revision_id IN (${placeholders})`, ...uniqueRevisionIds)
       .map((row) => this.toRevisionHead(row));
   }
 
@@ -306,26 +291,26 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     const uniqueRevisionIds = [...new Set(revisionIds)];
     if (uniqueRevisionIds.length === 0) return [];
     const placeholders = uniqueRevisionIds.map(() => '?').join(', ');
-    return this.db.all<{ revision_id: string }>(
-      `SELECT from_revision_id AS revision_id FROM cg_relations
+    return this.db
+      .all<{ revision_id: string }>(
+        `SELECT from_revision_id AS revision_id FROM cg_relations
        WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS'
          AND from_revision_id IN (${placeholders})
        UNION
        SELECT to_revision_id AS revision_id FROM cg_relations
        WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS'
          AND to_revision_id IN (${placeholders})`,
-      ...uniqueRevisionIds,
-      ...uniqueRevisionIds,
-    ).map((row) => row.revision_id);
+        ...uniqueRevisionIds,
+        ...uniqueRevisionIds,
+      )
+      .map((row) => row.revision_id);
   }
 
   private toRevisionHead(row: CognitionRevisionHeadRow): CognitionRevisionHeadRecord {
     return decodeCognitionRevisionHead(row);
   }
 
-  listRevisionBasisRefs(
-    revisionId: string,
-  ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] {
+  listRevisionBasisRefs(revisionId: string): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] {
     return this.db
       .all<{ evidence_span_id: string; source_revision_id: string }>(
         `SELECT evidence_span_id, source_revision_id FROM cg_revision_evidence
@@ -365,9 +350,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       });
   }
 
-  listRevisionEvidenceRefsForRevisions(
-    revisionIds: readonly string[],
-  ): readonly (CognitionRevisionEvidenceRef & { readonly revisionId: string })[] {
+  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (CognitionRevisionEvidenceRef & { readonly revisionId: string })[] {
     const uniqueRevisionIds = [...new Set(revisionIds)];
     if (uniqueRevisionIds.length === 0) {
       return [];
@@ -476,13 +459,9 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     advanceCognitionContextWatermark(this.db);
   }
 
-  compareAndSwapHead(
-    cognitionId: string,
-    expectedCurrentRevisionId: string,
-    nextCurrentRevisionId: string,
-    nextLifecycle?: 'ACTIVE' | 'WITHDRAWN',
-  ): boolean {
-    const changed = this.db.run(
+  compareAndSwapHead(cognitionId: string, expectedCurrentRevisionId: string, nextCurrentRevisionId: string, nextLifecycle?: 'ACTIVE' | 'WITHDRAWN'): boolean {
+    const changed =
+      this.db.run(
         `UPDATE cg_cognitions
          SET current_revision_id = ?, lifecycle_state = COALESCE(?, lifecycle_state),
              current_statement_utf8_bytes = (
@@ -508,19 +487,19 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
 
   private advanceActiveHeadCount(delta: number): void {
     if (!Number.isSafeInteger(delta) || delta === 0) throw new CognitionStateCorrupt();
-    if (this.db.run(
-      `UPDATE cg_owner_state SET active_head_count = active_head_count + ?
+    if (
+      this.db.run(
+        `UPDATE cg_owner_state SET active_head_count = active_head_count + ?
        WHERE owner_id = 1 AND active_head_count + ? >= 0`,
-      delta,
-      delta,
-    ).changes !== 1) throw new CognitionStateCorrupt();
+        delta,
+        delta,
+      ).changes !== 1
+    )
+      throw new CognitionStateCorrupt();
   }
 
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null {
-    const row = this.db.get<{ current_revision_id: string }>(
-      'SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = ?',
-      cognitionId,
-    );
+    const row = this.db.get<{ current_revision_id: string }>('SELECT current_revision_id FROM cg_cognitions WHERE cognition_id = ?', cognitionId);
     if (row === undefined) {
       return null;
     }
@@ -530,9 +509,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   insertSemanticRelation(record: CognitionSemanticRelationInsert): void {
     const symmetric = record.relation === 'CONTRADICTS' || record.relation === 'RELATED';
     const [fromRevisionId, toRevisionId] =
-      symmetric && record.fromRevisionId > record.toRevisionId
-        ? [record.toRevisionId, record.fromRevisionId]
-        : [record.fromRevisionId, record.toRevisionId];
+      symmetric && record.fromRevisionId > record.toRevisionId ? [record.toRevisionId, record.fromRevisionId] : [record.fromRevisionId, record.toRevisionId];
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_relations
@@ -555,8 +532,9 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
   }
 
   insertRelationCandidate(record: CognitionRelationCandidateInsert): void {
-    this.requireOne(this.db.run(
-      `INSERT INTO cg_relation_candidates (
+    this.requireOne(
+      this.db.run(
+        `INSERT INTO cg_relation_candidates (
          candidate_id, interpretation_id, operation_id, from_proposal_id,
          from_cognition_id, from_revision_id, to_cognition_id, to_revision_id,
          relation_type, confidence, explanation, state, decision_reason_code,
@@ -564,22 +542,23 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
        )
        SELECT ?, ?, ?, ?, ?, ?, revision.cognition_id, ?, ?, ?, ?, ?, ?, ?, ?
        FROM cg_revisions AS revision WHERE revision.cognitive_revision_id = ?`,
-      record.candidateId,
-      record.interpretationId,
-      record.operationId,
-      record.fromProposalId,
-      record.fromCognitionId,
-      record.fromRevisionId,
-      record.toRevisionId,
-      record.relationType,
-      record.confidence,
-      record.explanation,
-      record.state,
-      record.decisionReasonCode,
-      record.createdAtMs,
-      record.createdAtMs,
-      record.toRevisionId,
-    ));
+        record.candidateId,
+        record.interpretationId,
+        record.operationId,
+        record.fromProposalId,
+        record.fromCognitionId,
+        record.fromRevisionId,
+        record.toRevisionId,
+        record.relationType,
+        record.confidence,
+        record.explanation,
+        record.state,
+        record.decisionReasonCode,
+        record.createdAtMs,
+        record.createdAtMs,
+        record.toRevisionId,
+      ),
+    );
   }
 
   acceptRelationCandidate(input: {
@@ -591,29 +570,33 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     readonly relationId: string;
     readonly updatedAtMs: number;
   }): void {
-    this.requireOne(this.db.run(
-      `UPDATE cg_relation_candidates
+    this.requireOne(
+      this.db.run(
+        `UPDATE cg_relation_candidates
        SET from_proposal_id = ?, from_cognition_id = ?, from_revision_id = ?,
            state = 'ACCEPTED', decision_reason_code = 'RELATION_ADMITTED',
            admission_decision_id = ?, accepted_relation_id = ?, updated_at_ms = ?
        WHERE candidate_id = ? AND state = 'PROPOSED'`,
-      input.fromProposalId,
-      input.fromCognitionId,
-      input.fromRevisionId,
-      input.admissionDecisionId,
-      input.relationId,
-      input.updatedAtMs,
-      input.candidateId,
-    ));
+        input.fromProposalId,
+        input.fromCognitionId,
+        input.fromRevisionId,
+        input.admissionDecisionId,
+        input.relationId,
+        input.updatedAtMs,
+        input.candidateId,
+      ),
+    );
   }
 
   private historicizeRelations(revisionId: string, nowMs: number): void {
-    const relationIds = this.db.all<{ relation_id: string }>(
-      `SELECT relation_id FROM cg_relations
+    const relationIds = this.db
+      .all<{ relation_id: string }>(
+        `SELECT relation_id FROM cg_relations
        WHERE lifecycle_state = 'ACTIVE' AND (from_revision_id = ? OR to_revision_id = ?)`,
-      revisionId,
-      revisionId,
-    ).map((row) => row.relation_id);
+        revisionId,
+        revisionId,
+      )
+      .map((row) => row.relation_id);
     if (relationIds.length === 0) return;
     const payload = JSON.stringify(relationIds);
     this.db.run(
@@ -657,19 +640,19 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       cognitionId,
     );
     const dueTimes = new Set<number>();
-    if (head?.effective_from_ms !== null && head?.effective_from_ms !== undefined
-      && head.effective_from_ms > createdAtMs) dueTimes.add(head.effective_from_ms);
-    if (head?.expires_at_ms !== null && head?.expires_at_ms !== undefined
-      && head.expires_at_ms > createdAtMs) dueTimes.add(head.expires_at_ms);
+    if (head?.effective_from_ms !== null && head?.effective_from_ms !== undefined && head.effective_from_ms > createdAtMs) dueTimes.add(head.effective_from_ms);
+    if (head?.expires_at_ms !== null && head?.expires_at_ms !== undefined && head.expires_at_ms > createdAtMs) dueTimes.add(head.expires_at_ms);
     if (dueTimes.size > 0) {
-      this.readModels.recordOwnerChanges([...dueTimes].map((dueAtMs) => ({
-        space: 'garden' as const,
-        ownerKind: 'COGNITION',
-        ownerObjectId: cognitionId,
-        dueAtMs,
-        createdAtMs,
-        summaryDelta: 0,
-      })));
+      this.readModels.recordOwnerChanges(
+        [...dueTimes].map((dueAtMs) => ({
+          space: 'garden' as const,
+          ownerKind: 'COGNITION',
+          ownerObjectId: cognitionId,
+          dueAtMs,
+          createdAtMs,
+          summaryDelta: 0,
+        })),
+      );
     }
   }
 

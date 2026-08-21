@@ -5,12 +5,7 @@ import { cpus, release, totalmem, type } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 
 import { PNPM_VERSION } from './node-toolchain-contract.mjs';
-import {
-  EIGHT_GIB,
-  MEBIBYTE,
-  ONE_GIB,
-  PORTABLE_SCRYPT_CANDIDATE,
-} from './p2-portable-prewire-contract.mjs';
+import { EIGHT_GIB, MEBIBYTE, ONE_GIB, PORTABLE_SCRYPT_CANDIDATE } from './p2-portable-prewire-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 
 const NODE_VERSION = 'v24.19.0';
@@ -19,7 +14,10 @@ const MEASURED_RUNS = 30;
 const CANDIDATE = PORTABLE_SCRYPT_CANDIDATE;
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const fixtureDescriptor = Buffer.from(
-  '{"kdf":{"N":131072,"dkLen":32,"maxmem":268435456,"p":1,"r":8},"measuredRuns":30,"schema":"PORTABLE_PREWIRE_FIXTURE_V1","streamBytes":[1073741824,8589934592],"warmupRuns":3}',
+  [
+    '{"kdf":{"N":131072,"dkLen":32,"maxmem":268435456,"p":1,"r":8},"measuredRuns":30',
+    ',"schema":"PORTABLE_PREWIRE_FIXTURE_V1","streamBytes":[1073741824,8589934592],"warmupRuns":3}',
+  ].join(''),
   'utf8',
 );
 
@@ -36,11 +34,7 @@ function receiptPath(argv) {
 }
 
 function writeReceipt(path, receipt) {
-  const descriptor = openSync(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
+  const descriptor = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
     writeSync(descriptor, `${JSON.stringify(receipt)}\n`);
     fsyncSync(descriptor);
@@ -51,7 +45,9 @@ function writeReceipt(path, receipt) {
 
 async function withPeakRss(operation) {
   let peakRssBytes = process.memoryUsage.rss();
-  const monitor = setInterval(() => { peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss()); }, 5);
+  const monitor = setInterval(() => {
+    peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss());
+  }, 5);
   monitor.unref();
   const startedAt = process.hrtime.bigint();
   const cpuStarted = process.cpuUsage();
@@ -73,12 +69,15 @@ async function withPeakRss(operation) {
 async function scryptMeasurement() {
   const passphrase = Buffer.from('Sapilume portable archive benchmark passphrase', 'utf8');
   const salt = Buffer.alloc(32, 0x53);
-  const measured = await withPeakRss(async () => new Promise((resolve, reject) => {
-    scrypt(passphrase, salt, CANDIDATE.dkLen, CANDIDATE, (error, derived) => {
-      if (error !== null) reject(error);
-      else resolve(derived);
-    });
-  }));
+  const measured = await withPeakRss(
+    async () =>
+      new Promise((resolve, reject) => {
+        scrypt(passphrase, salt, CANDIDATE.dkLen, CANDIDATE, (error, derived) => {
+          if (error !== null) reject(error);
+          else resolve(derived);
+        });
+      }),
+  );
   Buffer.from(measured.result).fill(0);
   return { elapsedMs: measured.elapsedMs, cpuMs: measured.cpuMs, peakRssBytes: measured.peakRssBytes };
 }
@@ -154,14 +153,8 @@ async function main() {
   const scryptP99Ms = percentile99(measurements.map((measurement) => measurement.elapsedMs));
   const scryptMedianMs = median(measurements.map((measurement) => measurement.elapsedMs));
   const scryptPeakRssBytes = Math.max(...measurements.map((measurement) => measurement.peakRssBytes));
-  const streaming = [
-    await syntheticStreamingMeasurement(ONE_GIB),
-    await syntheticStreamingMeasurement(EIGHT_GIB),
-  ];
-  const passed =
-    scryptP95Ms <= 2000 &&
-    scryptPeakRssBytes <= 256 * MEBIBYTE &&
-    streaming[1].peakRssBytes <= 512 * MEBIBYTE;
+  const streaming = [await syntheticStreamingMeasurement(ONE_GIB), await syntheticStreamingMeasurement(EIGHT_GIB)];
+  const passed = scryptP95Ms <= 2000 && scryptPeakRssBytes <= 256 * MEBIBYTE && streaming[1].peakRssBytes <= 512 * MEBIBYTE;
   const receipt = {
     schema: 'PORTABLE_PREWIRE_RECEIPT_V1',
     result: passed ? 'PASSED' : 'FAILED',
@@ -186,7 +179,8 @@ async function main() {
       scryptPeakRssBytes: 256 * MEBIBYTE,
       eightGiBStreamPeakRssBytes: 512 * MEBIBYTE,
     },
-    thresholdRationale: 'Frozen C pre-wire limits: all 30 scrypt measurements and both exact synthetic streams must pass without buffering the archive or inventory.',
+    thresholdRationale:
+      'Frozen C pre-wire limits: all 30 scrypt measurements and both exact synthetic streams must pass without buffering the archive or inventory.',
   };
   if (outputPath !== undefined) writeReceipt(outputPath, receipt);
   process.stdout.write(`${JSON.stringify(receipt)}\n`);

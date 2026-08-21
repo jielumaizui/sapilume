@@ -13,7 +13,7 @@ import type { EvidenceAnswer } from '../../modules/context/evidence-answer-contr
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
 import { sameContextEvidenceSpans } from '../../modules/context/context-evidence-packager.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
-import { GardenSummaryReadModel, type GardenSummary } from './garden-summary-read-model.js';
+import type { GardenSummaryReadModel, GardenSummary } from './garden-summary-read-model.js';
 
 export interface GlobalSearchResult {
   readonly id: string;
@@ -68,7 +68,11 @@ export interface GlobalRetrievalSelectorPort {
 }
 
 function ftsPrefixQuery(query: string): string | null {
-  const terms = query.normalize('NFC').match(/[\p{L}\p{N}_-]+/gu)?.slice(0, SEARCH_TERM_LIMIT) ?? [];
+  const terms =
+    query
+      .normalize('NFC')
+      .match(/[\p{L}\p{N}_-]+/gu)
+      ?.slice(0, SEARCH_TERM_LIMIT) ?? [];
   if (terms.length === 0) return null;
   return terms.map((term) => `"${term.replaceAll('"', '""')}"*`).join(' AND ');
 }
@@ -90,7 +94,9 @@ export class GlobalDiscoveryReadModel {
     const match = ftsPrefixQuery(query);
     if (match === null || limit < 1) {
       return {
-        cognitions: [], sources: [], workshopArtifacts: [],
+        cognitions: [],
+        sources: [],
+        workshopArtifacts: [],
         cognitionRetrieval: { state: 'UNAVAILABLE', trace: null },
         evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUESTION_UNAVAILABLE' },
       };
@@ -128,18 +134,16 @@ export class GlobalDiscoveryReadModel {
       if (error instanceof ContextIndexStale) {
         cognitionRetrieval = { state: 'INDEX_STALE', trace: null };
         evidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' };
-      } else if (
-        error instanceof ContextSelectionUnavailable ||
-        error instanceof ContextDeadlineExceeded
-      ) {
+      } else if (error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded) {
         cognitionRetrieval = { state: 'UNAVAILABLE', trace: null };
         evidenceAnswer = { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' };
       } else {
         throw error;
       }
     }
-    const sources = this.db.all<SearchRow>(
-      `SELECT source.source_id AS id,
+    const sources = this.db
+      .all<SearchRow>(
+        `SELECT source.source_id AS id,
               COALESCE(source.display_name, source.folder_path, source.source_kind) AS title,
               source.source_kind || CASE WHEN source.folder_path IS NULL
                 THEN '' ELSE ' · ' || source.folder_path END AS detail,
@@ -149,11 +153,13 @@ export class GlobalDiscoveryReadModel {
        WHERE app_source_metadata_fts MATCH ? AND source.lifecycle_state = 'ACTIVE'
        ORDER BY bm25(app_source_metadata_fts), source.received_at_ms DESC
        LIMIT ?`,
-      match,
-      limit,
-    ).map(toSearchResult);
-    const workshopArtifacts = this.db.all<WorkshopSearchRow>(
-      `SELECT lexical.artifact_id AS id,
+        match,
+        limit,
+      )
+      .map(toSearchResult);
+    const workshopArtifacts = this.db
+      .all<WorkshopSearchRow>(
+        `SELECT lexical.artifact_id AS id,
               snippet(app_workshop_fts, 0, '', '', '…', 16) AS title,
               operation.state AS detail,
               operation.updated_at_ms AS occurred_at_ms,
@@ -164,28 +170,24 @@ export class GlobalDiscoveryReadModel {
        WHERE app_workshop_fts MATCH ?
        ORDER BY bm25(app_workshop_fts), operation.updated_at_ms DESC
        LIMIT ?`,
-      match,
-      limit,
-    ).map((row) => ({
-      ...toSearchResult(row),
-      operationId: row.operation_id,
-      artifactKind: row.artifact_kind,
-    }));
+        match,
+        limit,
+      )
+      .map((row) => ({
+        ...toSearchResult(row),
+        operationId: row.operation_id,
+        artifactKind: row.artifact_kind,
+      }));
     return { cognitions, sources, workshopArtifacts, cognitionRetrieval, evidenceAnswer };
   }
 
-  private readEligibleCognitions(
-    selection: ContextCandidateSelection,
-  ): {
+  private readEligibleCognitions(selection: ContextCandidateSelection): {
     readonly results: readonly CognitionSearchResult[];
     readonly candidates: readonly PackagedContextCandidate[];
   } | null {
     return this.db.transaction(() => {
-      const owner = this.db.get<{ watermark: number; context_watermark: number }>(
-        `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
-      );
-      if (owner?.watermark !== Number(selection.cognitionWatermark) ||
-        owner.context_watermark !== selection.contextWatermark) return null;
+      const owner = this.db.get<{ watermark: number; context_watermark: number }>(`SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`);
+      if (owner?.watermark !== Number(selection.cognitionWatermark) || owner.context_watermark !== selection.contextWatermark) return null;
       const deletionGeneration = this.db.get<{ deletion_generation: number }>(
         `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
       )?.deletion_generation;
@@ -224,15 +226,17 @@ export class GlobalDiscoveryReadModel {
     });
   }
 
-  private selectionStillCurrent(
-    selection: ContextCandidateSelection,
-    expected: readonly PackagedContextCandidate[],
-  ): boolean {
+  private selectionStillCurrent(selection: ContextCandidateSelection, expected: readonly PackagedContextCandidate[]): boolean {
     const current = this.readEligibleCognitions(selection);
-    return current !== null && current.candidates.length === expected.length &&
-      current.candidates.every((candidate, index) =>
-        candidate.revision.revisionId === expected[index]?.revision.revisionId &&
-        sameContextEvidenceSpans(candidate.evidenceSpans, expected[index]?.evidenceSpans ?? []));
+    return (
+      current !== null &&
+      current.candidates.length === expected.length &&
+      current.candidates.every(
+        (candidate, index) =>
+          candidate.revision.revisionId === expected[index]?.revision.revisionId &&
+          sameContextEvidenceSpans(candidate.evidenceSpans, expected[index]?.evidenceSpans ?? []),
+      )
+    );
   }
 
   gardenSummary(): GardenSummary {

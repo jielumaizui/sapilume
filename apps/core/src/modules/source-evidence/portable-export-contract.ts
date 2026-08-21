@@ -1,11 +1,4 @@
-import type {
-  Completeness,
-  ConversationOrigin,
-  EvidenceRole,
-  RevisionKind,
-  SourceKind,
-  SourceLifecycleState,
-} from './source-evidence-contract.js';
+import type { Completeness, ConversationOrigin, EvidenceRole, RevisionKind, SourceKind, SourceLifecycleState } from './source-evidence-contract.js';
 
 /** Raw provenance is coordinator-only input and never becomes an owner record. */
 export interface PortableSourceOriginFact {

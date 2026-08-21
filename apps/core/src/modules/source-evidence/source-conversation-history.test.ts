@@ -41,10 +41,12 @@ describe('conversation history discovery', () => {
       complete: true,
     });
 
-    await expect(history.discoverHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      restart: true,
-    })).rejects.toBeInstanceOf(ConversationHistoryReadUnauthorized);
+    await expect(
+      history.discoverHistoryRanges({
+        historyStreamId: stream.historyStreamId,
+        restart: true,
+      }),
+    ).rejects.toBeInstanceOf(ConversationHistoryReadUnauthorized);
     expect(reader.describeCalls).toEqual([]);
     expect(history.historyStream(stream.historyStreamId)).toMatchObject({
       state: 'ACTIVE',
@@ -72,10 +74,12 @@ describe('conversation history discovery', () => {
       };
     };
 
-    await expect(history.discoverHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      restart: false,
-    })).rejects.toThrow(ConversationHistoryReadUnauthorized);
+    await expect(
+      history.discoverHistoryRanges({
+        historyStreamId: stream.historyStreamId,
+        restart: false,
+      }),
+    ).rejects.toThrow(ConversationHistoryReadUnauthorized);
     expect(history.listHistoryRanges(stream.historyStreamId)).toEqual([]);
     expect(history.historyStream(stream.historyStreamId)).toMatchObject({
       state: 'ACTIVE',
@@ -99,7 +103,8 @@ describe('conversation history discovery', () => {
         nativeSessionId: 'session-1',
         readerId: 'another-reader',
         readerVersion: 1,
-      })).toThrowError(ConversationHistoryReaderDrift);
+      }),
+    ).toThrowError(ConversationHistoryReaderDrift);
   });
 
   it('persists out-of-order pages and resumes on the opaque cursor', async () => {
@@ -125,11 +130,7 @@ describe('conversation history discovery', () => {
     const ranges = history.listHistoryRanges(stream.historyStreamId);
     expect(ranges.map((range) => range.nativeRangeKey)).toEqual(['range-b', 'range-a', 'range-c']);
     expect(ranges.map((range) => range.rangeSeq)).toEqual([0, 1, 2]);
-    expect(ranges.map((range) => range.importState)).toEqual([
-      'PENDING',
-      'PENDING',
-      'SKIPPED_UNAVAILABLE',
-    ]);
+    expect(ranges.map((range) => range.importState)).toEqual(['PENDING', 'PENDING', 'SKIPPED_UNAVAILABLE']);
     expect(history.historyStream(stream.historyStreamId)?.state).toBe('COMPLETED');
     // A COMPLETED stream does not re-page the reader.
     const third = await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
@@ -152,8 +153,9 @@ describe('conversation history discovery', () => {
       nextCursor: null,
       complete: true,
     });
-    await expect(history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false }))
-      .rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
+    await expect(history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false })).rejects.toBeInstanceOf(
+      ConversationHistoryReaderReportInvalid,
+    );
     expect(history.historyStream(stream.historyStreamId)).toMatchObject({
       cursorJson: 'cursor-1',
       state: 'ACTIVE',
@@ -181,10 +183,7 @@ describe('conversation history discovery', () => {
       complete: true,
     });
     await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
-    const states = new Map(
-      history.listHistoryRanges(stream.historyStreamId)
-        .map((range) => [range.nativeRangeKey, range] as const),
-    );
+    const states = new Map(history.listHistoryRanges(stream.historyStreamId).map((range) => [range.nativeRangeKey, range] as const));
     expect(states.get('before-compaction')?.importState).toBe('PENDING');
     expect(states.get('after-compaction')?.importState).toBe('PENDING');
     expect(states.get('compacted')?.importState).toBe('AWAITING_CONFIRMATION');
@@ -202,10 +201,7 @@ describe('conversation history discovery', () => {
     });
     await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
     reader.pushPage({
-      ranges: [
-        rangeReport('range-a', 'ORIGINAL_COMPLETE', 1),
-        rangeReport('range-b', 'ORIGINAL_COMPLETE', 2),
-      ],
+      ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1), rangeReport('range-b', 'ORIGINAL_COMPLETE', 2)],
       nextCursor: null,
       complete: true,
     });
@@ -226,10 +222,7 @@ describe('conversation history discovery', () => {
     const reader = new SyntheticHistoryReader();
     const stream = registerSyntheticStream(history, reader);
     reader.pushPage({
-      ranges: [
-        rangeReport('range-a', 'ORIGINAL_COMPLETE', 1),
-        rangeReport('range-b', 'ORIGINAL_COMPLETE', 1),
-      ],
+      ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1), rangeReport('range-b', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
       complete: true,
     });
@@ -240,19 +233,23 @@ describe('conversation history discovery', () => {
       complete: true,
     });
 
-    await expect(history.discoverHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      restart: true,
-    })).rejects.toBeInstanceOf(ConversationHistoryDiscoveryGap);
+    await expect(
+      history.discoverHistoryRanges({
+        historyStreamId: stream.historyStreamId,
+        restart: true,
+      }),
+    ).rejects.toBeInstanceOf(ConversationHistoryDiscoveryGap);
     expect(history.historyStream(stream.historyStreamId)).toMatchObject({
       state: 'ACTIVE',
       discoveryGeneration: 2,
       cursorJson: null,
     });
-    expect(history.listHistoryRanges(stream.historyStreamId).map((range) => ({
-      key: range.nativeRangeKey,
-      generation: range.lastObservedGeneration,
-    }))).toEqual([
+    expect(
+      history.listHistoryRanges(stream.historyStreamId).map((range) => ({
+        key: range.nativeRangeKey,
+        generation: range.lastObservedGeneration,
+      })),
+    ).toEqual([
       { key: 'range-a', generation: 1 },
       { key: 'range-b', generation: 1 },
     ]);
@@ -273,10 +270,12 @@ describe('conversation history discovery', () => {
       nextCursor: null,
       complete: true,
     });
-    await expect(history.discoverHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      restart: true,
-    })).rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
+    await expect(
+      history.discoverHistoryRanges({
+        historyStreamId: stream.historyStreamId,
+        restart: true,
+      }),
+    ).rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
     expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({
       fidelity: 'ORIGINAL_COMPLETE',
       lastObservedGeneration: 1,
@@ -303,10 +302,7 @@ describe('conversation history import', () => {
       historyStreamId: stream.historyStreamId,
       historyRangeIds: [range!.historyRangeId],
     });
-    database.run(
-      `UPDATE dl_data_use_grants SET generation = generation + 1 WHERE permission_id = ?`,
-      historyGrant.permissionId,
-    );
+    database.run(`UPDATE dl_data_use_grants SET generation = generation + 1 WHERE permission_id = ?`, historyGrant.permissionId);
 
     await driveHistoryImport(history);
     expect(history.historyImportOperation(operation.operationId)).toMatchObject({
@@ -325,10 +321,7 @@ describe('conversation history import', () => {
     reader.setEvents('range-a', [historyEvent('turn-a', 'USER_PROMPT_SUBMITTED', 'alpha')]);
     reader.setEvents('range-b', [historyEvent('turn-b', 'USER_PROMPT_SUBMITTED', 'beta')]);
     reader.pushPage({
-      ranges: [
-        rangeReport('range-a', 'ORIGINAL_COMPLETE', 1),
-        rangeReport('range-b', 'ORIGINAL_COMPLETE', 1),
-      ],
+      ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1), rangeReport('range-b', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
       complete: true,
     });
@@ -402,35 +395,34 @@ describe('conversation history import', () => {
     expect(revisions).toHaveLength(3);
     expect(revisions.filter((revision) => revision.origin === 'LIVE')).toHaveLength(1);
     expect(revisions.filter((revision) => revision.origin === 'HISTORY_BACKFILL')).toHaveLength(2);
-    const sourceIds = database.all<{ source_id: string }>(
-      `SELECT DISTINCT source_id FROM se_source_revisions`,
-    );
+    const sourceIds = database.all<{ source_id: string }>(`SELECT DISTINCT source_id FROM se_source_revisions`);
     expect(sourceIds).toEqual([{ source_id: liveSourceId }]);
-    const evidenceCount = database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_evidence`,
-    );
+    const evidenceCount = database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_evidence`);
     expect(evidenceCount?.count).toBe(3);
 
     // A redundant re-acceptance of an imported event is the same NO_CHANGE replay.
-    const replay = sourceEvidence.connectorCapture.accept({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'turn-0',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'HISTORY_BACKFILL',
-      bridgeRequestId: 'history-import:redundant',
-      agentSessionGeneration: 1,
-      permissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: sha256('older prompt'),
-      payload: 'older prompt',
-      cwdHint: null,
-      occurredAtMs: 1,
-      capturedAtMs: 3,
-    }, { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 });
+    const replay = sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'turn-0',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        origin: 'HISTORY_BACKFILL',
+        bridgeRequestId: 'history-import:redundant',
+        agentSessionGeneration: 1,
+        permissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: sha256('older prompt'),
+        payload: 'older prompt',
+        cwdHint: null,
+        occurredAtMs: 1,
+        capturedAtMs: 3,
+      },
+      { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 },
+    );
     expect(replay.outcome).toBe('NO_CHANGE_IDEMPOTENT');
     // Settled ranges refuse a second import request.
     expect(() =>
@@ -438,7 +430,8 @@ describe('conversation history import', () => {
         userId: 'user-1',
         historyStreamId: stream.historyStreamId,
         historyRangeIds: [range!.historyRangeId],
-      })).toThrowError(ConversationHistoryRangeNotImportable);
+      }),
+    ).toThrowError(ConversationHistoryRangeNotImportable);
   });
 
   it('ends REVOKED when the operation grant moves mid-import and resumes under a new grant', async () => {
@@ -519,11 +512,7 @@ describe('conversation history import', () => {
     const reader = new SyntheticHistoryReader();
     readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
     const stream = registerSyntheticStream(history, reader);
-    reader.setEvents('rollout-0', [historyEvent(
-      'turn-0',
-      'USER_PROMPT_SUBMITTED',
-      'deleted history',
-    )]);
+    reader.setEvents('rollout-0', [historyEvent('turn-0', 'USER_PROMPT_SUBMITTED', 'deleted history')]);
     reader.pushPage({
       ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
@@ -561,9 +550,7 @@ describe('COMPRESSED history gate', () => {
     const reader = new SyntheticHistoryReader();
     stack.readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
     const stream = registerSyntheticStream(stack.history, reader);
-    reader.setEvents('compacted', [
-      historyEvent('turn-summary', 'ASSISTANT_STOP_OBSERVED', 'native summary of the compacted span'),
-    ]);
+    reader.setEvents('compacted', [historyEvent('turn-summary', 'ASSISTANT_STOP_OBSERVED', 'native summary of the compacted span')]);
     reader.pushPage({
       ranges: [rangeReport('compacted', 'COMPRESSED', 1)],
       nextCursor: null,
@@ -585,10 +572,10 @@ describe('COMPRESSED history gate', () => {
         userId: 'user-1',
         historyStreamId: stream.historyStreamId,
         historyRangeIds: [range!.historyRangeId],
-      })).toThrowError(ConversationHistoryRangeNotImportable);
+      }),
+    ).toThrowError(ConversationHistoryRangeNotImportable);
     expect(reader.readCalls).toEqual([]);
-    expect(history.listHistoryRanges(stream.historyStreamId)[0]?.importState)
-      .toBe('AWAITING_CONFIRMATION');
+    expect(history.listHistoryRanges(stream.historyStreamId)[0]?.importState).toBe('AWAITING_CONFIRMATION');
   });
 
   it('shows the full display facts, then imports honestly after confirmation', async () => {
@@ -614,34 +601,40 @@ describe('COMPRESSED history gate', () => {
       connectorInstallationId: 'installation-1',
       surfaceId: 'tui',
       nativeSessionId: 'session-1',
-      ranges: [{
-        nativeRangeKey: 'compacted',
-        fidelity: 'COMPRESSED',
-        missingReason: null,
-        compressionSource: 'native compaction marker',
-        estimatedLossNote: 'tool outputs folded into the summary',
-        plannedEventCount: 1,
-      }],
+      ranges: [
+        {
+          nativeRangeKey: 'compacted',
+          fidelity: 'COMPRESSED',
+          missingReason: null,
+          compressionSource: 'native compaction marker',
+          estimatedLossNote: 'tool outputs folded into the summary',
+          plannedEventCount: 1,
+        },
+      ],
     });
-    expect(preview.rangeSetDigest).toBe(historyRangeSetDigest(
-      {
-        agentRegistrationId: 'agent-1',
-        connectorInstallationId: 'installation-1',
-        surfaceId: 'tui',
-        nativeSessionId: 'session-1',
-      },
-      historyRangeCutFacts(history.listHistoryRanges(stream.historyStreamId)),
-    ));
+    expect(preview.rangeSetDigest).toBe(
+      historyRangeSetDigest(
+        {
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          surfaceId: 'tui',
+          nativeSessionId: 'session-1',
+        },
+        historyRangeCutFacts(history.listHistoryRanges(stream.historyStreamId)),
+      ),
+    );
 
     const operation = history.confirmHistoryImportPreview({
       previewId: preview.previewId,
       userId: 'user-1',
     });
-    expect(
-      history.historyImportPreview(preview.previewId),
-    ).toMatchObject({ status: 'CONFIRMED', importOperationId: operation.operationId });
+    expect(history.historyImportPreview(preview.previewId)).toMatchObject({
+      status: 'CONFIRMED',
+      importOperationId: operation.operationId,
+    });
     // Confirmation reuses the explicit Agent-scoped history-read grant.
-    const grant = dataLifecycle.listUseOverviews()
+    const grant = dataLifecycle
+      .listUseOverviews()
       .find((overview) => overview.useKind === 'CONVERSATION_HISTORY_READ')!
       .grants.find((candidate) => candidate.state === 'granted');
     expect(grant?.scope.agent).toEqual({ mode: 'EXACT', value: 'agent-1' });
@@ -656,25 +649,24 @@ describe('COMPRESSED history gate', () => {
       fidelity: 'COMPRESSED',
       importedEventCount: 1,
     });
-    expect(revisionFacts(database)).toEqual([{
-      revision_kind: 'ASSISTANT_STOP_OBSERVED',
-      origin: 'HISTORY_BACKFILL',
-      native_turn_id: 'turn-summary',
-    }]);
+    expect(revisionFacts(database)).toEqual([
+      {
+        revision_kind: 'ASSISTANT_STOP_OBSERVED',
+        origin: 'HISTORY_BACKFILL',
+        native_turn_id: 'turn-summary',
+      },
+    ]);
     // A consumed preview cannot confirm twice.
-    expect(() =>
-      history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' }))
-      .toThrowError(new ConversationHistoryPreviewInvalid('CONSUMED'));
+    expect(() => history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' })).toThrowError(
+      new ConversationHistoryPreviewInvalid('CONSUMED'),
+    );
   });
 
   it('rejects a drifted confirm with the 409-class DRIFTED semantics', async () => {
     const { history, stream } = await (async () => {
       const stack = harness();
       const driftingReader = new SyntheticHistoryReader();
-      stack.readers.set(
-        `${driftingReader.readerId}@${driftingReader.readerVersion}`,
-        driftingReader,
-      );
+      stack.readers.set(`${driftingReader.readerId}@${driftingReader.readerVersion}`, driftingReader);
       const driftingStream = registerSyntheticStream(stack.history, driftingReader);
       driftingReader.pushPage({
         ranges: [rangeReport('compacted', 'COMPRESSED', 1)],
@@ -703,9 +695,9 @@ describe('COMPRESSED history gate', () => {
       previewId: competing.previewId,
       userId: 'user-1',
     });
-    expect(() =>
-      history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' }))
-      .toThrowError(new ConversationHistoryPreviewInvalid('DRIFTED'));
+    expect(() => history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' })).toThrowError(
+      new ConversationHistoryPreviewInvalid('DRIFTED'),
+    );
     expect(history.historyImportPreview(preview.previewId)?.status).toBe('ACTIVE');
     expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({
       importState: 'PENDING',
@@ -723,9 +715,9 @@ describe('COMPRESSED history gate', () => {
     // The participant's own maintenance sweep (claimDue) expires it.
     history.claimDue(preview.expiresAtMs, 10);
     expect(history.historyImportPreview(preview.previewId)?.status).toBe('EXPIRED');
-    expect(() =>
-      history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' }))
-      .toThrowError(new ConversationHistoryPreviewInvalid('EXPIRED'));
+    expect(() => history.confirmHistoryImportPreview({ previewId: preview.previewId, userId: 'user-1' })).toThrowError(
+      new ConversationHistoryPreviewInvalid('EXPIRED'),
+    );
     expect(history.listHistoryRanges(stream.historyStreamId)[0]?.importOperationId).toBeNull();
   });
 
@@ -733,10 +725,7 @@ describe('COMPRESSED history gate', () => {
     const { history, reader, stream } = await (async () => {
       const stack = harness();
       const unavailableReader = new SyntheticHistoryReader();
-      stack.readers.set(
-        `${unavailableReader.readerId}@${unavailableReader.readerVersion}`,
-        unavailableReader,
-      );
+      stack.readers.set(`${unavailableReader.readerId}@${unavailableReader.readerVersion}`, unavailableReader);
       const unavailableStream = registerSyntheticStream(stack.history, unavailableReader);
       unavailableReader.pushPage({
         ranges: [rangeReport('lost', 'UNAVAILABLE', 0)],
@@ -759,13 +748,15 @@ describe('COMPRESSED history gate', () => {
         userId: 'user-1',
         historyStreamId: stream.historyStreamId,
         historyRangeIds: [range!.historyRangeId],
-      })).toThrowError(ConversationHistoryRangeNotImportable);
+      }),
+    ).toThrowError(ConversationHistoryRangeNotImportable);
     expect(() =>
       history.createHistoryImportPreview({
         requestId: 'preview-unavailable',
         userId: 'user-1',
         historyStreamId: stream.historyStreamId,
-      })).toThrowError(new ConversationHistoryPreviewInvalid('NOTHING_TO_CONFIRM'));
+      }),
+    ).toThrowError(new ConversationHistoryPreviewInvalid('NOTHING_TO_CONFIRM'));
     expect(reader.readCalls).toEqual([]);
   });
 });
@@ -785,9 +776,7 @@ describe('conversation history audit hardening', () => {
     );
     database.exec('PRAGMA ignore_check_constraints = OFF');
 
-    expect(() => repository.findHistoryStream('stream-corrupt')).toThrow(
-      SourceEvidenceStateCorrupt,
-    );
+    expect(() => repository.findHistoryStream('stream-corrupt')).toThrow(SourceEvidenceStateCorrupt);
   });
 
   it('completes two interleaved import operations without false revocation', async () => {
@@ -798,10 +787,7 @@ describe('conversation history audit hardening', () => {
     reader.setEvents('range-a', [historyEvent('turn-a', 'USER_PROMPT_SUBMITTED', 'alpha')]);
     reader.setEvents('range-b', [historyEvent('turn-b', 'USER_PROMPT_SUBMITTED', 'beta')]);
     reader.pushPage({
-      ranges: [
-        rangeReport('range-a', 'ORIGINAL_COMPLETE', 1),
-        rangeReport('range-b', 'ORIGINAL_COMPLETE', 1),
-      ],
+      ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1), rangeReport('range-b', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
       complete: true,
     });
@@ -852,9 +838,7 @@ describe('conversation history audit hardening', () => {
     readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
     const stream = registerSyntheticStream(history, reader);
     // Same turn identity, different payload: a conflict, never a silent skip.
-    reader.setEvents('rollout-0', [
-      historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'tampered prompt'),
-    ]);
+    reader.setEvents('rollout-0', [historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'tampered prompt')]);
     reader.pushPage({
       ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
@@ -881,13 +865,15 @@ describe('conversation history audit hardening', () => {
     // The committed turn and its revision are untouched.
     expect(revisionFacts(database)).toHaveLength(1);
     expect(revisionFacts(database)[0]).toMatchObject({ origin: 'LIVE' });
-    expect(sourceEvidence.connectorCapture.findEvent({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'turn-1',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-    })?.sourceRevisionId).toBe(committedTurn!.sourceRevisionId!);
+    expect(
+      sourceEvidence.connectorCapture.findEvent({
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'turn-1',
+        eventKind: 'USER_PROMPT_SUBMITTED',
+      })?.sourceRevisionId,
+    ).toBe(committedTurn!.sourceRevisionId!);
     // The terminal failure released the range; it is requestable again.
     const released = history.listHistoryRanges(stream.historyStreamId)[0]!;
     expect(released).toMatchObject({ importState: 'PENDING', importOperationId: null });
@@ -905,10 +891,7 @@ describe('conversation history audit hardening', () => {
     readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
     const stream = registerSyntheticStream(history, reader);
     // The reader plans five events but currently exposes two exact events.
-    reader.setEvents('rollout-0', [
-      historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'one'),
-      historyEvent('turn-2', 'USER_PROMPT_SUBMITTED', 'two'),
-    ]);
+    reader.setEvents('rollout-0', [historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'one'), historyEvent('turn-2', 'USER_PROMPT_SUBMITTED', 'two')]);
     reader.pushPage({
       ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 5)],
       nextCursor: null,
@@ -940,11 +923,12 @@ describe('conversation history audit hardening', () => {
       nextCursor: 'x'.repeat(4_097),
       complete: false,
     });
-    await expect(history.discoverHistoryRanges({
-      historyStreamId: stream.historyStreamId,
-      restart: false,
-    }))
-      .rejects.toThrowError(ConversationHistoryReaderReportInvalid);
+    await expect(
+      history.discoverHistoryRanges({
+        historyStreamId: stream.historyStreamId,
+        restart: false,
+      }),
+    ).rejects.toThrowError(ConversationHistoryReaderReportInvalid);
     const after = history.historyStream(stream.historyStreamId)!;
     expect(after.cursorJson).toBeNull();
     expect(after.state).toBe('ACTIVE');
@@ -952,168 +936,192 @@ describe('conversation history audit hardening', () => {
   });
 
   const invalidDiscoveryPages: ReadonlyArray<readonly [string, () => unknown]> = [
-    ['range count', () => ({
-      ranges: Array.from({ length: HISTORY_RANGE_PAGE_MAX_RANGES + 1 }, (_, index) =>
-        rangeReport(`range-${index}`, 'ORIGINAL_COMPLETE', 1)),
-      nextCursor: null,
-      complete: true,
-    })],
-    ['range key bytes', () => ({
-      ranges: [rangeReport('界'.repeat(171), 'ORIGINAL_COMPLETE', 1)],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['detail bytes', () => ({
-      ranges: [rangeReport('lost', 'UNAVAILABLE', 0, { missingReason: '界'.repeat(342) })],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['duplicate key', () => ({
-      ranges: [
-        rangeReport('duplicate', 'ORIGINAL_COMPLETE', 1),
-        rangeReport('duplicate', 'ORIGINAL_COMPLETE', 1),
-      ],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['fidelity metadata', () => ({
-      ranges: [rangeReport('complete', 'ORIGINAL_COMPLETE', 1, { missingReason: 'not complete' })],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['planned count', () => ({
-      ranges: [rangeReport('huge', 'ORIGINAL_COMPLETE', HISTORY_IMPORT_MAX_PLANNED_EVENTS + 1)],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['cursor progress', () => ({
-      ranges: [],
-      nextCursor: null,
-      complete: false,
-    })],
-    ['range page bytes', () => ({
-      ranges: Array.from({ length: HISTORY_RANGE_PAGE_MAX_RANGES }, (_, index) =>
-        rangeReport(`compressed-${index}`, 'COMPRESSED', 1, {
-          compressionSource: 'x'.repeat(1_024),
-          estimatedLossNote: 'y'.repeat(1_024),
-        })),
-      nextCursor: null,
-      complete: true,
-    })],
-  ];
-
-  it.each(invalidDiscoveryPages)(
-    'rejects invalid discovery %s before any owner write',
-    async (_caseName, page) => {
-      const { history } = harness();
-      const reader = new SyntheticHistoryReader();
-      const stream = registerSyntheticStream(history, reader);
-      reader.describeOverride = async () => page() as never;
-      await expect(history.discoverHistoryRanges({
-        historyStreamId: stream.historyStreamId,
-        restart: false,
-      }))
-        .rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
-      expect(history.historyStream(stream.historyStreamId)).toMatchObject({
-        cursorJson: null,
-        state: 'ACTIVE',
-      });
-      expect(history.listHistoryRanges(stream.historyStreamId)).toEqual([]);
-    },
-  );
-
-  const invalidEventPages: ReadonlyArray<readonly [string, () => unknown]> = [
-    ['event count', () => ({
-      events: Array.from({ length: 101 }, (_, index) =>
-        historyEvent(`turn-${index}`, 'USER_PROMPT_SUBMITTED', 'bounded')),
-      nextCursor: null,
-      complete: true,
-    })],
-    ['payload bytes', () => ({
-      events: [historyEvent('oversized', 'USER_PROMPT_SUBMITTED',
-        'x'.repeat(HISTORY_EVENT_PAGE_MAX_BYTES + 1))],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['duplicate identity', () => ({
-      events: [
-        historyEvent('duplicate', 'USER_PROMPT_SUBMITTED', 'first'),
-        historyEvent('duplicate', 'USER_PROMPT_SUBMITTED', 'second'),
-      ],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['event algebra', () => ({
-      events: [{
-        ...historyEvent('bad-stop', 'USER_PROMPT_SUBMITTED', 'payload'),
-        stopCycle: 1,
-      }],
-      nextCursor: null,
-      complete: true,
-    })],
-    ['cursor progress', () => ({
-      events: [],
-      nextCursor: null,
-      complete: false,
-    })],
-  ];
-
-  it.each(invalidEventPages)(
-    'rejects invalid event %s before importing that page',
-    async (_caseName, page) => {
-      const { database, history, readers } = harness();
-      const reader = new SyntheticHistoryReader();
-      readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
-      const stream = registerSyntheticStream(history, reader);
-      reader.pushPage({
-        ranges: [rangeReport('events', 'ORIGINAL_COMPLETE', 200)],
+    [
+      'range count',
+      () => ({
+        ranges: Array.from({ length: HISTORY_RANGE_PAGE_MAX_RANGES + 1 }, (_, index) => rangeReport(`range-${index}`, 'ORIGINAL_COMPLETE', 1)),
         nextCursor: null,
         complete: true,
-      });
-      await history.discoverHistoryRanges({
+      }),
+    ],
+    [
+      'range key bytes',
+      () => ({
+        ranges: [rangeReport('界'.repeat(171), 'ORIGINAL_COMPLETE', 1)],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'detail bytes',
+      () => ({
+        ranges: [rangeReport('lost', 'UNAVAILABLE', 0, { missingReason: '界'.repeat(342) })],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'duplicate key',
+      () => ({
+        ranges: [rangeReport('duplicate', 'ORIGINAL_COMPLETE', 1), rangeReport('duplicate', 'ORIGINAL_COMPLETE', 1)],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'fidelity metadata',
+      () => ({
+        ranges: [rangeReport('complete', 'ORIGINAL_COMPLETE', 1, { missingReason: 'not complete' })],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'planned count',
+      () => ({
+        ranges: [rangeReport('huge', 'ORIGINAL_COMPLETE', HISTORY_IMPORT_MAX_PLANNED_EVENTS + 1)],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'cursor progress',
+      () => ({
+        ranges: [],
+        nextCursor: null,
+        complete: false,
+      }),
+    ],
+    [
+      'range page bytes',
+      () => ({
+        ranges: Array.from({ length: HISTORY_RANGE_PAGE_MAX_RANGES }, (_, index) =>
+          rangeReport(`compressed-${index}`, 'COMPRESSED', 1, {
+            compressionSource: 'x'.repeat(1_024),
+            estimatedLossNote: 'y'.repeat(1_024),
+          }),
+        ),
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+  ];
+
+  it.each(invalidDiscoveryPages)('rejects invalid discovery %s before any owner write', async (_caseName, page) => {
+    const { history } = harness();
+    const reader = new SyntheticHistoryReader();
+    const stream = registerSyntheticStream(history, reader);
+    reader.describeOverride = async () => page() as never;
+    await expect(
+      history.discoverHistoryRanges({
         historyStreamId: stream.historyStreamId,
         restart: false,
-      });
-      const [range] = history.listHistoryRanges(stream.historyStreamId);
-      history.requestHistoryImport({
-        userId: 'user-1',
-        historyStreamId: stream.historyStreamId,
-        historyRangeIds: [range!.historyRangeId],
-      });
-      reader.readOverride = async () => page() as never;
-      const [claim] = history.claimDue(Date.now(), 1);
-      await expect(history.executeClaim(claim!, new AbortController().signal))
-        .rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
-      expect(revisionFacts(database)).toEqual([]);
-      expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({
-        importState: 'PENDING',
-        importedEventCount: 0,
-      });
-    },
-  );
+      }),
+    ).rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
+    expect(history.historyStream(stream.historyStreamId)).toMatchObject({
+      cursorJson: null,
+      state: 'ACTIVE',
+    });
+    expect(history.listHistoryRanges(stream.historyStreamId)).toEqual([]);
+  });
+
+  const invalidEventPages: ReadonlyArray<readonly [string, () => unknown]> = [
+    [
+      'event count',
+      () => ({
+        events: Array.from({ length: 101 }, (_, index) => historyEvent(`turn-${index}`, 'USER_PROMPT_SUBMITTED', 'bounded')),
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'payload bytes',
+      () => ({
+        events: [historyEvent('oversized', 'USER_PROMPT_SUBMITTED', 'x'.repeat(HISTORY_EVENT_PAGE_MAX_BYTES + 1))],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'duplicate identity',
+      () => ({
+        events: [historyEvent('duplicate', 'USER_PROMPT_SUBMITTED', 'first'), historyEvent('duplicate', 'USER_PROMPT_SUBMITTED', 'second')],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'event algebra',
+      () => ({
+        events: [
+          {
+            ...historyEvent('bad-stop', 'USER_PROMPT_SUBMITTED', 'payload'),
+            stopCycle: 1,
+          },
+        ],
+        nextCursor: null,
+        complete: true,
+      }),
+    ],
+    [
+      'cursor progress',
+      () => ({
+        events: [],
+        nextCursor: null,
+        complete: false,
+      }),
+    ],
+  ];
+
+  it.each(invalidEventPages)('rejects invalid event %s before importing that page', async (_caseName, page) => {
+    const { database, history, readers } = harness();
+    const reader = new SyntheticHistoryReader();
+    readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+    const stream = registerSyntheticStream(history, reader);
+    reader.pushPage({
+      ranges: [rangeReport('events', 'ORIGINAL_COMPLETE', 200)],
+      nextCursor: null,
+      complete: true,
+    });
+    await history.discoverHistoryRanges({
+      historyStreamId: stream.historyStreamId,
+      restart: false,
+    });
+    const [range] = history.listHistoryRanges(stream.historyStreamId);
+    history.requestHistoryImport({
+      userId: 'user-1',
+      historyStreamId: stream.historyStreamId,
+      historyRangeIds: [range!.historyRangeId],
+    });
+    reader.readOverride = async () => page() as never;
+    const [claim] = history.claimDue(Date.now(), 1);
+    await expect(history.executeClaim(claim!, new AbortController().signal)).rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
+    expect(revisionFacts(database)).toEqual([]);
+    expect(history.listHistoryRanges(stream.historyStreamId)[0]).toMatchObject({
+      importState: 'PENDING',
+      importedEventCount: 0,
+    });
+  });
 
   it('uses planned event count as an operation admission budget before grant creation', async () => {
     const { history, dataLifecycle } = harness();
     const reader = new SyntheticHistoryReader();
     const stream = registerSyntheticStream(history, reader);
     reader.pushPage({
-      ranges: [
-        rangeReport('first', 'ORIGINAL_COMPLETE', 25_001),
-        rangeReport('second', 'ORIGINAL_COMPLETE', 25_000),
-      ],
+      ranges: [rangeReport('first', 'ORIGINAL_COMPLETE', 25_001), rangeReport('second', 'ORIGINAL_COMPLETE', 25_000)],
       nextCursor: null,
       complete: true,
     });
     await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
     const ranges = history.listHistoryRanges(stream.historyStreamId);
-    expect(() => history.requestHistoryImport({
-      userId: 'user-1',
-      historyStreamId: stream.historyStreamId,
-      historyRangeIds: ranges.map((range) => range.historyRangeId),
-    })).toThrowError(ConversationHistoryRangeNotImportable);
-    expect(dataLifecycle.listUseOverviews()
-      .find((overview) => overview.useKind === 'CONVERSATION_HISTORY_READ')?.grants)
-      .toHaveLength(1);
+    expect(() =>
+      history.requestHistoryImport({
+        userId: 'user-1',
+        historyStreamId: stream.historyStreamId,
+        historyRangeIds: ranges.map((range) => range.historyRangeId),
+      }),
+    ).toThrowError(ConversationHistoryRangeNotImportable);
+    expect(dataLifecycle.listUseOverviews().find((overview) => overview.useKind === 'CONVERSATION_HISTORY_READ')?.grants).toHaveLength(1);
   });
 
   it('cancels a reader hung before its first event page and releases the claim', async () => {
@@ -1134,9 +1142,16 @@ describe('conversation history audit hardening', () => {
       historyRangeIds: [range!.historyRangeId],
     });
     let readerAborted = false;
-    reader.readOverride = (input) => new Promise((_resolve) => {
-      input.signal.addEventListener('abort', () => { readerAborted = true; }, { once: true });
-    });
+    reader.readOverride = (input) =>
+      new Promise((_resolve) => {
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            readerAborted = true;
+          },
+          { once: true },
+        );
+      });
     const [claim] = history.claimDue(Date.now(), 1);
     const controller = new AbortController();
     const execution = history.executeClaim(claim!, controller.signal);
@@ -1170,8 +1185,7 @@ describe('conversation history audit hardening', () => {
     });
     reader.readOverride = () => new Promise(() => {});
     const [claim] = history.claimDue(Date.now(), 1);
-    await expect(history.executeClaim(claim!, new AbortController().signal))
-      .rejects.toBeInstanceOf(ConversationHistoryReaderDeadline);
+    await expect(history.executeClaim(claim!, new AbortController().signal)).rejects.toBeInstanceOf(ConversationHistoryReaderDeadline);
   });
 
   it('bounds an infinite event stream by its admitted planned count', async () => {
@@ -1204,8 +1218,7 @@ describe('conversation history audit hardening', () => {
       historyRangeIds: [infinite!.historyRangeId],
     });
     const [infiniteClaim] = history.claimDue(Date.now(), 1);
-    await expect(history.executeClaim(infiniteClaim!, new AbortController().signal))
-      .rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
+    await expect(history.executeClaim(infiniteClaim!, new AbortController().signal)).rejects.toBeInstanceOf(ConversationHistoryReaderReportInvalid);
     expect(revisionFacts(database)).toEqual([]);
   });
 });

@@ -81,7 +81,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node ../../scripts/build-stable-launcher.mjs",
+    "build": "node ../../scripts/clean-generated-output.mjs apps/core/dist && tsc -p tsconfig.json && node ../../scripts/build-stable-launcher.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.stable-launcher.json && tsc -p tsconfig.test.json && tsc -p tsconfig.performance.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"

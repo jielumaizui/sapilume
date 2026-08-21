@@ -12,23 +12,14 @@ function reportInvalid(detail: string): never {
   throw new ConversationHistoryReaderReportInvalid(detail);
 }
 
-function validateProgress(
-  previousCursor: string | null,
-  nextCursor: string | null,
-  complete: boolean,
-  itemCount: number,
-): void {
+function validateProgress(previousCursor: string | null, nextCursor: string | null, complete: boolean, itemCount: number): void {
   if (complete && nextCursor !== null) reportInvalid('a complete page has a next cursor');
   if (!complete && (nextCursor === null || nextCursor === previousCursor || itemCount === 0)) {
     reportInvalid('an incomplete page must make non-empty cursor progress');
   }
 }
 
-export async function callHistoryReader<T>(
-  signal: AbortSignal,
-  deadlineAtMs: number,
-  call: (callSignal: AbortSignal) => Promise<T>,
-): Promise<T> {
+export async function callHistoryReader<T>(signal: AbortSignal, deadlineAtMs: number, call: (callSignal: AbortSignal) => Promise<T>): Promise<T> {
   if (signal.aborted) throw new ConversationHistoryReaderCancelled();
   const controller = new AbortController();
   let deadlineExpired = false;
@@ -45,18 +36,16 @@ export async function callHistoryReader<T>(
     controller.abort();
   }, remainingMs);
   const interrupted = new Promise<never>((_resolve, reject) => {
-    controller.signal.addEventListener('abort', () => reject(
-      deadlineExpired
-        ? new ConversationHistoryReaderDeadline()
-        : new ConversationHistoryReaderCancelled(),
-    ), { once: true });
+    controller.signal.addEventListener(
+      'abort',
+      () => reject(deadlineExpired ? new ConversationHistoryReaderDeadline() : new ConversationHistoryReaderCancelled()),
+      { once: true },
+    );
   });
   if (controller.signal.aborted) {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
-    throw deadlineExpired
-      ? new ConversationHistoryReaderDeadline()
-      : new ConversationHistoryReaderCancelled();
+    throw deadlineExpired ? new ConversationHistoryReaderDeadline() : new ConversationHistoryReaderCancelled();
   }
   try {
     return await Promise.race([call(controller.signal), interrupted]);
@@ -66,16 +55,10 @@ export async function callHistoryReader<T>(
   }
 }
 
-export function validateHistoryRangePage(
-  reported: unknown,
-  previousCursor: string | null,
-  maxBytes: number,
-): ConversationHistoryRangePage {
+export function validateHistoryRangePage(reported: unknown, previousCursor: string | null, maxBytes: number): ConversationHistoryRangePage {
   const parsed = ConversationHistoryRangePageSchema.safeParse(reported);
   if (!parsed.success) {
-    reportInvalid(parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'page'}: ${issue.message}`)
-      .join('; '));
+    reportInvalid(parsed.error.issues.map((issue) => `${issue.path.join('.') || 'page'}: ${issue.message}`).join('; '));
   }
   const page = parsed.data;
   if (Buffer.byteLength(JSON.stringify(page), 'utf8') > maxBytes) {
@@ -94,9 +77,7 @@ export function validateHistoryEventPage(
 ): { page: ConversationHistoryEventPage; bytes: number } {
   const parsed = ConversationHistoryEventPageSchema.safeParse(reported);
   if (!parsed.success) {
-    reportInvalid(parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'page'}: ${issue.message}`)
-      .join('; '));
+    reportInvalid(parsed.error.issues.map((issue) => `${issue.path.join('.') || 'page'}: ${issue.message}`).join('; '));
   }
   const page = parsed.data;
   const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');

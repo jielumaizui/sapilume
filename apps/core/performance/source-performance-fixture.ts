@@ -32,9 +32,7 @@ export function canonicalSourceOwnerDigest(database: ReturnType<typeof openDatab
   const digest = createHash('sha256');
   for (const [table, orderBy] of SOURCE_OWNER_TABLES) {
     digest.update(`${table}\n`);
-    for (const row of database.iterate<Record<string, unknown>>(
-      `SELECT * FROM ${table} ORDER BY ${orderBy}`,
-    )) {
+    for (const row of database.iterate<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY ${orderBy}`)) {
       digest.update(JSON.stringify(row));
       digest.update('\n');
     }
@@ -64,13 +62,10 @@ export async function buildCanonicalSourceCorpus(
     const repeatedQuote = 'repeated exact quote λambda';
     let quoteSource: SourceFileImportCommit | null = null;
     for (let batchStart = 0; batchStart < count; batchStart += 1_000) {
-      const prepared = await Promise.all(Array.from(
-        { length: Math.min(1_000, count - batchStart) },
-        (_, offset) => {
+      const prepared = await Promise.all(
+        Array.from({ length: Math.min(1_000, count - batchStart) }, (_, offset) => {
           const index = batchStart + offset;
-          const bytes = Buffer.from(index === 0
-            ? `${quote} corpus; ${repeatedQuote}; separator; ${repeatedQuote}`
-            : `corpus item ${index}`);
+          const bytes = Buffer.from(index === 0 ? `${quote} corpus; ${repeatedQuote}; separator; ${repeatedQuote}` : `corpus item ${index}`);
           return sourceEvidence.prepareFileIngestion({
             importRequestId: `corpus-import-${index}`,
             fileOriginId: `corpus-origin-${index}`,
@@ -84,8 +79,8 @@ export async function buildCanonicalSourceCorpus(
             target: null,
             receivedAtMs: index + 100,
           });
-        },
-      ));
+        }),
+      );
       sourceEvidence.transact(() => {
         for (let offset = 0; offset < prepared.length; offset += 1) {
           const committed = sourceEvidence.commitPreparedFile(prepared[offset]!);
@@ -108,30 +103,28 @@ export async function buildCanonicalSourceCorpus(
  * The performance gate uses the real production owner classes and tables; it
  * never seeds a final projection or introduces a test-only production entry.
  */
-export async function convergeCanonicalSourceDerivation(
-  dataDir: string,
-  target: 'exact-quote' | 'sources',
-): Promise<void> {
+export async function convergeCanonicalSourceDerivation(dataDir: string, target: 'exact-quote' | 'sources'): Promise<void> {
   const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
   try {
     const store = new ReadModelStore(database);
-    const owner = target === 'exact-quote'
-      ? new SourceExactQuoteIndexWork({
-          repository: new SqliteSourceEvidenceRepository(database, store).exactQuoteIndex,
-          retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-          claimLeaseMs: 60_000,
-        })
-      : new ReadModelMaintenance({
-          store,
-          sources: new SourceLibraryReadModel(database),
-          workshop: new CognitionWorkshopReadModel(database),
-          hive: new CognitionHiveReadModel(database),
-          moc: new CognitionMocReadModel(database),
-          garden: new GardenSummaryReadModel(database),
-          needsAttention: new NeedsAttention(database),
-          retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-          claimLeaseMs: 60_000,
-        });
+    const owner =
+      target === 'exact-quote'
+        ? new SourceExactQuoteIndexWork({
+            repository: new SqliteSourceEvidenceRepository(database, store).exactQuoteIndex,
+            retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+            claimLeaseMs: 60_000,
+          })
+        : new ReadModelMaintenance({
+            store,
+            sources: new SourceLibraryReadModel(database),
+            workshop: new CognitionWorkshopReadModel(database),
+            hive: new CognitionHiveReadModel(database),
+            moc: new CognitionMocReadModel(database),
+            garden: new GardenSummaryReadModel(database),
+            needsAttention: new NeedsAttention(database),
+            retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
+            claimLeaseMs: 60_000,
+          });
     const signal = new AbortController().signal;
     for (;;) {
       const claim = owner.claimDue(Date.now(), 1)[0];

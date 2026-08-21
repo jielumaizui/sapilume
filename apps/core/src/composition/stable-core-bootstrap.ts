@@ -7,8 +7,10 @@ import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lo
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 
 const invalid = (detail: string): Error => new Error(`STABLE_CORE_BOOTSTRAP_INVALID: ${detail}`);
-const digest = (value: unknown): string => createHash('sha256')
-  .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8')).digest('hex');
+const digest = (value: unknown): string =>
+  createHash('sha256')
+    .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'))
+    .digest('hex');
 
 /** One stable service attestation shared by version-aware target and opaque rollback bootstrap paths. */
 export async function attestStableCoreService(
@@ -47,24 +49,34 @@ export async function acknowledgeStableRollbackBootstrap(input: {
   const control = stable.launcherControl;
   const view = control.launcherView;
   const attempt = view?.launchAttempt;
-  if (control.installationState.mode !== 'ACTIVE'
-    || digest(control.installationState.activePair) !== digest(input.pair)
-    || control.applicationBarrier.mode !== 'CLOSED'
-    || control.operationControl?.status !== 'RUNNING'
-    || view?.activationPhase !== 'ROLLING_BACK'
-    || view.previousPair === null || digest(view.previousPair) !== digest(input.pair)
-    || attempt?.phase !== 'ROLLBACK_PREVIOUS' || attempt.attemptId !== input.launchAttemptToken
-    || attempt.pairId !== input.pair.pairId || view.operationId !== control.operationControl.operationId) {
+  if (
+    control.installationState.mode !== 'ACTIVE' ||
+    digest(control.installationState.activePair) !== digest(input.pair) ||
+    control.applicationBarrier.mode !== 'CLOSED' ||
+    control.operationControl?.status !== 'RUNNING' ||
+    view?.activationPhase !== 'ROLLING_BACK' ||
+    view.previousPair === null ||
+    digest(view.previousPair) !== digest(input.pair) ||
+    attempt?.phase !== 'ROLLBACK_PREVIOUS' ||
+    attempt.attemptId !== input.launchAttemptToken ||
+    attempt.pairId !== input.pair.pairId ||
+    view.operationId !== control.operationControl.operationId
+  ) {
     throw invalid('rollback launch context is stale or foreign');
   }
-  writeStableLauncherStoreFile(input.storePath, control.storeRevision, {
-    ...control,
-    storeRevision: control.storeRevision + 1,
-    launcherView: null,
-    operationControl: {
-      ...control.operationControl,
-      status: 'ROLLED_BACK',
-      updatedAtMs: input.nowMs,
+  writeStableLauncherStoreFile(
+    input.storePath,
+    control.storeRevision,
+    {
+      ...control,
+      storeRevision: control.storeRevision + 1,
+      launcherView: null,
+      operationControl: {
+        ...control.operationControl,
+        status: 'ROLLED_BACK',
+        updatedAtMs: input.nowMs,
+      },
     },
-  }, input.baton);
+    input.baton,
+  );
 }

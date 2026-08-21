@@ -4,13 +4,7 @@ import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-nativ
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
-import {
-  directoryIdentity,
-  ownerOnlyDirectoryIdentity,
-  regularFileIdentity,
-  reserveOwnerOnlyRegularFile,
-  rootIdentityV1,
-} from './fs-target-discipline.js';
+import { directoryIdentity, ownerOnlyDirectoryIdentity, regularFileIdentity, reserveOwnerOnlyRegularFile, rootIdentityV1 } from './fs-target-discipline.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
 const invalid = (detail: string): Error => new Error(`DATA_GENERATION_MATERIALIZATION_INVALID: ${detail}`);
@@ -33,13 +27,16 @@ export function prepareDataGenerationRoot(input: DataGenerationIdentityInput) {
   secureNativeFiles.ensureOwnerOnlyDirectory(dataParentPath);
   const parent = directoryIdentity(dataParentPath, invalid);
   const dataDir = join(parent.path, input.dataGenerationId);
-  const ownerBytes = canonicalJsonScj1({
-    schema: 'DATA_GENERATION_OWNER_V1',
-    installationId: input.installationId,
-    controlCenterPort: input.controlCenterPort,
-    dataGenerationId: input.dataGenerationId,
-    activePairBindingId: input.activePairBindingId,
-  }, invalid);
+  const ownerBytes = canonicalJsonScj1(
+    {
+      schema: 'DATA_GENERATION_OWNER_V1',
+      installationId: input.installationId,
+      controlCenterPort: input.controlCenterPort,
+      dataGenerationId: input.dataGenerationId,
+      activePairBindingId: input.activePairBindingId,
+    },
+    invalid,
+  );
   if (secureNativeFiles.ownerOnlyLeafIsAbsent(dataDir, BigInt(parent.dev), BigInt(parent.ino))) {
     secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), input.dataGenerationId);
     createUtf8RegularFileIfMissingOrExact(join(dataDir, 'data-generation-owner.scj1'), ownerBytes);
@@ -49,8 +46,7 @@ export function prepareDataGenerationRoot(input: DataGenerationIdentityInput) {
       const reopened = readUtf8RegularFileNoFollow(join(dataDir, 'data-generation-owner.scj1'), 16 * 1024);
       if (reopened.content !== ownerBytes) throw invalid('existing data generation has a different durable owner');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT'
-        || secureNativeFiles.ownerOnlyDirectoryEntries(dataDir, 1).length !== 0) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || secureNativeFiles.ownerOnlyDirectoryEntries(dataDir, 1).length !== 0) throw error;
       createUtf8RegularFileIfMissingOrExact(join(dataDir, 'data-generation-owner.scj1'), ownerBytes);
     }
   }

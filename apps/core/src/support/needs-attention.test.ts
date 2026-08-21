@@ -36,36 +36,25 @@ describe('NeedsAttention owner-state synchronization', () => {
 
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'codex', 'one failed event');
     expect(needsAttention.pageOpen().issues).toEqual([]);
-    expect(
-      db.get<{ state: string }>(
-        "SELECT state FROM app_needs_attention WHERE code = 'CONNECTOR_EVENT_FAILED' AND object_key = 'codex'",
-      ),
-    ).toEqual({ state: 'dismissed' });
+    expect(db.get<{ state: string }>("SELECT state FROM app_needs_attention WHERE code = 'CONNECTOR_EVENT_FAILED' AND object_key = 'codex'")).toEqual({
+      state: 'dismissed',
+    });
 
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'codex', 'two failed events');
-    expect(needsAttention.pageOpen().issues).toEqual([
-      expect.objectContaining({ detail: 'two failed events' }),
-    ]);
+    expect(needsAttention.pageOpen().issues).toEqual([expect.objectContaining({ detail: 'two failed events' })]);
 
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'codex', null);
     expect(needsAttention.pageOpen().issues).toEqual([]);
-    expect(
-      db.get<{ state: string }>(
-        "SELECT state FROM app_needs_attention WHERE code = 'CONNECTOR_EVENT_FAILED' AND object_key = 'codex'",
-      ),
-    ).toEqual({ state: 'resolved' });
+    expect(db.get<{ state: string }>("SELECT state FROM app_needs_attention WHERE code = 'CONNECTOR_EVENT_FAILED' AND object_key = 'codex'")).toEqual({
+      state: 'resolved',
+    });
   });
 
   it('returns a stable bounded keyset page with an exact visible total', () => {
     for (let index = 0; index < 45; index += 1) {
       needsAttention.open('BACKGROUND_WORK_FAILED', `work-${index}`, `failure ${index}`);
     }
-    needsAttention.synchronize(
-      'CONNECTOR_EVENT_FAILED',
-      'future',
-      'not active yet',
-      Date.now() + 60_000,
-    );
+    needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'future', 'not active yet', Date.now() + 60_000);
 
     const first = needsAttention.pageOpen();
     const second = needsAttention.pageOpen({ cursor: first.nextCursor });
@@ -78,25 +67,23 @@ describe('NeedsAttention owner-state synchronization', () => {
     expect(third.totalCount).toBe(45);
     expect(new Set(ids).size).toBe(45);
     expect(third.nextCursor).toBeNull();
-    expect(() => needsAttention.pageOpen({ cursor: `${first.nextCursor}x` }))
-      .toThrow(NeedsAttentionCursorInvalid);
+    expect(() => needsAttention.pageOpen({ cursor: `${first.nextCursor}x` })).toThrow(NeedsAttentionCursorInvalid);
 
-    const decoded = JSON.parse(
-      Buffer.from(first.nextCursor!, 'base64url').toString('utf8'),
-    ) as Record<string, unknown>;
-    const future = Buffer.from(JSON.stringify({
-      ...decoded,
-      observedAtMs: Date.now() + 60_000,
-    }), 'utf8').toString('base64url');
-    expect(() => needsAttention.pageOpen({ cursor: future }))
-      .toThrow(NeedsAttentionCursorInvalid);
+    const decoded = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8')) as Record<string, unknown>;
+    const future = Buffer.from(
+      JSON.stringify({
+        ...decoded,
+        observedAtMs: Date.now() + 60_000,
+      }),
+      'utf8',
+    ).toString('base64url');
+    expect(() => needsAttention.pageOpen({ cursor: future })).toThrow(NeedsAttentionCursorInvalid);
 
     needsAttention.synchronize('BACKGROUND_WORK_FAILED', 'work-0', 'failure 0');
     expect(needsAttention.pageOpen({ cursor: first.nextCursor }).issues).toHaveLength(20);
 
     needsAttention.open('BACKGROUND_WORK_FAILED', 'after-snapshot', 'later');
-    expect(() => needsAttention.pageOpen({ cursor: first.nextCursor }))
-      .toThrow(NeedsAttentionCursorInvalid);
+    expect(() => needsAttention.pageOpen({ cursor: first.nextCursor })).toThrow(NeedsAttentionCursorInvalid);
   });
 
   it('counts selected open issues across the complete projection, not one page', () => {
@@ -105,15 +92,15 @@ describe('NeedsAttention owner-state synchronization', () => {
     }
     needsAttention.open('BACKGROUND_WORK_FAILED', 'gap-0', 'different issue family');
     needsAttention.dismiss(
-      needsAttention.pageOpen({ limit: 50 }).issues.find(
-        (issue) => issue.code === 'CONNECTOR_GAP' && issue.objectKey === 'gap-0',
-      )!.issueId,
+      needsAttention.pageOpen({ limit: 50 }).issues.find((issue) => issue.code === 'CONNECTOR_GAP' && issue.objectKey === 'gap-0')!.issueId,
     );
 
-    expect(needsAttention.countOpen(
-      'CONNECTOR_GAP',
-      Array.from({ length: 25 }, (_, index) => `gap-${index}`),
-    )).toBe(24);
+    expect(
+      needsAttention.countOpen(
+        'CONNECTOR_GAP',
+        Array.from({ length: 25 }, (_, index) => `gap-${index}`),
+      ),
+    ).toBe(24);
     expect(needsAttention.countOpen('CONNECTOR_GAP', ['gap-1', 'gap-1', 'unknown'])).toBe(1);
     expect(needsAttention.countOpen('CONNECTOR_GAP', [])).toBe(0);
   });
@@ -127,9 +114,7 @@ describe('NeedsAttention owner-state synchronization', () => {
     needsAttention.dismiss(first.issueId);
 
     needsAttention.synchronize('CONNECTOR_EVENT_FAILED', 'large', `${firstDetail}-changed`);
-    expect(needsAttention.pageOpen().issues).toEqual([
-      expect.objectContaining({ objectKey: 'large' }),
-    ]);
+    expect(needsAttention.pageOpen().issues).toEqual([expect.objectContaining({ objectKey: 'large' })]);
   });
 
   it('returns a typed quality target instead of exposing its projection fingerprint', () => {
@@ -144,10 +129,7 @@ describe('NeedsAttention owner-state synchronization', () => {
       JSON.stringify(['cognition-1', 'cognition-2']),
       'b'.repeat(64),
     );
-    db.run(
-      `INSERT INTO cg_quality_finding_heads (finding_key, finding_version) VALUES (?, 1)`,
-      findingKey,
-    );
+    db.run(`INSERT INTO cg_quality_finding_heads (finding_key, finding_version) VALUES (?, 1)`, findingKey);
 
     needsAttention.applyQualityFindingVersions([`${findingKey}:1`]);
 
@@ -178,10 +160,7 @@ describe('NeedsAttention owner-state synchronization', () => {
       JSON.stringify(['cognition-1', 'cognition-2']),
       'c'.repeat(64),
     );
-    db.run(
-      `UPDATE cg_quality_finding_heads SET finding_version=2 WHERE finding_key=?`,
-      findingKey,
-    );
+    db.run(`UPDATE cg_quality_finding_heads SET finding_version=2 WHERE finding_key=?`, findingKey);
     expect(needsAttention.pageOpen().issues[0]?.target?.findingVersion).toBe(1);
     needsAttention.applyQualityFindingVersions([`${findingKey}:2`]);
     expect(needsAttention.pageOpen().issues).toEqual([]);

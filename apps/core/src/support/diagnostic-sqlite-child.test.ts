@@ -8,10 +8,17 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
-import { DiagnosticSqliteCheckRequestSchema, DiagnosticSqliteCheckResponseSchema, executeDiagnosticSqliteCheck, type DiagnosticSqliteCheckRequest } from './diagnostic-sqlite-child.js';
+import {
+  DiagnosticSqliteCheckRequestSchema,
+  DiagnosticSqliteCheckResponseSchema,
+  executeDiagnosticSqliteCheck,
+  type DiagnosticSqliteCheckRequest,
+} from './diagnostic-sqlite-child.js';
 
 const directories: string[] = [];
-afterEach(() => { while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+});
 
 function harness(): { request: DiagnosticSqliteCheckRequest } {
   const createdRoot = mkdtempSync(join(tmpdir(), 'sapilume-diagnostic-child-'));
@@ -26,32 +33,47 @@ function harness(): { request: DiagnosticSqliteCheckRequest } {
   installations.create(43123, installationId, 1);
   installations.bindActivePair({ installationId, controlCenterPort: 43123, dataGenerationId, activePairBindingId });
   db.close();
-  return { request: {
-    schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
-    challenge: randomBytes(32).toString('base64url'), checkId: 'QUICK_CHECK', dataRoot,
-    dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
-    databaseRelative: 'sapilume.db', activePairBindingId, storeRevision: 1,
-    activePairRevision: 1, ownerWatermark: 0, maxRows: 100,
-  } };
+  return {
+    request: {
+      schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
+      challenge: randomBytes(32).toString('base64url'),
+      checkId: 'QUICK_CHECK',
+      dataRoot,
+      dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
+      databaseRelative: 'sapilume.db',
+      activePairBindingId,
+      storeRevision: 1,
+      activePairRevision: 1,
+      ownerWatermark: 0,
+      maxRows: 100,
+    },
+  };
 }
 
 describe('read-only diagnostic SQLite child', () => {
   it('runs only the fixed check enum against the exact root/binding/watermark', () => {
     const { request } = harness();
     expect(executeDiagnosticSqliteCheck(request)).toMatchObject({
-      schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1', checkId: 'QUICK_CHECK',
-      status: 'PASS', reasonCode: 'OK', facts: { resultRows: 1, issueCount: 0 },
+      schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1',
+      checkId: 'QUICK_CHECK',
+      status: 'PASS',
+      reasonCode: 'OK',
+      facts: { resultRows: 1, issueCount: 0 },
     });
     expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS' })).toMatchObject({
-      status: 'PASS', reasonCode: 'OK', facts: { projectionRowCount: 4,
-        missingProjectionKindCount: 0, readModelLagCount: 0,
-        portableArchiveInconsistentCount: 0, portablePinInconsistentCount: 0,
-        portableRestoreInconsistentCount: 0 },
+      status: 'PASS',
+      reasonCode: 'OK',
+      facts: {
+        projectionRowCount: 4,
+        missingProjectionKindCount: 0,
+        readModelLagCount: 0,
+        portableArchiveInconsistentCount: 0,
+        portablePinInconsistentCount: 0,
+        portableRestoreInconsistentCount: 0,
+      },
     });
-    expect(() => executeDiagnosticSqliteCheck({ ...request, activePairBindingId: 'foreign' }))
-      .toThrow('DIAGNOSTIC_ACTIVE_PAIR_BINDING_MISMATCH');
-    expect(() => executeDiagnosticSqliteCheck({ ...request, ownerWatermark: 1 }))
-      .toThrow('DIAGNOSTIC_OWNER_WATERMARK_DRIFT');
+    expect(() => executeDiagnosticSqliteCheck({ ...request, activePairBindingId: 'foreign' })).toThrow('DIAGNOSTIC_ACTIVE_PAIR_BINDING_MISMATCH');
+    expect(() => executeDiagnosticSqliteCheck({ ...request, ownerWatermark: 1 })).toThrow('DIAGNOSTIC_OWNER_WATERMARK_DRIFT');
   });
 
   it('rejects SQL text, alternate database paths and unknown checks at the exact protocol boundary', () => {
@@ -65,16 +87,24 @@ describe('read-only diagnostic SQLite child', () => {
 
   it('binds facts to the exact check and fails a missing canonical projection row', () => {
     const { request } = harness();
-    expect(() => DiagnosticSqliteCheckResponseSchema.parse({
-      schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1', challenge: request.challenge,
-      checkId: 'QUICK_CHECK', status: 'PASS', reasonCode: 'OK', observedWatermark: 0,
-      durationMs: 1, facts: { projectionRowCount: 4 },
-    })).toThrow();
+    expect(() =>
+      DiagnosticSqliteCheckResponseSchema.parse({
+        schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1',
+        challenge: request.challenge,
+        checkId: 'QUICK_CHECK',
+        status: 'PASS',
+        reasonCode: 'OK',
+        observedWatermark: 0,
+        durationMs: 1,
+        facts: { projectionRowCount: 4 },
+      }),
+    ).toThrow();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
     db.run("DELETE FROM app_projection_watermarks WHERE projection_kind = 'GARDEN'");
     db.close();
     expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS' })).toMatchObject({
-      status: 'FAIL', reasonCode: 'OWNER_INVARIANT_FAILED',
+      status: 'FAIL',
+      reasonCode: 'OWNER_INVARIANT_FAILED',
       facts: { projectionRowCount: 3, missingProjectionKindCount: 1 },
     });
   });
@@ -82,10 +112,14 @@ describe('read-only diagnostic SQLite child', () => {
   it('reports rebuildable read-model lag without treating the projection as authority corruption', () => {
     const { request } = harness();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
-    db.run("UPDATE app_projection_watermarks SET latest_written_owner_watermark = 1, backlog_count = 1, readiness = 'UPDATING' WHERE projection_kind = 'SOURCES'");
+    db.run(
+      "UPDATE app_projection_watermarks SET latest_written_owner_watermark = 1, backlog_count = 1, readiness = 'UPDATING' WHERE projection_kind = 'SOURCES'",
+    );
     db.close();
     expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS', ownerWatermark: 1 })).toMatchObject({
-      status: 'WARN', reasonCode: 'READ_MODEL_LAGGING', facts: { readModelLagCount: 1 },
+      status: 'WARN',
+      reasonCode: 'READ_MODEL_LAGGING',
+      facts: { readModelLagCount: 1 },
     });
   });
 
@@ -104,7 +138,8 @@ describe('read-only diagnostic SQLite child', () => {
     `);
     db.close();
     expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS' })).toMatchObject({
-      status: 'FAIL', reasonCode: 'OWNER_INVARIANT_FAILED',
+      status: 'FAIL',
+      reasonCode: 'OWNER_INVARIANT_FAILED',
       facts: { portablePinInconsistentCount: 1 },
     });
   });

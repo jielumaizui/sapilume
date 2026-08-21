@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,6 +27,36 @@ describe('databaseFileIntegrityOk', () => {
       writeFileSync(path, 'not a sqlite database', { mode: 0o600 });
       expect(await databaseFileIntegrityOk(path)).toBe(false);
     } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('SQLite writer policy', () => {
+  it('keeps FULL durability, a bounded automatic interval and an explicit zero-baseline checkpoint', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-writer-policy-'));
+    const path = join(directory, 'writer.db');
+    let db = openDatabase(path, 1_000);
+    const expectPolicy = () => {
+      expect(db.pragmaValue<string>('journal_mode')).toBe('wal');
+      expect(db.pragmaValue<number>('synchronous')).toBe(2);
+      expect(db.pragmaValue<number>('wal_autocheckpoint')).toBe(3_072);
+    };
+    try {
+      db.enableWriteAheadLog();
+      db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
+      db.transaction(() => db.run('INSERT INTO sample VALUES (1)'));
+      expectPolicy();
+      expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+      db.checkpointWriteAheadLog();
+      expect(statSync(`${path}-wal`).size).toBe(0);
+
+      db.close();
+      db = openDatabase(path, 1_000);
+      db.enableWriteAheadLog();
+      expectPolicy();
+    } finally {
+      if (db.isOpen) db.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

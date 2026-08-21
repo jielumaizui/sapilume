@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import {
-  CONTEXT_RENDERER_VERSION,
-  ContextDeadlineExceeded,
-  ContextIndexStale,
-} from './context-contract.js';
+import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import type {
   ContextDependencies,
   ContextExplanationSummary,
@@ -16,11 +12,7 @@ import type {
   ContextPort,
   PreparedContextPack,
 } from './context-contract.js';
-import type {
-  EvidenceAnswer,
-  EvidenceAnswerModelIdentityKind,
-  EvidenceQaQualificationStatus,
-} from './evidence-answer-contract.js';
+import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 import { extractRetrievalTerms } from './hybrid-retrieval-selector.js';
 import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 
@@ -131,13 +123,7 @@ export class Context implements ContextPort {
       evidenceList = '';
     }
     this.assertBeforeDeadline(request.deadlineMs);
-    const {
-      taskText: _taskText,
-      currentCwd: _currentCwd,
-      deadlineMs: _deadlineMs,
-      signal: _signal,
-      ...identity
-    } = request;
+    const { taskText: _taskText, currentCwd: _currentCwd, deadlineMs: _deadlineMs, signal: _signal, ...identity } = request;
     const base: PreparedContextPack = {
       packId: randomUUID(),
       packIdentity: randomUUID(),
@@ -162,16 +148,13 @@ export class Context implements ContextPort {
       candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
       signal: request.signal,
-      recheck: async () => this.dependencies.repository.transact(() =>
-        this.evidenceStillCurrent(base.items) &&
-        this.dependencies.repository.finalRecheck(base, this.dependencies.nowMs()) === 'OK'),
+      recheck: async () =>
+        this.dependencies.repository.transact(
+          () => this.evidenceStillCurrent(base.items) && this.dependencies.repository.finalRecheck(base, this.dependencies.nowMs()) === 'OK',
+        ),
     });
     this.assertBeforeDeadline(request.deadlineMs);
-    const rendered = renderContextContent(
-      evidenceAnswer,
-      evidenceList,
-      this.dependencies.outputBudgetChars(),
-    );
+    const rendered = renderContextContent(evidenceAnswer, evidenceList, this.dependencies.outputBudgetChars());
     return {
       ...base,
       evidenceAnswer: rendered.answer,
@@ -184,13 +167,8 @@ export class Context implements ContextPort {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
       if (!this.evidenceStillCurrent(prepared.items)) throw new ContextIndexStale();
-      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer)
-        ? prepared
-        : downgradeStaleAnswer(prepared);
-      const recheck = this.dependencies.repository.finalRecheck(
-        current,
-        this.dependencies.nowMs(),
-      );
+      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer) ? prepared : downgradeStaleAnswer(prepared);
+      const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
       if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
       if (recheck === 'REJECTED') throw new ContextCommitRejected();
       this.dependencies.repository.persist(current);
@@ -209,10 +187,7 @@ export class Context implements ContextPort {
     return this.dependencies.repository.explanationSummary(input);
   }
 
-  explain(input: {
-    packId: string;
-    cognitionId?: string | undefined;
-  }): ContextPackExplanation | null {
+  explain(input: { packId: string; cognitionId?: string | undefined }): ContextPackExplanation | null {
     const frozen = this.dependencies.repository.readExplanation(input.packId);
     if (frozen === null || input.cognitionId === undefined) return frozen;
     const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
@@ -248,9 +223,7 @@ export class Context implements ContextPort {
   /** Startup/maintenance entry: never runs from prepare, so a failed Context
    * build cannot leave Context owner writes behind before final recheck. */
   purgeExpired(nowMs = Date.now()): number {
-    return this.dependencies.repository.purgeExpired(
-      nowMs - this.dependencies.retentionDays() * 24 * 60 * 60 * 1000,
-    );
+    return this.dependencies.repository.purgeExpired(nowMs - this.dependencies.retentionDays() * 24 * 60 * 60 * 1000);
   }
 
   applySourceDeletion(operation: { readonly sourceId: string }): void {
@@ -264,14 +237,10 @@ export class Context implements ContextPort {
   }
 
   private evidenceStillCurrent(items: PreparedContextPack['items']): boolean {
-    const currentEvidence = this.dependencies.evidencePackager.package(
-      items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
-    );
-    return currentEvidence.length === items.length && currentEvidence.every(
-      (candidate, index) => sameContextEvidenceSpans(
-        candidate.evidenceSpans,
-        items[index]?.evidenceSpans ?? [],
-      ),
+    const currentEvidence = this.dependencies.evidencePackager.package(items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })));
+    return (
+      currentEvidence.length === items.length &&
+      currentEvidence.every((candidate, index) => sameContextEvidenceSpans(candidate.evidenceSpans, items[index]?.evidenceSpans ?? []))
     );
   }
 }
@@ -292,33 +261,18 @@ export class ContextStateCorrupt extends Error {
   }
 }
 
-type ContextEligibilityCandidate = Pick<
-  CurrentCognitionRevision,
-  | 'allowedInfluence'
-  | 'type'
-  | 'temporalValidity'
->;
+type ContextEligibilityCandidate = Pick<CurrentCognitionRevision, 'allowedInfluence' | 'type' | 'temporalValidity'>;
 
 function isContinuousContextType(type: string): boolean {
   return type === 'UserDirective' || type === 'UserPreference' || type === 'UserDecision';
 }
 
-function exclusionReason(
-  candidate: ContextEligibilityCandidate,
-  hasTaskTerms: boolean,
-  asOfMs: number,
-): ContextReasonCode | null {
+function exclusionReason(candidate: ContextEligibilityCandidate, hasTaskTerms: boolean, asOfMs: number): ContextReasonCode | null {
   const temporal = candidate.temporalValidity;
-  if (
-    (temporal.kind === 'EFFECTIVE_FROM' || temporal.kind === 'EFFECTIVE_DURING') &&
-    asOfMs < temporal.effectiveFromMs
-  ) {
+  if ((temporal.kind === 'EFFECTIVE_FROM' || temporal.kind === 'EFFECTIVE_DURING') && asOfMs < temporal.effectiveFromMs) {
     return 'EXCLUDED_NOT_YET_EFFECTIVE';
   }
-  if (
-    (temporal.kind === 'EXPIRES_AT' || temporal.kind === 'EFFECTIVE_DURING') &&
-    asOfMs >= temporal.expiresAtMs
-  ) {
+  if ((temporal.kind === 'EXPIRES_AT' || temporal.kind === 'EFFECTIVE_DURING') && asOfMs >= temporal.expiresAtMs) {
     return 'EXCLUDED_TEMPORALLY_EXPIRED';
   }
   if (!candidate.allowedInfluence.includes('RETRIEVAL')) {
@@ -340,10 +294,12 @@ function renderContextContent(
   budget: number,
 ): { readonly answer: EvidenceAnswer; readonly content: string; readonly truncated: boolean } {
   if (answer.kind === 'EVIDENCE_LIST_ONLY') return { answer, content: evidenceList, truncated: false };
-  const answerContent = answer.kind === 'ABSTAIN'
-    ? 'Sapilume evidence answer: insufficient evidence.\n'
-    : `Sapilume evidence answer:\n${answer.claims.map((claim) =>
-        `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`).join('')}`;
+  const answerContent =
+    answer.kind === 'ABSTAIN'
+      ? 'Sapilume evidence answer: insufficient evidence.\n'
+      : `Sapilume evidence answer:\n${answer.claims
+          .map((claim) => `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`)
+          .join('')}`;
   if (answerContent.length + evidenceList.length <= budget) {
     return { answer, content: answerContent + evidenceList, truncated: false };
   }
@@ -356,23 +312,19 @@ function renderContextContent(
 }
 
 function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPack {
-  const evidenceList = prepared.items.length === 0
-    ? ''
-    : `Sapilume cognition:\n${prepared.items.map((item) =>
-        `- [${item.type}; ${item.applicabilitySummary}] ${item.statement}\n`).join('')}`;
+  const evidenceList =
+    prepared.items.length === 0
+      ? ''
+      : `Sapilume cognition:\n${prepared.items.map((item) => `- [${item.type}; ${item.applicabilitySummary}] ${item.statement}\n`).join('')}`;
   return {
     ...prepared,
     evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
     renderedContent: evidenceList,
-    truncated: prepared.decisions.some((decision) =>
-      decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET')),
+    truncated: prepared.decisions.some((decision) => decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET')),
   };
 }
 
-function contextRequestIdentity(
-  request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>,
-  cognitionWatermark: string,
-): string {
+function contextRequestIdentity(request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>, cognitionWatermark: string): string {
   return [
     request.runId,
     request.nativeTurnId,

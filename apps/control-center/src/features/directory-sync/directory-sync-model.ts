@@ -1,7 +1,4 @@
-import type {
-  DirectoryBindingView,
-  DirectoryScanView,
-} from '@sapilume/core/control-center/directory-bindings-contract';
+import type { DirectoryBindingView, DirectoryScanView } from '@sapilume/core/control-center/directory-bindings-contract';
 
 /** Pure DirectorySyncPanel decisions, extracted for direct unit tests. */
 
@@ -9,19 +6,12 @@ import type {
 export const SCAN_OBSERVATION_ENTRY_LIMIT = 1;
 
 /** A polled scan receipt is FINAL only when the requested operation is terminal. */
-export function scanReceiptIsTerminal(
-  scan: DirectoryScanView | null,
-  operationId: string,
-): boolean {
-  return scan !== null && scan.operationId === operationId &&
-    scan.state !== 'PENDING' && scan.state !== 'RUNNING';
+export function scanReceiptIsTerminal(scan: DirectoryScanView | null, operationId: string): boolean {
+  return scan !== null && scan.operationId === operationId && scan.state !== 'PENDING' && scan.state !== 'RUNNING';
 }
 
 /** Entries reload only when the finished scan belongs to the currently expanded binding. */
-export function shouldReloadEntries(
-  expandedBindingId: string | null,
-  finishedBindingId: string,
-): boolean {
+export function shouldReloadEntries(expandedBindingId: string | null, finishedBindingId: string): boolean {
   return expandedBindingId === finishedBindingId;
 }
 
@@ -31,9 +21,7 @@ export function shouldCloseRetireDialog(key: string): boolean {
 }
 
 /** Maps DIRECTORY_SYNC grant binding ids to their bound root paths for display. */
-export function bindingRootPathById(
-  bindings: readonly Pick<DirectoryBindingView, 'bindingId' | 'rootPath'>[],
-): ReadonlyMap<string, string> {
+export function bindingRootPathById(bindings: readonly Pick<DirectoryBindingView, 'bindingId' | 'rootPath'>[]): ReadonlyMap<string, string> {
   return new Map(bindings.map((binding) => [binding.bindingId, binding.rootPath]));
 }
 

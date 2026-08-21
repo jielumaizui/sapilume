@@ -9,9 +9,7 @@ export const GLOBAL_SCHEMA_PAYLOAD_KIND = 'RUNTIME';
 const MIGRATION_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
 const FOREIGN_KEY_REBUILD_DIRECTIVE = '-- SAPILUME_MIGRATION_REQUIRES_FOREIGN_KEYS_OFF\n';
 
-export type SchemaFamilyErrorCode =
-  | 'INCOMPATIBLE_SCHEMA_FAMILY'
-  | 'TEST_DATA_RESET_REQUIRED';
+export type SchemaFamilyErrorCode = 'INCOMPATIBLE_SCHEMA_FAMILY' | 'TEST_DATA_RESET_REQUIRED';
 
 export class SchemaFamilyError extends Error {
   constructor(
@@ -76,10 +74,7 @@ function migrationFiles(migrationsDir: string): MigrationFile[] {
   for (const [index, migration] of migrations.entries()) {
     const expected = index + 1;
     if (migration.version !== expected || versions.has(migration.version)) {
-      throw new SchemaFamilyError(
-        'INCOMPATIBLE_SCHEMA_FAMILY',
-        `global migration ledger must be continuous at ${expected}`,
-      );
+      throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `global migration ledger must be continuous at ${expected}`);
     }
     versions.add(migration.version);
   }
@@ -108,9 +103,7 @@ function hasRetiredScopeAuthority(db: SqliteDatabase, objects: readonly string[]
     WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
   `);
   return tables.some(({ name }) =>
-    db
-      .all<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, name)
-      .some((column) => /(^|_)projects?($|_)/i.test(column.name)),
+    db.all<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, name).some((column) => /(^|_)projects?($|_)/i.test(column.name)),
   );
 }
 
@@ -149,11 +142,7 @@ function readMetadata(db: SqliteDatabase, objects: readonly string[]): SchemaMet
   return metadata;
 }
 
-function validateLedger(
-  db: SqliteDatabase,
-  metadata: SchemaMetadataRow,
-  available: readonly MigrationFile[],
-): Set<number> {
+function validateLedger(db: SqliteDatabase, metadata: SchemaMetadataRow, available: readonly MigrationFile[]): Set<number> {
   const rows = db.all<MigrationLedgerRow>(`
     SELECT version, name, sha256
     FROM sl_schema_migrations
@@ -164,16 +153,8 @@ function validateLedger(
   }
   for (const [index, row] of rows.entries()) {
     const expected = available[index];
-    if (
-      expected === undefined ||
-      row.version !== index + 1 ||
-      row.name !== expected.name ||
-      row.sha256 !== expected.sha256
-    ) {
-      throw new SchemaFamilyError(
-        'INCOMPATIBLE_SCHEMA_FAMILY',
-        `migration ${index + 1} name or checksum does not match this build`,
-      );
+    if (expected === undefined || row.version !== index + 1 || row.name !== expected.name || row.sha256 !== expected.sha256) {
+      throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `migration ${index + 1} name or checksum does not match this build`);
     }
   }
   return new Set(rows.map((row) => row.version));
@@ -194,10 +175,7 @@ function assertGlobalSchema(db: SqliteDatabase, expectedVersion: number): void {
   }
   const violations = db.all<Record<string, unknown>>('PRAGMA foreign_key_check');
   if (violations.length > 0) {
-    throw new SchemaFamilyError(
-      'INCOMPATIBLE_SCHEMA_FAMILY',
-      `foreign key invariant failed after migration ${expectedVersion}`,
-    );
+    throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `foreign key invariant failed after migration ${expectedVersion}`);
   }
 }
 
@@ -227,18 +205,19 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     if (migration.version !== applied.size + 1) {
       throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'forward migration sequence is not continuous');
     }
-    const apply = (): void => db.transaction(() => {
-      db.exec(migration.sql);
-      assertGlobalSchema(db, migration.version);
-      db.run(
-        `INSERT INTO sl_schema_migrations (version, name, sha256, applied_at_ms)
+    const apply = (): void =>
+      db.transaction(() => {
+        db.exec(migration.sql);
+        assertGlobalSchema(db, migration.version);
+        db.run(
+          `INSERT INTO sl_schema_migrations (version, name, sha256, applied_at_ms)
          VALUES (?, ?, ?, ?)`,
-        migration.version,
-        migration.name,
-        migration.sha256,
-        Date.now(),
-      );
-    });
+          migration.version,
+          migration.name,
+          migration.sha256,
+          Date.now(),
+        );
+      });
     if (migration.foreignKeyRebuild) {
       if (db.pragmaValue<number>('foreign_keys') !== 1) {
         throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'schema rebuild requires foreign key enforcement');

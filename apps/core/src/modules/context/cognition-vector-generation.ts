@@ -1,14 +1,6 @@
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
-import {
-  exactEligibleDataUseGrant,
-  type DeletionRetryPolicy,
-  type DataLifecycle,
-} from '../data-lifecycle/data-lifecycle.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import { exactEligibleDataUseGrant, type DeletionRetryPolicy, type DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionLexicalProjectionPort } from '../cognition/cognition-contract.js';
 import type { CognitionHeadIdentity } from '../cognition/cognition-persistence-contract.js';
@@ -27,15 +19,13 @@ export interface CognitionVectorSource extends CognitionLexicalProjectionPort {
   cognitionHeadIdentity(): CognitionHeadIdentity;
 }
 
-export interface EmbeddingAdapterFactory {
-  (input: {
-    endpointUrl: string;
-    modelId: string;
-    credentialSecret: string | null;
-    destination: CognitionModelProfile['destination'];
-    dimension: number;
-  }): EmbeddingModelPort;
-}
+export type EmbeddingAdapterFactory = (input: {
+  endpointUrl: string;
+  modelId: string;
+  credentialSecret: string | null;
+  destination: CognitionModelProfile['destination'];
+  dimension: number;
+}) => EmbeddingModelPort;
 
 export interface VectorQueryAdmission {
   readonly generationId: string;
@@ -98,11 +88,8 @@ function parseWorkId(value: string): readonly [string, string] {
   } catch {
     throw new CognitionVectorStoreCorrupt();
   }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.length !== 2 ||
-    parsed.some((part) => typeof part !== 'string' || part.length === 0)
-  ) throw new CognitionVectorStoreCorrupt();
+  if (!Array.isArray(parsed) || parsed.length !== 2 || parsed.some((part) => typeof part !== 'string' || part.length === 0))
+    throw new CognitionVectorStoreCorrupt();
   return [parsed[0] as string, parsed[1] as string];
 }
 
@@ -115,39 +102,38 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
   readonly participantId = 'cognition-vector-generation';
   readonly lane = 'MODEL' as const;
 
-  constructor(private readonly dependencies: {
-    readonly store: SqliteCognitionVectorStore;
-    readonly source: CognitionVectorSource;
-    readonly dataLifecycle: DataLifecycle;
-    readonly profiles: () => readonly CognitionModelProfile[];
-    readonly userId: () => string;
-    readonly credentials: SecureCredentialStore;
-    readonly credentialService: string;
-    readonly adapterFactory: EmbeddingAdapterFactory;
-    readonly retryPolicy: DeletionRetryPolicy;
-    readonly claimLeaseMs: number;
-    readonly onTerminalFailure?: ((failure: {
-      readonly generationId: string;
-      readonly revisionId: string;
-      readonly errorCode: string;
-      readonly attempts: number;
-    }) => void) | undefined;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly store: SqliteCognitionVectorStore;
+      readonly source: CognitionVectorSource;
+      readonly dataLifecycle: DataLifecycle;
+      readonly profiles: () => readonly CognitionModelProfile[];
+      readonly userId: () => string;
+      readonly credentials: SecureCredentialStore;
+      readonly credentialService: string;
+      readonly adapterFactory: EmbeddingAdapterFactory;
+      readonly retryPolicy: DeletionRetryPolicy;
+      readonly claimLeaseMs: number;
+      readonly onTerminalFailure?:
+        | ((failure: { readonly generationId: string; readonly revisionId: string; readonly errorCode: string; readonly attempts: number }) => void)
+        | undefined;
+    },
+  ) {}
 
   requestRebuild(nowMs: number = Date.now()): VectorGenerationRecord {
     if (this.dependencies.store.buildingGeneration() !== null) throw new VectorRebuildInProgress();
     const profile = this.activeEmbeddingProfile();
     const permission = this.indexPermission(profile);
     const before = this.dependencies.source.cognitionHeadIdentity();
-    const items = [...this.dependencies.source.listCurrentRevisionRefs()]
-      .sort((left, right) => left.revisionId.localeCompare(right.revisionId));
+    const items = [...this.dependencies.source.listCurrentRevisionRefs()].sort((left, right) => left.revisionId.localeCompare(right.revisionId));
     const after = this.dependencies.source.cognitionHeadIdentity();
     if (
       before.watermark !== after.watermark ||
       before.currentHeadDigest !== after.currentHeadDigest ||
       before.activeHeadCount !== after.activeHeadCount ||
       items.length !== after.activeHeadCount
-    ) throw new VectorGenerationStale('Cognition heads moved during rebuild admission');
+    )
+      throw new VectorGenerationStale('Cognition heads moved during rebuild admission');
     const deletionGeneration = this.dependencies.dataLifecycle.ownerGenerations().deletionGeneration;
     const generation = this.dependencies.store.startGeneration({
       profileId: profile.profileId,
@@ -222,8 +208,7 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    return this.dependencies.store.claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
-      .map((claim) => this.ownerClaim(claim));
+    return this.dependencies.store.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claim) => this.ownerClaim(claim));
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
@@ -240,12 +225,8 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
       throw new VectorGenerationStale('the frozen cognition revision is no longer eligible');
     }
     const profile = this.activeEmbeddingProfile(generation);
-    const credentialSecret = profile.credentialRef === null
-      ? null
-      : await this.dependencies.credentials.read(
-          this.dependencies.credentialService,
-          profile.credentialRef,
-        );
+    const credentialSecret =
+      profile.credentialRef === null ? null : await this.dependencies.credentials.read(this.dependencies.credentialService, profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) {
       throw new VectorGenerationStale('the frozen embedding credential is unavailable');
     }
@@ -270,8 +251,7 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
     if (after === null || after.statement !== projection.statement) {
       throw new VectorGenerationStale('the embedding document changed before commit');
     }
-    const activate = this.dependencies.store.completedItemCount(generation.generationId)
-      === generation.expectedItemCount - 1;
+    const activate = this.dependencies.store.completedItemCount(generation.generationId) === generation.expectedItemCount - 1;
     this.dependencies.store.completeClaim(held, vector, Date.now(), activate);
   }
 
@@ -288,11 +268,7 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
       });
       return;
     }
-    this.dependencies.store.failClaimRetry(
-      held,
-      failure.errorCode,
-      Date.now() + this.dependencies.retryPolicy.delayMs(attempts, claim.workId),
-    );
+    this.dependencies.store.failClaimRetry(held, failure.errorCode, Date.now() + this.dependencies.retryPolicy.delayMs(attempts, claim.workId));
   }
 
   recoverExpiredClaims(nowMs: number): number {
@@ -303,20 +279,22 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
     limits: { kind: 'EMBEDDING'; dimension: number; timeoutMs: number };
     capabilityFingerprint: string;
   } {
-    const profile = this.dependencies.profiles().find((candidate) =>
-      candidate.role === 'EMBEDDING' &&
-      candidate.state === 'active' &&
-      candidate.limits.kind === 'EMBEDDING' &&
-      candidate.capabilityFingerprint !== null &&
-      (generation === undefined || (
-        candidate.profileId === generation.profileId &&
-        candidate.generation === generation.profileGeneration &&
-        candidate.modelId === generation.modelId &&
-        candidate.limits.dimension === generation.dimension &&
-        candidate.capabilityFingerprint === generation.capabilityFingerprint &&
-        modelDestinationFingerprint(candidate.destination) === generation.destinationFingerprint
-      )),
-    );
+    const profile = this.dependencies
+      .profiles()
+      .find(
+        (candidate) =>
+          candidate.role === 'EMBEDDING' &&
+          candidate.state === 'active' &&
+          candidate.limits.kind === 'EMBEDDING' &&
+          candidate.capabilityFingerprint !== null &&
+          (generation === undefined ||
+            (candidate.profileId === generation.profileId &&
+              candidate.generation === generation.profileGeneration &&
+              candidate.modelId === generation.modelId &&
+              candidate.limits.dimension === generation.dimension &&
+              candidate.capabilityFingerprint === generation.capabilityFingerprint &&
+              modelDestinationFingerprint(candidate.destination) === generation.destinationFingerprint)),
+      );
     if (profile === undefined || profile.limits.kind !== 'EMBEDDING' || profile.capabilityFingerprint === null) {
       throw new VectorGenerationUnavailable('an exact active Embedding profile is required');
     }
@@ -358,7 +336,8 @@ export class CognitionVectorGeneration implements OwnerWorkParticipant {
       heads.watermark !== generation.cognitionWatermark ||
       heads.currentHeadDigest !== generation.currentHeadDigest ||
       heads.activeHeadCount !== generation.expectedItemCount
-    ) throw new VectorGenerationStale('the vector generation owner cut drifted');
+    )
+      throw new VectorGenerationStale('the vector generation owner cut drifted');
   }
 
   private ownerClaim(claim: VectorItemClaim): OwnerWorkClaim {

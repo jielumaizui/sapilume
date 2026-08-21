@@ -1,7 +1,4 @@
-import {
-  ConfigurationValueInvalid,
-  type ConfigurationStore,
-} from '../../application/configuration-store.js';
+import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
 import {
   CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
   CONTEXT_HARD_TIMEOUT_MS_KEY,
@@ -14,16 +11,34 @@ import {
 } from './context-contract.js';
 
 const CONTEXT_CONFIGURATION_KEYS = {
-  [CONTEXT_HARD_TIMEOUT_MS_KEY]: { defaultValue: CONTEXT_HARD_TIMEOUT_MS_DEFAULT, hardMinimum: 250, hardMaximum: 1500, applyMode: 'NEXT_RUN' },
-  [CONTEXT_OUTPUT_BUDGET_CHARS_KEY]: { defaultValue: CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT, hardMinimum: 256, hardMaximum: 2200, applyMode: 'NEXT_RUN' },
-  [CONTEXT_MAX_ITEMS_KEY]: { defaultValue: CONTEXT_MAX_ITEMS_DEFAULT, hardMinimum: 1, hardMaximum: 20, applyMode: 'NEXT_RUN' },
-  [CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY]: { defaultValue: CONTEXT_PACK_RECEIPT_RETENTION_DAYS_DEFAULT, hardMinimum: 1, hardMaximum: 30, applyMode: 'HOT' },
+  [CONTEXT_HARD_TIMEOUT_MS_KEY]: {
+    defaultValue: CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
+    hardMinimum: 250,
+    hardMaximum: 1500,
+    applyMode: 'NEXT_RUN',
+  },
+  [CONTEXT_OUTPUT_BUDGET_CHARS_KEY]: {
+    defaultValue: CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT,
+    hardMinimum: 256,
+    hardMaximum: 2200,
+    applyMode: 'NEXT_RUN',
+  },
+  [CONTEXT_MAX_ITEMS_KEY]: {
+    defaultValue: CONTEXT_MAX_ITEMS_DEFAULT,
+    hardMinimum: 1,
+    hardMaximum: 20,
+    applyMode: 'NEXT_RUN',
+  },
+  [CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY]: {
+    defaultValue: CONTEXT_PACK_RECEIPT_RETENTION_DAYS_DEFAULT,
+    hardMinimum: 1,
+    hardMaximum: 30,
+    applyMode: 'HOT',
+  },
 } as const;
 
 export type ContextConfigurationKey = keyof typeof CONTEXT_CONFIGURATION_KEYS;
-export const CONTEXT_CONFIGURATION_KEY_LIST = Object.keys(
-  CONTEXT_CONFIGURATION_KEYS,
-) as readonly ContextConfigurationKey[];
+export const CONTEXT_CONFIGURATION_KEY_LIST = Object.keys(CONTEXT_CONFIGURATION_KEYS) as readonly ContextConfigurationKey[];
 
 export function contextConfigurationKeyBounds(key: ContextConfigurationKey) {
   return CONTEXT_CONFIGURATION_KEYS[key];
@@ -89,11 +104,7 @@ export class ContextConfiguration {
     });
   }
 
-  recordRejected(
-    key: ContextConfigurationKey,
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
+  recordRejected(key: ContextConfigurationKey, expectedRevision: number, reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT'): void {
     this.store.recordRejectedRevision({
       key,
       expectedRevision,

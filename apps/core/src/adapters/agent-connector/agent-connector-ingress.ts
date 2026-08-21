@@ -7,22 +7,17 @@ import {
   type AgentConnectorPreflightResponse,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { SourceConnectorTurnRecord } from '../../modules/source-evidence/source-evidence-contract.js';
-import {
-  SourceEvidenceCaptureBackpressure,
-  SourceEvidenceEventConflict,
-} from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceEvidenceCaptureBackpressure, SourceEvidenceEventConflict } from '../../modules/source-evidence/source-evidence-values.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { SqliteDatabase } from '../sqlite/database.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import type {
-  AgentSessionStore,
-  GatewayDataLifecyclePort,
-} from '../../gateway/local-agent-gateway/gateway-ports.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
+import { canonicalizeCwdIdentity } from '../../platform/cwd-identity.js';
 
 function sha256Hex(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
@@ -42,17 +37,11 @@ export class AgentConnectorIngress {
         readonly inboxMaxPendingEvents: number;
         readonly inboxMaxPendingPayloadBytes: number;
       };
-      readonly binding: Pick<
-        AgentConnectorBinding,
-        'assertIdentity' | 'authenticateCurrentBinding' | 'ensureOpenSession'
-      >;
+      readonly binding: Pick<AgentConnectorBinding, 'assertIdentity' | 'authenticateCurrentBinding' | 'ensureOpenSession'>;
     },
   ) {}
 
-  async preflight(
-    request: AgentConnectorPreflightRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorPreflightResponse> {
+  async preflight(request: AgentConnectorPreflightRequest, presentedSecret: string | undefined): Promise<AgentConnectorPreflightResponse> {
     const connection = this.connection(request, presentedSecret);
     const base = {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -64,8 +53,7 @@ export class AgentConnectorIngress {
       userAction: null,
     } as const;
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
-    const contentEvent = request.eventKind === 'USER_PROMPT_SUBMITTED' ||
-      request.eventKind === 'ASSISTANT_STOP_OBSERVED';
+    const contentEvent = request.eventKind === 'USER_PROMPT_SUBMITTED' || request.eventKind === 'ASSISTANT_STOP_OBSERVED';
     const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     if (
       contentEvent &&
@@ -82,20 +70,17 @@ export class AgentConnectorIngress {
     if (request.eventKind === 'ASSISTANT_STOP_OBSERVED' && request.nativeTurnId === null) {
       return { ...base, outcome: 'STALE_AGENT_SESSION' };
     }
-    const facts = this.eligibility(
-      connection.agentRegistrationId,
-      request.connectorInstallationId,
-      request.nativeSessionId,
-    );
-    const replay = contentEvent && request.nativeTurnId !== null
-      ? this.dependencies.sourceEvidence.connectorCapture.findEvent({
-          agentRegistrationId: connection.agentRegistrationId,
-          connectorInstallationId: request.connectorInstallationId,
-          nativeSessionId: request.nativeSessionId,
-          nativeTurnId: request.nativeTurnId!,
-          eventKind: request.eventKind,
-        })
-      : null;
+    const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    const replay =
+      contentEvent && request.nativeTurnId !== null
+        ? this.dependencies.sourceEvidence.connectorCapture.findEvent({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.connectorInstallationId,
+            nativeSessionId: request.nativeSessionId,
+            nativeTurnId: request.nativeTurnId!,
+            eventKind: request.eventKind,
+          })
+        : null;
     if (replay !== null) {
       return {
         ...base,
@@ -110,12 +95,7 @@ export class AgentConnectorIngress {
     let captureEligible = facts.capture.eligible;
     let captureGeneration = captureEligible ? facts.capture.generation : null;
     if (request.eventKind === 'ASSISTANT_STOP_OBSERVED') {
-      const userEvent = this.userEvent(
-        connection.agentRegistrationId,
-        request.connectorInstallationId,
-        request.nativeSessionId,
-        request.nativeTurnId!,
-      );
+      const userEvent = this.userEvent(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId!);
       if (userEvent === null || facts.deletionGeneration > userEvent.deletionGenerationObserved) {
         return { ...base, deletionGeneration: facts.deletionGeneration, outcome: 'STALE_AGENT_SESSION' };
       }
@@ -133,10 +113,7 @@ export class AgentConnectorIngress {
     };
   }
 
-  async accept(
-    envelope: AgentConnectorEventEnvelope,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorAcceptance> {
+  async accept(envelope: AgentConnectorEventEnvelope, presentedSecret: string | undefined): Promise<AgentConnectorAcceptance> {
     const connection = this.connection(envelope, presentedSecret);
     const response = (
       outcome: AgentConnectorAcceptance['outcome'],
@@ -153,11 +130,7 @@ export class AgentConnectorIngress {
     // content and not a replacement event owner. It becomes one Agent-scoped
     // support issue while SourceEvidence still owns the accepted event below.
     if (envelope.gap !== null) {
-      new NeedsAttention(this.dependencies.database).open(
-        'CONNECTOR_GAP',
-        this.dependencies.agentType,
-        `IN_BAND_GAP:${envelope.gap.code}`,
-      );
+      new NeedsAttention(this.dependencies.database).open('CONNECTOR_GAP', this.dependencies.agentType, `IN_BAND_GAP:${envelope.gap.code}`);
     }
     let session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     if (
@@ -165,11 +138,7 @@ export class AgentConnectorIngress {
       session.connectorInstallationId !== envelope.connectorInstallationId ||
       !session.activeNativeSessionIds.includes(envelope.nativeSessionId)
     ) {
-      session = this.dependencies.binding.ensureOpenSession(
-        connection.agentRegistrationId,
-        envelope.connectorInstallationId,
-        envelope.nativeSessionId,
-      );
+      session = this.dependencies.binding.ensureOpenSession(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId);
     }
     const replay = this.dependencies.sourceEvidence.connectorCapture.findEvent({
       agentRegistrationId: connection.agentRegistrationId,
@@ -189,21 +158,12 @@ export class AgentConnectorIngress {
         replay.stopHookActive,
       );
     }
-    const facts = this.eligibility(
-      connection.agentRegistrationId,
-      envelope.connectorInstallationId,
-      envelope.nativeSessionId,
-    );
+    const facts = this.eligibility(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId);
     let permissionGeneration = facts.capture.generation;
     if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
       if (!facts.capture.eligible) return response('DATA_USE_DENIED');
     } else {
-      const userEvent = this.userEvent(
-        connection.agentRegistrationId,
-        envelope.connectorInstallationId,
-        envelope.nativeSessionId,
-        envelope.nativeTurnId,
-      );
+      const userEvent = this.userEvent(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId, envelope.nativeTurnId);
       if (userEvent === null) return response('STALE_AGENT_SESSION');
       if (facts.deletionGeneration > userEvent.deletionGenerationObserved) {
         return response('DISCARDED_DELETED_GENERATION');
@@ -231,30 +191,33 @@ export class AgentConnectorIngress {
     stopHookActive: boolean | null,
   ): AgentConnectorAcceptance {
     try {
-      const accepted = this.dependencies.sourceEvidence.connectorCapture.accept({
-        agentRegistrationId,
-        connectorInstallationId: envelope.connectorInstallationId,
-        nativeSessionId: envelope.nativeSessionId,
-        nativeTurnId: envelope.nativeTurnId,
-        eventKind: envelope.eventKind,
-        origin: 'LIVE',
-        bridgeRequestId: envelope.bridgeRequestId,
-        nativeCursor: envelope.cursor,
-        continuityGap: envelope.gap,
-        agentSessionGeneration,
-        permissionGeneration,
-        deletionGenerationObserved,
-        stopCycle,
-        stopHookActive,
-        payloadSha256: sha256Hex(envelope.payload),
-        payload: envelope.payload,
-        cwdHint: envelope.cwdHint,
-        occurredAtMs: envelope.occurredAtMs,
-        capturedAtMs: envelope.capturedAtMs,
-      }, {
-        maxPendingEvents: this.dependencies.limits.inboxMaxPendingEvents,
-        maxPendingPayloadBytes: this.dependencies.limits.inboxMaxPendingPayloadBytes,
-      });
+      const accepted = this.dependencies.sourceEvidence.connectorCapture.accept(
+        {
+          agentRegistrationId,
+          connectorInstallationId: envelope.connectorInstallationId,
+          nativeSessionId: envelope.nativeSessionId,
+          nativeTurnId: envelope.nativeTurnId,
+          eventKind: envelope.eventKind,
+          origin: 'LIVE',
+          bridgeRequestId: envelope.bridgeRequestId,
+          nativeCursor: envelope.cursor,
+          continuityGap: envelope.gap,
+          agentSessionGeneration,
+          permissionGeneration,
+          deletionGenerationObserved,
+          stopCycle,
+          stopHookActive,
+          payloadSha256: sha256Hex(envelope.payload),
+          payload: envelope.payload,
+          cwdHint: envelope.cwdHint === null ? null : canonicalizeCwdIdentity(envelope.cwdHint),
+          occurredAtMs: envelope.occurredAtMs,
+          capturedAtMs: envelope.capturedAtMs,
+        },
+        {
+          maxPendingEvents: this.dependencies.limits.inboxMaxPendingEvents,
+          maxPendingPayloadBytes: this.dependencies.limits.inboxMaxPendingPayloadBytes,
+        },
+      );
       return {
         contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
         outcome: accepted.outcome,
@@ -263,10 +226,20 @@ export class AgentConnectorIngress {
       };
     } catch (error) {
       if (error instanceof SourceEvidenceEventConflict) {
-        return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'SOURCE_EVENT_CONFLICT', inboxId: null, stopCycle: null };
+        return {
+          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+          outcome: 'SOURCE_EVENT_CONFLICT',
+          inboxId: null,
+          stopCycle: null,
+        };
       }
       if (error instanceof SourceEvidenceCaptureBackpressure) {
-        return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'CAPTURE_BACKPRESSURE', inboxId: null, stopCycle: null };
+        return {
+          contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+          outcome: 'CAPTURE_BACKPRESSURE',
+          inboxId: null,
+          stopCycle: null,
+        };
       }
       throw error;
     }
@@ -280,11 +253,7 @@ export class AgentConnectorIngress {
     return this.dependencies.binding.authenticateCurrentBinding(request, presentedSecret);
   }
 
-  private eligibility(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    nativeSessionId: string,
-  ) {
+  private eligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {
     const userId = this.dependencies.userControl.getState().userId;
     const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
       userId,
@@ -298,14 +267,16 @@ export class AgentConnectorIngress {
     });
     return {
       capture: this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'NEW_CONVERSATION_CAPTURE', userId, scope,
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        userId,
+        scope,
       }),
       context: this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'CONTEXT_DELIVERY', userId, scope,
+        useKind: 'CONTEXT_DELIVERY',
+        userId,
+        scope,
       }),
-      deletionGeneration: sourceId === null
-        ? 0
-        : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      deletionGeneration: sourceId === null ? 0 : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
     };
   }
 

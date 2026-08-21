@@ -12,11 +12,7 @@ import {
   type GrantDataUseCommand,
   type ParsedGrantDataUseCommand,
 } from './data-lifecycle-contract.js';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { PortableArchiveOperationStore } from './portable-archive-operation-contract.js';
 
 export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
@@ -34,9 +30,7 @@ export interface DataEligibilityPort {
 /** Freezes one unambiguous exact grant. Security consumers must not choose
  * among overlapping grants or substitute the use-wide generation. */
 export function exactEligibleDataUseGrant(eligibility: DataEligibility): DataUseGrant | null {
-  return eligibility.eligible && eligibility.matchedGrants.length === 1
-    ? (eligibility.matchedGrants[0] ?? null)
-    : null;
+  return eligibility.eligible && eligibility.matchedGrants.length === 1 ? (eligibility.matchedGrants[0] ?? null) : null;
 }
 
 export interface DataUseOverview {
@@ -175,38 +169,22 @@ export interface DataLifecycleRepository {
   listGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[];
   insertGrant(grant: DataUseGrant): void;
   revokeGrant(permissionId: string, generation: number, nowMs: number): boolean;
-  createCompletedRevocation(input: {
-    operationId: string;
-    targetKey: string;
-    useKind: DataUseKind;
-    permissionGeneration: number;
-    nowMs: number;
-  }): void;
+  createCompletedRevocation(input: { operationId: string; targetKey: string; useKind: DataUseKind; permissionGeneration: number; nowMs: number }): void;
   getDeletionGeneration(sourceId: string): number;
   bumpDeletionGeneration(sourceId: string, nowMs: number): number;
   ownerGenerations(): DataLifecycleOwnerGenerations;
   latestSourceTombstone(sourceId: string): DeletionBarrier | null;
-  insertSourceTombstone(input: {
-    sourceId: string;
-    generation: number;
-    sourceGeneration: number;
-    nowMs: number;
-  }): void;
-  createSourceDeletion(input: SourceDeletionOperation & {
-    participantNames: readonly string[];
-    nowMs: number;
-  }): void;
-  insertSourceDeletionPreview(
-    preview: SourceDeletionPreview,
-    items: readonly SourceDeletionPreviewItem[],
+  insertSourceTombstone(input: { sourceId: string; generation: number; sourceGeneration: number; nowMs: number }): void;
+  createSourceDeletion(
+    input: SourceDeletionOperation & {
+      participantNames: readonly string[];
+      nowMs: number;
+    },
   ): void;
+  insertSourceDeletionPreview(preview: SourceDeletionPreview, items: readonly SourceDeletionPreviewItem[]): void;
   findSourceDeletionPreview(previewId: string): SourceDeletionPreview | null;
   findSourceDeletionPreviewByRequest(userId: string, requestId: string): SourceDeletionPreview | null;
-  listSourceDeletionPreviewItems(
-    previewId: string,
-    afterOrdinal: number,
-    limit: number,
-  ): readonly SourceDeletionPreviewItem[];
+  listSourceDeletionPreviewItems(previewId: string, afterOrdinal: number, limit: number): readonly SourceDeletionPreviewItem[];
   confirmSourceDeletionPreview(previewId: string, operationId: string, nowMs: number): boolean;
   insertExportPreview(preview: ExportPreview): void;
   findExportPreview(previewId: string): ExportPreview | null;
@@ -221,12 +199,15 @@ export interface DataLifecycleRepository {
     attempts: number;
   } | null;
   completeClaim(claimToken: string, nowMs: number): void;
-  failClaim(claimToken: string, input: {
-    errorCode: string;
-    nextRetryAtMs: number | null;
-    terminal: boolean;
-    failedAtMs: number;
-  }): void;
+  failClaim(
+    claimToken: string,
+    input: {
+      errorCode: string;
+      nextRetryAtMs: number | null;
+      terminal: boolean;
+      failedAtMs: number;
+    },
+  ): void;
   renewClaim(claimToken: string, leaseUntilMs: number): boolean;
   recoverExpiredClaims(nowMs: number): number;
   sourceDeletionView(operationId: string): SourceDeletionOperationView | null;
@@ -464,10 +445,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     return this.repository.getDeletionGeneration(sourceDeletionBarrierKey(sourceId));
   }
 
-  createSourceDeletionPreview(
-    preview: SourceDeletionPreview,
-    items: readonly SourceDeletionPreviewItem[],
-  ): SourceDeletionPreview {
+  createSourceDeletionPreview(preview: SourceDeletionPreview, items: readonly SourceDeletionPreviewItem[]): SourceDeletionPreview {
     const existing = this.repository.findSourceDeletionPreviewByRequest(preview.userId, preview.requestId);
     if (existing !== null) return existing;
     this.repository.insertSourceDeletionPreview(preview, items);
@@ -482,11 +460,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     return this.repository.findSourceDeletionPreviewByRequest(userId, requestId);
   }
 
-  sourceDeletionPreviewItems(
-    previewId: string,
-    afterOrdinal: number,
-    limit: number,
-  ): readonly SourceDeletionPreviewItem[] {
+  sourceDeletionPreviewItems(previewId: string, afterOrdinal: number, limit: number): readonly SourceDeletionPreviewItem[] {
     return this.repository.listSourceDeletionPreviewItems(previewId, afterOrdinal, limit);
   }
 
@@ -542,10 +516,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     return this.repository.latestSourceDeletionView(sourceId);
   }
 
-  retryFailedSourceDeletion(input: {
-    operationId: string;
-    expectedDeletionGeneration: number;
-  }): SourceDeletionOperationView {
+  retryFailedSourceDeletion(input: { operationId: string; expectedDeletionGeneration: number }): SourceDeletionOperationView {
     this.requireAttached();
     if (!this.repository.retrySourceDeletion(input.operationId, input.expectedDeletionGeneration, Date.now())) {
       throw new SourceDeletionRetryUnavailable(input.operationId);
@@ -557,16 +528,8 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     this.requireAttached();
-    this.repository.maintainSourceDeletionPreviews(
-      nowMs,
-      nowMs - COMPLETED_OPERATION_RETENTION_MS,
-      100,
-    );
-    this.repository.maintainExportPreviews(
-      nowMs,
-      nowMs - COMPLETED_OPERATION_RETENTION_MS,
-      100,
-    );
+    this.repository.maintainSourceDeletionPreviews(nowMs, nowMs - COMPLETED_OPERATION_RETENTION_MS, 100);
+    this.repository.maintainExportPreviews(nowMs, nowMs - COMPLETED_OPERATION_RETENTION_MS, 100);
     this.repository.purgeCompletedOperations(100, nowMs - COMPLETED_OPERATION_RETENTION_MS);
     return this.repository.claimDue(nowMs, limit, this.claimLeaseMs).map((claim) => ({
       ownerId: this.participantId,

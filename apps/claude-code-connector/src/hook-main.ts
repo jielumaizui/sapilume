@@ -7,10 +7,7 @@ import {
   agentConnectorCapabilityFingerprint,
   type AgentConnectorPreflightResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import {
-  CLAUDE_CODE_INSTALLATION_ID_FILENAME,
-  CLAUDE_CODE_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/claude-code-connector-extension-contract';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -20,16 +17,8 @@ import {
   type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import {
-  assertNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  ClaudeCodePayloadInvalid,
-  deferClaudeCodeUserPrompt,
-  parseClaudeCodeHookMetadata,
-  type DeferredClaudeCodeUserPrompt,
-} from './claude-code-codec.js';
+import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { ClaudeCodePayloadInvalid, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata, type DeferredClaudeCodeUserPrompt } from './claude-code-codec.js';
 import { ClaudeCodeTranscriptTurnUnavailable, resolveClaudeCodeUserPromptTurn } from './claude-code-transcript-turn.js';
 
 export const CLAUDE_CODE_HOOK_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES;
@@ -76,12 +65,14 @@ export function defaultClaudeCodeHookBridgeEnvironment(): ClaudeCodeHookBridgeEn
 }
 
 function recordGapMarker(environment: ClaudeCodeHookBridgeEnvironment, eventKind: string, errorCode: string): void {
-  if (!appendAgentConnectorGapMarker(environment.dataDir, {
-    agentType: CLAUDE_CODE_CONNECTOR_IDENTITY.agentType,
-    source: 'claude-code-hook-bridge',
-    eventKind,
-    errorCode,
-  })) {
+  if (
+    !appendAgentConnectorGapMarker(environment.dataDir, {
+      agentType: CLAUDE_CODE_CONNECTOR_IDENTITY.agentType,
+      source: 'claude-code-hook-bridge',
+      eventKind,
+      errorCode,
+    })
+  ) {
     process.stderr.write(`sapilume-claude-code hook: gap marker could not be persisted (${errorCode})\n`);
   }
 }
@@ -94,10 +85,7 @@ function readClaudeCodeInstallationId(claudeDir: string): string {
     const value = readUtf8RegularFileNoFollow(path, 4 * 1024).content.trim();
     if (CLAUDE_CODE_INSTALLATION_ID_PATTERN.test(value)) return value;
     if (value.length > 0) {
-      throw new CoreClientError(
-        'CLAUDE_CODE_INSTALLATION_IDENTITY_INVALID',
-        'Claude Code installation identity is invalid',
-      );
+      throw new CoreClientError('CLAUDE_CODE_INSTALLATION_IDENTITY_INVALID', 'Claude Code installation identity is invalid');
     }
   } catch (error) {
     if (error instanceof CoreClientError) throw error;
@@ -111,14 +99,14 @@ function readClaudeCodeInstallationId(claudeDir: string): string {
   throw new CoreClientError('CLAUDE_CODE_INSTALLATION_IDENTITY_MISSING', 'Claude Code installation identity is unavailable');
 }
 
-async function withAvailableCore<T>(
-  environment: ClaudeCodeHookBridgeEnvironment,
-  operation: () => Promise<T>,
-): Promise<T> {
-  return withDesktopCoreAvailability({
-    dataDir: environment.dataDir,
-    coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
-  }, operation);
+async function withAvailableCore<T>(environment: ClaudeCodeHookBridgeEnvironment, operation: () => Promise<T>): Promise<T> {
+  return withDesktopCoreAvailability(
+    {
+      dataDir: environment.dataDir,
+      coreServiceDefinitionPath: environment.coreServiceDefinitionPath,
+    },
+    operation,
+  );
 }
 
 async function connect(environment: ClaudeCodeHookBridgeEnvironment): Promise<AgentConnectorCoreClient> {
@@ -128,27 +116,18 @@ async function connect(environment: ClaudeCodeHookBridgeEnvironment): Promise<Ag
   });
 }
 
-async function bindingSecret(
-  handshake: { readonly bindingKeychainAccount: string | null },
-  environment: ClaudeCodeHookBridgeEnvironment,
-): Promise<string> {
+async function bindingSecret(handshake: { readonly bindingKeychainAccount: string | null }, environment: ClaudeCodeHookBridgeEnvironment): Promise<string> {
   if (handshake.bindingKeychainAccount === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret account is missing');
   }
-  const secret = await (environment.credentialReader ?? defaultCredentialReader())(
-    AGENT_BINDING_CREDENTIAL_SERVICE,
-    handshake.bindingKeychainAccount,
-  );
+  const secret = await (environment.credentialReader ?? defaultCredentialReader())(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
   if (secret === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret is missing from the secure store');
   }
   return secret;
 }
 
-export async function reportClaudeCodeSessionStart(
-  event: { readonly sessionId: string },
-  environment: ClaudeCodeHookBridgeEnvironment,
-): Promise<void> {
+export async function reportClaudeCodeSessionStart(event: { readonly sessionId: string }, environment: ClaudeCodeHookBridgeEnvironment): Promise<void> {
   const connectorInstallationId = readClaudeCodeInstallationId(environment.claudeDir);
   await withAvailableCore(environment, async () => {
     const client = await connect(environment);
@@ -196,14 +175,17 @@ export async function evaluateClaudeCodeUserPrompt(
     });
     if (handshake.outcome !== 'CONNECTED') return null;
     const secret = await bindingSecret(handshake, environment);
-    const decision = await client.preflight({
-      ...CLAUDE_CODE_CONNECTOR_IDENTITY,
-      connectorInstallationId,
-      nativeSessionId: event.sessionId,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      nativeTurnId: null,
-      cwdHint: event.cwd,
-    }, secret);
+    const decision = await client.preflight(
+      {
+        ...CLAUDE_CODE_CONNECTOR_IDENTITY,
+        connectorInstallationId,
+        nativeSessionId: event.sessionId,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        nativeTurnId: null,
+        cwdHint: event.cwd,
+      },
+      secret,
+    );
     const needsContent = decision.captureEligible || decision.contextEligible;
     if (!needsContent) return { decision, contextText: null };
 
@@ -217,52 +199,50 @@ export async function evaluateClaudeCodeUserPrompt(
         prompt,
       });
     } catch (error) {
-      recordGapMarker(
-        environment,
-        event.kind,
-        error instanceof ClaudeCodeTranscriptTurnUnavailable ? error.code : 'CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE',
-      );
+      recordGapMarker(environment, event.kind, error instanceof ClaudeCodeTranscriptTurnUnavailable ? error.code : 'CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
       return { decision, contextText: null };
     }
 
     let contextText: string | null = null;
     if (decision.contextEligible) {
       try {
-        const delivery = await client.deliverContext({
+        const delivery = await client.deliverContext(
+          {
+            ...CLAUDE_CODE_CONNECTOR_IDENTITY,
+            connectorInstallationId,
+            nativeSessionId: event.sessionId,
+            nativeTurnId,
+            taskText: prompt,
+            cwdHint: event.cwd,
+          },
+          secret,
+        );
+        contextText = delivery.contextText;
+      } catch (error) {
+        recordGapMarker(environment, event.kind, error instanceof CoreClientError ? error.code : 'CONTEXT_DELIVERY_FAILED');
+      }
+    }
+    if (decision.captureEligible) {
+      const acceptance = await client.event(
+        {
+          schemaVersion: 2,
           ...CLAUDE_CODE_CONNECTOR_IDENTITY,
           connectorInstallationId,
           nativeSessionId: event.sessionId,
           nativeTurnId,
-          taskText: prompt,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: environment.bridgeRequestId,
+          cursor: null,
+          gap: null,
           cwdHint: event.cwd,
-        }, secret);
-        contextText = delivery.contextText;
-      } catch (error) {
-        recordGapMarker(
-          environment,
-          event.kind,
-          error instanceof CoreClientError ? error.code : 'CONTEXT_DELIVERY_FAILED',
-        );
-      }
-    }
-    if (decision.captureEligible) {
-      const acceptance = await client.event({
-        schemaVersion: 2,
-        ...CLAUDE_CODE_CONNECTOR_IDENTITY,
-        connectorInstallationId,
-        nativeSessionId: event.sessionId,
-        nativeTurnId,
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        role: 'USER',
-        finality: null,
-        bridgeRequestId: environment.bridgeRequestId,
-        cursor: null,
-        gap: null,
-        cwdHint: event.cwd,
-        payload: prompt,
-        occurredAtMs: null,
-        capturedAtMs: Date.now(),
-      }, secret);
+          payload: prompt,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        secret,
+      );
       if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
         recordGapMarker(environment, event.kind, acceptance.outcome);
       }
@@ -271,28 +251,21 @@ export async function evaluateClaudeCodeUserPrompt(
   });
 }
 
-export async function handleClaudeCodeUserPrompt(
-  event: DeferredClaudeCodeUserPrompt,
-  environment: ClaudeCodeHookBridgeEnvironment,
-): Promise<string | null> {
+export async function handleClaudeCodeUserPrompt(event: DeferredClaudeCodeUserPrompt, environment: ClaudeCodeHookBridgeEnvironment): Promise<string | null> {
   try {
     return (await evaluateClaudeCodeUserPrompt(event, environment))?.contextText ?? null;
   } catch (error) {
     recordGapMarker(
       environment,
       event.kind,
-      error instanceof CoreClientError || error instanceof ClaudeCodePayloadInvalid
-        ? error.code
-        : 'BRIDGE_EVALUATION_FAILED',
+      error instanceof CoreClientError || error instanceof ClaudeCodePayloadInvalid ? error.code : 'BRIDGE_EVALUATION_FAILED',
     );
     throw error;
   }
 }
 
 /** Official Claude Code Hooks entry point. It always fails open on stdout. */
-export async function runClaudeCodeHookMain(
-  environment?: Partial<ClaudeCodeHookBridgeEnvironment>,
-): Promise<void> {
+export async function runClaudeCodeHookMain(environment?: Partial<ClaudeCodeHookBridgeEnvironment>): Promise<void> {
   process.stdout.on('error', () => undefined);
   let raw: string;
   try {

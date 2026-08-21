@@ -1,8 +1,5 @@
 import { config } from '../config.js';
-import {
-  acquireProcessDirectoryLock,
-  type ProcessDirectoryLock,
-} from './process-directory-lock.js';
+import { acquireProcessDirectoryLock, type ProcessDirectoryLock } from './process-directory-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 export class InstallerOperationInProgress extends Error {
@@ -12,11 +9,7 @@ export class InstallerOperationInProgress extends Error {
     readonly dataDir: string,
     readonly ownerPid: number | null,
   ) {
-    super(
-      ownerPid === null
-        ? `another Sapilume installer operation owns ${dataDir}`
-        : `Sapilume installer process ${ownerPid} already owns ${dataDir}`,
-    );
+    super(ownerPid === null ? `another Sapilume installer operation owns ${dataDir}` : `Sapilume installer process ${ownerPid} already owns ${dataDir}`);
     this.name = 'InstallerOperationInProgress';
   }
 }
@@ -38,12 +31,14 @@ export class InstallerOperationLockInvalid extends Error {
 }
 
 export function acquireInstallerOperationLock(dataDir: string): ProcessDirectoryLock {
-  return acquireProcessDirectoryLock(dataDir, {
-    lockDirectoryName: '.sapilume-installer.lock',
-    publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
-    inProgress: (canonicalDataDir, ownerPid) =>
-      new InstallerOperationInProgress(canonicalDataDir, ownerPid),
-    invalid: (path, detail, cause) =>
-      new InstallerOperationLockInvalid(path, detail, cause),
-  }, nativeLockDurability);
+  return acquireProcessDirectoryLock(
+    dataDir,
+    {
+      lockDirectoryName: '.sapilume-installer.lock',
+      publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
+      inProgress: (canonicalDataDir, ownerPid) => new InstallerOperationInProgress(canonicalDataDir, ownerPid),
+      invalid: (path, detail, cause) => new InstallerOperationLockInvalid(path, detail, cause),
+    },
+    nativeLockDurability,
+  );
 }

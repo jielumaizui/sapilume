@@ -14,8 +14,13 @@ describe('SqliteDatabase prepared statement ownership', () => {
       prepare.mockClear();
       database.exec('CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
       const insert = 'INSERT INTO records (id, value) VALUES (?, ?)';
-      for (let id = 1; id <= 1_000; id += 1) database.run(insert, id, `value-${id}`);
-      database.runMany(insert, [[1_001, 'value-1001'], [1_002, 'value-1002']]);
+      database.transaction(() => {
+        for (let id = 1; id <= 1_000; id += 1) database.run(insert, id, `value-${id}`);
+        database.runMany(insert, [
+          [1_001, 'value-1001'],
+          [1_002, 'value-1002'],
+        ]);
+      });
       expect(prepare.mock.calls.filter(([sql]) => sql === insert)).toHaveLength(1);
 
       const select = 'SELECT value FROM records WHERE id = ?';

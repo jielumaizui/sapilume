@@ -108,8 +108,5 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
 ] as const;
 
 export function routeForPath(pathname: string): ControlCenterRoute | undefined {
-  return CONTROL_CENTER_ROUTES.find(
-    (route) =>
-      matchPath({ path: route.path, end: true, caseSensitive: true }, pathname) !== null,
-  );
+  return CONTROL_CENTER_ROUTES.find((route) => matchPath({ path: route.path, end: true, caseSensitive: true }, pathname) !== null);
 }

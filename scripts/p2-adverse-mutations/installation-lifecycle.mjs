@@ -9,8 +9,22 @@ export const mutations = [
   {
     name: 'lifecycle store rejects a stale CAS revision',
     target: 'apps/core/src/composition/installation-lifecycle-store.ts',
-    search: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (\n      current: CurrentInstallationLifecyclePayload,\n    ) => unknown,\n  ): CurrentInstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {",
-    replacement: "  compareAndSwap(\n    expectedRevision: number,\n    baton: InstallationLifecycleLockBaton,\n    update: (\n      current: CurrentInstallationLifecyclePayload,\n    ) => unknown,\n  ): CurrentInstallationLifecyclePayload {\n    this.requireBaton(baton);\n    const current = this.read();\n    if (current === null || false) {",
+    search: `  compareAndSwap(
+    expectedRevision: number,
+    baton: InstallationLifecycleLockBaton,
+    update: (current: CurrentInstallationLifecyclePayload) => unknown,
+  ): CurrentInstallationLifecyclePayload {
+    this.requireBaton(baton);
+    const current = this.read();
+    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {`,
+    replacement: `  compareAndSwap(
+    expectedRevision: number,
+    baton: InstallationLifecycleLockBaton,
+    update: (current: CurrentInstallationLifecyclePayload) => unknown,
+  ): CurrentInstallationLifecyclePayload {
+    this.requireBaton(baton);
+    const current = this.read();
+    if (current === null || false) {`,
     suite: 'src/composition/installation-lifecycle-store.test.ts',
   },
   {
@@ -37,8 +51,8 @@ export const mutations = [
   {
     name: 'managed Agent bridges discover runtime only from lifecycle control',
     target: 'apps/core/src/composition/production-lifecycle-external-effects.ts',
-    search: ": join(input.layout.controlRoot, 'runtime');",
-    replacement: ': _context.pair.dataDir;',
+    search: "join(input.layout.controlRoot, 'runtime')",
+    replacement: '_context.pair.dataDir',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
   {
@@ -67,7 +81,8 @@ export const mutations = [
     name: 'application admission lease survives the complete onSend chain',
     target: 'apps/core/src/adapters/loopback-http/application-admission.ts',
     search: "  input.app.addHook('onResponse', async (request) => {",
-    replacement: "  input.app.addHook('onSend', async (request, _reply, payload) => {\n    release(request);\n    return payload;\n  });\n  input.app.addHook('onResponse', async (request) => {",
+    replacement:
+      "  input.app.addHook('onSend', async (request, _reply, payload) => {\n    release(request);\n    return payload;\n  });\n  input.app.addHook('onResponse', async (request) => {",
     suite: 'src/adapters/loopback-http/application-admission.test.ts',
   },
   {
@@ -81,7 +96,8 @@ export const mutations = [
     name: 'UNINSTALL retained state has one action-plan owner',
     target: 'apps/core/src/composition/installation-lifecycle-retained-uninstall.ts',
     search: "      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'RETAIN_DATA',\n      deletionPlanRef:",
-    replacement: "      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'RETAIN_DATA',\n      retainedSnapshot: retainedState,\n      deletionPlanRef:",
+    replacement:
+      "      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'RETAIN_DATA',\n      retainedSnapshot: retainedState,\n      deletionPlanRef:",
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
   },
   {
@@ -95,7 +111,8 @@ export const mutations = [
     name: 'lifecycle performance gate cannot fall back to PATH Node',
     target: 'package.json',
     search: '"test:performance:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs performance",',
-    replacement: '"test:performance:p2-lifecycle": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-installation-lifecycle.test.ts",',
+    replacement:
+      '"test:performance:p2-lifecycle": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-installation-lifecycle.test.ts",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
   {

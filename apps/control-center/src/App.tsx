@@ -40,12 +40,7 @@ function Application() {
     return <main className={styles.gate}>{t('loading', locale)}</main>;
   }
   if (session.userControl.onboardingStep !== 'done') {
-    return (
-      <Onboarding
-        locale={locale}
-        step={session.userControl.onboardingStep}
-      />
-    );
+    return <Onboarding locale={locale} step={session.userControl.onboardingStep} />;
   }
   return (
     <BrowserRouter>

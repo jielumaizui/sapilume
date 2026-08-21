@@ -6,10 +6,7 @@ import {
   agentConnectorCapabilityFingerprint,
   type AgentConnectorPreflightResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import {
-  OPENCLAW_INSTALLATION_ID_PATTERN,
-  openClawInstallationIdPathForDataDir,
-} from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from '@sapilume/contracts/openclaw-connector-extension-contract';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -58,7 +55,13 @@ interface OpenClawSessionEndEvent {
 }
 
 interface OpenClawPluginApi {
-  on(name: 'agent_turn_prepare', handler: (event: { readonly prompt?: unknown; readonly sessionKey?: unknown; readonly runId?: unknown }, context: OpenClawHookContext) => Promise<{ readonly appendContext: string } | void>): void;
+  on(
+    name: 'agent_turn_prepare',
+    handler: (
+      event: { readonly prompt?: unknown; readonly sessionKey?: unknown; readonly runId?: unknown },
+      context: OpenClawHookContext,
+    ) => Promise<{ readonly appendContext: string } | void>,
+  ): void;
   on(name: 'agent_end', handler: (event: OpenClawAgentEndEvent, context: OpenClawHookContext) => Promise<void>): void;
   on(name: 'session_end', handler: (event: OpenClawSessionEndEvent, context: OpenClawHookContext) => Promise<void>): void;
 }
@@ -93,8 +96,9 @@ export function defaultOpenClawPluginBridgeEnvironment(): OpenClawPluginBridgeEn
 }
 
 function validIdentifier(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && !value.startsWith('-')
-    && Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH;
+  return (
+    typeof value === 'string' && value.length > 0 && !value.startsWith('-') && Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH
+  );
 }
 
 function errorCode(error: unknown, fallback: string): string {
@@ -103,12 +107,14 @@ function errorCode(error: unknown, fallback: string): string {
 }
 
 function gap(environment: OpenClawPluginBridgeEnvironment, eventKind: string, error: unknown, fallback: string): void {
-  if (!appendAgentConnectorGapMarker(environment.dataDir, {
-    agentType: OPENCLAW_CONNECTOR_IDENTITY.agentType,
-    source: 'openclaw-native-plugin',
-    eventKind,
-    errorCode: errorCode(error, fallback),
-  })) {
+  if (
+    !appendAgentConnectorGapMarker(environment.dataDir, {
+      agentType: OPENCLAW_CONNECTOR_IDENTITY.agentType,
+      source: 'openclaw-native-plugin',
+      eventKind,
+      errorCode: errorCode(error, fallback),
+    })
+  ) {
     process.stderr.write(`sapilume-openclaw plugin: gap marker could not be persisted (${fallback})\n`);
   }
 }
@@ -122,26 +128,18 @@ export function readOpenClawInstallationId(path: string): string {
   return value;
 }
 
-async function bindingSecret(
-  handshake: { readonly bindingKeychainAccount: string | null },
-  environment: OpenClawPluginBridgeEnvironment,
-): Promise<string> {
+async function bindingSecret(handshake: { readonly bindingKeychainAccount: string | null }, environment: OpenClawPluginBridgeEnvironment): Promise<string> {
   if (handshake.bindingKeychainAccount === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret account is missing');
   }
-  const value = await (environment.credentialReader ?? defaultCredentialReader())(
-    AGENT_BINDING_CREDENTIAL_SERVICE,
-    handshake.bindingKeychainAccount,
-  );
+  const value = await (environment.credentialReader ?? defaultCredentialReader())(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
   if (value === null) throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret is missing from the secure store');
   return value;
 }
 
 function visibleText(content: unknown): string | null {
   if (typeof content === 'string') {
-    return Buffer.byteLength(content, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES && content.length > 0
-      ? content
-      : null;
+    return Buffer.byteLength(content, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES && content.length > 0 ? content : null;
   }
   if (!Array.isArray(content) || content.length > MAX_VISIBLE_MESSAGE_PARTS) return null;
   const parts: string[] = [];
@@ -195,14 +193,17 @@ class OpenClawPluginBridge {
       });
       if (handshake.outcome !== 'CONNECTED') return null;
       const secret = await bindingSecret(handshake, this.environment);
-      const decision = await client.preflight({
-        ...OPENCLAW_CONNECTOR_IDENTITY,
-        connectorInstallationId,
-        nativeSessionId,
-        nativeTurnId,
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        cwdHint: null,
-      }, secret);
+      const decision = await client.preflight(
+        {
+          ...OPENCLAW_CONNECTOR_IDENTITY,
+          connectorInstallationId,
+          nativeSessionId,
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          cwdHint: null,
+        },
+        secret,
+      );
       return { connectorInstallationId, client, bindingSecret: secret, decision };
     });
   }
@@ -210,25 +211,68 @@ class OpenClawPluginBridge {
   async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<string | null> {
     let contextText: string | null = null;
     if (prepared.decision.contextEligible) {
-      contextText = (await prepared.client.deliverContext({
+      contextText = (
+        await prepared.client.deliverContext(
+          {
+            ...OPENCLAW_CONNECTOR_IDENTITY,
+            connectorInstallationId: prepared.connectorInstallationId,
+            nativeSessionId,
+            nativeTurnId,
+            taskText: payload,
+            cwdHint: null,
+          },
+          prepared.bindingSecret,
+        )
+      ).contextText;
+    }
+    if (prepared.decision.captureEligible) {
+      await prepared.client.event(
+        {
+          schemaVersion: 2,
+          ...OPENCLAW_CONNECTOR_IDENTITY,
+          connectorInstallationId: prepared.connectorInstallationId,
+          nativeSessionId,
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: this.environment.bridgeRequestId(),
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        prepared.bindingSecret,
+      );
+    }
+    return contextText;
+  }
+
+  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<void> {
+    const decision = await prepared.client.preflight(
+      {
         ...OPENCLAW_CONNECTOR_IDENTITY,
         connectorInstallationId: prepared.connectorInstallationId,
         nativeSessionId,
         nativeTurnId,
-        taskText: payload,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
         cwdHint: null,
-      }, prepared.bindingSecret)).contextText;
-    }
-    if (prepared.decision.captureEligible) {
-      await prepared.client.event({
+      },
+      prepared.bindingSecret,
+    );
+    if (!decision.captureEligible) return;
+    await prepared.client.event(
+      {
         schemaVersion: 2,
         ...OPENCLAW_CONNECTOR_IDENTITY,
         connectorInstallationId: prepared.connectorInstallationId,
         nativeSessionId,
         nativeTurnId,
-        eventKind: 'USER_PROMPT_SUBMITTED',
-        role: 'USER',
-        finality: null,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        role: 'ASSISTANT',
+        finality: 'TERMINAL',
         bridgeRequestId: this.environment.bridgeRequestId(),
         cursor: null,
         gap: null,
@@ -236,38 +280,9 @@ class OpenClawPluginBridge {
         payload,
         occurredAtMs: null,
         capturedAtMs: Date.now(),
-      }, prepared.bindingSecret);
-    }
-    return contextText;
-  }
-
-  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<void> {
-    const decision = await prepared.client.preflight({
-      ...OPENCLAW_CONNECTOR_IDENTITY,
-      connectorInstallationId: prepared.connectorInstallationId,
-      nativeSessionId,
-      nativeTurnId,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      cwdHint: null,
-    }, prepared.bindingSecret);
-    if (!decision.captureEligible) return;
-    await prepared.client.event({
-      schemaVersion: 2,
-      ...OPENCLAW_CONNECTOR_IDENTITY,
-      connectorInstallationId: prepared.connectorInstallationId,
-      nativeSessionId,
-      nativeTurnId,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      role: 'ASSISTANT',
-      finality: 'TERMINAL',
-      bridgeRequestId: this.environment.bridgeRequestId(),
-      cursor: null,
-      gap: null,
-      cwdHint: null,
-      payload,
-      occurredAtMs: null,
-      capturedAtMs: Date.now(),
-    }, prepared.bindingSecret);
+      },
+      prepared.bindingSecret,
+    );
   }
 
   async endSession(nativeSessionId: string, reason: string): Promise<void> {
@@ -295,92 +310,121 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
   const enqueue = async <T>(operation: () => Promise<T>): Promise<T> => {
     const previous = serial;
     let release!: () => void;
-    serial = new Promise<void>((resolve) => { release = resolve; });
+    serial = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await previous;
-    try { return await operation(); } finally { release(); }
+    try {
+      return await operation();
+    } finally {
+      release();
+    }
   };
   return {
     id: 'sapilume-openclaw',
     name: 'Sapilume OpenClaw',
     description: 'Delivers Sapilume Context and captures consented OpenClaw IM/Gateway turns.',
     register(api): void {
-      api.on('agent_turn_prepare', (event, context) => enqueue(async () => {
-        const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
-        const nativeTurnId = matchingIdentifier(event.runId, context.runId);
-        if (nativeSessionId === null || nativeTurnId === null) {
-          gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw prepare hook lacks an exact sessionKey/runId pair'), 'OPENCLAW_TURN_IDENTITY_UNAVAILABLE');
-          return;
-        }
-        const tracked = turns.get(nativeTurnId);
-        if (tracked !== undefined) {
-          if (tracked.nativeSessionId !== nativeSessionId) {
-            gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw reused one runId across native sessions'), 'OPENCLAW_TURN_IDENTITY_CONFLICT');
+      api.on('agent_turn_prepare', (event, context) =>
+        enqueue(async () => {
+          const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
+          const nativeTurnId = matchingIdentifier(event.runId, context.runId);
+          if (nativeSessionId === null || nativeTurnId === null) {
+            gap(
+              environment,
+              'USER_PROMPT_SUBMITTED',
+              new Error('OpenClaw prepare hook lacks an exact sessionKey/runId pair'),
+              'OPENCLAW_TURN_IDENTITY_UNAVAILABLE',
+            );
+            return;
+          }
+          const tracked = turns.get(nativeTurnId);
+          if (tracked !== undefined) {
+            if (tracked.nativeSessionId !== nativeSessionId) {
+              gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw reused one runId across native sessions'), 'OPENCLAW_TURN_IDENTITY_CONFLICT');
+              return;
+            }
+            try {
+              const current = await bridge.prepare(nativeSessionId, nativeTurnId);
+              return current?.decision.contextEligible && tracked.contextText !== null ? { appendContext: tracked.contextText } : undefined;
+            } catch (error) {
+              gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_CONTEXT_PREFLIGHT_FAILED');
+              return;
+            }
+          }
+          if (turns.size >= MAX_TRACKED_TURNS) {
+            gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw pending turn capacity reached'), 'OPENCLAW_PENDING_TURN_CAPACITY_REACHED');
             return;
           }
           try {
-            const current = await bridge.prepare(nativeSessionId, nativeTurnId);
-            return current?.decision.contextEligible && tracked.contextText !== null
-              ? { appendContext: tracked.contextText }
-              : undefined;
+            const prepared = await bridge.prepare(nativeSessionId, nativeTurnId);
+            if (prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return;
+            // Never dereference the native prompt until Core preflight has
+            // authorized this exact runId.
+            const payload = visibleText(event.prompt);
+            if (payload === null) {
+              gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw visible prompt is unavailable'), 'OPENCLAW_USER_VISIBLE_TEXT_UNAVAILABLE');
+              return;
+            }
+            const contextText = await bridge.captureUser(prepared, nativeSessionId, nativeTurnId, payload);
+            turns.set(nativeTurnId, { nativeSessionId, prepared, contextText });
+            return contextText === null ? undefined : { appendContext: contextText };
           } catch (error) {
-            gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_CONTEXT_PREFLIGHT_FAILED');
+            gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_USER_CAPTURE_FAILED');
             return;
           }
-        }
-        if (turns.size >= MAX_TRACKED_TURNS) {
-          gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw pending turn capacity reached'), 'OPENCLAW_PENDING_TURN_CAPACITY_REACHED');
-          return;
-        }
-        try {
-          const prepared = await bridge.prepare(nativeSessionId, nativeTurnId);
-          if (prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return;
-          // Never dereference the native prompt until Core preflight has
-          // authorized this exact runId.
-          const payload = visibleText(event.prompt);
+        }),
+      );
+      api.on('agent_end', (event, context) =>
+        enqueue(async () => {
+          const nativeTurnId = matchingIdentifier(event.runId, context.runId);
+          if (nativeTurnId === null) return;
+          const tracked = turns.get(nativeTurnId);
+          if (tracked === undefined) return;
+          turns.delete(nativeTurnId);
+          const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
+          if (nativeSessionId === null || nativeSessionId !== tracked.nativeSessionId || event.success !== true) {
+            gap(
+              environment,
+              'ASSISTANT_STOP_OBSERVED',
+              new Error('OpenClaw terminal hook is missing an exact successful session/run association'),
+              'OPENCLAW_ASSISTANT_TURN_UNAVAILABLE',
+            );
+            return;
+          }
+          const payload = terminalAssistantText(event.messages);
           if (payload === null) {
-            gap(environment, 'USER_PROMPT_SUBMITTED', new Error('OpenClaw visible prompt is unavailable'), 'OPENCLAW_USER_VISIBLE_TEXT_UNAVAILABLE');
+            gap(
+              environment,
+              'ASSISTANT_STOP_OBSERVED',
+              new Error('OpenClaw terminal assistant visible text is unavailable'),
+              'OPENCLAW_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE',
+            );
             return;
           }
-          const contextText = await bridge.captureUser(prepared, nativeSessionId, nativeTurnId, payload);
-          turns.set(nativeTurnId, { nativeSessionId, prepared, contextText });
-          return contextText === null ? undefined : { appendContext: contextText };
-        } catch (error) {
-          gap(environment, 'USER_PROMPT_SUBMITTED', error, 'OPENCLAW_USER_CAPTURE_FAILED');
-          return;
-        }
-      }));
-      api.on('agent_end', (event, context) => enqueue(async () => {
-        const nativeTurnId = matchingIdentifier(event.runId, context.runId);
-        if (nativeTurnId === null) return;
-        const tracked = turns.get(nativeTurnId);
-        if (tracked === undefined) return;
-        turns.delete(nativeTurnId);
-        const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
-        if (nativeSessionId === null || nativeSessionId !== tracked.nativeSessionId || event.success !== true) {
-          gap(environment, 'ASSISTANT_STOP_OBSERVED', new Error('OpenClaw terminal hook is missing an exact successful session/run association'), 'OPENCLAW_ASSISTANT_TURN_UNAVAILABLE');
-          return;
-        }
-        const payload = terminalAssistantText(event.messages);
-        if (payload === null) {
-          gap(environment, 'ASSISTANT_STOP_OBSERVED', new Error('OpenClaw terminal assistant visible text is unavailable'), 'OPENCLAW_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE');
-          return;
-        }
-        try { await bridge.captureAssistant(tracked.prepared, nativeSessionId, nativeTurnId, payload); }
-        catch (error) { gap(environment, 'ASSISTANT_STOP_OBSERVED', error, 'OPENCLAW_ASSISTANT_CAPTURE_FAILED'); }
-      }));
-      api.on('session_end', (event, context) => enqueue(async () => {
-        const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
-        if (nativeSessionId === null) {
-          gap(environment, 'SESSION_ENDED', new Error('OpenClaw session end has no exact sessionKey'), 'OPENCLAW_SESSION_ID_UNAVAILABLE');
-          return;
-        }
-        for (const [runId, tracked] of turns) if (tracked.nativeSessionId === nativeSessionId) turns.delete(runId);
-        const reason = typeof event.reason === 'string' && event.reason.length > 0
-          ? event.reason.slice(0, 256)
-          : 'openclaw_session_end';
-        try { await bridge.endSession(nativeSessionId, reason); }
-        catch (error) { gap(environment, 'SESSION_ENDED', error, 'OPENCLAW_SESSION_END_FAILED'); }
-      }));
+          try {
+            await bridge.captureAssistant(tracked.prepared, nativeSessionId, nativeTurnId, payload);
+          } catch (error) {
+            gap(environment, 'ASSISTANT_STOP_OBSERVED', error, 'OPENCLAW_ASSISTANT_CAPTURE_FAILED');
+          }
+        }),
+      );
+      api.on('session_end', (event, context) =>
+        enqueue(async () => {
+          const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
+          if (nativeSessionId === null) {
+            gap(environment, 'SESSION_ENDED', new Error('OpenClaw session end has no exact sessionKey'), 'OPENCLAW_SESSION_ID_UNAVAILABLE');
+            return;
+          }
+          for (const [runId, tracked] of turns) if (tracked.nativeSessionId === nativeSessionId) turns.delete(runId);
+          const reason = typeof event.reason === 'string' && event.reason.length > 0 ? event.reason.slice(0, 256) : 'openclaw_session_end';
+          try {
+            await bridge.endSession(nativeSessionId, reason);
+          } catch (error) {
+            gap(environment, 'SESSION_ENDED', error, 'OPENCLAW_SESSION_END_FAILED');
+          }
+        }),
+      );
     },
   };
 }

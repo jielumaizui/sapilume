@@ -1,10 +1,6 @@
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  PLATFORM_DIAGNOSTICS_FILENAME,
-  RUNTIME_DESCRIPTOR_FILENAME,
-  RuntimeDescriptorSchema,
-} from '@sapilume/contracts/runtime-descriptor';
+import { PLATFORM_DIAGNOSTICS_FILENAME, RUNTIME_DESCRIPTOR_FILENAME, RuntimeDescriptorSchema } from '@sapilume/contracts/runtime-descriptor';
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 import { DIAGNOSTIC_REGISTRY_VERSION } from '../support/diagnostic-check.js';
@@ -71,16 +67,20 @@ const CONTENT_FREE_CODE = /^[A-Z][A-Z0-9_]{0,127}$/u;
 
 export interface DoctorOptions {
   readonly deep?: boolean | undefined;
-  readonly lifecycle?: {
-    readonly storePath: string;
-    readonly runtimeDescriptorPath: string;
-    readonly service?: {
-      readonly expectedDefinition: string;
-      readInstalledDefinition(): string | null;
-      isLoaded(): Promise<boolean>;
-      loadedPid(): Promise<number | null>;
-    } | undefined;
-  } | undefined;
+  readonly lifecycle?:
+    | {
+        readonly storePath: string;
+        readonly runtimeDescriptorPath: string;
+        readonly service?:
+          | {
+              readonly expectedDefinition: string;
+              readInstalledDefinition(): string | null;
+              isLoaded(): Promise<boolean>;
+              loadedPid(): Promise<number | null>;
+            }
+          | undefined;
+      }
+    | undefined;
 }
 
 /**
@@ -89,17 +89,24 @@ export interface DoctorOptions {
  * database, reads no Agent profile, starts no Agent/model process and mutates
  * nothing.
  */
-async function collectDoctorFacts(
-  dataDir: string,
-  options: DoctorOptions,
-): Promise<OfflineReportFacts> {
+async function collectDoctorFacts(dataDir: string, options: DoctorOptions): Promise<OfflineReportFacts> {
   let diagnosticDataDir = dataDir;
   let installation: DoctorReport['installation'] = {
-    storeStatus: 'ABSENT', storeVersion: null, storeRevision: null, activePairRevision: null,
-    operationalHealth: null, applicationBarrier: null, installationState: null,
-    currentOperationKind: null, activeExecutable: null, activeData: null,
-    stableRuntimeInventoryDigest: null, activePackageBuildIdentity: null, trustPolicyFingerprint: null,
-    identityStatus: 'NOT_APPLICABLE', errorCode: null,
+    storeStatus: 'ABSENT',
+    storeVersion: null,
+    storeRevision: null,
+    activePairRevision: null,
+    operationalHealth: null,
+    applicationBarrier: null,
+    installationState: null,
+    currentOperationKind: null,
+    activeExecutable: null,
+    activeData: null,
+    stableRuntimeInventoryDigest: null,
+    activePackageBuildIdentity: null,
+    trustPolicyFingerprint: null,
+    identityStatus: 'NOT_APPLICABLE',
+    errorCode: null,
   };
   if (options.lifecycle !== undefined) {
     try {
@@ -110,15 +117,20 @@ async function collectDoctorFacts(
         if (state.mode === 'ACTIVE') {
           diagnosticDataDir = state.activePair.dataDir;
           try {
-            verifyRootIdentityV1(state.activePair.executableRoot, state.activePair.executableRootIdentity,
-              () => new Error('ACTIVE_EXECUTABLE_IDENTITY_INVALID'));
-            verifyRootIdentityV1(state.activePair.dataDir, state.activePair.dataDirIdentity,
-              () => new Error('ACTIVE_DATA_IDENTITY_INVALID'));
+            verifyRootIdentityV1(
+              state.activePair.executableRoot,
+              state.activePair.executableRootIdentity,
+              () => new Error('ACTIVE_EXECUTABLE_IDENTITY_INVALID'),
+            );
+            verifyRootIdentityV1(state.activePair.dataDir, state.activePair.dataDirIdentity, () => new Error('ACTIVE_DATA_IDENTITY_INVALID'));
             identityStatus = 'VALID';
-          } catch { identityStatus = 'INVALID'; }
+          } catch {
+            identityStatus = 'INVALID';
+          }
         }
         installation = {
-          storeStatus: 'VALID', storeVersion: stored.storeVersion,
+          storeStatus: 'VALID',
+          storeVersion: stored.storeVersion,
           storeRevision: stored.launcherControl.storeRevision,
           activePairRevision: stored.launcherControl.activePairRevision,
           operationalHealth: stored.launcherControl.operationalHealth,
@@ -128,11 +140,10 @@ async function collectDoctorFacts(
           activeExecutable: state.mode === 'ACTIVE' ? 'ACTIVE_EXECUTABLE' : null,
           activeData: state.mode === 'ACTIVE' ? 'ACTIVE_DATA' : null,
           stableRuntimeInventoryDigest: stored.launcherControl.stableRuntime.inventoryDigest,
-          activePackageBuildIdentity: stored.storeVersion === 3
-            ? stored.coordinatorPayload.activePackageIdentity?.buildIdentity ?? null : null,
-          trustPolicyFingerprint: stored.storeVersion === 3
-            ? stored.coordinatorPayload.trustHighwater?.policyFingerprint ?? null : null,
-          identityStatus, errorCode: identityStatus === 'INVALID' ? 'ACTIVE_PAIR_IDENTITY_INVALID' : null,
+          activePackageBuildIdentity: stored.storeVersion === 3 ? (stored.coordinatorPayload.activePackageIdentity?.buildIdentity ?? null) : null,
+          trustPolicyFingerprint: stored.storeVersion === 3 ? (stored.coordinatorPayload.trustHighwater?.policyFingerprint ?? null) : null,
+          identityStatus,
+          errorCode: identityStatus === 'INVALID' ? 'ACTIVE_PAIR_IDENTITY_INVALID' : null,
         };
       }
     } catch {
@@ -141,19 +152,23 @@ async function collectDoctorFacts(
   }
 
   let service: DoctorReport['service'] = {
-    definition: 'UNKNOWN', loaded: null, pid: null, errorCode: null,
+    definition: 'UNKNOWN',
+    loaded: null,
+    pid: null,
+    errorCode: null,
   };
   if (options.lifecycle?.service !== undefined) {
     try {
       const installed = options.lifecycle.service.readInstalledDefinition();
       service = {
-        definition: installed === null ? 'ABSENT'
-          : installed === options.lifecycle.service.expectedDefinition ? 'MATCH' : 'MISMATCH',
+        definition: installed === null ? 'ABSENT' : installed === options.lifecycle.service.expectedDefinition ? 'MATCH' : 'MISMATCH',
         loaded: await options.lifecycle.service.isLoaded(),
         pid: await options.lifecycle.service.loadedPid(),
         errorCode: null,
       };
-    } catch { service = { ...service, errorCode: 'SERVICE_OBSERVATION_FAILED' }; }
+    } catch {
+      service = { ...service, errorCode: 'SERVICE_OBSERVATION_FAILED' };
+    }
   }
 
   let corePid: number | null = null;
@@ -161,8 +176,9 @@ async function collectDoctorFacts(
   let coreError: string | null = null;
   try {
     const descriptor = RuntimeDescriptorSchema.parse(
-      JSON.parse(readUtf8RegularFileNoFollow(options.lifecycle?.runtimeDescriptorPath
-        ?? join(diagnosticDataDir, RUNTIME_DESCRIPTOR_FILENAME), 64 * 1024).content),
+      JSON.parse(
+        readUtf8RegularFileNoFollow(options.lifecycle?.runtimeDescriptorPath ?? join(diagnosticDataDir, RUNTIME_DESCRIPTOR_FILENAME), 64 * 1024).content,
+      ),
     );
     try {
       process.kill(descriptor.pid, 0);
@@ -205,9 +221,13 @@ async function collectDoctorFacts(
         errorCode?: string;
       };
       if (
-        typeof parsed.atMs === 'number' && Number.isSafeInteger(parsed.atMs) && parsed.atMs >= 0 &&
-        typeof parsed.eventKind === 'string' && CONTENT_FREE_CODE.test(parsed.eventKind) &&
-        typeof parsed.errorCode === 'string' && CONTENT_FREE_CODE.test(parsed.errorCode)
+        typeof parsed.atMs === 'number' &&
+        Number.isSafeInteger(parsed.atMs) &&
+        parsed.atMs >= 0 &&
+        typeof parsed.eventKind === 'string' &&
+        CONTENT_FREE_CODE.test(parsed.eventKind) &&
+        typeof parsed.errorCode === 'string' &&
+        CONTENT_FREE_CODE.test(parsed.errorCode)
       ) {
         markers.push({ atMs: parsed.atMs, eventKind: parsed.eventKind, errorCode: parsed.errorCode });
       } else {
@@ -220,7 +240,13 @@ async function collectDoctorFacts(
 
   return {
     build: {
-      coreVersion: (() => { try { return readInstalledCoreVersion(); } catch { return null; } })(),
+      coreVersion: (() => {
+        try {
+          return readInstalledCoreVersion();
+        } catch {
+          return null;
+        }
+      })(),
       nodeVersion: process.version,
       platform: process.platform,
       architecture: process.arch,
@@ -239,14 +265,23 @@ async function collectDoctorFacts(
 
 export async function runDoctor(dataDir: string, options: DoctorOptions = {}): Promise<DoctorReport> {
   const cost = options.deep === true ? 'FULL' : 'SUMMARY';
-  const receipt = await runDiagnosticChecks({ registry: diagnosticRegistry,
+  const receipt = await runDiagnosticChecks({
+    registry: diagnosticRegistry,
     context: { offline: { readReport: () => collectDoctorFacts(dataDir, options) } },
-    mode: 'OFFLINE', cost });
+    mode: 'OFFLINE',
+    cost,
+  });
   const check = receipt.checks.find((item) => item.checkId === 'OFFLINE_STATE');
   if (check === undefined || check.status === 'SKIPPED') throw new Error('OFFLINE_DIAGNOSTICS_FAILED');
-  return { schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1', registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
-    mode: 'OFFLINE', cost, status: check.status, reasonCode: check.reasonCode,
-    ...OfflineReportFactsSchema.parse(check.facts) };
+  return {
+    schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1',
+    registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
+    mode: 'OFFLINE',
+    cost,
+    status: check.status,
+    reasonCode: check.reasonCode,
+    ...OfflineReportFactsSchema.parse(check.facts),
+  };
 }
 
 export function formatDoctorReport(report: DoctorReport): string {
@@ -254,11 +289,13 @@ export function formatDoctorReport(report: DoctorReport): string {
   lines.push(`status: ${report.status.toLowerCase()} (${report.reasonCode})`);
   lines.push(`installation: ${report.installation.storeStatus.toLowerCase()} (${report.installation.identityStatus.toLowerCase()})`);
   lines.push(`service: ${report.service.definition.toLowerCase()}${report.service.loaded === null ? '' : report.service.loaded ? ', loaded' : ', stopped'}`);
-  lines.push(report.coreRunning
-    ? `core: running (pid ${report.corePid}, port ${report.port})`
-    : report.coreError === null
-      ? 'core: not running'
-      : `core: unknown/unhealthy (${report.coreError})`);
+  lines.push(
+    report.coreRunning
+      ? `core: running (pid ${report.corePid}, port ${report.port})`
+      : report.coreError === null
+        ? 'core: not running'
+        : `core: unknown/unhealthy (${report.coreError})`,
+  );
   if (report.gapMarkerError !== null) {
     lines.push(
       report.gapMarkerCount === 0
@@ -270,9 +307,7 @@ export function formatDoctorReport(report: DoctorReport): string {
   } else {
     lines.push(`connector gaps: ${report.gapMarkerCount} recorded (no content was stored)`);
     for (const marker of report.recentGapMarkers) {
-      lines.push(
-        `  - ${new Date(marker.atMs).toISOString()} ${marker.eventKind} ${marker.errorCode}`,
-      );
+      lines.push(`  - ${new Date(marker.atMs).toISOString()} ${marker.eventKind} ${marker.errorCode}`);
     }
     if (report.gapMarkerCount > report.recentGapMarkers.length) {
       lines.push(`  … and ${report.gapMarkerCount - report.recentGapMarkers.length} earlier`);

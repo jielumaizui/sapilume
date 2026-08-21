@@ -11,15 +11,9 @@ import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evi
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
-import {
-  canonicalDataUseScopeJson,
-  exactDataUseScope,
-} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { canonicalDataUseScopeJson, exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import {
-  GlobalDiscoveryReadModel,
-  type GlobalRetrievalSelectorPort,
-} from './global-discovery-read-model.js';
+import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from './global-discovery-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import { ReadModelStore } from './read-model-store.js';
 
@@ -62,6 +56,14 @@ function setup(
      ) VALUES ('grant-1', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1, 'SESSION', 1, 1)`,
     canonicalDataUseScopeJson(exactDataUseScope({ agent: 'agent-1' })),
   );
+  const applicability = JSON.stringify({
+    summary: 'coding',
+    activities: [],
+    objects: [],
+    toolsTechnologies: [],
+    environments: [],
+    audiences: [],
+  });
   db.exec(`
     INSERT INTO se_sources (
       source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
@@ -83,7 +85,7 @@ function setup(
       lifecycle_state, created_at_ms
     ) VALUES (
       'revision-1', 'cognition-1', 1, 'Architecture decisions stay canonical',
-      'UserDirective', '{"summary":"coding","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}', '["RETRIEVAL","EXPRESSION"]',
+      'UserDirective', '${applicability}', '["RETRIEVAL","EXPRESSION"]',
       'STANDING', NULL, NULL, 0.1, 'USER_CONFIRMED', 'operation-1', 'ACTIVE', 22
     );
     UPDATE cg_cognitions SET current_revision_id='revision-1' WHERE cognition_id='cognition-1';
@@ -107,12 +109,7 @@ function setup(
     );
   `);
   const evidencePayload = Buffer.from(EVIDENCE_TEXT);
-  db.run(
-    `INSERT INTO se_content_objects VALUES ('content-1', ?, ?, ?, 10, NULL)`,
-    EVIDENCE_DIGEST,
-    evidencePayload.byteLength,
-    evidencePayload,
-  );
+  db.run(`INSERT INTO se_content_objects VALUES ('content-1', ?, ?, ?, 10, NULL)`, EVIDENCE_DIGEST, evidencePayload.byteLength, evidencePayload);
   db.run(
     `INSERT INTO se_source_revisions (
        source_revision_id, source_id, parent_source_revision_id, revision_seq,
@@ -132,11 +129,7 @@ function setup(
       'evidence-1', 'revision-source-1', 'DOCUMENT', 0, NULL, 10
     );
   `);
-  db.run(
-    `INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, ?, ?, 1, 1, 10)`,
-    evidencePayload.byteLength,
-    EVIDENCE_DIGEST,
-  );
+  db.run(`INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, ?, ?, 1, 1, 10)`, evidencePayload.byteLength, EVIDENCE_DIGEST);
   db.exec(`
     INSERT INTO cg_revision_evidence VALUES (
       'revision-1', 'span-1', 'revision-source-1', 'BASIS', 0
@@ -167,53 +160,56 @@ function setup(
       if (expectedSignal !== undefined) expect(input.signal).toBe(expectedSignal);
       afterSelection?.(db);
       return {
-      cognitionWatermark: '0',
-      contextWatermark: 0,
-      candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
-      retrievalTrace: {
-        evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
-        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
-        rejectionCounts: {
-          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
-          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+        cognitionWatermark: '0',
+        contextWatermark: 0,
+        candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+        retrievalTrace: {
+          evaluatedAtMs: 30,
+          cognitionWatermark: '0',
+          contextWatermark: 0,
+          eligibilityDigest: '0'.repeat(64),
+          deletionGeneration: 0,
+          rejectionCounts: {
+            DELIVERY_DENIED: 0,
+            INFLUENCE_NOT_RETRIEVAL: 0,
+            NOT_YET_EFFECTIVE: 0,
+            TEMPORALLY_EXPIRED: 0,
+          },
+          eligibleCount: 1,
+          lexicalCandidateCount: 1,
+          lexicalState: 'USED',
+          vectorCandidateCount: 0,
+          vectorState: 'DISABLED_INDEX' as const,
+          vectorReceipt: null,
+          relationCandidateCount: 0,
+          relationState: 'NOT_USED_NO_MATCHES' as const,
+          rerankCandidateCount: 0,
+          rerankState: 'DISABLED_PROFILE' as const,
+          rerankReceipt: null,
         },
-        eligibleCount: 1, lexicalCandidateCount: 1, lexicalState: 'USED',
-        vectorCandidateCount: 0,
-        vectorState: 'DISABLED_INDEX' as const,
-        vectorReceipt: null,
-        relationCandidateCount: 0, relationState: 'NOT_USED_NO_MATCHES' as const,
-        rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE' as const,
-        rerankReceipt: null,
-      },
       };
     },
   };
   const readModels = new ReadModelStore(db);
-  const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(db, readModels),
-    { deletionBarrierFor: () => null },
-  );
+  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, readModels), {
+    deletionBarrierFor: () => null,
+  });
   const cognition = new CognitionContextReadFacade({
     repository: new SqliteCognitionRepository(db, readModels),
     sourceEvidence,
   });
   return {
     db,
-    discovery: new GlobalDiscoveryReadModel(
-      db,
-      garden,
-      selector,
-      new ContextEvidencePackager({ cognition, sourceEvidence }),
-      evidenceAnswer,
-      () => 'user-1',
-    ),
+    discovery: new GlobalDiscoveryReadModel(db, garden, selector, new ContextEvidencePackager({ cognition, sourceEvidence }), evidenceAnswer, () => 'user-1'),
   };
 }
 
 describe('global discovery read model', () => {
   it('returns a contract-valid unavailable trace when the query has no searchable term', async () => {
     await expect(setup().discovery.search('!!!', 8, searchSignal)).resolves.toEqual({
-      cognitions: [], sources: [], workshopArtifacts: [],
+      cognitions: [],
+      sources: [],
+      workshopArtifacts: [],
       cognitionRetrieval: { state: 'UNAVAILABLE', trace: null },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUESTION_UNAVAILABLE' },
     });
@@ -221,25 +217,37 @@ describe('global discovery read model', () => {
 
   it('feeds exact packaged evidence to the shared answer stage and returns its cited answer', async () => {
     const signal = new AbortController().signal;
-    const discovery = setup(undefined, {
-      answer: async (input) => {
-        expect(input.question).toBe('architect');
-        expect(input.signal).toBe(signal);
-        expect(input.candidates[0]?.evidenceContents).toEqual([{
-          evidenceSpanId: 'span-1', quoteSha256: EVIDENCE_DIGEST, quote: EVIDENCE_TEXT,
-        }]);
-        return {
-          kind: 'ANSWER',
-          claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
-          qualificationId: 'qualification-1', bindingDigest: 'a'.repeat(64),
-          retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
-        };
+    const discovery = setup(
+      undefined,
+      {
+        answer: async (input) => {
+          expect(input.question).toBe('architect');
+          expect(input.signal).toBe(signal);
+          expect(input.candidates[0]?.evidenceContents).toEqual([
+            {
+              evidenceSpanId: 'span-1',
+              quoteSha256: EVIDENCE_DIGEST,
+              quote: EVIDENCE_TEXT,
+            },
+          ]);
+          return {
+            kind: 'ANSWER',
+            claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+            qualificationId: 'qualification-1',
+            bindingDigest: 'a'.repeat(64),
+            retrievalMode: 'L1V0N0R0',
+            permissionId: 'permission-1',
+            permissionGeneration: 1,
+          };
+        },
+        isCurrent: () => true,
       },
-      isCurrent: () => true,
-    }, signal).discovery;
+      signal,
+    ).discovery;
     await expect(discovery.search('architect', 8, signal)).resolves.toMatchObject({
       evidenceAnswer: {
-        kind: 'ANSWER', claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+        kind: 'ANSWER',
+        claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
       },
     });
   });
@@ -247,9 +255,13 @@ describe('global discovery read model', () => {
   it('downgrades a cited answer when its final qualification or permission snapshot is stale', async () => {
     const discovery = setup(undefined, {
       answer: async () => ({
-        kind: 'ANSWER', claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
-        qualificationId: 'qualification-1', bindingDigest: 'a'.repeat(64),
-        retrievalMode: 'L1V0N0R0', permissionId: 'permission-1', permissionGeneration: 1,
+        kind: 'ANSWER',
+        claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+        qualificationId: 'qualification-1',
+        bindingDigest: 'a'.repeat(64),
+        retrievalMode: 'L1V0N0R0',
+        permissionId: 'permission-1',
+        permissionGeneration: 1,
       }),
       isCurrent: () => false,
     }).discovery;
@@ -261,35 +273,68 @@ describe('global discovery read model', () => {
   it('delegates cognition selection and reads the real Source and Workshop indexes', async () => {
     const { discovery } = setup();
     await expect(discovery.search('architect', 8, searchSignal)).resolves.toEqual({
-      cognitions: [{
-        id: 'cognition-1', title: 'Architecture decisions stay canonical',
-        detail: 'UserDirective', occurredAtMs: 22,
-        evidenceSpans: [{
-          evidenceSpanId: 'span-1', sourceRevisionId: 'revision-source-1', sourceId: 'source-1',
-          revisionSeq: 1, fragmentOrdinal: 0, role: 'DOCUMENT', linkRole: 'BASIS', linkOrdinal: 0,
-          startUtf8Byte: 0, endUtf8Byte: Buffer.byteLength(EVIDENCE_TEXT),
-          quoteSha256: EVIDENCE_DIGEST,
-          lineStart: 1, lineEnd: 1,
-        }],
-      }],
-      sources: [{
-        id: 'source-1', title: 'Architecture notes', detail: 'FILE · Research', occurredAtMs: 10,
-      }],
-      workshopArtifacts: [{
-        id: 'proposal-1', operationId: 'operation-1', artifactKind: 'PROPOSAL',
-        title: 'interpreting architecture proposal', detail: 'interpreting', occurredAtMs: 23,
-      }],
+      cognitions: [
+        {
+          id: 'cognition-1',
+          title: 'Architecture decisions stay canonical',
+          detail: 'UserDirective',
+          occurredAtMs: 22,
+          evidenceSpans: [
+            {
+              evidenceSpanId: 'span-1',
+              sourceRevisionId: 'revision-source-1',
+              sourceId: 'source-1',
+              revisionSeq: 1,
+              fragmentOrdinal: 0,
+              role: 'DOCUMENT',
+              linkRole: 'BASIS',
+              linkOrdinal: 0,
+              startUtf8Byte: 0,
+              endUtf8Byte: Buffer.byteLength(EVIDENCE_TEXT),
+              quoteSha256: EVIDENCE_DIGEST,
+              lineStart: 1,
+              lineEnd: 1,
+            },
+          ],
+        },
+      ],
+      sources: [
+        {
+          id: 'source-1',
+          title: 'Architecture notes',
+          detail: 'FILE · Research',
+          occurredAtMs: 10,
+        },
+      ],
+      workshopArtifacts: [
+        {
+          id: 'proposal-1',
+          operationId: 'operation-1',
+          artifactKind: 'PROPOSAL',
+          title: 'interpreting architecture proposal',
+          detail: 'interpreting',
+          occurredAtMs: 23,
+        },
+      ],
       cognitionRetrieval: {
         state: 'CURRENT',
         trace: {
-          evaluatedAtMs: 30, cognitionWatermark: '0', contextWatermark: 0,
-          eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+          evaluatedAtMs: 30,
+          cognitionWatermark: '0',
+          contextWatermark: 0,
+          eligibilityDigest: '0'.repeat(64),
+          deletionGeneration: 0,
           rejectionCounts: {
-            DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
-            NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+            DELIVERY_DENIED: 0,
+            INFLUENCE_NOT_RETRIEVAL: 0,
+            NOT_YET_EFFECTIVE: 0,
+            TEMPORALLY_EXPIRED: 0,
           },
-          eligibleCount: 1, lexicalCandidateCount: 1, vectorCandidateCount: 0,
-          lexicalState: 'USED', relationCandidateCount: 0,
+          eligibleCount: 1,
+          lexicalCandidateCount: 1,
+          vectorCandidateCount: 0,
+          lexicalState: 'USED',
+          relationCandidateCount: 0,
           relationState: 'NOT_USED_NO_MATCHES',
           vectorState: 'DISABLED_INDEX',
           vectorReceipt: null,

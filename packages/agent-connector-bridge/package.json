@@ -39,15 +39,17 @@
     }
   },
   "scripts": {
-    "build": "node-gyp rebuild && tsc -p tsconfig.json",
+    "build": "node ../../scripts/clean-generated-output.mjs packages/agent-connector-bridge/dist && node-gyp rebuild && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@sapilume/contracts": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "@vitest/coverage-v8": "3.2.7",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }

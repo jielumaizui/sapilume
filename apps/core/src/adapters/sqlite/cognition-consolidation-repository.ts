@@ -46,10 +46,7 @@ export class CognitionConsolidationRepository {
     for (const head of heads) {
       if (head.evidenceSpanRefs.length > COGNITION_CONSOLIDATION_MAX_SPANS) continue;
       const combined = new Set([...spanIds, ...head.evidenceSpanRefs.map((ref) => ref.evidenceSpanId)]);
-      if (
-        chunk.length >= COGNITION_CONSOLIDATION_MAX_HEADS ||
-        combined.size > COGNITION_CONSOLIDATION_MAX_SPANS
-      ) {
+      if (chunk.length >= COGNITION_CONSOLIDATION_MAX_HEADS || combined.size > COGNITION_CONSOLIDATION_MAX_SPANS) {
         if (chunk.length >= COGNITION_CONSOLIDATION_MIN_HEADS) chunks.push(chunk);
         if (chunks.length >= COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE) break;
         chunk = [];
@@ -58,49 +55,65 @@ export class CognitionConsolidationRepository {
       chunk.push(head);
       for (const ref of head.evidenceSpanRefs) spanIds.add(ref.evidenceSpanId);
     }
-    if (
-      chunks.length < COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE &&
-      chunk.length >= COGNITION_CONSOLIDATION_MIN_HEADS
-    ) chunks.push(chunk);
+    if (chunks.length < COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE && chunk.length >= COGNITION_CONSOLIDATION_MIN_HEADS) chunks.push(chunk);
     const plans = chunks.flatMap((items) => {
       const influence = this.intersectInfluence(items);
       if (influence.length === 0) return [];
       const cognitionIds = items.map((item) => item.cognitionId);
       const deniedAgentIds = this.deniedAgentsForCognitions(cognitionIds);
       if (deniedAgentIds.length > COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS) return [];
-      return [{
-        episodeId,
-        subjectKey,
-        cutSeq: 0,
-        inputRevisionIds: items.map((item) => item.revisionId),
-        evidenceSpanRefs: this.uniqueRefs(items),
-        allowedInfluence: influence,
-        deniedAgentIds,
-      }];
+      return [
+        {
+          episodeId,
+          subjectKey,
+          cutSeq: 0,
+          inputRevisionIds: items.map((item) => item.revisionId),
+          evidenceSpanRefs: this.uniqueRefs(items),
+          allowedInfluence: influence,
+          deniedAgentIds,
+        },
+      ];
     });
     return plans.map((plan, index) => ({ ...plan, cutSeq: index + 1 }));
   }
 
   insert(record: CognitionConsolidationCutRecord): void {
-    if (this.db.run(
-      `INSERT INTO cg_consolidation_cuts
+    if (
+      this.db.run(
+        `INSERT INTO cg_consolidation_cuts
          (cut_id, operation_id, episode_id, subject_key, cut_seq, cut_digest,
           input_revision_ids_json, evidence_span_refs_json, allowed_influence_json,
           denied_agent_ids_json, created_at_ms)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.cutId, record.operationId, record.episodeId, record.subjectKey,
-      record.cutSeq, record.cutDigest, JSON.stringify(record.inputRevisionIds),
-      JSON.stringify(record.evidenceSpanRefs), JSON.stringify(record.allowedInfluence),
-      JSON.stringify(record.deniedAgentIds), record.createdAtMs,
-    ).changes !== 1) throw new CognitionStateCorrupt();
+        record.cutId,
+        record.operationId,
+        record.episodeId,
+        record.subjectKey,
+        record.cutSeq,
+        record.cutDigest,
+        JSON.stringify(record.inputRevisionIds),
+        JSON.stringify(record.evidenceSpanRefs),
+        JSON.stringify(record.allowedInfluence),
+        JSON.stringify(record.deniedAgentIds),
+        record.createdAtMs,
+      ).changes !== 1
+    )
+      throw new CognitionStateCorrupt();
   }
 
   get(operationId: string): CognitionConsolidationCutRecord | null {
     const row = this.db.get<{
-      cut_id: string; operation_id: string; episode_id: string; subject_key: string;
-      cut_seq: number; cut_digest: string; input_revision_ids_json: string;
-      evidence_span_refs_json: string; allowed_influence_json: string;
-      denied_agent_ids_json: string; created_at_ms: number;
+      cut_id: string;
+      operation_id: string;
+      episode_id: string;
+      subject_key: string;
+      cut_seq: number;
+      cut_digest: string;
+      input_revision_ids_json: string;
+      evidence_span_refs_json: string;
+      allowed_influence_json: string;
+      denied_agent_ids_json: string;
+      created_at_ms: number;
     }>('SELECT * FROM cg_consolidation_cuts WHERE operation_id = ?', operationId);
     if (row === undefined) return null;
     const parsed = StoredCutSchema.safeParse({
@@ -123,23 +136,20 @@ export class CognitionConsolidationRepository {
   currentDeniedAgents(inputRevisionIds: readonly string[]): readonly string[] {
     if (inputRevisionIds.length === 0) return [];
     const placeholders = inputRevisionIds.map(() => '?').join(', ');
-    return this.db.all<{ agent_registration_id: string }>(
-      `SELECT DISTINCT exception.agent_registration_id
+    return this.db
+      .all<{ agent_registration_id: string }>(
+        `SELECT DISTINCT exception.agent_registration_id
        FROM cg_revisions AS revision
        JOIN cg_delivery_exceptions AS exception
          ON exception.cognition_id = revision.cognition_id AND exception.decision = 'DENY'
        WHERE revision.cognitive_revision_id IN (${placeholders})
        ORDER BY exception.agent_registration_id`,
-      ...inputRevisionIds,
-    ).map((row) => row.agent_registration_id);
+        ...inputRevisionIds,
+      )
+      .map((row) => row.agent_registration_id);
   }
 
-  applyDeniedAgents(
-    cognitionId: string,
-    agentRegistrationIds: readonly string[],
-    userId: string,
-    nowMs: number,
-  ): void {
+  applyDeniedAgents(cognitionId: string, agentRegistrationIds: readonly string[], userId: string, nowMs: number): void {
     for (const agentId of new Set(agentRegistrationIds)) {
       this.db.run(
         `INSERT INTO cg_delivery_exceptions
@@ -149,16 +159,23 @@ export class CognitionConsolidationRepository {
          ON CONFLICT(cognition_id, agent_registration_id) DO UPDATE SET
            decision = 'DENY', authorized_by_user_id = excluded.authorized_by_user_id,
            updated_at_ms = excluded.updated_at_ms`,
-        cognitionId, agentId, userId, nowMs, nowMs,
+        cognitionId,
+        agentId,
+        userId,
+        nowMs,
+        nowMs,
       );
     }
   }
 
   private candidateHeads(episodeId: string, subjectKey: string): CandidateHead[] {
-    return this.db.all<{
-      revision_id: string; cognition_id: string; allowed_influence_json: string;
-    }>(
-      `SELECT DISTINCT cognition.current_revision_id AS revision_id,
+    return this.db
+      .all<{
+        revision_id: string;
+        cognition_id: string;
+        allowed_influence_json: string;
+      }>(
+        `SELECT DISTINCT cognition.current_revision_id AS revision_id,
               cognition.cognition_id, revision.allowed_influence_json
        FROM cg_coverage_segments AS segment
        JOIN cg_proposals AS proposal ON proposal.operation_id = segment.operation_id
@@ -169,43 +186,54 @@ export class CognitionConsolidationRepository {
          AND proposal.disposition = 'COMMITTED'
          AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
        ORDER BY cognition.current_revision_id`,
-      episodeId, subjectKey,
-    ).map((row) => {
-      const influence = z.array(AllowedInfluenceSchema).safeParse(JSON.parse(row.allowed_influence_json));
-      if (!influence.success) throw new CognitionStateCorrupt();
-      return {
-        revisionId: row.revision_id,
-        cognitionId: row.cognition_id,
-        allowedInfluence: influence.data,
-        evidenceSpanRefs: this.evidenceRefs(row.revision_id),
-      };
-    }).filter((head) => head.evidenceSpanRefs.length > 0);
+        episodeId,
+        subjectKey,
+      )
+      .map((row) => {
+        const influence = z.array(AllowedInfluenceSchema).safeParse(JSON.parse(row.allowed_influence_json));
+        if (!influence.success) throw new CognitionStateCorrupt();
+        return {
+          revisionId: row.revision_id,
+          cognitionId: row.cognition_id,
+          allowedInfluence: influence.data,
+          evidenceSpanRefs: this.evidenceRefs(row.revision_id),
+        };
+      })
+      .filter((head) => head.evidenceSpanRefs.length > 0);
   }
 
   private evidenceRefs(revisionId: string): CandidateHead['evidenceSpanRefs'] {
-    return this.db.all<{
-      evidence_span_id: string; source_revision_id: string; source_id: string;
-    }>(
-      `SELECT link.evidence_span_id, link.source_revision_id, source.source_id
+    return this.db
+      .all<{
+        evidence_span_id: string;
+        source_revision_id: string;
+        source_id: string;
+      }>(
+        `SELECT link.evidence_span_id, link.source_revision_id, source.source_id
        FROM cg_revision_evidence AS link
        JOIN se_source_revisions AS source
          ON source.source_revision_id = link.source_revision_id
        WHERE link.cognitive_revision_id = ? AND link.link_role = 'BASIS'
        ORDER BY link.ordinal, link.evidence_span_id`,
-      revisionId,
-    ).map((row) => ({
-      evidenceSpanId: row.evidence_span_id,
-      sourceRevisionId: row.source_revision_id,
-      sourceId: row.source_id,
-    }));
+        revisionId,
+      )
+      .map((row) => ({
+        evidenceSpanId: row.evidence_span_id,
+        sourceRevisionId: row.source_revision_id,
+        sourceId: row.source_id,
+      }));
   }
 
   private intersectInfluence(items: readonly CandidateHead[]): readonly ('RETRIEVAL' | 'EXPRESSION' | 'REASONING' | 'PLANNING' | 'EVOLUTION_INPUT')[] {
     const [first, ...rest] = items;
     if (first === undefined) return [];
-    return first.allowedInfluence.filter((value) =>
-      rest.every((item) => item.allowedInfluence.includes(value)),
-    ) as readonly ('RETRIEVAL' | 'EXPRESSION' | 'REASONING' | 'PLANNING' | 'EVOLUTION_INPUT')[];
+    return first.allowedInfluence.filter((value) => rest.every((item) => item.allowedInfluence.includes(value))) as readonly (
+      | 'RETRIEVAL'
+      | 'EXPRESSION'
+      | 'REASONING'
+      | 'PLANNING'
+      | 'EVOLUTION_INPUT'
+    )[];
   }
 
   private uniqueRefs(items: readonly CandidateHead[]): CandidateHead['evidenceSpanRefs'] {
@@ -219,11 +247,13 @@ export class CognitionConsolidationRepository {
   private deniedAgentsForCognitions(cognitionIds: readonly string[]): readonly string[] {
     if (cognitionIds.length === 0) return [];
     const placeholders = cognitionIds.map(() => '?').join(', ');
-    return this.db.all<{ agent_registration_id: string }>(
-      `SELECT DISTINCT agent_registration_id FROM cg_delivery_exceptions
+    return this.db
+      .all<{ agent_registration_id: string }>(
+        `SELECT DISTINCT agent_registration_id FROM cg_delivery_exceptions
        WHERE cognition_id IN (${placeholders}) AND decision = 'DENY'
        ORDER BY agent_registration_id`,
-      ...cognitionIds,
-    ).map((row) => row.agent_registration_id);
+        ...cognitionIds,
+      )
+      .map((row) => row.agent_registration_id);
   }
 }

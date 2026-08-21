@@ -20,7 +20,11 @@ export async function materializeLegacyManagedOutputs(input: {
   readonly legacyRoot: string;
   readonly verifyBackup: (path: string, bytes: number, sha256: string) => Promise<void>;
   readonly platform: 'darwin' | 'win32';
-}): Promise<{ readonly inventory: LegacyManagedOutputInventory; readonly inventoryBytes: Buffer; readonly inventoryDigest: string }> {
+}): Promise<{
+  readonly inventory: LegacyManagedOutputInventory;
+  readonly inventoryBytes: Buffer;
+  readonly inventoryDigest: string;
+}> {
   const files: ArtifactMaterializerFile[] = [];
   const addTree = (leaf: 'backups' | 'exports'): void => {
     const root = join(input.legacyRoot, leaf);
@@ -31,7 +35,12 @@ export async function materializeLegacyManagedOutputs(input: {
         throw invalid(`backup entry ${file.path} is not one top-level .sapbk file`);
       }
       if (leaf === 'exports' && !file.path.includes('/')) throw invalid(`export entry ${file.path} has no export-tree owner`);
-      files.push({ ...file, modeClass: 'REGULAR_0644', path: `${leaf}/${file.path}`, sourcePath: join(root, ...file.path.split('/')) });
+      files.push({
+        ...file,
+        modeClass: 'REGULAR_0644',
+        path: `${leaf}/${file.path}`,
+        sourcePath: join(root, ...file.path.split('/')),
+      });
     }
   };
   addTree('backups');

@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import type {
-  ExportOperationStatusView,
-  ExportPreviewView,
-} from '@sapilume/core/control-center/exports-contract';
+import type { ExportOperationStatusView, ExportPreviewView } from '@sapilume/core/control-center/exports-contract';
 import { ApiCommandError } from '../../api/transport';
 import { exportsClient } from '../../api/exports-client';
 import { commandErrorText } from '../../api/command-error';
@@ -189,9 +186,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
           />
           <span>{t('exportContentWithEvidence', locale)}</span>
         </label>
-        {includeEvidence ? (
-          <p className={styles.evidenceWarning}>{t('exportEvidenceWarning', locale)}</p>
-        ) : null}
+        {includeEvidence ? <p className={styles.evidenceWarning}>{t('exportEvidenceWarning', locale)}</p> : null}
       </fieldset>
 
       <form
@@ -229,12 +224,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
             {' · '}
             {t('exportPreviewBytes', locale).replace('{bytes}', String(preview.estimatedBytes))}
           </p>
-          <button
-            type="button"
-            className="primary"
-            disabled={running}
-            onClick={() => void runStart()}
-          >
+          <button type="button" className="primary" disabled={running} onClick={() => void runStart()}>
             {t('exportConfirmButton', locale)}
           </button>
         </div>
@@ -260,8 +250,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
             {t('exportPreviewEvidenceSpans', locale).replace('{count}', String(status.evidenceSpanCount))}
           </p>
           <p>
-            <span>{t('exportPublishedAt', locale)}</span>{' '}
-            <code data-testid="export-published-path">{status.path}</code>
+            <span>{t('exportPublishedAt', locale)}</span> <code data-testid="export-published-path">{status.path}</code>
           </p>
           <button type="button" onClick={resetForNewAttempt}>
             {t('exportAgain', locale)}
@@ -280,9 +269,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
 
       {status?.state === 'FAILED' ? (
         <div data-testid="export-failed">
-          <p role="alert">
-            {terminalKey === null ? status.code : t(terminalKey, locale)}
-          </p>
+          <p role="alert">{terminalKey === null ? status.code : t(terminalKey, locale)}</p>
           <button type="button" onClick={resetForNewAttempt}>
             {t('exportAgain', locale)}
           </button>

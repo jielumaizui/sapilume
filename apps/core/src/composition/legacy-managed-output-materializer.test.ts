@@ -6,22 +6,32 @@ import { resolveInstallLayout } from './install-layout.js';
 import { materializeLegacyManagedOutputs } from './legacy-managed-output-materializer.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('legacy managed output materializer', () => {
   it('freezes and copies only verified backups and export-tree regular files', async () => {
-    const legacy = mkdtempSync(join(tmpdir(), 'sapilume-legacy-managed-')); roots.push(legacy); chmodSync(legacy, 0o700);
+    const legacy = mkdtempSync(join(tmpdir(), 'sapilume-legacy-managed-'));
+    roots.push(legacy);
+    chmodSync(legacy, 0o700);
     mkdirSync(join(legacy, 'backups'), { mode: 0o700 });
     mkdirSync(join(legacy, 'exports', 'export-1'), { recursive: true, mode: 0o700 });
     writeFileSync(join(legacy, 'backups', 'one.sapbk'), 'backup', { mode: 0o600 });
     writeFileSync(join(legacy, 'exports', 'export-1', 'index.md'), 'export', { mode: 0o600 });
-    const target = mkdtempSync(join(tmpdir(), 'sapilume-target-managed-')); roots.push(target); chmodSync(target, 0o700);
+    const target = mkdtempSync(join(tmpdir(), 'sapilume-target-managed-'));
+    roots.push(target);
+    chmodSync(target, 0o700);
     const layout = resolveInstallLayout({ HOME: target }, target);
     const verified: string[] = [];
 
     const result = await materializeLegacyManagedOutputs({
-      layout, legacyRoot: legacy, platform: 'darwin',
-      verifyBackup: async (path) => { verified.push(path); },
+      layout,
+      legacyRoot: legacy,
+      platform: 'darwin',
+      verifyBackup: async (path) => {
+        verified.push(path);
+      },
     });
 
     expect(verified).toEqual([join(legacy, 'backups', 'one.sapbk')]);

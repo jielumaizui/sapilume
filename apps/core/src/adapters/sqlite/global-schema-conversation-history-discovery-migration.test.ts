@@ -1,12 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  copyFileSync,
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { copyFileSync, createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -15,12 +9,23 @@ afterEach(harness.cleanup);
 describe('migration 0027 conversation history discovery', () => {
   it('adds independent history-read authorization and restartable discovery generations', () => {
     const v26Directory = temporaryDirectory();
-    for (const name of readdirSync(defaultMigrationsDir)
-      .filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0026')) {
+    for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0026')) {
       copyFileSync(join(defaultMigrationsDir, name), join(v26Directory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     expect(runMigrations(database, v26Directory)).toHaveLength(26);
+    const captureScope = JSON.stringify({
+      agent: { mode: 'ANY' },
+      source: { mode: 'ANY' },
+      operation: { mode: 'ANY' },
+      processingLocation: { mode: 'ANY' },
+      provider: { mode: 'ANY' },
+      profileGeneration: { mode: 'ANY' },
+      binding: { mode: 'ANY' },
+      modelRole: { mode: 'ANY' },
+      modelPurpose: { mode: 'ANY' },
+      destinationFingerprint: { mode: 'ANY' },
+    });
     database.exec(`
       INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
       INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
@@ -32,7 +37,7 @@ describe('migration 0027 conversation history discovery', () => {
         retention_policy, created_at_ms, updated_at_ms
       ) VALUES (
         'capture-grant', 'NEW_CONVERSATION_CAPTURE', 'user-1',
-        '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},"processingLocation":{"mode":"ANY"},"provider":{"mode":"ANY"},"profileGeneration":{"mode":"ANY"},"binding":{"mode":"ANY"},"modelRole":{"mode":"ANY"},"modelPurpose":{"mode":"ANY"},"destinationFingerprint":{"mode":"ANY"}}',
+        '${captureScope}',
         'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1
       );
       INSERT INTO se_conversation_history_streams VALUES (
@@ -46,30 +51,35 @@ describe('migration 0027 conversation history discovery', () => {
     `);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([27, 28, 29, 30, 31]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata'))
-      .toEqual({ schema_version: 31 });
-    expect(database.get(
-      `SELECT current_generation FROM dl_data_use_generations
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 31 });
+    expect(
+      database.get(
+        `SELECT current_generation FROM dl_data_use_generations
        WHERE use_kind = 'CONVERSATION_HISTORY_READ'`,
-    )).toEqual({ current_generation: 0 });
-    expect(database.get(
-      `SELECT permission_id FROM dl_data_use_grants WHERE permission_id = 'capture-grant'`,
-    )).toEqual({ permission_id: 'capture-grant' });
-    expect(database.get(
-      `SELECT surface_id, state, cursor_json, discovery_generation
+      ),
+    ).toEqual({ current_generation: 0 });
+    expect(database.get(`SELECT permission_id FROM dl_data_use_grants WHERE permission_id = 'capture-grant'`)).toEqual({
+      permission_id: 'capture-grant',
+    });
+    expect(
+      database.get(
+        `SELECT surface_id, state, cursor_json, discovery_generation
        FROM se_conversation_history_streams
        WHERE history_stream_id = 'stream-1'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       surface_id: 'tui',
       state: 'ACTIVE',
       cursor_json: null,
       discovery_generation: 2,
     });
-    expect(database.get(
-      `SELECT last_observed_generation, content_sha256, content_byte_length
+    expect(
+      database.get(
+        `SELECT last_observed_generation, content_sha256, content_byte_length
        FROM se_conversation_history_ranges
        WHERE history_range_id = 'range-1'`,
-    )).toEqual({ last_observed_generation: 1, content_sha256: null, content_byte_length: 0 });
+      ),
+    ).toEqual({ last_observed_generation: 1, content_sha256: null, content_byte_length: 0 });
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

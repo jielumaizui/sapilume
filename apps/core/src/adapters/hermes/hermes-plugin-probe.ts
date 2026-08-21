@@ -59,7 +59,12 @@ export class FileHermesPluginProbe implements HermesPluginProbe {
   async probeHermesPlugin(): Promise<HermesPluginStatus> {
     try {
       if (this.expectation === undefined || !isHermesPluginExpectationAbsolute(this.expectation)) {
-        return { configured: false, definitionDigest: null, damaged: false, error: 'Hermes plugin expectation requires absolute runtime paths' };
+        return {
+          configured: false,
+          definitionDigest: null,
+          damaged: false,
+          error: 'Hermes plugin expectation requires absolute runtime paths',
+        };
       }
       const manifest = this.optionalFile(HERMES_PLUGIN_MANIFEST_FILENAME, 8 * 1024);
       const entry = this.optionalFile(HERMES_PLUGIN_ENTRY_FILENAME, 256 * 1024);
@@ -93,7 +98,12 @@ export class FileHermesPluginProbe implements HermesPluginProbe {
         error: null,
       };
     } catch (error) {
-      return { configured: false, definitionDigest: null, damaged: false, error: error instanceof Error ? error.message : String(error) };
+      return {
+        configured: false,
+        definitionDigest: null,
+        damaged: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 

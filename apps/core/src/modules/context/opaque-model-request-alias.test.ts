@@ -1,16 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
-import {
-  createOpaqueModelRequestAliases,
-  OPAQUE_MODEL_REQUEST_ALIAS_PATTERN,
-} from './opaque-model-request-alias.js';
+import { createOpaqueModelRequestAliases, OPAQUE_MODEL_REQUEST_ALIAS_PATTERN } from './opaque-model-request-alias.js';
 
 describe('createOpaqueModelRequestAliases', () => {
   it('creates one request namespace and unique item aliases without canonical input', () => {
-    const entropy = vi.fn((size: number) => Uint8Array.from(
-      { length: size },
-      (_, index) => index + entropy.mock.calls.length,
-    ));
+    const entropy = vi.fn((size: number) => Uint8Array.from({ length: size }, (_, index) => index + entropy.mock.calls.length));
 
     const aliases = createOpaqueModelRequestAliases(2, entropy);
 
@@ -22,8 +16,6 @@ describe('createOpaqueModelRequestAliases', () => {
   });
 
   it('rejects an entropy source that collides before any model call', () => {
-    expect(() => createOpaqueModelRequestAliases(2, (size) => new Uint8Array(size))).toThrow(
-      CognitionModelPermanentFailure,
-    );
+    expect(() => createOpaqueModelRequestAliases(2, (size) => new Uint8Array(size))).toThrow(CognitionModelPermanentFailure);
   });
 });

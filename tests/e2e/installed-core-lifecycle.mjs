@@ -10,10 +10,7 @@ import { InstallationLifecycleStore } from '../../apps/core/dist/composition/ins
 import { resolveInstallLayout, resolveWindowsInstallLayout } from '../../apps/core/dist/composition/install-layout.js';
 import { attestStableCoreActivation } from '../../apps/core/dist/composition/lifecycle-activation.js';
 import { nativeLockDurability } from '../../apps/core/dist/composition/native-lock-durability.js';
-import {
-  CONNECTOR_BOOTSTRAP_SERVICE,
-  CONTROL_CENTER_BOOTSTRAP_SERVICE,
-} from '../../apps/core/dist/composition/control-center-credential.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from '../../apps/core/dist/composition/control-center-credential.js';
 import { NODE_VERSION } from '../../scripts/node-toolchain-contract.mjs';
 
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -37,9 +34,7 @@ function e2eEnvironment(installationRoot) {
 
 export function resolveE2EInstallLayout(installationRoot) {
   const env = e2eEnvironment(installationRoot);
-  return process.platform === 'win32'
-    ? resolveWindowsInstallLayout(env, installationRoot)
-    : resolveInstallLayout(env, installationRoot);
+  return process.platform === 'win32' ? resolveWindowsInstallLayout(env, installationRoot) : resolveInstallLayout(env, installationRoot);
 }
 
 export class E2ECoreService {
@@ -50,17 +45,37 @@ export class E2ECoreService {
     this.definitionPath = layout.coreServiceDefinitionPath;
   }
 
-  renderDefinition() { return 'sapilume-e2e-owned-core'; }
-  readInstalledDefinition() { return 'sapilume-e2e-owned-core'; }
-  install() { return Promise.resolve(); }
-  kickstart() { return Promise.resolve(); }
-  unload() { return Promise.resolve(); }
+  renderDefinition() {
+    return 'sapilume-e2e-owned-core';
+  }
+  readInstalledDefinition() {
+    return 'sapilume-e2e-owned-core';
+  }
+  install() {
+    return Promise.resolve();
+  }
+  kickstart() {
+    return Promise.resolve();
+  }
+  unload() {
+    return Promise.resolve();
+  }
   removeDefinition() {}
-  uninstall() { return Promise.resolve(); }
-  isLoaded() { return Promise.resolve(true); }
-  loadedPid() { return Promise.resolve(process.pid); }
-  ownsRuntime() { return Promise.resolve(true); }
-  uninstallRecoveryAction() { return 'sapilume-e2e-owned-core'; }
+  uninstall() {
+    return Promise.resolve();
+  }
+  isLoaded() {
+    return Promise.resolve(true);
+  }
+  loadedPid() {
+    return Promise.resolve(process.pid);
+  }
+  ownsRuntime() {
+    return Promise.resolve(true);
+  }
+  uninstallRecoveryAction() {
+    return 'sapilume-e2e-owned-core';
+  }
 }
 
 function serviceDescriptor(layout) {
@@ -94,7 +109,7 @@ async function createCredentialRefs(credentials, installationId) {
     { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
   ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
   for (const ref of refs) {
-    if (await credentials.read(ref.service, ref.account) !== null) {
+    if ((await credentials.read(ref.service, ref.account)) !== null) {
       throw new Error('E2E_INSTALL_CREDENTIAL_PREEXISTS');
     }
     await credentials.create(ref.service, ref.account, randomBytes(32).toString('base64url'));
@@ -128,46 +143,49 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
       const definitionDigest = createHash('sha256')
         .update(Buffer.from(service.renderDefinition(descriptor), 'utf8'))
         .digest('hex');
-      store.create({
-        schema: 'INSTALLATION_LIFECYCLE_STORE',
-        storeVersion: 2,
-        launcherControl: {
-          schema: 'STABLE_LAUNCHER_STORE_PROJECTION_V1',
-          storeRevision: 0,
-          installationId,
-          operationalHealth: 'HEALTHY',
-          applicationBarrier: { mode: 'OPEN', revision: 0, reason: 'e2e installed', sinceMs: Date.now() },
-          activePairRevision: 0,
-          controlCenterPort: requestedPort,
-          stableRuntime: prepared.stableRuntime,
-          stableLauncher: prepared.stableLauncher,
-          installationState: { mode: 'ACTIVE', activePair: prepared.pair, retainedDataGeneration: null },
-          launcherView: null,
-          operationControl: null,
-        },
-        coordinatorPayload: {
-          schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2',
-          createdAtMs: Date.now(),
-          roots: {
-            installationRoot: layout.installationRoot,
-            controlRoot: layout.controlRoot,
-            managedOutputRoot: layout.managedOutputRoot,
-            generationsRoot: layout.generationsRoot,
-            operationsRoot: join(layout.controlRoot, 'operations'),
+      store.create(
+        {
+          schema: 'INSTALLATION_LIFECYCLE_STORE',
+          storeVersion: 2,
+          launcherControl: {
+            schema: 'STABLE_LAUNCHER_STORE_PROJECTION_V1',
+            storeRevision: 0,
+            installationId,
+            operationalHealth: 'HEALTHY',
+            applicationBarrier: { mode: 'OPEN', revision: 0, reason: 'e2e installed', sinceMs: Date.now() },
+            activePairRevision: 0,
+            controlCenterPort: requestedPort,
+            stableRuntime: prepared.stableRuntime,
+            stableLauncher: prepared.stableLauncher,
+            installationState: { mode: 'ACTIVE', activePair: prepared.pair, retainedDataGeneration: null },
+            launcherView: null,
+            operationControl: null,
           },
-          serviceRef: {
-            serviceKind: service.serviceKind,
-            serviceId: service.serviceId,
-            definitionPath: service.definitionPath,
-            definitionDigest,
+          coordinatorPayload: {
+            schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2',
+            createdAtMs: Date.now(),
+            roots: {
+              installationRoot: layout.installationRoot,
+              controlRoot: layout.controlRoot,
+              managedOutputRoot: layout.managedOutputRoot,
+              generationsRoot: layout.generationsRoot,
+              operationsRoot: join(layout.controlRoot, 'operations'),
+            },
+            serviceRef: {
+              serviceKind: service.serviceKind,
+              serviceId: service.serviceId,
+              definitionPath: service.definitionPath,
+              definitionDigest,
+            },
+            credentialRefs,
+            externalAssets: prepared.externalAssets,
+            externalEffects: [],
+            currentOperation: null,
+            terminalReceipts: [],
           },
-          credentialRefs,
-          externalAssets: prepared.externalAssets,
-          externalEffects: [],
-          currentOperation: null,
-          terminalReceipts: [],
         },
-      }, baton);
+        baton,
+      );
       payload = store.migrateV2ToV3(0, baton);
     }
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') {
@@ -195,9 +213,7 @@ export async function acquireE2EInstalledCore({ installationRoot, requestedPort,
         activate: ({ uiRoot }) => {
           const current = store.read();
           const launchAttemptToken = current?.launcherControl.launcherView?.launchAttempt?.attemptId ?? null;
-          const activePair = current?.launcherControl.installationState.mode === 'ACTIVE'
-            ? current.launcherControl.installationState.activePair
-            : pair;
+          const activePair = current?.launcherControl.installationState.mode === 'ACTIVE' ? current.launcherControl.installationState.activePair : pair;
           return attestStableCoreActivation({
             storePath: layout.lifecycleStorePath,
             generationsRoot: layout.generationsRoot,

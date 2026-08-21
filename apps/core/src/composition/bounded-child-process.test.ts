@@ -36,13 +36,20 @@ describe('bounded child process supervisor', () => {
   it('applies the same real deadline owner at every candidate hang window without blocking the Core timer', async () => {
     const scripts = {
       TEST_HANG_BEFORE_DB: `setInterval(() => {}, 1000)`,
-      TEST_HANG_IN_SQLITE: `import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync(':memory:'); db.exec('CREATE TABLE t(v); BEGIN IMMEDIATE; INSERT INTO t VALUES (1)'); setInterval(() => {}, 1000)`,
+      TEST_HANG_IN_SQLITE: [
+        `import { DatabaseSync } from 'node:sqlite'`,
+        `const db = new DatabaseSync(':memory:')`,
+        `db.exec('CREATE TABLE t(v); BEGIN IMMEDIATE; INSERT INTO t VALUES (1)')`,
+        `setInterval(() => {}, 1000)`,
+      ].join('; '),
       TEST_HANG_BEFORE_RECEIPT: `await Promise.resolve(); setInterval(() => {}, 1000)`,
       TEST_HANG_AFTER_RECEIPT: `process.stdout.write(Buffer.from([0,0,0,2,123,125])); setInterval(() => {}, 1000)`,
     } as const;
     for (const [hangPoint, script] of Object.entries(scripts)) {
       let timerAdvanced = false;
-      const timer = setTimeout(() => { timerAdvanced = true; }, 10);
+      const timer = setTimeout(() => {
+        timerAdvanced = true;
+      }, 10);
       const result = await runBoundedChildProcess({
         ...base,
         arguments: ['--input-type=module', '-e', script],

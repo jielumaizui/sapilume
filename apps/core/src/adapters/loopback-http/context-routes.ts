@@ -5,11 +5,7 @@ import {
   EvidenceAnswerQualificationStatusResponseSchema,
 } from './contracts/context.js';
 import type { VerticalRouteContext } from './route-context.js';
-import {
-  CognitionModelCallAborted,
-  CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-} from '../../modules/cognition/cognition-model-port.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 
 type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession' | 'requestSignal'>;
 
@@ -18,8 +14,14 @@ export function registerContextRoutes(context: ContextRouteContext): void {
 
   app.get('/api/v1/context-packs/:packId/explanation', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ packId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({ cognitionId: z.string().min(1).optional() }).strict().safeParse(request.query);
+    const params = z
+      .object({ packId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const query = z
+      .object({ cognitionId: z.string().min(1).optional() })
+      .strict()
+      .safeParse(request.query);
     if (!params.success || !query.success) {
       return sendError(reply, 400, 'CONTEXT_EXPLANATION_QUERY_INVALID');
     }
@@ -43,28 +45,29 @@ export function registerContextRoutes(context: ContextRouteContext): void {
         cognitiveRevisionId: decision.revisionId,
         outcome: decision.outcome,
         reasonCodes: decision.reasonCodes,
-        item: decision.item === null ? null : {
-          cognitionId: decision.item.cognitionId,
-          cognitiveRevisionId: decision.item.revisionId,
-          statement: decision.item.statement,
-          type: decision.item.type,
-          applicabilitySummary: decision.item.applicabilitySummary,
-          allowedInfluence: [...decision.item.allowedInfluence],
-          temporalSummary: decision.item.temporalSummary,
-          uncertainty: decision.item.uncertainty,
-          provenanceHealth: decision.item.provenanceHealth,
-          evidenceState: decision.item.evidenceState,
-          evidenceSpans: decision.item.evidenceSpans,
-        },
+        item:
+          decision.item === null
+            ? null
+            : {
+                cognitionId: decision.item.cognitionId,
+                cognitiveRevisionId: decision.item.revisionId,
+                statement: decision.item.statement,
+                type: decision.item.type,
+                applicabilitySummary: decision.item.applicabilitySummary,
+                allowedInfluence: [...decision.item.allowedInfluence],
+                temporalSummary: decision.item.temporalSummary,
+                uncertainty: decision.item.uncertainty,
+                provenanceHealth: decision.item.provenanceHealth,
+                evidenceState: decision.item.evidenceState,
+                evidenceSpans: decision.item.evidenceSpans,
+              },
       })),
     });
   });
 
   app.get('/api/v1/evidence-answer/qualification', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    return EvidenceAnswerQualificationStatusResponseSchema.parse(
-      options.context.evidenceAnswerQualificationStatus(),
-    );
+    return EvidenceAnswerQualificationStatusResponseSchema.parse(options.context.evidenceAnswerQualificationStatus());
   });
 
   app.post('/api/v1/evidence-answer/qualification', async (request, reply) => {

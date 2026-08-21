@@ -17,22 +17,30 @@ function restoreFailureText(error: unknown, locale: Locale): string {
 }
 
 function RestoreFacts({ preview, locale }: { readonly preview: PortableRestorePreview; readonly locale: Locale }) {
-  return <div className={styles.restoreFacts} data-testid="portable-restore-facts">
-    <p>{preview.format} v{preview.formatVersion} · {t('portableRestoreSource', locale)}: {preview.source.platform}/{preview.source.arch}</p>
-    <p>{t('portableRestoreCompatibility', locale)} · DB v{preview.databaseSchemaVersion} → v{preview.compatibility.targetDatabaseSchemaVersion}</p>
-    <p>{t('portableRestoreArchiveSize', locale).replace('{bytes}', String(preview.resources.archiveBytes))}</p>
-    <p>{t('portableRestoreLogicalSize', locale).replace('{bytes}', String(preview.resources.authenticatedLogicalBytes))}</p>
-    <p>{preview.ownerRecordCount} owner records · {preview.contentCount} content files · {preview.contentBytes} content bytes</p>
-    <ul>
-      <li>{t('portableRestoreBootstrapReplacement', locale)}</li>
-      <li>{t('portableRestoreDiscardedRows', locale).replace('{count}', String(preview.target.discardedRows))}</li>
-      <li>{t('portableRestoreRebuildRows', locale).replace('{count}', String(preview.target.rebuildableRows))}</li>
-      <li>{t('portableRestoreVectorDeferred', locale)}</li>
-      <li>{t('portableArchiveExclusionAgentNativeState', locale)}</li>
-      <li>{t('portableArchiveExclusionCredentials', locale)}</li>
-      <li>{t('portableArchiveExclusionDeviceLocalState', locale)}</li>
-    </ul>
-  </div>;
+  return (
+    <div className={styles.restoreFacts} data-testid="portable-restore-facts">
+      <p>
+        {preview.format} v{preview.formatVersion} · {t('portableRestoreSource', locale)}: {preview.source.platform}/{preview.source.arch}
+      </p>
+      <p>
+        {t('portableRestoreCompatibility', locale)} · DB v{preview.databaseSchemaVersion} → v{preview.compatibility.targetDatabaseSchemaVersion}
+      </p>
+      <p>{t('portableRestoreArchiveSize', locale).replace('{bytes}', String(preview.resources.archiveBytes))}</p>
+      <p>{t('portableRestoreLogicalSize', locale).replace('{bytes}', String(preview.resources.authenticatedLogicalBytes))}</p>
+      <p>
+        {preview.ownerRecordCount} owner records · {preview.contentCount} content files · {preview.contentBytes} content bytes
+      </p>
+      <ul>
+        <li>{t('portableRestoreBootstrapReplacement', locale)}</li>
+        <li>{t('portableRestoreDiscardedRows', locale).replace('{count}', String(preview.target.discardedRows))}</li>
+        <li>{t('portableRestoreRebuildRows', locale).replace('{count}', String(preview.target.rebuildableRows))}</li>
+        <li>{t('portableRestoreVectorDeferred', locale)}</li>
+        <li>{t('portableArchiveExclusionAgentNativeState', locale)}</li>
+        <li>{t('portableArchiveExclusionCredentials', locale)}</li>
+        <li>{t('portableArchiveExclusionDeviceLocalState', locale)}</li>
+      </ul>
+    </div>
+  );
 }
 
 /** The sole Control Center consumer for the durable empty-install restore operation. */
@@ -48,8 +56,13 @@ export function PortableRestoreForm({ locale }: { readonly locale: Locale }) {
     if (preview !== null) {
       setBusy(true);
       setFailure(null);
-      try { await portableArchiveClient.cancelRestore(preview.operationId); }
-      catch (error) { setFailure(error); setBusy(false); return; }
+      try {
+        await portableArchiveClient.cancelRestore(preview.operationId);
+      } catch (error) {
+        setFailure(error);
+        setBusy(false);
+        return;
+      }
     }
     setArchivePath('');
     setPassphrase('');
@@ -93,37 +106,68 @@ export function PortableRestoreForm({ locale }: { readonly locale: Locale }) {
     }
   };
 
-  return <div className={styles.restore} aria-labelledby="portable-restore-heading" data-testid="portable-restore-form">
-    <h3 id="portable-restore-heading">{t('portableRestoreTitle', locale)}</h3>
-    <p className={styles.summary}>{t('portableRestoreDescription', locale)}</p>
-    {accepted ? <div className={styles.resultSuccess} role="status" data-testid="portable-restore-accepted">
-      <p>{t('portableRestoreAccepted', locale)}</p>
-    </div> : <form className={styles.form} onSubmit={(event) => {
-      event.preventDefault();
-      void (preview === null ? authenticate() : confirm());
-    }}>
-      <label>
-        <span>{t('portableRestorePath', locale)}</span>
-        <input required type="text" value={archivePath} placeholder={t('portableRestorePathPlaceholder', locale)}
-          onChange={(event) => setArchivePath(event.target.value)} />
-      </label>
-      {preview === null ? null : <RestoreFacts preview={preview} locale={locale} />}
-      <label htmlFor="portable-restore-passphrase">
-        <span>{t(preview === null ? 'portableRestorePassphrase' : 'portableRestoreSecondPassphrase', locale)}</span>
-      </label>
-      <input id="portable-restore-passphrase" required minLength={12} type="password" autoComplete="off"
-        aria-describedby="portable-restore-passphrase-hint" value={passphrase}
-        onChange={(event) => setPassphrase(event.target.value)} />
-      <span id="portable-restore-passphrase-hint" className={styles.hint}>
-        {preview === null ? t('portableArchivePassphraseHint', locale) : t('portableRestoreSecondPassphraseHint', locale)}
-      </span>
-      <button type="submit" className="primary" disabled={busy}>
-        {busy
-          ? t(preview === null ? 'portableRestorePreviewing' : 'portableRestoreConfirming', locale)
-          : t(preview === null ? 'portableRestorePreview' : 'portableRestoreConfirm', locale)}
-      </button>
-      {preview === null ? null : <button type="button" disabled={busy} onClick={() => { void reset(); }}>{t('portableRestoreReset', locale)}</button>}
-    </form>}
-    {failure === null ? null : <p role="alert">{restoreFailureText(failure, locale)}</p>}
-  </div>;
+  return (
+    <div className={styles.restore} aria-labelledby="portable-restore-heading" data-testid="portable-restore-form">
+      <h3 id="portable-restore-heading">{t('portableRestoreTitle', locale)}</h3>
+      <p className={styles.summary}>{t('portableRestoreDescription', locale)}</p>
+      {accepted ? (
+        <div className={styles.resultSuccess} role="status" data-testid="portable-restore-accepted">
+          <p>{t('portableRestoreAccepted', locale)}</p>
+        </div>
+      ) : (
+        <form
+          className={styles.form}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void (preview === null ? authenticate() : confirm());
+          }}
+        >
+          <label>
+            <span>{t('portableRestorePath', locale)}</span>
+            <input
+              required
+              type="text"
+              value={archivePath}
+              placeholder={t('portableRestorePathPlaceholder', locale)}
+              onChange={(event) => setArchivePath(event.target.value)}
+            />
+          </label>
+          {preview === null ? null : <RestoreFacts preview={preview} locale={locale} />}
+          <label htmlFor="portable-restore-passphrase">
+            <span>{t(preview === null ? 'portableRestorePassphrase' : 'portableRestoreSecondPassphrase', locale)}</span>
+          </label>
+          <input
+            id="portable-restore-passphrase"
+            required
+            minLength={12}
+            type="password"
+            autoComplete="off"
+            aria-describedby="portable-restore-passphrase-hint"
+            value={passphrase}
+            onChange={(event) => setPassphrase(event.target.value)}
+          />
+          <span id="portable-restore-passphrase-hint" className={styles.hint}>
+            {preview === null ? t('portableArchivePassphraseHint', locale) : t('portableRestoreSecondPassphraseHint', locale)}
+          </span>
+          <button type="submit" className="primary" disabled={busy}>
+            {busy
+              ? t(preview === null ? 'portableRestorePreviewing' : 'portableRestoreConfirming', locale)
+              : t(preview === null ? 'portableRestorePreview' : 'portableRestoreConfirm', locale)}
+          </button>
+          {preview === null ? null : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void reset();
+              }}
+            >
+              {t('portableRestoreReset', locale)}
+            </button>
+          )}
+        </form>
+      )}
+      {failure === null ? null : <p role="alert">{restoreFailureText(failure, locale)}</p>}
+    </div>
+  );
 }

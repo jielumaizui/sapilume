@@ -18,10 +18,7 @@ import type { SourceEvidence } from '../../modules/source-evidence/source-eviden
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type {
-  AgentSessionStore,
-  GatewayDataLifecyclePort,
-} from '../../gateway/local-agent-gateway/gateway-ports.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import { AgentConnectorBinding } from './agent-connector-binding.js';
@@ -110,17 +107,11 @@ export class AgentConnectorService implements AgentConnectorPort {
     return this.binding.sessionEnded(request);
   }
 
-  exchangePreflight(
-    request: AgentConnectorPreflightRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorPreflightResponse> {
+  exchangePreflight(request: AgentConnectorPreflightRequest, presentedSecret: string | undefined): Promise<AgentConnectorPreflightResponse> {
     return this.ingress.preflight(request, presentedSecret);
   }
 
-  exchangeEvent(
-    envelope: AgentConnectorEventEnvelope,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorAcceptance> {
+  exchangeEvent(envelope: AgentConnectorEventEnvelope, presentedSecret: string | undefined): Promise<AgentConnectorAcceptance> {
     return this.ingress.accept(envelope, presentedSecret);
   }
 
@@ -132,10 +123,7 @@ export class AgentConnectorService implements AgentConnectorPort {
     return this.context.deliver(request, presentedSecret, signal);
   }
 
-  replayContext(
-    request: AgentConnectorContextReplayRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorContextDeliveryResponse> {
+  replayContext(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse> {
     return this.context.replay(request, presentedSecret);
   }
 
@@ -147,10 +135,7 @@ export class AgentConnectorService implements AgentConnectorPort {
     return this.binding.rebindAgent(agentRegistrationId, onCommit);
   }
 
-  authenticateCurrentBinding(
-    identity: Parameters<AgentConnectorBinding['authenticateCurrentBinding']>[0],
-    presentedSecret: string | undefined,
-  ) {
+  authenticateCurrentBinding(identity: Parameters<AgentConnectorBinding['authenticateCurrentBinding']>[0], presentedSecret: string | undefined) {
     return this.binding.authenticateCurrentBinding(identity, presentedSecret);
   }
 }

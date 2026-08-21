@@ -36,11 +36,13 @@ function field(name: string, value: unknown): string {
  * never forge or close the block, and the body may itself contain `---`.
  */
 export function renderCognitionMarkdown(revision: CognitionExportRevision): string {
-  const provenance = revision.provenanceRefs.map((ref) => [
-    `  - ${field('evidenceSpanId', ref.evidenceSpanId)}`,
-    `    ${field('sourceRevisionId', ref.sourceRevisionId)}`,
-    `    ${field('linkRole', ref.linkRole)}`,
-  ].join('\n'));
+  const provenance = revision.provenanceRefs.map((ref) =>
+    [
+      `  - ${field('evidenceSpanId', ref.evidenceSpanId)}`,
+      `    ${field('sourceRevisionId', ref.sourceRevisionId)}`,
+      `    ${field('linkRole', ref.linkRole)}`,
+    ].join('\n'),
+  );
   const header = [
     '---',
     field('cognitionId', revision.cognitionId),
@@ -94,12 +96,5 @@ export function renderSourceEvidenceMarkdown(sourceId: string, spans: readonly E
       fence,
     ].join('\n');
   });
-  return [
-    '---',
-    field('sourceId', sourceId),
-    '---',
-    '',
-    sections.join('\n\n'),
-    '',
-  ].join('\n');
+  return ['---', field('sourceId', sourceId), '---', '', sections.join('\n\n'), ''].join('\n');
 }

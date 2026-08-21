@@ -6,11 +6,7 @@ import {
   CognitionInterpretationBatchSchema,
   createCognitionInterpretationBatchJsonSchema,
 } from './model-output-schema.js';
-import {
-  COGNITION_RELATION_JUDGMENT_KINDS,
-  COGNITION_TYPES,
-  TYPE_ALLOWED_INFLUENCE,
-} from '../../modules/cognition/cognition-domain-contract.js';
+import { COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES, TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 
 /**
@@ -19,9 +15,7 @@ import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-mode
  * shape so providers enforce it server-side.
  */
 
-const FIXTURES_DIR = fileURLToPath(
-  new URL('../../../test-fixtures/cognition-model', import.meta.url),
-);
+const FIXTURES_DIR = fileURLToPath(new URL('../../../test-fixtures/cognition-model', import.meta.url));
 
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(`${FIXTURES_DIR}/${name}`, 'utf8'));
@@ -37,18 +31,12 @@ describe('cognition model output schema (F1-04)', () => {
   });
 
   it('rejects the schema-mismatch and unknown-type fixtures', () => {
-    expect(CognitionInterpretationBatchSchema.safeParse(fixture('schema-mismatch.json')).success).toBe(
-      false,
-    );
-    expect(CognitionInterpretationBatchSchema.safeParse(fixture('unknown-type.json')).success).toBe(
-      false,
-    );
+    expect(CognitionInterpretationBatchSchema.safeParse(fixture('schema-mismatch.json')).success).toBe(false);
+    expect(CognitionInterpretationBatchSchema.safeParse(fixture('unknown-type.json')).success).toBe(false);
   });
 
   it('rejects extra keys and out-of-range confidence', () => {
-    expect(
-      CognitionInterpretationBatchSchema.safeParse({ interpretations: [], unexpected: 1 }).success,
-    ).toBe(false);
+    expect(CognitionInterpretationBatchSchema.safeParse({ interpretations: [], unexpected: 1 }).success).toBe(false);
     expect(
       CognitionInterpretationBatchSchema.safeParse({
         interpretations: [
@@ -57,7 +45,14 @@ describe('cognition model output schema (F1-04)', () => {
             type: 'WorldClaim',
             targetSpanIds: ['s1'],
             sourceRevisionIds: [],
-            applicability: { summary: 'x', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
+            applicability: {
+              summary: 'x',
+              activities: [],
+              objects: [],
+              toolsTechnologies: [],
+              environments: [],
+              audiences: [],
+            },
             allowedInfluence: ['RETRIEVAL'],
             temporalValidity: { kind: 'STANDING' },
             assertionStatus: 'AUTO_DERIVED',
@@ -71,22 +66,30 @@ describe('cognition model output schema (F1-04)', () => {
   });
 
   it('represents a zero-candidate automatic window without inventing cognition', () => {
-    expect(CognitionInterpretationBatchSchema.safeParse({
-      interpretations: [],
-      windowContentResult: { kind: 'NO_DURABLE_VALUE', reasonCode: 'TRANSIENT_TASK_DETAIL' },
-      windowBoundaryReview: {
-        decision: 'CLOSE', reasonCode: 'COHERENT_UNIT_COMPLETE',
-        openClaimSpanIds: [], revisitTrigger: null,
-      },
-    }).success).toBe(true);
-    expect(CognitionInterpretationBatchSchema.safeParse({
-      interpretations: [],
-      windowContentResult: { kind: 'DEFERRED', reasonCode: 'OPEN_REFERENCE', revisitTrigger: 'NEXT_COMPLETE_TURN' },
-      windowBoundaryReview: {
-        decision: 'WAIT_FOR_CONTEXT', reasonCode: 'OPEN_REFERENCE',
-        openClaimSpanIds: ['span-1'], revisitTrigger: null,
-      },
-    }).success).toBe(false);
+    expect(
+      CognitionInterpretationBatchSchema.safeParse({
+        interpretations: [],
+        windowContentResult: { kind: 'NO_DURABLE_VALUE', reasonCode: 'TRANSIENT_TASK_DETAIL' },
+        windowBoundaryReview: {
+          decision: 'CLOSE',
+          reasonCode: 'COHERENT_UNIT_COMPLETE',
+          openClaimSpanIds: [],
+          revisitTrigger: null,
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      CognitionInterpretationBatchSchema.safeParse({
+        interpretations: [],
+        windowContentResult: { kind: 'DEFERRED', reasonCode: 'OPEN_REFERENCE', revisitTrigger: 'NEXT_COMPLETE_TURN' },
+        windowBoundaryReview: {
+          decision: 'WAIT_FOR_CONTEXT',
+          reasonCode: 'OPEN_REFERENCE',
+          openClaimSpanIds: ['span-1'],
+          revisitTrigger: null,
+        },
+      }).success,
+    ).toBe(false);
   });
 
   it('rejects evidence-shaped reason text and duplicate open-claim references', () => {
@@ -94,22 +97,29 @@ describe('cognition model output schema (F1-04)', () => {
       interpretations: [],
       windowContentResult: { kind: 'DEFERRED', reasonCode: 'OPEN_REFERENCE', revisitTrigger: 'NEXT_COMPLETE_TURN' },
       windowBoundaryReview: {
-        decision: 'WAIT_FOR_CONTEXT', reasonCode: 'OPEN_REFERENCE',
-        openClaimSpanIds: ['span-1'], revisitTrigger: 'NEXT_COMPLETE_TURN',
+        decision: 'WAIT_FOR_CONTEXT',
+        reasonCode: 'OPEN_REFERENCE',
+        openClaimSpanIds: ['span-1'],
+        revisitTrigger: 'NEXT_COMPLETE_TURN',
       },
     } as const;
     expect(CognitionInterpretationBatchSchema.safeParse(base).success).toBe(true);
-    expect(CognitionInterpretationBatchSchema.safeParse({
-      ...base,
-      windowContentResult: {
-        kind: 'DEFERRED', reasonCode: 'user said their secret is 123',
-        revisitTrigger: 'NEXT_COMPLETE_TURN',
-      },
-    }).success).toBe(false);
-    expect(CognitionInterpretationBatchSchema.safeParse({
-      ...base,
-      windowBoundaryReview: { ...base.windowBoundaryReview, openClaimSpanIds: ['span-1', 'span-1'] },
-    }).success).toBe(false);
+    expect(
+      CognitionInterpretationBatchSchema.safeParse({
+        ...base,
+        windowContentResult: {
+          kind: 'DEFERRED',
+          reasonCode: 'user said their secret is 123',
+          revisitTrigger: 'NEXT_COMPLETE_TURN',
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      CognitionInterpretationBatchSchema.safeParse({
+        ...base,
+        windowBoundaryReview: { ...base.windowBoundaryReview, openClaimSpanIds: ['span-1', 'span-1'] },
+      }).success,
+    ).toBe(false);
   });
 
   it('requires a structurally valid, ordered temporal fact', () => {
@@ -144,18 +154,12 @@ describe('cognition model output schema (F1-04)', () => {
 
   it('covers exactly the six final cognition types in both contracts', () => {
     expect(COGNITION_TYPES).toHaveLength(6);
-    const jsonSchemaTypes = (
-      (COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>)[
-        'interpretations'
-      ] as Record<string, unknown>
-    );
+    const jsonSchemaTypes = (COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>)['interpretations'] as Record<string, unknown>;
     expect(jsonSchemaTypes).toBeDefined();
     const items = jsonSchemaTypes['items'] as Record<string, unknown>;
     const properties = items['properties'] as Record<string, unknown>;
     expect(properties['type']).toEqual({ enum: [...COGNITION_TYPES] });
-    expect(buildProfileSmokeRequest('policy').allowedInfluenceCaps).toBe(
-      TYPE_ALLOWED_INFLUENCE,
-    );
+    expect(buildProfileSmokeRequest('policy').allowedInfluenceCaps).toBe(TYPE_ALLOWED_INFLUENCE);
   });
 
   it('pins the response_format JSON Schema shape (closed object, bounded arrays)', () => {
@@ -164,31 +168,20 @@ describe('cognition model output schema (F1-04)', () => {
     expect(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['required']).toEqual(['interpretations']);
     // P2-03C: every interpretation carries one bounded judgment set whose
     // revision references must be unique members of the request candidate window.
-    const interpretations = (
-      COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>
-    )['interpretations'] as Record<string, unknown>;
+    const interpretations = (COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA['properties'] as Record<string, unknown>)['interpretations'] as Record<string, unknown>;
     const items = interpretations['items'] as Record<string, unknown>;
     expect(items['required']).toContain('relations');
     expect(items['required']).toContain('temporalValidity');
-    const relations = (items['properties'] as Record<string, unknown>)['relations'] as Record<
-      string,
-      unknown
-    >;
+    const relations = (items['properties'] as Record<string, unknown>)['relations'] as Record<string, unknown>;
     expect(relations).toMatchObject({ type: 'array', maxItems: 8, uniqueItems: true });
-    const temporalValidity = (items['properties'] as Record<string, unknown>)[
-      'temporalValidity'
-    ] as Record<string, unknown>;
+    const temporalValidity = (items['properties'] as Record<string, unknown>)['temporalValidity'] as Record<string, unknown>;
     expect(temporalValidity['oneOf']).toHaveLength(4);
   });
 
   it('narrows a request schema to its exact reference windows and permits no relation without candidates', () => {
     const schema = createCognitionInterpretationBatchJsonSchema(buildProfileSmokeRequest('smoke'));
-    const interpretations = (schema['properties'] as Record<string, unknown>)[
-      'interpretations'
-    ] as Record<string, unknown>;
-    const properties = (interpretations['items'] as Record<string, unknown>)[
-      'properties'
-    ] as Record<string, unknown>;
+    const interpretations = (schema['properties'] as Record<string, unknown>)['interpretations'] as Record<string, unknown>;
+    const properties = (interpretations['items'] as Record<string, unknown>)['properties'] as Record<string, unknown>;
 
     expect((properties['targetSpanIds'] as Record<string, unknown>)['items']).toEqual({
       type: 'string',
@@ -216,14 +209,15 @@ describe('cognition model output schema (F1-04)', () => {
     expect(explicitProperties['windowBoundaryReview']).toBeUndefined();
 
     const automatic = createCognitionInterpretationBatchJsonSchema({
-      ...base, triggerKind: 'AUTOMATIC_WINDOW', windowBoundaryConstraint: 'MUST_KEEP_OPEN',
+      ...base,
+      triggerKind: 'AUTOMATIC_WINDOW',
+      windowBoundaryConstraint: 'MUST_KEEP_OPEN',
     });
     const automaticProperties = automatic['properties'] as Record<string, Record<string, unknown>>;
     expect(automatic['required']).toContain('windowContentResult');
     expect(automatic['required']).toContain('windowBoundaryReview');
     expect(automaticProperties['interpretations']?.['minItems']).toBe(0);
-    const review = automaticProperties['windowBoundaryReview']?.['anyOf'] as
-      | Array<Record<string, unknown>> | undefined;
+    const review = automaticProperties['windowBoundaryReview']?.['anyOf'] as Array<Record<string, unknown>> | undefined;
     const reviewProperties = review?.[0]?.['properties'] as Record<string, Record<string, unknown>>;
     expect(reviewProperties['decision']).toEqual({ enum: ['KEEP_OPEN'] });
     expect(reviewProperties['openClaimSpanIds']?.['items']).toMatchObject({
@@ -232,10 +226,11 @@ describe('cognition model output schema (F1-04)', () => {
     expect(reviewProperties['openClaimSpanIds']?.['uniqueItems']).toBe(true);
     expect(reviewProperties['reasonCode']?.['pattern']).toBe('^[A-Z][A-Z0-9_]{0,127}$');
     const file = createCognitionInterpretationBatchJsonSchema({
-      ...base, triggerKind: 'AUTOMATIC_WINDOW', windowBoundaryConstraint: undefined,
+      ...base,
+      triggerKind: 'AUTOMATIC_WINDOW',
+      windowBoundaryConstraint: undefined,
     });
-    expect((file['properties'] as Record<string, unknown>)['windowBoundaryReview'])
-      .toEqual({ type: 'null' });
+    expect((file['properties'] as Record<string, unknown>)['windowBoundaryReview']).toEqual({ type: 'null' });
   });
 
   it('requires only the strict judgment for a consolidation request', () => {
@@ -263,12 +258,8 @@ describe('cognition model output schema (F1-04)', () => {
         },
       ],
     });
-    const interpretations = (schema['properties'] as Record<string, unknown>)[
-      'interpretations'
-    ] as Record<string, unknown>;
-    const properties = (interpretations['items'] as Record<string, unknown>)[
-      'properties'
-    ] as Record<string, unknown>;
+    const interpretations = (schema['properties'] as Record<string, unknown>)['interpretations'] as Record<string, unknown>;
+    const properties = (interpretations['items'] as Record<string, unknown>)['properties'] as Record<string, unknown>;
     const relations = properties['relations'] as Record<string, unknown>;
     const relationObject = relations['items'] as Record<string, unknown>;
     const relationProperties = relationObject['properties'] as Record<string, unknown>;
@@ -279,12 +270,7 @@ describe('cognition model output schema (F1-04)', () => {
       minLength: 1,
       enum: ['candidate-revision-1'],
     });
-    expect(relationObject['required']).toEqual([
-      'revisionId',
-      'kind',
-      'confidence',
-      'explanation',
-    ]);
+    expect(relationObject['required']).toEqual(['revisionId', 'kind', 'confidence', 'explanation']);
     expect(relationProperties['kind']).toEqual({
       enum: [...COGNITION_RELATION_JUDGMENT_KINDS],
     });
@@ -301,12 +287,14 @@ describe('cognition model output schema (F1-04)', () => {
     const batch = fixture('valid-batch.json') as {
       interpretations: Array<Record<string, unknown>>;
     };
-    batch.interpretations[0]!.relations = [{
-      revisionId: 'candidate-revision-1',
-      kind: 'RELATED',
-      confidence: 0.5,
-      explanation: '界'.repeat(342),
-    }];
+    batch.interpretations[0]!.relations = [
+      {
+        revisionId: 'candidate-revision-1',
+        kind: 'RELATED',
+        confidence: 0.5,
+        explanation: '界'.repeat(342),
+      },
+    ];
     expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(false);
   });
 

@@ -53,20 +53,12 @@ export class AgentProviderRegistry {
       if (supported === null) {
         throw new Error(`AGENT_PROVIDER_NOT_IN_CATALOG: ${descriptor.agentType}`);
       }
-      const supportedSurface = supported.surfaces.find(
-        ({ surfaceId }) => surfaceId === descriptor.surfaceId,
-      );
+      const supportedSurface = supported.surfaces.find(({ surfaceId }) => surfaceId === descriptor.surfaceId);
       if (supportedSurface === undefined) {
-        throw new Error(
-          `AGENT_PROVIDER_SURFACE_NOT_IN_CATALOG: ${descriptor.agentType}/${descriptor.surfaceId}`,
-        );
+        throw new Error(`AGENT_PROVIDER_SURFACE_NOT_IN_CATALOG: ${descriptor.agentType}/${descriptor.surfaceId}`);
       }
-      if (!supportedSurface.evidence.some(
-        ({ contractVersion }) => contractVersion === descriptor.contractVersion,
-      )) {
-        throw new Error(
-          `AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED: ${descriptor.agentType}/${descriptor.surfaceId}/${descriptor.contractVersion}`,
-        );
+      if (!supportedSurface.evidence.some(({ contractVersion }) => contractVersion === descriptor.contractVersion)) {
+        throw new Error(`AGENT_PROVIDER_CONTRACT_NOT_EVIDENCED: ${descriptor.agentType}/${descriptor.surfaceId}/${descriptor.contractVersion}`);
       }
       if (entries.has(descriptor.agentType)) {
         throw new Error(`AGENT_PROVIDER_DUPLICATE: ${descriptor.agentType}`);

@@ -16,7 +16,10 @@ export interface InstallationArtifactMaterializer {
   prepareRetained(input: {
     readonly pairId: string;
     readonly executableGenerationId: string;
-    readonly retained: Extract<InstallationLifecyclePayload['launcherControl']['installationState'], { mode: 'UNINSTALLED_DATA_RETAINED' }>['retainedDataGeneration'];
+    readonly retained: Extract<
+      InstallationLifecyclePayload['launcherControl']['installationState'],
+      { mode: 'UNINSTALLED_DATA_RETAINED' }
+    >['retainedDataGeneration'];
   }): PreparedFreshInstall;
   prepareBaseline?(input: {
     readonly pairId: string;

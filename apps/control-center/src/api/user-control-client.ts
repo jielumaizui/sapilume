@@ -10,20 +10,12 @@ import {
 } from '@sapilume/core/control-center/user-control-contract';
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import type { AgentConnectionPreference, ModelRole } from '@sapilume/core/user-control-contract';
-import {
-  UserControlCommandResponseSchema,
-  type Locale,
-} from '@sapilume/core/user-control-contract';
+import { UserControlCommandResponseSchema, type Locale } from '@sapilume/core/user-control-contract';
 import {
   EvidenceAnswerQualificationStatusResponseSchema,
   type EvidenceAnswerQualificationStatusResponse,
 } from '@sapilume/core/control-center/context-contract';
-import {
-  ApiCommandError,
-  BrowserSessionTransport,
-  browserSessionTransport,
-  type ApiPath,
-} from './transport';
+import { ApiCommandError, type BrowserSessionTransport, browserSessionTransport, type ApiPath } from './transport';
 
 export class UserControlClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -44,10 +36,7 @@ export class UserControlClient {
     return this.userControlCommand('/api/v1/user-control/onboarding/restart');
   }
 
-  setAgentConnectionPreference(
-    agentRegistrationId: string,
-    preference: AgentConnectionPreference,
-  ) {
+  setAgentConnectionPreference(agentRegistrationId: string, preference: AgentConnectionPreference) {
     return this.agentsCommand('/api/v1/user-control/agents/preference', {
       agentRegistrationId,
       preference,
@@ -63,111 +52,85 @@ export class UserControlClient {
   }
 
   configurationCatalog() {
-    return this.transport.read(
-      ConfigurationCatalogResponseSchema,
-      '/api/v1/configuration/catalog',
-    ).then((response) => response.entries);
+    return this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog').then((response) => response.entries);
   }
 
   configurationHistory(key: string) {
-    return this.transport.read(
-      ConfigurationHistoryResponseSchema,
-      '/api/v1/configuration/history',
-      { key },
-    ).then((response) => response.revisions);
+    return this.transport.read(ConfigurationHistoryResponseSchema, '/api/v1/configuration/history', { key }).then((response) => response.revisions);
   }
 
   changeConfiguration(changes: Array<{ key: string; value: number; expectedRevision: number }>) {
-    return this.transport.enqueueCommand('configuration', async () =>
-      ConfigurationCatalogResponseSchema.parse(
-        await this.transport.command('/api/v1/configuration/changes', { changes }),
-      ).entries,
+    return this.transport.enqueueCommand(
+      'configuration',
+      async () => ConfigurationCatalogResponseSchema.parse(await this.transport.command('/api/v1/configuration/changes', { changes })).entries,
     );
   }
 
   resetConfiguration(key: string, expectedRevision: number) {
-    return this.transport.enqueueCommand('configuration', async () =>
-      ConfigurationCatalogResponseSchema.parse(
-        await this.transport.command('/api/v1/configuration/reset', {
-          key,
-          expectedRevision,
-        }),
-      ).entries,
+    return this.transport.enqueueCommand(
+      'configuration',
+      async () =>
+        ConfigurationCatalogResponseSchema.parse(
+          await this.transport.command('/api/v1/configuration/reset', {
+            key,
+            expectedRevision,
+          }),
+        ).entries,
     );
   }
 
   modelProfilesOverview(): Promise<ModelProfilesOverviewResponse['profiles']> {
-    return this.transport.read(
-      ModelProfilesOverviewResponseSchema,
-      '/api/v1/model-profiles',
-    ).then((response) => response.profiles);
+    return this.transport.read(ModelProfilesOverviewResponseSchema, '/api/v1/model-profiles').then((response) => response.profiles);
   }
 
   modelProfile(role: ModelRole): Promise<ModelProfileView | null> {
-    return this.transport.read(
-      ModelProfileResponseSchema,
-      `/api/v1/model-profiles/${role.toLowerCase()}`,
-    ).then((response) => response.profile);
+    return this.transport.read(ModelProfileResponseSchema, `/api/v1/model-profiles/${role.toLowerCase()}`).then((response) => response.profile);
   }
 
-  saveModelProfile(input: {
-    role: 'LLM';
-    profileId?: string | undefined;
-    expectedGeneration?: number | undefined;
-    endpointUrl: string;
-    modelId: string;
-    credential:
-      | { action: 'keep' }
-      | { action: 'set'; secret: string }
-      | { action: 'clear' };
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-    timeoutMs: number;
-  } | {
-    role: 'EMBEDDING';
-    profileId?: string | undefined;
-    expectedGeneration?: number | undefined;
-    endpointUrl: string;
-    modelId: string;
-    credential:
-      | { action: 'keep' }
-      | { action: 'set'; secret: string }
-      | { action: 'clear' };
-    dimension: number;
-    timeoutMs: number;
-  } | {
-    role: 'RERANKER';
-    profileId?: string | undefined;
-    expectedGeneration?: number | undefined;
-    endpointUrl: string;
-    modelId: string;
-    credential:
-      | { action: 'keep' }
-      | { action: 'set'; secret: string }
-      | { action: 'clear' };
-    candidateLimit: number;
-    timeoutMs: number;
-  }): Promise<ModelProfileView> {
+  saveModelProfile(
+    input:
+      | {
+          role: 'LLM';
+          profileId?: string | undefined;
+          expectedGeneration?: number | undefined;
+          endpointUrl: string;
+          modelId: string;
+          credential: { action: 'keep' } | { action: 'set'; secret: string } | { action: 'clear' };
+          inputBudgetTokens: number;
+          outputBudgetTokens: number;
+          timeoutMs: number;
+        }
+      | {
+          role: 'EMBEDDING';
+          profileId?: string | undefined;
+          expectedGeneration?: number | undefined;
+          endpointUrl: string;
+          modelId: string;
+          credential: { action: 'keep' } | { action: 'set'; secret: string } | { action: 'clear' };
+          dimension: number;
+          timeoutMs: number;
+        }
+      | {
+          role: 'RERANKER';
+          profileId?: string | undefined;
+          expectedGeneration?: number | undefined;
+          endpointUrl: string;
+          modelId: string;
+          credential: { action: 'keep' } | { action: 'set'; secret: string } | { action: 'clear' };
+          candidateLimit: number;
+          timeoutMs: number;
+        },
+  ): Promise<ModelProfileView> {
     const { role, ...command } = input;
-    return this.profileCommand(
-      `/api/v1/model-profiles/${role.toLowerCase()}`,
-      command,
-      'PUT',
-      'SAVE',
-      role,
-    );
+    return this.profileCommand(`/api/v1/model-profiles/${role.toLowerCase()}`, command, 'PUT', 'SAVE', role);
   }
 
   smokeModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand(
-      `/api/v1/model-profiles/${role.toLowerCase()}/smoke`, input, 'POST', 'SMOKE', role,
-    );
+    return this.profileCommand(`/api/v1/model-profiles/${role.toLowerCase()}/smoke`, input, 'POST', 'SMOKE', role);
   }
 
   activateModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {
-    return this.profileCommand(
-      `/api/v1/model-profiles/${role.toLowerCase()}/activate`, input, 'POST', 'ACTIVATE', role,
-    );
+    return this.profileCommand(`/api/v1/model-profiles/${role.toLowerCase()}/activate`, input, 'POST', 'ACTIVATE', role);
   }
 
   vectorIndexStatus(): Promise<VectorIndexStatusResponse> {
@@ -176,26 +139,15 @@ export class UserControlClient {
 
   rebuildVectorIndex(): Promise<VectorIndexStatusResponse> {
     return this.transport.enqueueCommand('vector-index', async () =>
-      VectorIndexStatusResponseSchema.parse(
-        await this.transport.command('/api/v1/vector-index/rebuild', {}),
-      ),
+      VectorIndexStatusResponseSchema.parse(await this.transport.command('/api/v1/vector-index/rebuild', {})),
     );
   }
 
-  evidenceAnswerQualificationStatus(
-    signal?: AbortSignal,
-  ): Promise<EvidenceAnswerQualificationStatusResponse> {
-    return this.transport.read(
-      EvidenceAnswerQualificationStatusResponseSchema,
-      '/api/v1/evidence-answer/qualification',
-      undefined,
-      signal,
-    );
+  evidenceAnswerQualificationStatus(signal?: AbortSignal): Promise<EvidenceAnswerQualificationStatusResponse> {
+    return this.transport.read(EvidenceAnswerQualificationStatusResponseSchema, '/api/v1/evidence-answer/qualification', undefined, signal);
   }
 
-  qualifyEvidenceAnswer(
-    modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS',
-  ): Promise<EvidenceAnswerQualificationStatusResponse> {
+  qualifyEvidenceAnswer(modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS'): Promise<EvidenceAnswerQualificationStatusResponse> {
     return this.transport.enqueueCommand('evidence-answer-qualification', async () =>
       EvidenceAnswerQualificationStatusResponseSchema.parse(
         await this.transport.command('/api/v1/evidence-answer/qualification', {
@@ -206,17 +158,14 @@ export class UserControlClient {
   }
 
   private userControlCommand(path: ApiPath, body?: unknown) {
-    return this.transport.enqueueCommand('user-control', async () =>
-      UserControlCommandResponseSchema.parse(
-        await this.transport.command(path, body),
-      ).userControl,
+    return this.transport.enqueueCommand(
+      'user-control',
+      async () => UserControlCommandResponseSchema.parse(await this.transport.command(path, body)).userControl,
     );
   }
 
   private agentsCommand(path: ApiPath, body?: unknown) {
-    return this.transport.enqueueCommand('agents', async () =>
-      AgentsCommandResponseSchema.parse(await this.transport.command(path, body)),
-    );
+    return this.transport.enqueueCommand('agents', async () => AgentsCommandResponseSchema.parse(await this.transport.command(path, body)));
   }
 
   private profileCommand(
@@ -227,9 +176,7 @@ export class UserControlClient {
     role: ModelRole,
   ): Promise<ModelProfileView> {
     return this.transport.enqueueCommand(`model-profile:${role}`, async () => {
-      const { profile } = ModelProfileResponseSchema.parse(
-        await this.transport.command(path, input, method),
-      );
+      const { profile } = ModelProfileResponseSchema.parse(await this.transport.command(path, input, method));
       if (profile === null) {
         throw new ApiCommandError(`MODEL_PROFILE_${operation}_FAILED`, 500, undefined);
       }

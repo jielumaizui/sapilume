@@ -1,15 +1,19 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 
-const WINDOWS_CODEX_SCRIPT = Buffer.from(`
+const WINDOWS_CODEX_SCRIPT = Buffer.from(
+  `
 $ErrorActionPreference = 'Stop'
 $codexArguments = @((ConvertFrom-Json $env:SAPILUME_CODEX_ARGS_JSON))
 $codexCommand = Get-Command codex -CommandType Application,ExternalScript -ErrorAction Stop | Select-Object -First 1
 & $codexCommand.Source @codexArguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-`, 'utf16le').toString('base64');
+`,
+  'utf16le',
+).toString('base64');
 
-const WINDOWS_CODEX_VERSION_SCRIPT = Buffer.from(`
+const WINDOWS_CODEX_VERSION_SCRIPT = Buffer.from(
+  `
 $ErrorActionPreference = 'Stop'
 $codexCommand = Get-Command codex -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($null -eq $codexCommand) {
@@ -19,7 +23,9 @@ if ($null -eq $codexCommand) {
 $versionOutput = & $codexCommand.Source --version | Out-String
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 [pscustomobject]@{ found = $true; output = $versionOutput.Trim() } | ConvertTo-Json -Compress
-`, 'utf16le').toString('base64');
+`,
+  'utf16le',
+).toString('base64');
 
 export interface CodexProcessInvocation {
   readonly executable: string;
@@ -43,22 +49,8 @@ export function codexProcessInvocation(input: {
     return { executable: 'codex', args: input.args, env };
   }
   return {
-    executable: win32.join(
-      input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    ),
-    args: [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-EncodedCommand',
-      WINDOWS_CODEX_SCRIPT,
-    ],
+    executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_CODEX_SCRIPT],
     env: {
       ...env,
       SAPILUME_CODEX_ARGS_JSON: JSON.stringify(input.args),
@@ -118,54 +110,39 @@ export async function probeCodexCliVersion(input: {
       executable: input.executable,
     });
     return new Promise((resolve) => {
-      execFile(
-        invocation.executable,
-        invocation.args,
-        { env: invocation.env, timeout: input.timeoutMs, windowsHide: true },
-        (error, stdout) => {
-          if (error === null) {
-            resolve({ versionOutput: stdout, error: null });
-            return;
-          }
-          resolve(
-            (error as NodeJS.ErrnoException).code === 'ENOENT'
-              ? { versionOutput: null, error: null }
-              : { versionOutput: null, error: error.message },
-          );
-        },
-      );
+      execFile(invocation.executable, invocation.args, { env: invocation.env, timeout: input.timeoutMs, windowsHide: true }, (error, stdout) => {
+        if (error === null) {
+          resolve({ versionOutput: stdout, error: null });
+          return;
+        }
+        resolve((error as NodeJS.ErrnoException).code === 'ENOENT' ? { versionOutput: null, error: null } : { versionOutput: null, error: error.message });
+      });
     });
   }
 
   const invocation = codexProcessInvocation({ args: [], codexHome: input.codexHome });
-  const args = invocation.args.map((argument, index) =>
-    index === invocation.args.length - 1 ? WINDOWS_CODEX_VERSION_SCRIPT : argument);
+  const args = invocation.args.map((argument, index) => (index === invocation.args.length - 1 ? WINDOWS_CODEX_VERSION_SCRIPT : argument));
   return new Promise((resolve) => {
-    execFile(
-      invocation.executable,
-      args,
-      { env: invocation.env, timeout: input.timeoutMs, windowsHide: true },
-      (error, stdout) => {
-        if (error !== null) {
-          resolve({ versionOutput: null, error: error.message });
-          return;
+    execFile(invocation.executable, args, { env: invocation.env, timeout: input.timeoutMs, windowsHide: true }, (error, stdout) => {
+      if (error !== null) {
+        resolve({ versionOutput: null, error: error.message });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout) as { found?: unknown; output?: unknown };
+        if (parsed.found === false && parsed.output === null) {
+          resolve({ versionOutput: null, error: null });
+        } else if (parsed.found === true && typeof parsed.output === 'string') {
+          resolve({ versionOutput: parsed.output, error: null });
+        } else {
+          resolve({ versionOutput: null, error: 'CODEX_VERSION_PROBE_OUTPUT_INVALID' });
         }
-        try {
-          const parsed = JSON.parse(stdout) as { found?: unknown; output?: unknown };
-          if (parsed.found === false && parsed.output === null) {
-            resolve({ versionOutput: null, error: null });
-          } else if (parsed.found === true && typeof parsed.output === 'string') {
-            resolve({ versionOutput: parsed.output, error: null });
-          } else {
-            resolve({ versionOutput: null, error: 'CODEX_VERSION_PROBE_OUTPUT_INVALID' });
-          }
-        } catch (errorValue) {
-          resolve({
-            versionOutput: null,
-            error: errorValue instanceof Error ? errorValue.message : String(errorValue),
-          });
-        }
-      },
-    );
+      } catch (errorValue) {
+        resolve({
+          versionOutput: null,
+          error: errorValue instanceof Error ? errorValue.message : String(errorValue),
+        });
+      }
+    });
   });
 }

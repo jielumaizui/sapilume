@@ -22,22 +22,15 @@ const completedUserControlStateSchema = z
   })
   .strict();
 
-export const UserControlStateSchema = z.discriminatedUnion('onboardingStep', [
-  incompleteUserControlStateSchema,
-  completedUserControlStateSchema,
-]);
+export const UserControlStateSchema = z.discriminatedUnion('onboardingStep', [incompleteUserControlStateSchema, completedUserControlStateSchema]);
 export type UserControlState = z.infer<typeof UserControlStateSchema>;
 
 export const UserControlLocaleCommandSchema = z.object({ locale: LocaleSchema }).strict();
 
 export const UserControlEmptyCommandSchema = z.object({}).strict();
 
-export const UserControlCommandResponseSchema = z
-  .object({ userControl: UserControlStateSchema })
-  .strict();
-export type UserControlCommandResponse = z.infer<
-  typeof UserControlCommandResponseSchema
->;
+export const UserControlCommandResponseSchema = z.object({ userControl: UserControlStateSchema }).strict();
+export type UserControlCommandResponse = z.infer<typeof UserControlCommandResponseSchema>;
 
 /**
  * Open, stable identifier for an external Agent product. Release support is
@@ -95,9 +88,7 @@ export const LocalAgentBindingSchema = z
   .strict();
 export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>;
 
-export const AgentRebindCommandSchema = z
-  .object({ agentRegistrationId: z.string().min(1) })
-  .strict();
+export const AgentRebindCommandSchema = z.object({ agentRegistrationId: z.string().min(1) }).strict();
 
 /** The first Sapilume ModelRole specialization: the OpenAI-compatible LLM. */
 export const ModelAdapterKindSchema = z.enum(['OPENAI_COMPATIBLE']);
@@ -162,10 +153,7 @@ export function freezeModelDestination(endpointUrl: string): ModelDestinationPol
 }
 
 /** The send-time drift check: the request URL must still equal the frozen destination. */
-export function modelDestinationMatches(
-  endpointUrl: string,
-  destination: ModelDestinationPolicy,
-): boolean {
+export function modelDestinationMatches(endpointUrl: string, destination: ModelDestinationPolicy): boolean {
   const frozen = freezeModelDestination(endpointUrl);
   return frozen !== null && canonicalModelDestinationJson(frozen) === canonicalModelDestinationJson(destination);
 }
@@ -188,12 +176,7 @@ export function parseModelDestinationJson(destinationJson: string): ModelDestina
   return ModelDestinationPolicySchema.parse(JSON.parse(destinationJson));
 }
 
-export const CognitionModelProfileStateSchema = z.enum([
-  'candidate',
-  'verified',
-  'active',
-  'retired',
-]);
+export const CognitionModelProfileStateSchema = z.enum(['candidate', 'verified', 'active', 'retired']);
 export type CognitionModelProfileState = z.infer<typeof CognitionModelProfileStateSchema>;
 
 export const MODEL_PROFILE_TIMEOUT_MS_DEFAULT = 30_000;

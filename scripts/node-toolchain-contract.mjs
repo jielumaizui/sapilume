@@ -60,22 +60,22 @@ function inventoryFileEntry(path, descriptor) {
 }
 
 export function runtimeInventoryBytes(files) {
-  return Buffer.from(
-    `{"files":[${files.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"schema":"NODE_RUNTIME_FILES_V1"}`,
-    'utf8',
-  );
+  return Buffer.from(`{"files":[${files.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"schema":"NODE_RUNTIME_FILES_V1"}`, 'utf8');
 }
 
 export function pnpmInventoryBytes(files) {
-  return Buffer.from(
-    `{"files":[${files.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"schema":"PNPM_TOOL_FILES_V1"}`,
-    'utf8',
-  );
+  return Buffer.from(`{"files":[${files.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"schema":"PNPM_TOOL_FILES_V1"}`, 'utf8');
 }
 
 export function toolchainInventoryBytes(inventory) {
-  return Buffer.from(
-    `{"arch":${json(inventory.arch)},"nodeVersion":${json(NODE_VERSION)},"platform":${json(inventory.platform)},"pnpmFiles":[${inventory.pnpmFiles.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"pnpmVersion":${json(PNPM_VERSION)},"runtimeFiles":[${inventory.runtimeFiles.map((file) => inventoryFileEntry(file.path, file)).join(',')}],"schema":"NODE_TOOLCHAIN_INVENTORY_V1"}`,
-    'utf8',
-  );
+  const fields = [
+    `{"arch":${json(inventory.arch)}`,
+    `,"nodeVersion":${json(NODE_VERSION)}`,
+    `,"platform":${json(inventory.platform)}`,
+    `,"pnpmFiles":[${inventory.pnpmFiles.map((file) => inventoryFileEntry(file.path, file)).join(',')}]`,
+    `,"pnpmVersion":${json(PNPM_VERSION)}`,
+    `,"runtimeFiles":[${inventory.runtimeFiles.map((file) => inventoryFileEntry(file.path, file)).join(',')}]`,
+    ',"schema":"NODE_TOOLCHAIN_INVENTORY_V1"}',
+  ];
+  return Buffer.from(fields.join(''), 'utf8');
 }

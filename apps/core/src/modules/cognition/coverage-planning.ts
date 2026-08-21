@@ -103,10 +103,7 @@ export function planStreamWindow(input: {
   let spans = first.revisions.length;
   for (const turn of turns.slice(1)) {
     const nextTokens = turnTokens(turn, 0, input.splitRevision);
-    if (
-      tokens + nextTokens > input.targetTokens ||
-      spans + turn.revisions.length > input.maxSpans
-    ) {
+    if (tokens + nextTokens > input.targetTokens || spans + turn.revisions.length > input.maxSpans) {
       break;
     }
     picked.push(turn);
@@ -131,10 +128,7 @@ export function planStreamWindow(input: {
 
 /** The overlap context of the previous window's last turn: whole revisions
  * within the overlap budget, context only — never coverage. */
-export function packOverlapUnits(
-  units: readonly CoverageUnitFacts[],
-  overlapTokens: number,
-): readonly CoverageUnitFacts[] {
+export function packOverlapUnits(units: readonly CoverageUnitFacts[], overlapTokens: number): readonly CoverageUnitFacts[] {
   const picked: CoverageUnitFacts[] = [];
   let tokens = 0;
   for (const unit of units) {
@@ -171,15 +165,8 @@ export function planFileWindow(input: {
   return { kind: 'WINDOW', units: picked, coveredCount: picked.length };
 }
 
-function turnTokens(
-  turn: CoverageTurnFacts,
-  partialThroughOrdinal: number,
-  splitRevision: (unit: CoverageUnitFacts) => readonly CoverageUnitFacts[],
-): number {
-  return effectiveUnits(turn, partialThroughOrdinal, splitRevision).reduce(
-    (sum, unit) => sum + unit.estimatedTokens,
-    0,
-  );
+function turnTokens(turn: CoverageTurnFacts, partialThroughOrdinal: number, splitRevision: (unit: CoverageUnitFacts) => readonly CoverageUnitFacts[]): number {
+  return effectiveUnits(turn, partialThroughOrdinal, splitRevision).reduce((sum, unit) => sum + unit.estimatedTokens, 0);
 }
 
 function effectiveUnitCount(
@@ -305,15 +292,11 @@ function chunkOversizedTurn(
     coveredThroughSeq: cursor,
     partialThroughOrdinal: partial,
     lastTurnSourceId: turn.sourceId,
-    boundaryCloseAllowed:
-      partial === 0 && cursor === turn.revisions.at(-1)?.sequence,
+    boundaryCloseAllowed: partial === 0 && cursor === turn.revisions.at(-1)?.sequence,
   };
 }
 
-function structuralTurnHole(
-  turn: CoverageTurnFacts,
-  unit: CoverageUnitFacts,
-): Extract<StreamWindowPlan, { readonly kind: 'STRUCTURAL_HOLE' }> {
+function structuralTurnHole(turn: CoverageTurnFacts, unit: CoverageUnitFacts): Extract<StreamWindowPlan, { readonly kind: 'STRUCTURAL_HOLE' }> {
   return {
     kind: 'STRUCTURAL_HOLE',
     unit,

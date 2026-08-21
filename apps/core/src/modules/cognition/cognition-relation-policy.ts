@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EvidenceBundle } from '../source-evidence/source-evidence-contract.js';
-import {
-  COGNITION_RELATION_CANDIDATE_LIMIT,
-  CognitionStateCorrupt,
-  type CognitionTargetSpanRef,
-} from './cognition-contract.js';
+import { COGNITION_RELATION_CANDIDATE_LIMIT, CognitionStateCorrupt, type CognitionTargetSpanRef } from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import {
   temporalValidityEquals,
@@ -25,11 +21,7 @@ import {
   type ProposalDecisionReinforced,
   type ProposalDecisionMerged,
 } from './cognition-orchestration-internals.js';
-import type {
-  CognitionOperationRecord,
-  CognitionProposalRecord,
-  CognitionRevisionHeadRecord,
-} from './cognition-persistence-contract.js';
+import type { CognitionOperationRecord, CognitionProposalRecord, CognitionRevisionHeadRecord } from './cognition-persistence-contract.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 
 const APPLICABILITY_DIMENSIONS = [
@@ -41,10 +33,7 @@ const APPLICABILITY_DIMENSIONS = [
 ] as const satisfies readonly (keyof ApplicabilityProfile)[];
 
 /** True only when every constraint is within the parent and at least one is stricter. */
-export function isStrictApplicabilityNarrowing(
-  candidate: ApplicabilityProfile,
-  parent: ApplicabilityProfile,
-): boolean {
+export function isStrictApplicabilityNarrowing(candidate: ApplicabilityProfile, parent: ApplicabilityProfile): boolean {
   let stricter = false;
   for (const dimension of APPLICABILITY_DIMENSIONS) {
     const candidateValues = new Set(candidate[dimension]);
@@ -53,10 +42,7 @@ export function isStrictApplicabilityNarrowing(
       if (candidateValues.size > 0) stricter = true;
       continue;
     }
-    if (
-      candidateValues.size === 0 ||
-      [...candidateValues].some((value) => !parentValues.has(value))
-    ) {
+    if (candidateValues.size === 0 || [...candidateValues].some((value) => !parentValues.has(value))) {
       return false;
     }
     if (candidateValues.size < parentValues.size) stricter = true;
@@ -107,9 +93,7 @@ export class CognitionRelationPolicy {
     }
     const basis = this.dependencies.repository.listRevisionBasisRefs(head.revisionId);
     const refs = this.provenance.resolve(basis);
-    return refs.length === basis.length && !this.provenance.barrierTripped(refs, 0)
-      ? { head, basisRefs: refs }
-      : null;
+    return refs.length === basis.length && !this.provenance.barrierTripped(refs, 0) ? { head, basisRefs: refs } : null;
   }
 
   decideProposalCommit(
@@ -155,19 +139,13 @@ export class CognitionRelationPolicy {
     if (sameClaims.length > 0) {
       if (sameClaims.length !== claims.length) throw new CognitionStateCorrupt();
       const verifiedParents = sameClaims.map((claim) => {
-        const verified = this.verifiedCandidateHead(
-          claim.revisionId,
-          finalType,
-          admitted.interpretation.temporalValidity,
-        );
+        const verified = this.verifiedCandidateHead(claim.revisionId, finalType, admitted.interpretation.temporalValidity);
         if (verified === null) throw new CognitionStateCorrupt();
         return verified;
       });
       if (verifiedParents.length === 1) {
         const parent = verifiedParents[0]!;
-        const decision = this.planReinforcement(
-          parent.head, parent.basisRefs, input, identity, existing,
-        );
+        const decision = this.planReinforcement(parent.head, parent.basisRefs, input, identity, existing);
         batch.byIdentity.set(identity, parent.head.cognitionId);
         return decision;
       }
@@ -181,11 +159,7 @@ export class CognitionRelationPolicy {
       type: finalType,
       limit: COGNITION_RELATION_CANDIDATE_LIMIT,
     })) {
-      const verified = this.verifiedCandidateHead(
-        candidate.revisionId,
-        finalType,
-        admitted.interpretation.temporalValidity,
-      );
+      const verified = this.verifiedCandidateHead(candidate.revisionId, finalType, admitted.interpretation.temporalValidity);
       if (verified === null || digestOfStatement(verified.head.statement) !== statementDigest) continue;
       const decision = this.planReinforcement(verified.head, verified.basisRefs, input, identity, existing);
       batch.byIdentity.set(identity, verified.head.cognitionId);
@@ -205,11 +179,7 @@ export class CognitionRelationPolicy {
           explanation: claim.explanation,
           confidence: claim.confidence,
           admitted: admissible,
-          rejectionReasonCode: admissible
-            ? null
-            : verified === null
-              ? 'RELATION_TARGET_NOT_CURRENT_OR_READABLE'
-              : 'RELATION_TYPE_INADMISSIBLE',
+          rejectionReasonCode: admissible ? null : verified === null ? 'RELATION_TARGET_NOT_CURRENT_OR_READABLE' : 'RELATION_TYPE_INADMISSIBLE',
         });
       }
     }
@@ -280,8 +250,7 @@ export class CognitionRelationPolicy {
     identity: string,
     existingProposal: CognitionProposalRecord | null,
   ): ProposalDecisionMerged {
-    const parents = [...verifiedParents].map((entry) => entry.head)
-      .sort((left, right) => left.revisionId.localeCompare(right.revisionId));
+    const parents = [...verifiedParents].map((entry) => entry.head).sort((left, right) => left.revisionId.localeCompare(right.revisionId));
     if (new Set(parents.map((parent) => parent.cognitionId)).size !== parents.length) {
       throw new CognitionStateCorrupt();
     }
@@ -312,10 +281,7 @@ export class CognitionRelationPolicy {
     };
   }
 
-  recallRequestCandidates(
-    operation: CognitionOperationRecord,
-    bundle: EvidenceBundle,
-  ): CognitionModelCandidateRevision[] {
+  recallRequestCandidates(operation: CognitionOperationRecord, bundle: EvidenceBundle): CognitionModelCandidateRevision[] {
     const targetSpanIds = new Set(operation.targetSpanRefs.map((ref) => ref.evidenceSpanId));
     const seen = new Set<string>();
     const candidates: CognitionModelCandidateRevision[] = [];
@@ -352,10 +318,7 @@ function relationAdmissible(
   if (sourceType === 'ProcedureHypothesis') return false;
   if (relation === 'CONTRADICTS') return sourceType === 'WorldClaim' && target.type === 'WorldClaim';
   if (relation === 'NARROWS') {
-    return sourceType === target.type && isStrictApplicabilityNarrowing(
-      admitted.interpretation.applicability,
-      target.applicability,
-    );
+    return sourceType === target.type && isStrictApplicabilityNarrowing(admitted.interpretation.applicability, target.applicability);
   }
   if (relation === 'REFINES' || relation === 'SUPERSEDES') return sourceType === target.type;
   if (relation === 'APPLIES_TO') return sourceType === 'UserDirective' || sourceType === 'UserDecision';

@@ -5,41 +5,47 @@ import { spawnSync } from 'node:child_process';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
 const MUTATIONS = [
-  ['mutable checkout action', '.github/workflows/p2-windows-reusable.yml',
-    'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@v4'],
-  ['missing ARM64 runner', '.github/workflows/p2-windows-reusable.yml',
-    '          - windows-11-arm\n', ''],
-  ['long receipt retention', '.github/workflows/p2-windows-reusable.yml',
-    'retention-days: 1', 'retention-days: 30'],
-  ['write workflow permission', '.github/workflows/p2-windows-reusable.yml',
-    'permissions:\n  contents: read', 'permissions:\n  contents: write'],
-  ['repository secret reference', '.github/workflows/p2-windows-reusable.yml',
-    "      SAPILUME_ALLOW_WINDOWS_CI: '1'", "      SAPILUME_ALLOW_WINDOWS_CI: ${{ secrets.SAPILUME_CI }}"],
-  ['cross-commit receipt artifact', '.github/workflows/p2-windows-reusable.yml',
+  ['mutable checkout action', '.github/workflows/p2-windows-reusable.yml', 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@v4'],
+  ['missing ARM64 runner', '.github/workflows/p2-windows-reusable.yml', '          - windows-11-arm\n', ''],
+  ['long receipt retention', '.github/workflows/p2-windows-reusable.yml', 'retention-days: 1', 'retention-days: 30'],
+  ['write workflow permission', '.github/workflows/p2-windows-reusable.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: write'],
+  [
+    'repository secret reference',
+    '.github/workflows/p2-windows-reusable.yml',
+    "      SAPILUME_ALLOW_WINDOWS_CI: '1'",
+    '      SAPILUME_ALLOW_WINDOWS_CI: ${{ secrets.SAPILUME_CI }}',
+  ],
+  [
+    'cross-commit receipt artifact',
+    '.github/workflows/p2-windows-reusable.yml',
     'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}',
-    'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.ref }}'],
-  ['deleted workflow trigger', '.github/workflows/p2-cline-windows.yml',
-    "      - 'apps/core/src/composition/**'", "      - 'apps/core/src/composition/installer.ts'"],
-  ['POSIX PATH on Windows', 'scripts/p2-gate-runtime.mjs',
-    'prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? \'\')',
-    '`${dirname(nodeExecutable)}:${process.env.PATH ?? \'\'}`'],
-  ['tar-only Node headers', 'scripts/prepare-node-build-headers.mjs',
+    'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.ref }}',
+  ],
+  [
+    'deleted workflow trigger',
+    '.github/workflows/p2-cline-windows.yml',
+    "      - 'apps/core/src/composition/**'",
+    "      - 'apps/core/src/composition/installer.ts'",
+  ],
+  [
+    'POSIX PATH on Windows',
+    'scripts/p2-gate-runtime.mjs',
+    "prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? '')",
+    "`${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`",
+  ],
+  [
+    'tar-only Node headers',
+    'scripts/prepare-node-build-headers.mjs',
     'extractNodeSelection(archive, layout, selected, staging, fail)',
-    "extractTarSelection(archive, 'J', selected, staging, fail)"],
-  ['platform performance omitted', 'package.json',
-    ' && pnpm test:performance:p2-platform-reliability', ''],
-  ['portable performance child omitted', 'scripts/p2-platform-reliability-gate.mjs',
-    "  'p2-portable-gate.mjs',\n", ''],
-  ['lifecycle performance child omitted', 'scripts/p2-platform-reliability-gate.mjs',
-    "  'p2-lifecycle-gate.mjs',\n", ''],
-  ['restore performance child omitted', 'scripts/p2-platform-reliability-gate.mjs',
-    "  'p2-restore-gate.mjs',\n", ''],
-  ['package performance child omitted', 'scripts/p2-platform-reliability-gate.mjs',
-    "  'p2-package-gate.mjs',\n", ''],
-  ['diagnostics performance child omitted', 'scripts/p2-platform-reliability-gate.mjs',
-    "  'p2-diagnostics-gate.mjs',\n", ''],
-  ['platform closure omitted', 'scripts/p2-06-local-gate.mjs',
-    "  ['check:p2-platform-reliability'],\n", ''],
+    "extractTarSelection(archive, 'J', selected, staging, fail)",
+  ],
+  ['platform performance omitted', 'package.json', ' && pnpm test:performance:p2-platform-reliability', ''],
+  ['portable performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-portable-gate.mjs',", ''],
+  ['lifecycle performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-lifecycle-gate.mjs',", ''],
+  ['restore performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-restore-gate.mjs',", ''],
+  ['package performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-package-gate.mjs',", ''],
+  ['diagnostics performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-diagnostics-gate.mjs'", ''],
+  ['platform closure omitted', 'scripts/p2-06-local-gate.mjs', "['check:p2-platform-reliability'],", ''],
 ];
 
 function replaceExactly(source, search, replacement, name) {
@@ -52,7 +58,9 @@ function replaceExactly(source, search, replacement, name) {
 
 function check(root) {
   return spawnSync(process.execPath, [join(root, 'scripts/check-p2-platform-reliability.mjs'), '--root', root], {
-    cwd: root, encoding: 'utf8', maxBuffer: 1024 * 1024,
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 1024 * 1024,
   });
 }
 
@@ -66,8 +74,7 @@ try {
   for (const directory of ['apps', 'packages']) {
     cpSync(join(SOURCE_ROOT, directory), join(scratch, directory), {
       recursive: true,
-      filter: (source) => !source.split(sep).some((segment) =>
-        ['node_modules', 'dist', 'coverage'].includes(segment)),
+      filter: (source) => !source.split(sep).some((segment) => ['node_modules', 'dist', 'coverage'].includes(segment)),
     });
   }
   const baseline = check(scratch);

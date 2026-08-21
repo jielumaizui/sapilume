@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 interface SecureNativeFiles {
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
-  readFile(path: string, maxBytes: number): {
+  readFile(
+    path: string,
+    maxBytes: number,
+  ): {
     readonly content: string;
     readonly dev: bigint;
     readonly ino: bigint;
@@ -19,7 +22,14 @@ interface SecureNativeFiles {
   describePublishDirectory(path: string): NativeDirectoryIdentity;
   ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;
   createOwnerOnlyDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
-  publishOwnerOnlyDirectory(stagingPath: string, destinationPath: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): NativeDirectoryIdentity;
+  publishOwnerOnlyDirectory(
+    stagingPath: string,
+    destinationPath: string,
+    dev: bigint,
+    ino: bigint,
+    parentDev: bigint,
+    parentIno: bigint,
+  ): NativeDirectoryIdentity;
   ensureOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
   createOwnerOnlyScratchDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
   describeOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
@@ -27,23 +37,9 @@ interface SecureNativeFiles {
   createOwnerOnlyRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
   createOwnerOnlyScratchRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
   stabilizeOwnerOnlyScratchRegularFile(path: string, requireSingleLink: boolean): NativeRegularFileIdentity;
-  openOwnerOnlyRegularFile(
-    path: string,
-    dev: bigint,
-    ino: bigint,
-    size: number,
-    mtimeNs: bigint,
-    requireSingleLink: boolean,
-  ): number;
+  openOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, requireSingleLink: boolean): number;
   removeOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint): void;
-  removeOwnerOnlyArtifactRegularFile(
-    path: string,
-    dev: bigint,
-    ino: bigint,
-    size: number,
-    mtimeNs: bigint,
-    executable: boolean,
-  ): void;
+  removeOwnerOnlyArtifactRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, executable: boolean): void;
   ownerOnlyLeafIsAbsent(path: string, dev: bigint, ino: bigint): boolean;
   publishOwnerOnlyRegularFile(
     stagingPath: string,
@@ -68,13 +64,7 @@ interface SecureNativeFiles {
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
   describeWindowsCoreTask(definitionRef: string): WindowsCoreTaskRecord | null;
-  installWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
+  installWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   replaceWindowsCoreTaskIfExact(
     definitionRef: string,
     previousProgram: string,
@@ -86,27 +76,9 @@ interface SecureNativeFiles {
     workingDirectory: string,
     metadata: string,
   ): void;
-  runWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
-  stopWindowsCoreTask(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
-  removeWindowsCoreTaskIfExact(
-    definitionRef: string,
-    program: string,
-    argumentLine: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void;
+  runWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
+  stopWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
+  removeWindowsCoreTaskIfExact(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
 }
 
 export interface NativeDirectoryIdentity {

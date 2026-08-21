@@ -10,11 +10,7 @@ const repoRoot = resolve(import.meta.dirname, '..');
 const benchmark = join(repoRoot, 'scripts/p2-portable-prewire.mjs');
 
 test('rejects a foreign executable path before any portable KDF measurement', () => {
-  const result = withForeignNode((foreignNode) => spawnSync(
-    foreignNode,
-    [benchmark],
-    { cwd: repoRoot, encoding: 'utf8' },
-  ));
+  const result = withForeignNode((foreignNode) => spawnSync(foreignNode, [benchmark], { cwd: repoRoot, encoding: 'utf8' }));
 
   assert.notEqual(result.status, 0);
   assert.match(`${result.stderr}${result.stdout}`, /must be executed by the published Node runtime/u);

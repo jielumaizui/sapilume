@@ -1,6 +1,4 @@
-import {
-  DataLifecycleStateCorrupt,
-} from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type {
   DataLifecyclePortableExportReadPort,
   PortableDeletionGeneration,
@@ -22,9 +20,7 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
   constructor(private readonly db: SqliteDatabase) {}
 
   restoreEpoch(): PortableRestoreEpoch {
-    const row = this.db.get<{ restore_epoch: number }>(
-      'SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1',
-    );
+    const row = this.db.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1');
     if (row === undefined || !validNonnegative(row.restore_epoch)) throw new DataLifecycleStateCorrupt();
     return { restoreEpoch: row.restore_epoch };
   }
@@ -41,11 +37,12 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
       ORDER BY target_type COLLATE BINARY, target_key COLLATE BINARY
     `)) {
       if (
-        (row.target_type !== 'source' && row.target_type !== 'USER')
-        || Buffer.byteLength(row.target_key, 'utf8') === 0
-        || !validNonnegative(row.generation)
-        || !validNonnegative(row.updated_at_ms)
-      ) throw new DataLifecycleStateCorrupt();
+        (row.target_type !== 'source' && row.target_type !== 'USER') ||
+        Buffer.byteLength(row.target_key, 'utf8') === 0 ||
+        !validNonnegative(row.generation) ||
+        !validNonnegative(row.updated_at_ms)
+      )
+        throw new DataLifecycleStateCorrupt();
       yield {
         targetType: row.target_type,
         targetKey: row.target_key,
@@ -70,11 +67,17 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
       ORDER BY tombstone_id COLLATE BINARY
     `)) {
       if (
-        row.target_type !== 'source' || row.source_generation === null || row.source_id === null
-        || row.source_id !== row.target_key || Buffer.byteLength(row.tombstone_id, 'utf8') === 0
-        || Buffer.byteLength(row.target_key, 'utf8') === 0 || !validPositive(row.generation)
-        || !validPositive(row.source_generation) || !validNonnegative(row.created_at_ms)
-      ) throw new DataLifecycleStateCorrupt();
+        row.target_type !== 'source' ||
+        row.source_generation === null ||
+        row.source_id === null ||
+        row.source_id !== row.target_key ||
+        Buffer.byteLength(row.tombstone_id, 'utf8') === 0 ||
+        Buffer.byteLength(row.target_key, 'utf8') === 0 ||
+        !validPositive(row.generation) ||
+        !validPositive(row.source_generation) ||
+        !validNonnegative(row.created_at_ms)
+      )
+        throw new DataLifecycleStateCorrupt();
       yield {
         tombstoneId: row.tombstone_id,
         targetType: 'source',

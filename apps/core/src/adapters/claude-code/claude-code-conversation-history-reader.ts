@@ -22,21 +22,20 @@ export interface ClaudeCodeTranscriptSnapshot extends NormalizedConversationHist
 
 export interface ClaudeCodeHistorySession extends NormalizedConversationHistorySession {}
 
-export interface ClaudeCodeHistorySource extends NormalizedConversationHistorySource<
-  ClaudeCodeHistorySession,
-  ClaudeCodeTranscriptTurn,
-  ClaudeCodeTranscriptSnapshot
-> {}
+export interface ClaudeCodeHistorySource
+  extends NormalizedConversationHistorySource<ClaudeCodeHistorySession, ClaudeCodeTranscriptTurn, ClaudeCodeTranscriptSnapshot> {}
 
 function events(turn: ClaudeCodeTranscriptTurn): readonly ConversationHistoryEvent[] {
   if (turn.text === null) return [];
-  return [{
-    nativeTurnId: turn.turnId,
-    eventKind: turn.role === 'USER' ? 'USER_PROMPT_SUBMITTED' : 'ASSISTANT_STOP_OBSERVED',
-    payload: turn.text,
-    occurredAtMs: turn.occurredAtMs,
-    stopCycle: turn.role === 'ASSISTANT' ? 1 : null,
-  }];
+  return [
+    {
+      nativeTurnId: turn.turnId,
+      eventKind: turn.role === 'USER' ? 'USER_PROMPT_SUBMITTED' : 'ASSISTANT_STOP_OBSERVED',
+      payload: turn.text,
+      occurredAtMs: turn.occurredAtMs,
+      stopCycle: turn.role === 'ASSISTANT' ? 1 : null,
+    },
+  ];
 }
 
 /** Bounded SourceEvidence reader for Claude Code's official JSONL transcripts. */

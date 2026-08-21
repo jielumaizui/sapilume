@@ -1,14 +1,14 @@
-import {
-  type PortableContentMetaRecord,
-  type PortableEvidenceRecord,
-  type PortableEvidenceSpanRecord,
-  type PortableSourceFolderRecord,
-  type PortableSourceOrganizationRecord,
-  type PortableSourceOriginFact,
-  type PortableSourceRecord,
-  type PortableSourceRepresentationRecord,
-  type PortableSourceRevisionRecord,
-  type SourceEvidencePortableExportReadPort,
+import type {
+  PortableContentMetaRecord,
+  PortableEvidenceRecord,
+  PortableEvidenceSpanRecord,
+  PortableSourceFolderRecord,
+  PortableSourceOrganizationRecord,
+  PortableSourceOriginFact,
+  PortableSourceRecord,
+  PortableSourceRepresentationRecord,
+  PortableSourceRevisionRecord,
+  SourceEvidencePortableExportReadPort,
 } from '../../modules/source-evidence/portable-export-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import {
@@ -132,18 +132,24 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       const source = sourceFromRow(row);
       const portable = row.portable_origin_id !== null;
       if (
-        source === null || source.stableOriginKey.length === 0 || source.stableOriginKey.length > 16 * 1024
-        || !validNonnegative(row.revision_count) || !validNonnegative(row.live_revision_count)
-        || !validNonnegative(row.history_backfill_revision_count) || !validNonnegative(row.portable_revision_count)
-        || !validNonnegative(row.evidence_count) || !validNonnegative(row.matching_origin_agent_evidence_count)
-        || !validNonnegative(row.non_null_evidence_agent_count)
-        || !validNonnegative(row.matching_history_stream_count)
-        || (row.matching_history_surface !== null && !boundedText(row.matching_history_surface, 200))
-        || (row.matching_history_reader_version !== null && !validPositive(row.matching_history_reader_version))
-        || portable !== (row.portable_origin_class !== null)
-        || (portable && row.portable_revision_count !== row.revision_count)
-        || (!portable && row.portable_revision_count !== 0)
-      ) throw new SourceEvidenceStateCorrupt();
+        source === null ||
+        source.stableOriginKey.length === 0 ||
+        source.stableOriginKey.length > 16 * 1024 ||
+        !validNonnegative(row.revision_count) ||
+        !validNonnegative(row.live_revision_count) ||
+        !validNonnegative(row.history_backfill_revision_count) ||
+        !validNonnegative(row.portable_revision_count) ||
+        !validNonnegative(row.evidence_count) ||
+        !validNonnegative(row.matching_origin_agent_evidence_count) ||
+        !validNonnegative(row.non_null_evidence_agent_count) ||
+        !validNonnegative(row.matching_history_stream_count) ||
+        (row.matching_history_surface !== null && !boundedText(row.matching_history_surface, 200)) ||
+        (row.matching_history_reader_version !== null && !validPositive(row.matching_history_reader_version)) ||
+        portable !== (row.portable_origin_class !== null) ||
+        (portable && row.portable_revision_count !== row.revision_count) ||
+        (!portable && row.portable_revision_count !== 0)
+      )
+        throw new SourceEvidenceStateCorrupt();
       yield {
         sourceId: source.sourceId,
         userId: source.userId,
@@ -161,16 +167,19 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         matchingHistoryStreamCount: row.matching_history_stream_count,
         matchingHistorySurface: row.matching_history_surface,
         matchingHistoryReaderVersion: row.matching_history_reader_version,
-        portableOrigin: row.portable_origin_class === null ? null : {
-          previousOriginAlias: row.portable_origin_id!,
-          originClass: row.portable_origin_class as Exclude<typeof row.portable_origin_class, 'COGNITION_DERIVATION' | null>,
-          sourceKind: row.portable_source_kind!,
-          agentType: row.portable_agent_type,
-          surface: row.portable_surface,
-          readerVersion: row.portable_reader_version,
-          captureOrigin: row.portable_capture_origin,
-          fidelity: row.portable_fidelity!,
-        },
+        portableOrigin:
+          row.portable_origin_class === null
+            ? null
+            : {
+                previousOriginAlias: row.portable_origin_id!,
+                originClass: row.portable_origin_class as Exclude<typeof row.portable_origin_class, 'COGNITION_DERIVATION' | null>,
+                sourceKind: row.portable_source_kind!,
+                agentType: row.portable_agent_type,
+                surface: row.portable_surface,
+                readerVersion: row.portable_reader_version,
+                captureOrigin: row.portable_capture_origin,
+                fidelity: row.portable_fidelity!,
+              },
       };
     }
   }
@@ -239,12 +248,18 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       FROM se_source_representations ORDER BY representation_id COLLATE BINARY
     `)) {
       if (
-        !boundedText(row.representation_id, 512) || !boundedText(row.source_revision_id, 512)
-        || !boundedText(row.parser_id, 512) || !validPositive(row.parser_version)
-        || !validNonnegative(row.input_byte_length) || !validSha256(row.input_sha256)
-        || !boundedText(row.output_content_object_id, 512) || !validSha256(row.output_sha256)
-        || !boundedText(row.warnings_json) || !validNonnegative(row.created_at_ms)
-      ) throw new SourceEvidenceStateCorrupt();
+        !boundedText(row.representation_id, 512) ||
+        !boundedText(row.source_revision_id, 512) ||
+        !boundedText(row.parser_id, 512) ||
+        !validPositive(row.parser_version) ||
+        !validNonnegative(row.input_byte_length) ||
+        !validSha256(row.input_sha256) ||
+        !boundedText(row.output_content_object_id, 512) ||
+        !validSha256(row.output_sha256) ||
+        !boundedText(row.warnings_json) ||
+        !validNonnegative(row.created_at_ms)
+      )
+        throw new SourceEvidenceStateCorrupt();
       yield {
         representationId: row.representation_id,
         sourceRevisionId: row.source_revision_id,
@@ -288,14 +303,18 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       FROM se_evidence_spans ORDER BY evidence_span_id COLLATE BINARY
     `)) {
       if (
-        !boundedText(row.evidence_span_id, 512) || !boundedText(row.evidence_id, 512)
-        || !validNonnegative(row.start_utf8_byte) || !validPositive(row.end_utf8_byte)
-        || row.end_utf8_byte <= row.start_utf8_byte || !validSha256(row.quote_sha256)
-        || (row.line_start !== null && !validPositive(row.line_start))
-        || (row.line_end !== null && !validPositive(row.line_end))
-        || (row.line_start !== null && row.line_end !== null && row.line_end < row.line_start)
-        || !validNonnegative(row.created_at_ms)
-      ) throw new SourceEvidenceStateCorrupt();
+        !boundedText(row.evidence_span_id, 512) ||
+        !boundedText(row.evidence_id, 512) ||
+        !validNonnegative(row.start_utf8_byte) ||
+        !validPositive(row.end_utf8_byte) ||
+        row.end_utf8_byte <= row.start_utf8_byte ||
+        !validSha256(row.quote_sha256) ||
+        (row.line_start !== null && !validPositive(row.line_start)) ||
+        (row.line_end !== null && !validPositive(row.line_end)) ||
+        (row.line_start !== null && row.line_end !== null && row.line_end < row.line_start) ||
+        !validNonnegative(row.created_at_ms)
+      )
+        throw new SourceEvidenceStateCorrupt();
       yield {
         evidenceSpanId: row.evidence_span_id,
         evidenceId: row.evidence_id,
@@ -324,10 +343,15 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     `)) {
       const hasPayload = row.has_payload === 1;
       if (
-        !boundedText(row.content_id, 512) || !validSha256(row.sha256) || !validNonnegative(row.byte_length)
-        || !validNonnegative(row.created_at_ms) || (row.removed_at_ms !== null && !validNonnegative(row.removed_at_ms))
-        || (row.has_payload !== 0 && row.has_payload !== 1) || hasPayload !== (row.removed_at_ms === null)
-      ) throw new SourceEvidenceStateCorrupt();
+        !boundedText(row.content_id, 512) ||
+        !validSha256(row.sha256) ||
+        !validNonnegative(row.byte_length) ||
+        !validNonnegative(row.created_at_ms) ||
+        (row.removed_at_ms !== null && !validNonnegative(row.removed_at_ms)) ||
+        (row.has_payload !== 0 && row.has_payload !== 1) ||
+        hasPayload !== (row.removed_at_ms === null)
+      )
+        throw new SourceEvidenceStateCorrupt();
       yield {
         contentId: row.content_id,
         sha256: row.sha256,
@@ -342,17 +366,27 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
   contentPayloadChunks(contentId: string, expectedByteLength: number): Iterable<Buffer> | null {
     if (!boundedText(contentId, 512) || !validNonnegative(expectedByteLength)) throw new SourceEvidenceStateCorrupt();
     const row = this.db.get<{
-      content_id: string; byte_length: number; payload_length: number | null;
-    }>(`
+      content_id: string;
+      byte_length: number;
+      payload_length: number | null;
+    }>(
+      `
       SELECT content_id, byte_length, length(payload) AS payload_length
       FROM se_content_objects WHERE content_id = ? AND payload IS NOT NULL
-    `, contentId);
+    `,
+      contentId,
+    );
     if (row === undefined) return null;
     if (
-      !boundedText(row.content_id, 512) || row.content_id !== contentId || !validNonnegative(row.byte_length)
-      || row.byte_length !== expectedByteLength || row.payload_length === null || !validNonnegative(row.payload_length)
-      || row.payload_length !== row.byte_length
-    ) throw new SourceEvidenceStateCorrupt();
+      !boundedText(row.content_id, 512) ||
+      row.content_id !== contentId ||
+      !validNonnegative(row.byte_length) ||
+      row.byte_length !== expectedByteLength ||
+      row.payload_length === null ||
+      !validNonnegative(row.payload_length) ||
+      row.payload_length !== row.byte_length
+    )
+      throw new SourceEvidenceStateCorrupt();
     return this.contentChunks(contentId, expectedByteLength);
   }
 

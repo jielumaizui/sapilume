@@ -1,8 +1,4 @@
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../durable-work/owner-work-contract.js';
 import {
   CognitionLexicalIndexStale,
   type CognitionLexicalProjectionPort,
@@ -10,14 +6,10 @@ import {
   type CognitionLexicalCandidatePort,
   type CognitionLexicalCandidateQuery,
 } from '../../modules/cognition/cognition-contract.js';
-import type {
-  DeletionRetryPolicy,
-} from '../../modules/data-lifecycle/data-lifecycle.js';
-import {
-  SqliteCognitionLexicalStore,
-  type LexicalProjectionStatus,
-  type LexicalReceiptClaim,
-} from './cognition-lexical-store.js';
+import type { DeletionRetryPolicy } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { SqliteCognitionLexicalStore, LexicalProjectionStatus, LexicalReceiptClaim } from './cognition-lexical-store.js';
+
+const OFFLINE_REBUILD_BATCH = 1_000;
 
 /** executeClaim returned successfully but the receipt is still processing. */
 export class CognitionLexicalWorkInvariantViolation extends Error {
@@ -45,9 +37,7 @@ export interface LexicalTerminalFailure {
  * affected revisions immediately, and exclusion is re-checked at index time so
  * a rebuild never resurrects deleted content.
  */
-export class CognitionLexicalIndex
-  implements OwnerWorkParticipant, CognitionLexicalCandidatePort
-{
+export class CognitionLexicalIndex implements OwnerWorkParticipant, CognitionLexicalCandidatePort {
   readonly participantId = 'cognition-lexical-index';
   readonly lane = 'MAINTENANCE' as const;
 
@@ -64,9 +54,7 @@ export class CognitionLexicalIndex
 
   // ---- CognitionLexicalCandidatePort (fail closed while the watermark lags) ----
 
-  relationCandidates(
-    query: CognitionLexicalCandidateQuery,
-  ): readonly CognitionLexicalCandidateRef[] {
+  relationCandidates(query: CognitionLexicalCandidateQuery): readonly CognitionLexicalCandidateRef[] {
     const status = this.dependencies.store.projectionStatus();
     if (!status.isCurrent) {
       throw new CognitionLexicalIndexStale();
@@ -88,48 +76,60 @@ export class CognitionLexicalIndex
     if (this.dependencies.store.projectionStatus().failedReceipts === 0) {
       return 0;
     }
-    return this.dependencies.store.rebuild(
-      this.dependencies.projectionSource().listCurrentRevisionRefs(),
-      nowMs,
-    );
+    return this.dependencies.store.rebuild(this.dependencies.projectionSource().listCurrentRevisionRefs(), nowMs);
   }
 
   // ---- OwnerWorkParticipant (MAINTENANCE lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    return this.dependencies.store
-      .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
-      .map((claimed) => ({
-        ownerId: this.participantId,
-        workId: claimed.receiptId,
-        claimToken: claimed.claimToken,
-        leaseUntilMs: claimed.leaseUntilMs,
-        deadlineMs: claimed.leaseUntilMs,
-      }));
+    return this.dependencies.store.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => ({
+      ownerId: this.participantId,
+      workId: claimed.receiptId,
+      claimToken: claimed.claimToken,
+      leaseUntilMs: claimed.leaseUntilMs,
+      deadlineMs: claimed.leaseUntilMs,
+    }));
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
-    return this.dependencies.store.renewClaim(
-      claim.workId,
-      claim.claimToken,
-      leaseUntilMs,
-    );
+    return this.dependencies.store.renewClaim(claim.workId, claim.claimToken, leaseUntilMs);
   }
 
   executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
-    const receipt = this.heldReceipt(claim);
-    const projection = this.dependencies.projectionSource().readLexicalProjection(receipt.revisionId);
-    this.dependencies.store.completeClaim(
-      receipt,
-      projection === null
-        ? null
-        : {
-            statement: projection.statement,
-            type: projection.type,
-            cognitionId: projection.cognitionId,
-          },
-      Date.now(),
-    );
+    return this.applyClaims([claim], _signal);
+  }
+
+  /** Offline derived-state rebuild; live maintenance stays on the yielding single-claim runner path. */
+  async drainRebuild(nowMs: number, signal: AbortSignal): Promise<number> {
+    let drained = 0;
+    while (!signal.aborted) {
+      const claims = this.claimDue(nowMs, OFFLINE_REBUILD_BATCH);
+      if (claims.length === 0) return drained;
+      await this.applyClaims(claims, signal);
+      drained += claims.length;
+    }
+    throw signal.reason ?? new Error('LEXICAL_PROJECTION_ABORTED');
+  }
+
+  private applyClaims(claims: readonly OwnerWorkClaim[], signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(signal.reason ?? new Error('LEXICAL_PROJECTION_ABORTED'));
+    const projectionSource = this.dependencies.projectionSource();
+    const completions = claims.map((claim) => {
+      const receipt = this.heldReceipt(claim);
+      const projection = projectionSource.readLexicalProjection(receipt.revisionId);
+      return {
+        claim: receipt,
+        entry:
+          projection === null
+            ? null
+            : {
+                statement: projection.statement,
+                type: projection.type,
+                cognitionId: projection.cognitionId,
+              },
+      };
+    });
+    this.dependencies.store.completeClaims(completions, Date.now());
     return Promise.resolve();
   }
 

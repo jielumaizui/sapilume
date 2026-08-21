@@ -79,15 +79,15 @@ function decodeCursor(value: string | null | undefined): NeedsAttentionCursor | 
     if (decoded.toString('base64url') !== value) throw new NeedsAttentionCursorInvalid();
     const parsed = JSON.parse(decoded.toString('utf8')) as Partial<NeedsAttentionCursor>;
     if (
-      parsed.version !== 1
-      || !Number.isSafeInteger(parsed.generation)
-      || (parsed.generation ?? -1) < 0
-      || !Number.isSafeInteger(parsed.observedAtMs)
-      || (parsed.observedAtMs ?? -1) < 0
-      || !Number.isSafeInteger(parsed.updatedAtMs)
-      || (parsed.updatedAtMs ?? -1) < 0
-      || typeof parsed.issueId !== 'string'
-      || parsed.issueId.length === 0
+      parsed.version !== 1 ||
+      !Number.isSafeInteger(parsed.generation) ||
+      (parsed.generation ?? -1) < 0 ||
+      !Number.isSafeInteger(parsed.observedAtMs) ||
+      (parsed.observedAtMs ?? -1) < 0 ||
+      !Number.isSafeInteger(parsed.updatedAtMs) ||
+      (parsed.updatedAtMs ?? -1) < 0 ||
+      typeof parsed.issueId !== 'string' ||
+      parsed.issueId.length === 0
     ) {
       throw new NeedsAttentionCursorInvalid();
     }
@@ -160,14 +160,16 @@ export class NeedsAttention {
   countOpen(code: NeedsAttentionCode, objectKeys: readonly string[]): number {
     const uniqueKeys = [...new Set(objectKeys)];
     if (uniqueKeys.length === 0) return 0;
-    return this.db.get<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM app_needs_attention AS issue
+    return (
+      this.db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM app_needs_attention AS issue
        JOIN json_each(?) AS selected ON selected.value=issue.object_key
        WHERE issue.code=? AND issue.state='open' AND issue.active_from_ms <= ?`,
-      JSON.stringify(uniqueKeys),
-      code,
-      Date.now(),
-    )?.n ?? 0;
+        JSON.stringify(uniqueKeys),
+        code,
+        Date.now(),
+      )?.n ?? 0
+    );
   }
 
   /**
@@ -175,12 +177,7 @@ export class NeedsAttention {
    * Dismissal remains respected while the detail is unchanged; a changed or
    * newly recurring failure reopens the issue.
    */
-  synchronize(
-    code: NeedsAttentionCode,
-    objectKey: string,
-    detail: string | null,
-    activeFromMs = 0,
-  ): void {
+  synchronize(code: NeedsAttentionCode, objectKey: string, detail: string | null, activeFromMs = 0): void {
     if (detail === null) {
       this.resolveFor(code, objectKey);
       return;
@@ -226,37 +223,39 @@ export class NeedsAttention {
       throw new Error('NEEDS_ATTENTION_QUALITY_FINDING_INVALID');
     }
     if (versions.length === 0) return;
-    const findings = this.db.all<{
-      finding_key: string;
-      finding_version: number;
-      finding_kind: CognitionQualityFinding['kind'];
-      object_kind: CognitionQualityFinding['objectKind'];
-      object_id: string;
-      cognition_ids_json: string;
-      status: CognitionQualityFinding['status'];
-      active_from_ms: number;
-      condition_digest: string;
-      detail_json: string;
-      evaluated_at_ms: number;
-    }>(
-      `SELECT finding.* FROM json_each(?) AS selected
+    const findings = this.db
+      .all<{
+        finding_key: string;
+        finding_version: number;
+        finding_kind: CognitionQualityFinding['kind'];
+        object_kind: CognitionQualityFinding['objectKind'];
+        object_id: string;
+        cognition_ids_json: string;
+        status: CognitionQualityFinding['status'];
+        active_from_ms: number;
+        condition_digest: string;
+        detail_json: string;
+        evaluated_at_ms: number;
+      }>(
+        `SELECT finding.* FROM json_each(?) AS selected
        JOIN cg_quality_finding_versions AS finding
          ON finding.finding_key=selected.value ->> '$.findingKey'
         AND finding.finding_version=CAST(selected.value ->> '$.findingVersion' AS INTEGER)`,
-      JSON.stringify(versions),
-    ).map((row) => ({
-      findingKey: row.finding_key,
-      version: row.finding_version,
-      kind: row.finding_kind,
-      objectKind: row.object_kind,
-      objectId: row.object_id,
-      cognitionIds: JSON.parse(row.cognition_ids_json) as string[],
-      status: row.status,
-      activeFromMs: row.active_from_ms,
-      conditionDigest: row.condition_digest,
-      detail: JSON.parse(row.detail_json) as CognitionQualityFinding['detail'],
-      evaluatedAtMs: row.evaluated_at_ms,
-    }));
+        JSON.stringify(versions),
+      )
+      .map((row) => ({
+        findingKey: row.finding_key,
+        version: row.finding_version,
+        kind: row.finding_kind,
+        objectKind: row.object_kind,
+        objectId: row.object_id,
+        cognitionIds: JSON.parse(row.cognition_ids_json) as string[],
+        status: row.status,
+        activeFromMs: row.active_from_ms,
+        conditionDigest: row.condition_digest,
+        detail: JSON.parse(row.detail_json) as CognitionQualityFinding['detail'],
+        evaluatedAtMs: row.evaluated_at_ms,
+      }));
     if (findings.length !== versions.length) throw new Error('NEEDS_ATTENTION_QUALITY_FINDING_MISSING');
     const now = Date.now();
     for (let offset = 0; offset < findings.length; offset += 1_000) {
@@ -298,14 +297,11 @@ export class NeedsAttention {
     }
     const cursor = decodeCursor(input.cursor);
     const observedAtMs = cursor?.observedAtMs ?? Date.now();
-    const generation = this.db.get<{ generation: number }>(
-      'SELECT generation FROM app_needs_attention_generation WHERE generation_id=1',
-    )?.generation;
-    if (generation === undefined || (cursor !== null && (
-      cursor.generation !== generation
-      || cursor.observedAtMs > Date.now()
-      || cursor.updatedAtMs > observedAtMs
-    ))) {
+    const generation = this.db.get<{ generation: number }>('SELECT generation FROM app_needs_attention_generation WHERE generation_id=1')?.generation;
+    if (
+      generation === undefined ||
+      (cursor !== null && (cursor.generation !== generation || cursor.observedAtMs > Date.now() || cursor.updatedAtMs > observedAtMs))
+    ) {
       throw new NeedsAttentionCursorInvalid();
     }
     const rows = this.db.all<{
@@ -357,11 +353,11 @@ export class NeedsAttention {
         };
       }
       if (
-        row.finding_version === null
-        || row.finding_kind === null
-        || row.object_kind === null
-        || row.quality_object_id === null
-        || row.cognition_ids_json === null
+        row.finding_version === null ||
+        row.finding_kind === null ||
+        row.object_kind === null ||
+        row.quality_object_id === null ||
+        row.cognition_ids_json === null
       ) {
         throw new Error('NEEDS_ATTENTION_QUALITY_TARGET_MISSING');
       }
@@ -382,27 +378,27 @@ export class NeedsAttention {
         updatedAtMs: row.updated_at_ms,
       };
     });
-    const totalCount = (
+    const totalCount =
       this.db.get<{ n: number }>(
         `SELECT COUNT(*) AS n FROM app_needs_attention
          WHERE state = 'open' AND active_from_ms <= ? AND updated_at_ms <= ?`,
         observedAtMs,
         observedAtMs,
-      )?.n ?? 0
-    );
+      )?.n ?? 0;
     const last = pageRows.at(-1);
     return {
       issues,
       totalCount,
-      nextCursor: hasMore && last !== undefined
-        ? encodeCursor({
-          version: 1,
-          generation,
-          observedAtMs,
-          updatedAtMs: last.updated_at_ms,
-          issueId: last.issue_id,
-        })
-        : null,
+      nextCursor:
+        hasMore && last !== undefined
+          ? encodeCursor({
+              version: 1,
+              generation,
+              observedAtMs,
+              updatedAtMs: last.updated_at_ms,
+              issueId: last.issue_id,
+            })
+          : null,
     };
   }
 }

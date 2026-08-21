@@ -8,23 +8,29 @@
  * It is both the vector generator and a small independent reverse reader used
  * by the formatter contract test.
  */
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  createHmac,
-  hkdfSync,
-  scryptSync,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, scryptSync, timingSafeEqual } from 'node:crypto';
 
 const PASS = 'portable archive passphrase';
 const MAGIC = Buffer.from('SAPPA01\0', 'ascii');
 const SALT = Buffer.alloc(32, 0x11);
 const ARCHIVE_ID = Buffer.alloc(16, 0x22);
 const KDF = Object.freeze({ N: 131072, r: 8, p: 1, dkLen: 32, maxmem: 256 * 1024 * 1024 });
-const HEADER = Buffer.from('{"aead":"AES-256-GCM","archiveId":"IiIiIiIiIiIiIiIiIiIiIg","format":"SAPPA01","formatVersion":1,"hkdf":"HKDF-SHA256","kdf":{"N":131072,"dkLen":32,"maxmem":268435456,"name":"scrypt","p":1,"r":8},"salt":"ERERERERERERERERERERERERERERERERERERERERERE"}', 'utf8');
-const KINDS = Object.freeze({ OWNER_METADATA: 1, OWNER_DATA: 2, CONTENT: 3, INVENTORY_CHUNK: 4, ROOT_INDEX: 5, EOF: 6 });
+const HEADER = Buffer.from(
+  [
+    '{"aead":"AES-256-GCM","archiveId":"IiIiIiIiIiIiIiIiIiIiIg","format":"SAPPA01","formatVersion":1',
+    ',"hkdf":"HKDF-SHA256","kdf":{"N":131072,"dkLen":32,"maxmem":268435456,"name":"scrypt","p":1,"r":8}',
+    ',"salt":"ERERERERERERERERERERERERERERERERERERERERERE"}',
+  ].join(''),
+  'utf8',
+);
+const KINDS = Object.freeze({
+  OWNER_METADATA: 1,
+  OWNER_DATA: 2,
+  CONTENT: 3,
+  INVENTORY_CHUNK: 4,
+  ROOT_INDEX: 5,
+  EOF: 6,
+});
 const FRAMES = Object.freeze([
   { kind: 'OWNER_METADATA', ownerOrdinal: 0, plaintext: Buffer.from('{"owner":0}', 'utf8') },
   { kind: 'OWNER_METADATA', ownerOrdinal: 1, plaintext: Buffer.from('{"owner":1}', 'utf8') },
@@ -156,12 +162,19 @@ function verify(archive) {
   const sequences = new Map();
   try {
     for (const [globalSequence, expectedFrame] of vector.frames.entries()) {
-      const header = archive.subarray(offset, offset + 40); offset += 40;
+      const header = archive.subarray(offset, offset + 40);
+      offset += 40;
       const ciphertext = archive.subarray(offset, offset + Buffer.from(expectedFrame.plaintextHex, 'hex').length);
       offset += ciphertext.length;
-      const tag = archive.subarray(offset, offset + 16); offset += 16;
-      if (header.length !== 40 || tag.length !== 16 || header.readUInt8(0) !== KINDS[expectedFrame.kind]
-        || header.readUInt16BE(2) !== expectedFrame.ownerOrdinal || header.readBigUInt64BE(4) !== BigInt(globalSequence)) {
+      const tag = archive.subarray(offset, offset + 16);
+      offset += 16;
+      if (
+        header.length !== 40 ||
+        tag.length !== 16 ||
+        header.readUInt8(0) !== KINDS[expectedFrame.kind] ||
+        header.readUInt16BE(2) !== expectedFrame.ownerOrdinal ||
+        header.readBigUInt64BE(4) !== BigInt(globalSequence)
+      ) {
         throw new Error('reference physical header is invalid');
       }
       const reference = FRAMES[globalSequence];

@@ -7,13 +7,7 @@ import {
   refineCognitionCommandIntent,
   type CognitionCommandKind,
 } from '@sapilume/contracts/cognition-command-contract';
-import {
-  type ApplicabilityProfile,
-  type AllowedInfluence,
-  type CognitionType,
-  type ProposedCognitionType,
-  type TemporalValidity,
-} from './cognition-domain-contract.js';
+import type { ApplicabilityProfile, AllowedInfluence, CognitionType, ProposedCognitionType, TemporalValidity } from './cognition-domain-contract.js';
 import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
 import type { DataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
@@ -108,22 +102,13 @@ export const COGNITION_EVIDENCE_WAIT_MAX_MS = 30_000;
 export { COGNITION_COMMAND_TEXT_MAX_CHARS };
 export const COGNITION_EXACT_QUOTE_MAX_CHARS = COGNITION_COMMAND_TEXT_MAX_CHARS;
 export const COGNITION_TARGET_REFS_MAX = COGNITION_COMMAND_TARGET_REFS_MAX;
-export const COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS =
-  COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS;
+export const COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS = COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS;
 
 /** The trigger kinds of Cognition work (detailed design §9.1). */
-export const CognitionTriggerKindSchema = z.enum([
-  'EXPLICIT_COMMAND',
-  'AUTOMATIC_WINDOW',
-  'USER_REVISION',
-]);
+export const CognitionTriggerKindSchema = z.enum(['EXPLICIT_COMMAND', 'AUTOMATIC_WINDOW', 'USER_REVISION']);
 export type CognitionTriggerKind = z.infer<typeof CognitionTriggerKindSchema>;
 
-export const CognitionAssertionSchema = z.enum([
-  'USER_CONFIRMED',
-  'AUTO_DERIVED',
-  'SOURCE_ASSERTED_UNVERIFIED',
-]);
+export const CognitionAssertionSchema = z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']);
 export type CognitionAssertion = z.infer<typeof CognitionAssertionSchema>;
 
 /**
@@ -134,33 +119,11 @@ export type CognitionAssertion = z.infer<typeof CognitionAssertionSchema>;
  * OperationalLearning is unreachable.
  */
 export const SOURCE_ROLE_ALLOWED_TYPES: Readonly<Record<EvidenceRole, readonly ProposedCognitionType[]>> = {
-  USER: [
-    'UserPreference',
-    'UserDirective',
-    'UserDecision',
-    'UserBelief',
-    'WorldClaim',
-    'ProcedureHypothesis',
-  ],
-  AGENT_GENERATED: [
-    'UserPreference',
-    'UserDirective',
-    'UserDecision',
-    'UserBelief',
-    'WorldClaim',
-    'ProcedureHypothesis',
-  ],
+  USER: ['UserPreference', 'UserDirective', 'UserDecision', 'UserBelief', 'WorldClaim', 'ProcedureHypothesis'],
+  AGENT_GENERATED: ['UserPreference', 'UserDirective', 'UserDecision', 'UserBelief', 'WorldClaim', 'ProcedureHypothesis'],
   DOCUMENT: ['WorldClaim', 'ProcedureHypothesis'],
   OBSERVATION: ['OperationalLearning'],
-  COMMAND: [
-    'UserPreference',
-    'UserDirective',
-    'UserDecision',
-    'UserBelief',
-    'WorldClaim',
-    'OperationalLearning',
-    'ProcedureHypothesis',
-  ],
+  COMMAND: ['UserPreference', 'UserDirective', 'UserDecision', 'UserBelief', 'WorldClaim', 'OperationalLearning', 'ProcedureHypothesis'],
 };
 
 /** The target of one explicit command, in the fixed priority order. */
@@ -272,9 +235,7 @@ export const COGNITION_INTERPRETATION_MODEL_PURPOSE = 'COGNITION_INTERPRETATION'
 export const COGNITION_CONSOLIDATION_MODEL_PURPOSE = 'COGNITION_CONSOLIDATION' as const;
 export const CognitionOperationKindSchema = z.enum(['INTERPRETATION', 'CONSOLIDATION']);
 export type CognitionOperationKind = z.infer<typeof CognitionOperationKindSchema>;
-export type CognitionModelPurpose =
-  | typeof COGNITION_INTERPRETATION_MODEL_PURPOSE
-  | typeof COGNITION_CONSOLIDATION_MODEL_PURPOSE;
+export type CognitionModelPurpose = typeof COGNITION_INTERPRETATION_MODEL_PURPOSE | typeof COGNITION_CONSOLIDATION_MODEL_PURPOSE;
 
 /**
  * The frozen permission and destination facts of a started operation. New
@@ -346,12 +307,7 @@ export type DistillationSubjectRef = ConversationStreamRef | FileDistillationRef
 /** The opaque durable key cg_distillation_states binds (never content). */
 export function distillationSubjectKey(ref: DistillationSubjectRef): string {
   return ref.kind === 'CONVERSATION_STREAM'
-    ? [
-        'stream',
-        ref.agentRegistrationId,
-        ref.connectorInstallationId,
-        ref.nativeSessionId,
-      ].join('\u0000')
+    ? ['stream', ref.agentRegistrationId, ref.connectorInstallationId, ref.nativeSessionId].join('\u0000')
     : ['file', ref.sourceRevisionId].join('\u0000');
 }
 
@@ -388,9 +344,7 @@ export interface CognitionLexicalCandidateRef {
  * to fake semantic dedupe.
  */
 export interface CognitionLexicalCandidatePort {
-  relationCandidates(
-    query: CognitionLexicalCandidateQuery,
-  ): readonly CognitionLexicalCandidateRef[];
+  relationCandidates(query: CognitionLexicalCandidateQuery): readonly CognitionLexicalCandidateRef[];
 }
 
 /** The lexical projection lags or is broken: retry or fail closed. */

@@ -24,7 +24,7 @@ export const mutations = [
     name: 'package channel highwater',
     target: 'apps/core/src/composition/package-trust-policy.ts',
     search: "    if (packageHighwater.buildSequence < currentPackage.buildSequence) throw rejected('package build is below channel highwater');",
-    replacement: '    if (false) throw rejected(\'package build is below channel highwater\');',
+    replacement: "    if (false) throw rejected('package build is below channel highwater');",
     suite: 'src/composition/package-trust-policy.test.ts',
   },
   {
@@ -44,14 +44,18 @@ export const mutations = [
   {
     name: 'manifest original-byte canonical order',
     target: 'apps/core/src/composition/package-format.ts',
-    search: "  if (!entries.every((entry, index) => index === 0 || compareUtf8(entries[index - 1]!.path, entry.path) < 0)) {\n    throw invalid('manifest entries are not strictly sorted by original UTF-8 path bytes');\n  }",
+    search:
+      "  if (!entries.every((entry, index) => index === 0 || compareUtf8(entries[index - 1]!.path, entry.path) < 0)) {\n    throw invalid('manifest entries are not strictly sorted by original UTF-8 path bytes');\n  }",
     replacement: '  void entries;',
     suite: 'src/composition/package-format.test.ts',
   },
   {
     name: 'artifact path collision denominator',
     target: 'apps/core/src/composition/package-format.ts',
-    search: '  validateArtifactPathSetV1(entries.map(({ path }) => path), invalid);',
+    search: `  validateArtifactPathSetV1(
+    entries.map(({ path }) => path),
+    invalid,
+  );`,
     replacement: '  void validateArtifactPathSetV1;',
     suite: 'src/composition/package-format.test.ts',
   },
@@ -87,7 +91,7 @@ export const mutations = [
     name: 'target finalization manifest-last recovery',
     target: 'apps/core/src/composition/package-upgrade-activation.ts',
     search: "  if (artifactState === 'INTACT') {\n    const exactFacts = facts(current, value);\n    const previousInventory = readLifecycleOperationEntry({",
-    replacement: "  if (true) {\n    const exactFacts = facts(current, value);\n    const previousInventory = readLifecycleOperationEntry({",
+    replacement: '  if (true) {\n    const exactFacts = facts(current, value);\n    const previousInventory = readLifecycleOperationEntry({',
     suite: 'src/composition/package-upgrade-crash.test.ts',
   },
   {
@@ -107,8 +111,8 @@ export const mutations = [
   {
     name: 'rollback binds the exact previous pair',
     target: 'apps/core/src/composition/package-upgrade-activation.ts',
-    search: "  if (active === null || digest(active) !== value.phasePayload.previousPairRef.pairSha256\n    || current.launcherControl.launcherView !== null",
-    replacement: "  if (active === null || false\n    || current.launcherControl.launcherView !== null",
+    search: 'digest(active) !== value.phasePayload.previousPairRef.pairSha256',
+    replacement: 'false',
     suite: 'src/composition/package-upgrade-activation-adverse.test.ts',
   },
   {

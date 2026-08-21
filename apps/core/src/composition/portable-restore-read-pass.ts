@@ -1,22 +1,9 @@
 import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/portable-archive-relationship-index.js';
-import {
-  reserveOwnerOnlyRegularFile,
-} from './fs-target-discipline.js';
-import {
-  PortableArchiveFileInventoryJournal,
-  portableArchiveInventoryLeafNames,
-  portableArchiveInventorySortLeafNames,
-} from './portable-archive-files.js';
+import { reserveOwnerOnlyRegularFile } from './fs-target-discipline.js';
+import { PortableArchiveFileInventoryJournal, portableArchiveInventoryLeafNames, portableArchiveInventorySortLeafNames } from './portable-archive-files.js';
 import { inspectPortableArchiveFile, type PortableArchiveFileIdentityV1 } from './portable-archive-file-identity.js';
-import type {
-  PortableArchiveInventoryJournal,
-  PortableArchiveRelationshipIndex,
-} from './portable-archive-semantic.js';
-import {
-  cleanupPortableScratchLeaf,
-  createPortableScratchLeaf,
-  type PortableScratchLeaf,
-} from './portable-scratch-discipline.js';
+import type { PortableArchiveInventoryJournal, PortableArchiveRelationshipIndex } from './portable-archive-semantic.js';
+import { cleanupPortableScratchLeaf, createPortableScratchLeaf, type PortableScratchLeaf } from './portable-scratch-discipline.js';
 
 const PREFIXES = ['restore-preview', 'restore-confirm', 'restore-stage'] as const;
 type RestoreReadPass = (typeof PREFIXES)[number];
@@ -28,7 +15,10 @@ function ownedNames(prefix: RestoreReadPass): readonly string[] {
   return [
     ...portableArchiveInventoryLeafNames(prefix),
     ...portableArchiveInventorySortLeafNames([prefix]),
-    relation, `${relation}-wal`, `${relation}-shm`, `${relation}-journal`,
+    relation,
+    `${relation}-wal`,
+    `${relation}-shm`,
+    `${relation}-journal`,
   ];
 }
 
@@ -61,7 +51,9 @@ export async function runPortableRestoreReadPass<T>(input: {
     relationships = SqlitePortableArchiveRelationshipIndex.open({
       path: relationFile.path,
       busyTimeoutMs: input.sqliteBusyTimeoutMs,
-      fail: () => { throw invalid('relationship index'); },
+      fail: () => {
+        throw invalid('relationship index');
+      },
     });
     return await inspectPortableArchiveFile({
       requestedPath: input.requestedPath,
@@ -74,7 +66,11 @@ export async function runPortableRestoreReadPass<T>(input: {
   } finally {
     const cleanupFailures: unknown[] = [];
     if (relationships !== null) {
-      try { relationships.close(); } catch (error) { cleanupFailures.push(error); }
+      try {
+        relationships.close();
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
     }
     if (scratch !== null) {
       try {

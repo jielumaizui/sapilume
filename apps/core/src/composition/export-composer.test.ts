@@ -17,13 +17,13 @@ import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { seedCognitionFixture } from '../test-support/cognition-fixture.js';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import {
-  ExportCutStale,
-  ExportDestinationInvalid,
-  ExportDiskSpaceInsufficient,
-  ExportIntegrityViolation,
-  ExportOperationInProgress,
-  ExportCancelled,
-  ExportPreviewInvalid,
+  type ExportCutStale,
+  type ExportDestinationInvalid,
+  type ExportDiskSpaceInsufficient,
+  type ExportIntegrityViolation,
+  type ExportOperationInProgress,
+  type ExportCancelled,
+  type ExportPreviewInvalid,
   HumanReadableExportCoordinator,
   exportCutDigest,
   sweepExportStagingDirectories,
@@ -52,31 +52,16 @@ vi.mock('node:fs', async (importOriginal) => {
     ...original,
     readFileSync: ((...args: Parameters<typeof original.readFileSync>) => {
       const target = typeof args[0] === 'string' ? args[0] : '';
-      if (
-        fsFaults.strayStagingDirectory &&
-        target.includes('.sapilume-export-') &&
-        target.endsWith('manifest.json')
-      ) {
+      if (fsFaults.strayStagingDirectory && target.includes('.sapilume-export-') && target.endsWith('manifest.json')) {
         // A stray empty directory appearing between assembly and the reopen.
         original.mkdirSync(join(dirname(target), 'stray-empty'), { recursive: true });
       }
-      if (
-        fsFaults.abortAfterVerifyRead &&
-        target.includes('.sapilume-export-') &&
-        target.endsWith('manifest.json')
-      ) {
+      if (fsFaults.abortAfterVerifyRead && target.includes('.sapilume-export-') && target.endsWith('manifest.json')) {
         // The cancel lands while the independent reopen is reading back.
         fsFaults.verifyReadSeen = true;
       }
-      const result = (original.readFileSync as (...inner: unknown[]) => unknown)(
-        ...(args as unknown[]),
-      );
-      if (
-        fsFaults.tamperExportReads &&
-        target.includes('.sapilume-export-') &&
-        target.endsWith('.md') &&
-        Buffer.isBuffer(result)
-      ) {
+      const result = (original.readFileSync as (...inner: unknown[]) => unknown)(...(args as unknown[]));
+      if (fsFaults.tamperExportReads && target.includes('.sapilume-export-') && target.endsWith('.md') && Buffer.isBuffer(result)) {
         return Buffer.concat([result, Buffer.from('tampered')]);
       }
       return result;
@@ -91,11 +76,7 @@ vi.mock('node:fs', async (importOriginal) => {
       return (original.writeFileSync as (...inner: unknown[]) => unknown)(...(args as unknown[]));
     }) as typeof original.writeFileSync,
     renameSync: ((...args: Parameters<typeof original.renameSync>) => {
-      if (
-        fsFaults.publishFsyncFailure &&
-        typeof args[0] === 'string' &&
-        (args[0] as string).includes('.sapilume-export-')
-      ) {
+      if (fsFaults.publishFsyncFailure && typeof args[0] === 'string' && (args[0] as string).includes('.sapilume-export-')) {
         fsFaults.publishRenameSeen = true;
       }
       return original.renameSync(...args);
@@ -110,7 +91,7 @@ vi.mock('@sapilume/agent-connector-bridge/secure-native-files', async (importOri
   const native = Object.create(original.secureNativeFiles) as typeof original.secureNativeFiles;
   Object.defineProperties(native, {
     availableBytes: {
-      value: (path: string): bigint => fsFaults.lowDisk ? 0n : original.secureNativeFiles.availableBytes(path),
+      value: (path: string): bigint => (fsFaults.lowDisk ? 0n : original.secureNativeFiles.availableBytes(path)),
     },
     syncDirectory: {
       value: (path: string): void => {
@@ -154,9 +135,7 @@ function harness() {
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-  const dataLifecycle = new DataLifecycle(
-    new SqliteDataLifecycleRepository(database, new ReadModelStore(database)),
-  );
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
   const sourceRepository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   const sourceEvidence = new SourceEvidence(sourceRepository, dataLifecycle);
   dataLifecycle.attachSourceDeletion({
@@ -174,7 +153,7 @@ function harness() {
     cognition: cognitionRepository,
     sourceEvidence,
     activitySupport: {
-      transact: <T>(operation: () => T) => database.transaction(operation),
+      transaction: <T>(operation: () => T) => database.transaction(operation),
       activityLog,
       needsAttention: new NeedsAttention(database),
     },
@@ -260,19 +239,22 @@ describe('human-readable export previews', () => {
       includeEvidence: false,
     });
     expect(replay.previewId).toBe(preview.previewId);
-    expect(() => fixture.coordinator.createPreview({
-      requestId: 'request-1',
-      userId: 'user-1',
-      includeEvidence: true,
-    })).toThrowError(expect.objectContaining<Partial<ExportPreviewInvalid>>({
-      reason: 'REQUEST_CONFLICT',
-      code: 'EXPORT_PREVIEW_REQUEST_CONFLICT',
-    }));
+    expect(() =>
+      fixture.coordinator.createPreview({
+        requestId: 'request-1',
+        userId: 'user-1',
+        includeEvidence: true,
+      }),
+    ).toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({
+        reason: 'REQUEST_CONFLICT',
+        code: 'EXPORT_PREVIEW_REQUEST_CONFLICT',
+      }),
+    );
 
     // The stored row is the DataLifecycle owner's own truth.
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)).toEqual(preview);
-    expect(fixture.dataLifecycle.exportPreviewByRequest('user-1', 'request-1')?.previewId)
-      .toBe(preview.previewId);
+    expect(fixture.dataLifecycle.exportPreviewByRequest('user-1', 'request-1')?.previewId).toBe(preview.previewId);
     expect(file.sourceId).toHaveLength(36);
   });
 
@@ -286,11 +268,12 @@ describe('human-readable export previews', () => {
     });
     fixture.seedCognition({ cognitionId: 'cognition-2', revisionId: 'revision-2', statement: 'two' });
 
-    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' }))
-      .rejects.toThrowError(expect.objectContaining<Partial<ExportPreviewInvalid>>({
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({
         reason: 'DRIFTED',
         code: 'EXPORT_PREVIEW_DRIFTED',
-      }));
+      }),
+    );
     // A drifted confirm never consumes the preview.
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('ACTIVE');
   });
@@ -303,16 +286,14 @@ describe('human-readable export previews', () => {
       userId: 'user-1',
       includeEvidence: false,
     });
-    fixture.database.run(
-      `UPDATE dl_export_previews SET created_at_ms = 1, expires_at_ms = 2 WHERE preview_id = ?`,
-      preview.previewId,
-    );
+    fixture.database.run(`UPDATE dl_export_previews SET created_at_ms = 1, expires_at_ms = 2 WHERE preview_id = ?`, preview.previewId);
 
-    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' }))
-      .rejects.toThrowError(expect.objectContaining<Partial<ExportPreviewInvalid>>({
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({
         reason: 'EXPIRED',
         code: 'EXPORT_PREVIEW_EXPIRED',
-      }));
+      }),
+    );
 
     fixture.dataLifecycle.claimDue(3, 10);
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('EXPIRED');
@@ -337,11 +318,12 @@ describe('human-readable export previews', () => {
       exportOperationId: expect.any(String),
     });
 
-    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' }))
-      .rejects.toThrowError(expect.objectContaining<Partial<ExportPreviewInvalid>>({
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({
         reason: 'CONSUMED',
         code: 'EXPORT_PREVIEW_CONSUMED',
-      }));
+      }),
+    );
   });
 });
 
@@ -399,10 +381,7 @@ describe('human-readable export publication', () => {
     });
     // Canonical form: the persisted bytes are exactly the canonical encoding.
     expect(rawManifest).toBe(canonicalJson(JSON.parse(rawManifest)));
-    expect(manifest.files.map((file) => file.path).sort()).toEqual([
-      'cognitions/cognition-1.md',
-      'cognitions/cognition-2.md',
-    ]);
+    expect(manifest.files.map((file) => file.path).sort()).toEqual(['cognitions/cognition-1.md', 'cognitions/cognition-2.md']);
     for (const file of manifest.files) {
       const bytes = readFileSync(join(destination, file.path));
       expect(bytes.byteLength).toBe(file.bytes);
@@ -412,16 +391,11 @@ describe('human-readable export publication', () => {
     expect(cognitionMarkdown).toContain('cognitionId: "cognition-1"');
     expect(cognitionMarkdown).toContain('type: "WorldClaim"');
     expect(cognitionMarkdown).toContain('temporalValidity: {"kind":"STANDING"}');
-    expect(cognitionMarkdown.endsWith(
-      'First statement with a --- line\n---\nand ``` fences inside\n',
-    )).toBe(true);
-    expect(readFileSync(join(destination, 'cognitions/cognition-2.md'), 'utf8'))
-      .toContain('第二');
+    expect(cognitionMarkdown.endsWith('First statement with a --- line\n---\nand ``` fences inside\n')).toBe(true);
+    expect(readFileSync(join(destination, 'cognitions/cognition-2.md'), 'utf8')).toContain('第二');
     expect(fixture.activityLog.recent(5).map((entry) => entry.kind)).toContain('EXPORT_CREATED');
     // Publication consumed the staging directory.
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });
 
   it('includes byte-verified evidence quotes and native locators when requested', async () => {
@@ -429,11 +403,13 @@ describe('human-readable export publication', () => {
     const file = await fixture.seedFileSource('alpha', 'alpha body with ``` fence');
     const spans = fixture.sourceEvidence.inspectSource(file.sourceId)?.spans ?? [];
     expect(spans.length).toBeGreaterThan(0);
-    fixture.sourceRepository.insertSpanNativeLocators([{
-      evidenceSpanId: file.evidenceSpanId,
-      locatorJson: JSON.stringify({ format: 'pdf', page: 3 }),
-      createdAtMs: 6,
-    }]);
+    fixture.sourceRepository.insertSpanNativeLocators([
+      {
+        evidenceSpanId: file.evidenceSpanId,
+        locatorJson: JSON.stringify({ format: 'pdf', page: 3 }),
+        createdAtMs: 6,
+      },
+    ]);
     fixture.seedCognition({
       cognitionId: 'cognition-1',
       revisionId: 'revision-1',
@@ -459,10 +435,7 @@ describe('human-readable export publication', () => {
     });
     expect(result.evidenceSpanCount).toBe(spans.length);
 
-    const evidenceMarkdown = readFileSync(
-      join(destination, 'evidence', `${file.sourceId}.md`),
-      'utf8',
-    );
+    const evidenceMarkdown = readFileSync(join(destination, 'evidence', `${file.sourceId}.md`), 'utf8');
     expect(evidenceMarkdown).toContain(`sourceId: "${file.sourceId}"`);
     expect(evidenceMarkdown).toContain('nativeLocator: {"format":"pdf","page":3}');
     // The quote keeps its verbatim text behind an adaptive fence that its own
@@ -488,17 +461,19 @@ describe('human-readable export publication', () => {
     });
     const destination = join(temporaryDirectory(), 'export-out');
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportIntegrityViolation>>({
-      code: 'EXPORT_INTEGRITY_VIOLATION',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportIntegrityViolation>>({
+        code: 'EXPORT_INTEGRITY_VIOLATION',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.activityLog.recent(5).map((entry) => entry.kind)).toContain('EXPORT_FAILED');
   });
 
@@ -514,17 +489,19 @@ describe('human-readable export publication', () => {
 
     fsFaults.tamperExportReads = true;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportIntegrityViolation>>({
-      code: 'EXPORT_INTEGRITY_VIOLATION',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportIntegrityViolation>>({
+        code: 'EXPORT_INTEGRITY_VIOLATION',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });
 
   it('cancel mid-run leaves the destination untouched and sweeps staging', async () => {
@@ -534,11 +511,13 @@ describe('human-readable export publication', () => {
       cognitionId: 'cognition-1',
       revisionId: 'revision-1',
       statement: 'grounded',
-      basisSpanRefs: [{
-        evidenceSpanId: file.evidenceSpanId,
-        sourceRevisionId: file.sourceRevisionId,
-        sourceId: file.sourceId,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: file.evidenceSpanId,
+          sourceRevisionId: file.sourceRevisionId,
+          sourceId: file.sourceId,
+        },
+      ],
     });
     const preview = fixture.coordinator.createPreview({
       requestId: 'request-1',
@@ -556,19 +535,21 @@ describe('human-readable export publication', () => {
       },
     } as AbortSignal;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-      signal,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportCancelled>>({
-      code: 'EXPORT_CANCELLED',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+        signal,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportCancelled>>({
+        code: 'EXPORT_CANCELLED',
+      }),
+    );
     expect(reads).toBeGreaterThan(2);
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.activityLog.recent(5).map((entry) => entry.kind)).toContain('EXPORT_CANCELLED');
     // Cancellation never consumes the confirmed preview binding silently.
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('CONFIRMED');
@@ -586,13 +567,17 @@ describe('human-readable export publication', () => {
     mkdirSync(destination, { recursive: true });
     writeFileSync(join(destination, 'keep.txt'), 'untouched');
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportDestinationInvalid>>({
-      code: 'EXPORT_DESTINATION_INVALID',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportDestinationInvalid>>({
+        code: 'EXPORT_DESTINATION_INVALID',
+      }),
+    );
     expect(readFileSync(join(destination, 'keep.txt'), 'utf8')).toBe('untouched');
     // A failed preflight runs before the confirm CAS: the preview is not burned.
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('ACTIVE');
@@ -610,13 +595,17 @@ describe('human-readable export publication', () => {
 
     fsFaults.lowDisk = true;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportDiskSpaceInsufficient>>({
-      code: 'EXPORT_DISK_SPACE_INSUFFICIENT',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportDiskSpaceInsufficient>>({
+        code: 'EXPORT_DISK_SPACE_INSUFFICIENT',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('ACTIVE');
   });
@@ -635,10 +624,11 @@ describe('human-readable export publication', () => {
       includeEvidence: false,
     });
     const firstRun = fixture.coordinator.run({ previewId: first.previewId, userId: 'user-1' });
-    await expect(fixture.coordinator.run({ previewId: second.previewId, userId: 'user-1' }))
-      .rejects.toThrowError(expect.objectContaining<Partial<ExportOperationInProgress>>({
+    await expect(fixture.coordinator.run({ previewId: second.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportOperationInProgress>>({
         code: 'EXPORT_OPERATION_IN_PROGRESS',
-      }));
+      }),
+    );
     await firstRun;
   });
 });
@@ -651,11 +641,13 @@ describe('human-readable export deletion barrier', () => {
       cognitionId: 'cognition-1',
       revisionId: 'revision-1',
       statement: 'grounded',
-      basisSpanRefs: [{
-        evidenceSpanId: file.evidenceSpanId,
-        sourceRevisionId: file.sourceRevisionId,
-        sourceId: file.sourceId,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: file.evidenceSpanId,
+          sourceRevisionId: file.sourceRevisionId,
+          sourceId: file.sourceId,
+        },
+      ],
     });
     const preview = fixture.coordinator.createPreview({
       requestId: 'request-1',
@@ -677,18 +669,21 @@ describe('human-readable export deletion barrier', () => {
     expect(read.omittedCount).toBe(1);
 
     // The frozen preview detects the deletion as cut drift at confirm.
-    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' }))
-      .rejects.toThrowError(expect.objectContaining<Partial<ExportPreviewInvalid>>({
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({
         reason: 'DRIFTED',
-      }));
-    expect(exportCutDigest({
-      sourceWatermark: fixture.sourceEvidence.sourceMutationWatermark(),
-      cognitionWatermark: 0,
-      cognitionHeadDigest: '0'.repeat(64),
-      cognitionHeadCount: 0,
-      deletionGeneration: 0,
-      includeEvidence: true,
-    })).not.toBe(preview.cutDigest);
+      }),
+    );
+    expect(
+      exportCutDigest({
+        sourceWatermark: fixture.sourceEvidence.sourceMutationWatermark(),
+        cognitionWatermark: 0,
+        cognitionHeadDigest: '0'.repeat(64),
+        cognitionHeadCount: 0,
+        deletionGeneration: 0,
+        includeEvidence: true,
+      }),
+    ).not.toBe(preview.cutDigest);
   });
 
   it('exports without an already-deleted Source whose omission predates the preview', async () => {
@@ -698,11 +693,13 @@ describe('human-readable export deletion barrier', () => {
       cognitionId: 'cognition-1',
       revisionId: 'revision-1',
       statement: 'grounded',
-      basisSpanRefs: [{
-        evidenceSpanId: file.evidenceSpanId,
-        sourceRevisionId: file.sourceRevisionId,
-        sourceId: file.sourceId,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: file.evidenceSpanId,
+          sourceRevisionId: file.sourceRevisionId,
+          sourceId: file.sourceId,
+        },
+      ],
     });
     // The deletion completes before the preview: the omission is part of the
     // frozen cut, so the export publishes the cognition without that Evidence.
@@ -753,34 +750,33 @@ describe('export cut staleness inside a run', () => {
           const page = real.enumerateExportableRevisions(input);
           if (input.afterRevisionId !== null || page.revisions.length === 0) return page;
           return {
-            revisions: [
-              ...page.revisions,
-              { ...page.revisions[0]!, revisionId: 'ghost-revision', cognitionId: 'ghost-cognition' },
-            ],
+            revisions: [...page.revisions, { ...page.revisions[0]!, revisionId: 'ghost-revision', cognitionId: 'ghost-cognition' }],
             nextAfterRevisionId: null,
           };
         },
       },
       sourceEvidence: fixture.sourceEvidence,
       activitySupport: {
-        transact: <T>(operation: () => T) => fixture.database.transaction(operation),
+        transaction: <T>(operation: () => T) => fixture.database.transaction(operation),
         activityLog: fixture.activityLog,
         needsAttention: new NeedsAttention(fixture.database),
       },
     });
     const destination = join(temporaryDirectory(), 'export-out');
 
-    await expect(stale.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportCutStale>>({
-      code: 'EXPORT_CUT_STALE',
-    }));
+    await expect(
+      stale.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportCutStale>>({
+        code: 'EXPORT_CUT_STALE',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });
 });
 
@@ -796,17 +792,19 @@ describe('export audit failure generations', () => {
     const destination = join(temporaryDirectory(), 'export-out');
     fsFaults.enospcOnStagingWrite = true;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportDiskSpaceInsufficient>>({
-      code: 'EXPORT_DISK_SPACE_INSUFFICIENT',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportDiskSpaceInsufficient>>({
+        code: 'EXPORT_DISK_SPACE_INSUFFICIENT',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });
 
   it('rejects a stray empty directory at the independent reopen', async () => {
@@ -820,13 +818,17 @@ describe('export audit failure generations', () => {
     const destination = join(temporaryDirectory(), 'export-out');
     fsFaults.strayStagingDirectory = true;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportIntegrityViolation>>({
-      code: 'EXPORT_INTEGRITY_VIOLATION',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportIntegrityViolation>>({
+        code: 'EXPORT_INTEGRITY_VIOLATION',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
   });
 
@@ -846,14 +848,18 @@ describe('export audit failure generations', () => {
       },
     } as AbortSignal;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-      signal,
-    })).rejects.toThrowError(expect.objectContaining<Partial<ExportCancelled>>({
-      code: 'EXPORT_CANCELLED',
-    }));
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+        signal,
+      }),
+    ).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportCancelled>>({
+        code: 'EXPORT_CANCELLED',
+      }),
+    );
     expect(existsSync(destination)).toBe(false);
     expect(fixture.coordinator.status().state).toBe('CANCELLED');
   });
@@ -869,17 +875,17 @@ describe('export audit failure generations', () => {
     const destination = join(temporaryDirectory(), 'export-out');
     fsFaults.publishFsyncFailure = true;
 
-    await expect(fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    })).rejects.toThrow();
+    await expect(
+      fixture.coordinator.run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: destination,
+      }),
+    ).rejects.toThrow();
     // The rollback moved the directory back; the run cleanup removed it and
     // the destination never pretends to hold a published export.
     expect(existsSync(destination)).toBe(false);
-    expect(
-      readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-')),
-    ).toEqual([]);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.coordinator.status().state).toBe('FAILED');
   });
 
@@ -921,10 +927,7 @@ describe('export audit failure generations', () => {
       destinationPath: join(temporaryDirectory(), 'export-out'),
     });
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)?.status).toBe('CONFIRMED');
-    fixture.database.run(
-      `UPDATE dl_export_previews SET confirmed_at_ms = 1 WHERE preview_id = ?`,
-      preview.previewId,
-    );
+    fixture.database.run(`UPDATE dl_export_previews SET confirmed_at_ms = 1 WHERE preview_id = ?`, preview.previewId);
     fixture.dataLifecycle.claimDue(Date.now() + 40 * 24 * 60 * 60 * 1000, 10);
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)).toBeNull();
   });
@@ -938,11 +941,13 @@ describe('export span eligibility consistency', () => {
       cognitionId: 'cognition-1',
       revisionId: 'revision-1',
       statement: 'grounded',
-      basisSpanRefs: [{
-        evidenceSpanId: file.evidenceSpanId,
-        sourceRevisionId: file.sourceRevisionId,
-        sourceId: file.sourceId,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: file.evidenceSpanId,
+          sourceRevisionId: file.sourceRevisionId,
+          sourceId: file.sourceId,
+        },
+      ],
     });
     // The Source row stays ACTIVE but its content payload is gone: the two
     // export reads must exclude the span identically, or the frozen preview
@@ -953,10 +958,12 @@ describe('export span eligibility consistency', () => {
       file.sourceRevisionId,
     );
     const refs = [{ evidenceSpanId: file.evidenceSpanId, sourceRevisionId: file.sourceRevisionId }];
-    expect(fixture.sourceEvidence.measureExportEvidenceSpans({ refs }))
-      .toEqual({ spanCount: 0, quoteBytes: 0, omittedCount: 1 });
-    expect(fixture.sourceEvidence.exportEvidenceSpans({ refs }))
-      .toEqual({ spans: [], omittedCount: 1 });
+    expect(fixture.sourceEvidence.measureExportEvidenceSpans({ refs })).toEqual({
+      spanCount: 0,
+      quoteBytes: 0,
+      omittedCount: 1,
+    });
+    expect(fixture.sourceEvidence.exportEvidenceSpans({ refs })).toEqual({ spans: [], omittedCount: 1 });
 
     const preview = fixture.coordinator.createPreview({
       requestId: 'request-1',
@@ -979,10 +986,7 @@ describe('export staging startup sweep', () => {
   it('removes crash-orphaned staging directories and keeps everything else', () => {
     const dataDir = temporaryDirectory();
     mkdirSync(join(dataDir, '.sapilume-export-0b1c4d2e-4f3a-4b5c-8d6e-7f8091a2b3c4'));
-    writeFileSync(
-      join(dataDir, '.sapilume-export-0b1c4d2e-4f3a-4b5c-8d6e-7f8091a2b3c4', 'partial.md'),
-      'orphaned',
-    );
+    writeFileSync(join(dataDir, '.sapilume-export-0b1c4d2e-4f3a-4b5c-8d6e-7f8091a2b3c4', 'partial.md'), 'orphaned');
     mkdirSync(join(dataDir, 'exports'));
     writeFileSync(join(dataDir, 'exports', 'keep.txt'), 'keep');
     mkdirSync(join(dataDir, '.sapilume-export-notes'));

@@ -12,24 +12,11 @@ import { z } from 'zod';
 
 export type ConversationHistoryStreamState = 'ACTIVE' | 'COMPLETED';
 
-export type ConversationHistoryRangeFidelity =
-  | 'ORIGINAL_COMPLETE'
-  | 'ORIGINAL_PARTIAL'
-  | 'COMPRESSED'
-  | 'UNAVAILABLE';
+export type ConversationHistoryRangeFidelity = 'ORIGINAL_COMPLETE' | 'ORIGINAL_PARTIAL' | 'COMPRESSED' | 'UNAVAILABLE';
 
-export type ConversationHistoryRangeImportState =
-  | 'PENDING'
-  | 'AWAITING_CONFIRMATION'
-  | 'IMPORTED'
-  | 'SKIPPED_UNAVAILABLE';
+export type ConversationHistoryRangeImportState = 'PENDING' | 'AWAITING_CONFIRMATION' | 'IMPORTED' | 'SKIPPED_UNAVAILABLE';
 
-export type HistoryImportOperationState =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'COMPLETED'
-  | 'REVOKED'
-  | 'FAILED';
+export type HistoryImportOperationState = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'REVOKED' | 'FAILED';
 
 export interface ConversationHistoryStreamRecord {
   readonly historyStreamId: string;
@@ -120,61 +107,72 @@ export const HISTORY_IMPORT_MAX_PLANNED_EVENTS = 50_000;
 export const HISTORY_IMPORT_MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
 export const HISTORY_CURSOR_MAX_BYTES = 4_096;
 
-const utf8String = (minimum: number, maximum: number) => z.string().refine((value) => {
-  const bytes = Buffer.byteLength(value, 'utf8');
-  return bytes >= minimum && bytes <= maximum;
-}, `must contain ${minimum}..${maximum} UTF-8 bytes`);
+const utf8String = (minimum: number, maximum: number) =>
+  z.string().refine((value) => {
+    const bytes = Buffer.byteLength(value, 'utf8');
+    return bytes >= minimum && bytes <= maximum;
+  }, `must contain ${minimum}..${maximum} UTF-8 bytes`);
 const nullableDetail = utf8String(1, 1_024).nullable();
 
 /** The reader's honest per-range report; fidelity is never laundered by the owner. */
-export const ConversationHistoryRangeReportSchema = z.object({
-  nativeRangeKey: utf8String(1, 512),
-  fidelity: z.enum(['ORIGINAL_COMPLETE', 'ORIGINAL_PARTIAL', 'COMPRESSED', 'UNAVAILABLE']),
-  missingReason: nullableDetail,
-  compressionSource: nullableDetail,
-  estimatedLossNote: nullableDetail,
-  plannedEventCount: z.number().int().min(0).max(HISTORY_IMPORT_MAX_PLANNED_EVENTS),
-  contentSha256: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
-  contentByteLength: z.number().int().min(0).max(HISTORY_IMPORT_MAX_BUFFERED_BYTES),
-}).strict().superRefine((range, context) => {
-  const metadata = [range.missingReason, range.compressionSource, range.estimatedLossNote];
-  const valid =
-    (range.fidelity === 'ORIGINAL_COMPLETE' && metadata.every((value) => value === null)) ||
-    (range.fidelity === 'ORIGINAL_PARTIAL' && range.missingReason !== null &&
-      range.compressionSource === null) ||
-    (range.fidelity === 'COMPRESSED' && range.missingReason === null &&
-      range.compressionSource !== null && range.estimatedLossNote !== null) ||
-    (range.fidelity === 'UNAVAILABLE' && range.missingReason !== null &&
-      range.compressionSource === null && range.estimatedLossNote === null &&
-      range.plannedEventCount === 0);
-  if (!valid) context.addIssue({ code: 'custom', message: 'fidelity metadata is inconsistent' });
-  if ((range.fidelity === 'UNAVAILABLE') !== (range.contentSha256 === null)) {
-    context.addIssue({ code: 'custom', message: 'content cut does not match fidelity' });
-  }
-  if (range.fidelity === 'UNAVAILABLE' && range.contentByteLength !== 0) {
-    context.addIssue({ code: 'custom', message: 'unavailable range cannot report content bytes' });
-  }
-});
+export const ConversationHistoryRangeReportSchema = z
+  .object({
+    nativeRangeKey: utf8String(1, 512),
+    fidelity: z.enum(['ORIGINAL_COMPLETE', 'ORIGINAL_PARTIAL', 'COMPRESSED', 'UNAVAILABLE']),
+    missingReason: nullableDetail,
+    compressionSource: nullableDetail,
+    estimatedLossNote: nullableDetail,
+    plannedEventCount: z.number().int().min(0).max(HISTORY_IMPORT_MAX_PLANNED_EVENTS),
+    contentSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .nullable(),
+    contentByteLength: z.number().int().min(0).max(HISTORY_IMPORT_MAX_BUFFERED_BYTES),
+  })
+  .strict()
+  .superRefine((range, context) => {
+    const metadata = [range.missingReason, range.compressionSource, range.estimatedLossNote];
+    const valid =
+      (range.fidelity === 'ORIGINAL_COMPLETE' && metadata.every((value) => value === null)) ||
+      (range.fidelity === 'ORIGINAL_PARTIAL' && range.missingReason !== null && range.compressionSource === null) ||
+      (range.fidelity === 'COMPRESSED' && range.missingReason === null && range.compressionSource !== null && range.estimatedLossNote !== null) ||
+      (range.fidelity === 'UNAVAILABLE' &&
+        range.missingReason !== null &&
+        range.compressionSource === null &&
+        range.estimatedLossNote === null &&
+        range.plannedEventCount === 0);
+    if (!valid) context.addIssue({ code: 'custom', message: 'fidelity metadata is inconsistent' });
+    if ((range.fidelity === 'UNAVAILABLE') !== (range.contentSha256 === null)) {
+      context.addIssue({ code: 'custom', message: 'content cut does not match fidelity' });
+    }
+    if (range.fidelity === 'UNAVAILABLE' && range.contentByteLength !== 0) {
+      context.addIssue({ code: 'custom', message: 'unavailable range cannot report content bytes' });
+    }
+  });
 export type ConversationHistoryRangeReport = z.infer<typeof ConversationHistoryRangeReportSchema>;
 
 /** One native history event mapped onto the ConnectorEvent identity axes. */
-export const ConversationHistoryEventSchema = z.object({
-  nativeTurnId: utf8String(1, 1_024),
-  eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
-  payload: z.string().refine((value) => Buffer.byteLength(value, 'utf8') > 0, 'payload is empty'),
-  occurredAtMs: z.number().int().nonnegative().nullable(),
-  stopCycle: z.number().int().min(1).nullable(),
-}).strict().superRefine((event, context) => {
-  if ((event.eventKind === 'ASSISTANT_STOP_OBSERVED') !== (event.stopCycle !== null)) {
-    context.addIssue({ code: 'custom', message: 'stopCycle does not match eventKind' });
-  }
-});
+export const ConversationHistoryEventSchema = z
+  .object({
+    nativeTurnId: utf8String(1, 1_024),
+    eventKind: z.enum(['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED']),
+    payload: z.string().refine((value) => Buffer.byteLength(value, 'utf8') > 0, 'payload is empty'),
+    occurredAtMs: z.number().int().nonnegative().nullable(),
+    stopCycle: z.number().int().min(1).nullable(),
+  })
+  .strict()
+  .superRefine((event, context) => {
+    if ((event.eventKind === 'ASSISTANT_STOP_OBSERVED') !== (event.stopCycle !== null)) {
+      context.addIssue({ code: 'custom', message: 'stopCycle does not match eventKind' });
+    }
+  });
 export type ConversationHistoryEvent = z.infer<typeof ConversationHistoryEventSchema>;
 
 /** Canonical content cut shared by every history reader and the Source owner. */
-export function historyEventContentCut(
-  events: readonly ConversationHistoryEvent[],
-): { readonly contentSha256: string; readonly contentByteLength: number } {
+export function historyEventContentCut(events: readonly ConversationHistoryEvent[]): {
+  readonly contentSha256: string;
+  readonly contentByteLength: number;
+} {
   const hash = createHash('sha256');
   let contentByteLength = 0;
   for (const event of events) {
@@ -189,22 +187,26 @@ export function historyEventContentCut(
 }
 
 const readerCursor = utf8String(1, HISTORY_CURSOR_MAX_BYTES).nullable();
-export const ConversationHistoryRangePageSchema = z.object({
-  ranges: z.array(ConversationHistoryRangeReportSchema).max(HISTORY_RANGE_PAGE_MAX_RANGES),
-  nextCursor: readerCursor,
-  complete: z.boolean(),
-}).strict();
+export const ConversationHistoryRangePageSchema = z
+  .object({
+    ranges: z.array(ConversationHistoryRangeReportSchema).max(HISTORY_RANGE_PAGE_MAX_RANGES),
+    nextCursor: readerCursor,
+    complete: z.boolean(),
+  })
+  .strict();
 export interface ConversationHistoryRangePage {
   readonly ranges: readonly ConversationHistoryRangeReport[];
   readonly nextCursor: string | null;
   readonly complete: boolean;
 }
 
-export const ConversationHistoryEventPageSchema = z.object({
-  events: z.array(ConversationHistoryEventSchema).max(HISTORY_EVENT_PAGE_MAX_EVENTS),
-  nextCursor: readerCursor,
-  complete: z.boolean(),
-}).strict();
+export const ConversationHistoryEventPageSchema = z
+  .object({
+    events: z.array(ConversationHistoryEventSchema).max(HISTORY_EVENT_PAGE_MAX_EVENTS),
+    nextCursor: readerCursor,
+    complete: z.boolean(),
+  })
+  .strict();
 export interface ConversationHistoryEventPage {
   readonly events: readonly ConversationHistoryEvent[];
   readonly nextCursor: string | null;
@@ -244,10 +246,7 @@ export interface ConversationHistoryReader {
 
 /** The durable question about one operation's own exact grant, by identity. */
 export interface ConversationHistoryEligibilityPort {
-  check(input: {
-    userId: string;
-    permissionId: string;
-  }): {
+  check(input: { userId: string; permissionId: string }): {
     /** True only while this exact grant row exists for the user and stays granted. */
     readonly granted: boolean;
     /** The exact grant generation frozen by discovery/import. */
@@ -259,16 +258,10 @@ export interface ConversationHistoryEligibilityPort {
 export interface ConversationHistoryPorts {
   readonly readerFor: (readerId: string, readerVersion: number) => ConversationHistoryReader | null;
   /** Resolves the single current exact Agent-scoped history-read grant. */
-  readonly historyReadGrant: (input: {
-    userId: string;
-    agentRegistrationId: string;
-  }) => { readonly permissionId: string; readonly generation: number } | null;
+  readonly historyReadGrant: (input: { userId: string; agentRegistrationId: string }) => { readonly permissionId: string; readonly generation: number } | null;
   readonly eligibility: ConversationHistoryEligibilityPort;
   /** The same inbox drain the live CAPTURE lane uses. */
-  readonly drain: (input: {
-    inboxId: string;
-    claimToken: string;
-  }) => 'committed' | 'discarded' | 'failed-corrupt';
+  readonly drain: (input: { inboxId: string; claimToken: string }) => 'committed' | 'discarded' | 'failed-corrupt';
   readonly retryPolicy: {
     readonly maxAttempts: number;
     delayMs(attempt: number, operationId: string): number;
@@ -281,11 +274,7 @@ export interface ConversationHistoryPorts {
     readonly maxPendingPayloadBytes: number;
   };
   /** Content-free terminal failure callback for the Needs Attention projection. */
-  readonly onTerminalFailure?: ((failure: {
-    readonly operationId: string;
-    readonly errorCode: string;
-    readonly attempts: number;
-  }) => void) | undefined;
+  readonly onTerminalFailure?: ((failure: { readonly operationId: string; readonly errorCode: string; readonly attempts: number }) => void) | undefined;
 }
 
 /** Content-free display facts of one previewed COMPRESSED range. */
@@ -337,8 +326,7 @@ export function historyRangeSetDigest(
   lengthPrefixUpdate(hash, stream.connectorInstallationId);
   lengthPrefixUpdate(hash, stream.surfaceId);
   lengthPrefixUpdate(hash, stream.nativeSessionId);
-  const sorted = [...ranges].sort((left, right) =>
-    left.nativeRangeKey.localeCompare(right.nativeRangeKey));
+  const sorted = [...ranges].sort((left, right) => left.nativeRangeKey.localeCompare(right.nativeRangeKey));
   lengthPrefixUpdate(hash, String(sorted.length));
   for (const range of sorted) {
     lengthPrefixUpdate(hash, range.nativeRangeKey);
@@ -354,9 +342,7 @@ export function historyRangeSetDigest(
 }
 
 /** The import_state a fresh or re-reported range takes from its fidelity. */
-export function historyRangeImportStateFor(
-  fidelity: ConversationHistoryRangeFidelity,
-): ConversationHistoryRangeImportState {
+export function historyRangeImportStateFor(fidelity: ConversationHistoryRangeFidelity): ConversationHistoryRangeImportState {
   if (fidelity === 'UNAVAILABLE') return 'SKIPPED_UNAVAILABLE';
   if (fidelity === 'COMPRESSED') return 'AWAITING_CONFIRMATION';
   return 'PENDING';
@@ -437,13 +423,7 @@ export class ConversationHistoryRangeNotImportable extends Error {
   }
 }
 
-export type HistoryImportPreviewInvalidReason =
-  | 'NOT_FOUND'
-  | 'CONSUMED'
-  | 'EXPIRED'
-  | 'DRIFTED'
-  | 'REQUEST_CONFLICT'
-  | 'NOTHING_TO_CONFIRM';
+export type HistoryImportPreviewInvalidReason = 'NOT_FOUND' | 'CONSUMED' | 'EXPIRED' | 'DRIFTED' | 'REQUEST_CONFLICT' | 'NOTHING_TO_CONFIRM';
 
 export class ConversationHistoryPreviewInvalid extends Error {
   readonly code = 'HISTORY_IMPORT_PREVIEW_INVALID';

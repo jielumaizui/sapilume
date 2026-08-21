@@ -8,10 +8,13 @@ const endpointUrl = 'https://models.example.com/v1/embeddings';
 const destination = freezeModelDestination(endpointUrl)!;
 
 function adapter(envelope: unknown) {
-  const transport = vi.fn<ModelTransport>(async () => new Response(JSON.stringify(envelope), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  }));
+  const transport = vi.fn<ModelTransport>(
+    async () =>
+      new Response(JSON.stringify(envelope), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
   return {
     transport,
     adapter: new OpenAiCompatibleEmbeddingAdapter({
@@ -50,13 +53,17 @@ describe('OpenAiCompatibleEmbeddingAdapter', () => {
     { model: 'other', data: [{ index: 0, embedding: [1, 0] }] },
     { model: 'embed-v1', data: [{ index: 0, embedding: [1] }] },
     { model: 'embed-v1', data: [{ index: 0, embedding: [0, 0] }] },
-    { model: 'embed-v1', data: [{ index: 0, embedding: [1, 0] }, { index: 0, embedding: [0, 1] }] },
+    {
+      model: 'embed-v1',
+      data: [
+        { index: 0, embedding: [1, 0] },
+        { index: 0, embedding: [0, 1] },
+      ],
+    },
     { model: 'embed-v1', data: [] },
   ])('rejects malformed model/dimension/vector/index envelopes without a fallback', async (envelope) => {
     const { adapter: subject, transport } = adapter(envelope);
-    await expect(subject.embed('first', options())).rejects.toBeInstanceOf(
-      CognitionModelPermanentFailure,
-    );
+    await expect(subject.embed('first', options())).rejects.toBeInstanceOf(CognitionModelPermanentFailure);
     expect(transport).toHaveBeenCalledTimes(1);
   });
 

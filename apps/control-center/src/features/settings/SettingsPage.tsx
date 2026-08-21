@@ -6,11 +6,7 @@ import { PageHeader } from '../../components/PageHeader';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
-import type {
-  ReduceMotionPreference,
-  TextScale,
-  ThemePreference,
-} from '../../preferences/ui-preferences';
+import type { ReduceMotionPreference, TextScale, ThemePreference } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 import { ModelRolesPanel } from './ModelRolesPanel';
@@ -30,8 +26,7 @@ export default function SettingsPage({
   onOnboardingRestarted: () => void;
 }) {
   const { session, replaceUserControl } = useSession();
-  const { preferences, setThemePreference, setReduceMotion, setTextScale } =
-    useUiPreferences();
+  const { preferences, setThemePreference, setReduceMotion, setTextScale } = useUiPreferences();
   const locale = session?.userControl.locale ?? 'en';
   const [languageBusy, setLanguageBusy] = useState(false);
   const [languageError, setLanguageError] = useState<unknown | null>(null);
@@ -41,9 +36,7 @@ export default function SettingsPage({
 
   if (session === null) return null;
 
-  const runUserControlCommand = async (
-    command: () => ReturnType<typeof userControlClient.chooseLocale>,
-  ) => {
+  const runUserControlCommand = async (command: () => ReturnType<typeof userControlClient.chooseLocale>) => {
     setLanguageBusy(true);
     setLanguageError(null);
     try {
@@ -67,28 +60,15 @@ export default function SettingsPage({
 
   return (
     <div className={primitives.pageStack} data-page-stack>
-      <PageHeader
-        eyebrow={eyebrow}
-        title={title}
-        displayTitle={displayTitle}
-        description={t('settingsDescription', locale)}
-      />
+      <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('settingsDescription', locale)} />
       <section className={styles.languageCard} aria-labelledby="language-heading">
         <div>
           <p className={primitives.eyebrow}>{t('languageLabel', locale)}</p>
           <h2 id="language-heading">{t('settingsLanguageTitle', locale)}</h2>
           <p>{t('chooseLanguageHint', locale)}</p>
         </div>
-        <LanguageSwitch
-          locale={locale}
-          disabled={languageBusy}
-          onSelect={(next) =>
-            void runUserControlCommand(() => userControlClient.chooseLocale(next))
-          }
-        />
-        {languageError === null ? null : (
-          <p role="alert">{commandErrorText(languageError, locale)}</p>
-        )}
+        <LanguageSwitch locale={locale} disabled={languageBusy} onSelect={(next) => void runUserControlCommand(() => userControlClient.chooseLocale(next))} />
+        {languageError === null ? null : <p role="alert">{commandErrorText(languageError, locale)}</p>}
       </section>
 
       <section className={styles.appearanceCard} aria-labelledby="appearance-heading">
@@ -114,9 +94,7 @@ export default function SettingsPage({
             <select
               aria-label={t('settingsMotionLabel', locale)}
               value={preferences.reduceMotion}
-              onChange={(event) =>
-                setReduceMotion(event.target.value as ReduceMotionPreference)
-              }
+              onChange={(event) => setReduceMotion(event.target.value as ReduceMotionPreference)}
             >
               <option value="system">{t('settingsMotionSystem', locale)}</option>
               <option value="full">{t('settingsMotionFull', locale)}</option>
@@ -181,9 +159,7 @@ export default function SettingsPage({
           >
             {t('homeOnboardingRerun', locale)}
           </button>
-          {onboardingError === null ? null : (
-            <p role="alert">{commandErrorText(onboardingError, locale)}</p>
-          )}
+          {onboardingError === null ? null : <p role="alert">{commandErrorText(onboardingError, locale)}</p>}
         </section>
       </div>
     </div>

@@ -30,11 +30,15 @@ export class SqliteUserControlPortableExportRepository implements UserControlPor
     }>(`SELECT user_id, locale, onboarding_step, created_at_ms, updated_at_ms FROM uc_users`);
     const row = rows[0];
     if (
-      rows.length !== 1 || row === undefined || !boundedText(row.user_id, 512)
-      || (row.locale !== null && row.locale !== 'zh' && row.locale !== 'en')
-      || !boundedText(row.onboarding_step, 128) || !validNonnegative(row.created_at_ms)
-      || !validNonnegative(row.updated_at_ms)
-    ) throw new UserControlStateCorrupt();
+      rows.length !== 1 ||
+      row === undefined ||
+      !boundedText(row.user_id, 512) ||
+      (row.locale !== null && row.locale !== 'zh' && row.locale !== 'en') ||
+      !boundedText(row.onboarding_step, 128) ||
+      !validNonnegative(row.created_at_ms) ||
+      !validNonnegative(row.updated_at_ms)
+    )
+      throw new UserControlStateCorrupt();
     return {
       userId: row.user_id,
       locale: row.locale,
@@ -62,13 +66,17 @@ export class SqliteUserControlPortableExportRepository implements UserControlPor
       ORDER BY profile_id COLLATE BINARY
     `)) {
       if (
-        !boundedText(row.profile_id, 512)
-        || (row.model_role !== 'LLM' && row.model_role !== 'EMBEDDING' && row.model_role !== 'RERANKER')
-        || row.adapter_kind !== 'OPENAI_COMPATIBLE' || !boundedText(row.endpoint_url, 4096)
-        || !boundedText(row.model_id, 4096) || !boundedText(row.destination_json, 16 * 1024 * 1024)
-        || !boundedText(row.limits_json, 16 * 1024 * 1024)
-        || !validNonnegative(row.created_at_ms) || !validNonnegative(row.updated_at_ms)
-      ) throw new UserControlStateCorrupt();
+        !boundedText(row.profile_id, 512) ||
+        (row.model_role !== 'LLM' && row.model_role !== 'EMBEDDING' && row.model_role !== 'RERANKER') ||
+        row.adapter_kind !== 'OPENAI_COMPATIBLE' ||
+        !boundedText(row.endpoint_url, 4096) ||
+        !boundedText(row.model_id, 4096) ||
+        !boundedText(row.destination_json, 16 * 1024 * 1024) ||
+        !boundedText(row.limits_json, 16 * 1024 * 1024) ||
+        !validNonnegative(row.created_at_ms) ||
+        !validNonnegative(row.updated_at_ms)
+      )
+        throw new UserControlStateCorrupt();
       yield {
         profileId: row.profile_id,
         modelRole: row.model_role,

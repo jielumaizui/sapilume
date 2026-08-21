@@ -1,14 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -17,17 +8,13 @@ import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.j
 import {
   backupInventoryDisagrees,
   captureCurrentSecurityState,
-  checkpointTruncate,
   maxAppliedMigrationVersion,
   readBackupInventory,
   reconcileRestoredDatabase,
   restorableDatabaseStateIssue,
   type CurrentSecuritySnapshot,
 } from '../adapters/sqlite/backup-restore-support.js';
-import {
-  highestAvailableMigrationVersion,
-  runMigrations,
-} from '../adapters/sqlite/migrations.js';
+import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import {
@@ -243,7 +230,7 @@ export async function createAuthenticatedRollbackBackup(input: {
   const snapshotPath = join(input.scratchRoot, input.snapshotLeaf);
   try {
     await input.liveDatabase.backup(snapshotPath);
-    if (!await databaseFileIntegrityOk(snapshotPath)) {
+    if (!(await databaseFileIntegrityOk(snapshotPath))) {
       throw new BackupArchiveInvalid('rollback snapshot failed integrity validation');
     }
     const snapshot = openDatabase(snapshotPath, 5_000);
@@ -314,7 +301,7 @@ export async function createBackup(
     let inventory: BackupInventory;
     let schemaVersion: number;
     try {
-      if (!await databaseFileIntegrityOk(snapshotPath)) {
+      if (!(await databaseFileIntegrityOk(snapshotPath))) {
         throw new BackupArchiveInvalid('snapshot failed integrity validation');
       }
       const issue = restorableDatabaseStateIssue(snapshot, deps.installationId);
@@ -331,8 +318,7 @@ export async function createBackup(
       databasePath: snapshotPath,
       archivePath: archiveTemporary,
       manifest: { createdAtMs, installationId: deps.installationId, schemaVersion, inventory },
-      onProgress: (processedBytes, totalBytes) =>
-        onProgress?.({ phase: 'ENCRYPT', processedBytes, totalBytes }),
+      onProgress: (processedBytes, totalBytes) => onProgress?.({ phase: 'ENCRYPT', processedBytes, totalBytes }),
     });
     const staged = regularFileIdentity(archiveTemporary, backupInvalid, {
       ownerOnly: true,
@@ -375,8 +361,7 @@ export async function stageRestoredDatabase(
       archivePath: source,
       databasePath: stagingPath,
       maxSchemaVersion: highestAvailableMigrationVersion(deps.migrationsDir),
-      onProgress: (processedBytes, totalBytes) =>
-        onProgress?.({ phase: 'DECRYPT', processedBytes, totalBytes }),
+      onProgress: (processedBytes, totalBytes) => onProgress?.({ phase: 'DECRYPT', processedBytes, totalBytes }),
     });
     onProgress?.({ phase: 'VALIDATE', processedBytes: 0, totalBytes: statSync(stagingPath).size });
     const stagingDb = openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
@@ -385,7 +370,7 @@ export async function stageRestoredDatabase(
       if (backupInventoryDisagrees(stagingDb, manifest.inventory)) {
         throw new BackupArchiveInvalid('authenticated inventory does not match owner tables');
       }
-      if (!await databaseFileIntegrityOk(stagingPath)) {
+      if (!(await databaseFileIntegrityOk(stagingPath))) {
         throw new BackupArchiveInvalid('restored database failed integrity validation');
       }
       const issue = restorableDatabaseStateIssue(stagingDb, manifest.installationId);
@@ -401,12 +386,10 @@ export async function stageRestoredDatabase(
   }
 }
 
-export function reconcileStagedRestore(input: {
-  staged: StagedRestore;
-  currentDb: SqliteDatabase | null;
-  installationId: string;
-  controlCenterPort: number;
-}): { outcome: 'merged' | 'default-deny'; snapshot: CurrentSecuritySnapshot | null } {
+export function reconcileStagedRestore(input: { staged: StagedRestore; currentDb: SqliteDatabase | null; installationId: string; controlCenterPort: number }): {
+  outcome: 'merged' | 'default-deny';
+  snapshot: CurrentSecuritySnapshot | null;
+} {
   let snapshot: CurrentSecuritySnapshot | null = null;
   try {
     snapshot = input.currentDb === null ? null : captureCurrentSecurityState(input.currentDb);
@@ -422,20 +405,17 @@ export function reconcileStagedRestore(input: {
   }
 }
 
-export function assertCurrentRestoreFence(
-  currentDb: SqliteDatabase,
-  snapshot: CurrentSecuritySnapshot,
-): void {
+export function assertCurrentRestoreFence(currentDb: SqliteDatabase, snapshot: CurrentSecuritySnapshot): void {
   const latest = captureCurrentSecurityState(currentDb);
-  const frozen = JSON.stringify(snapshot, (_key, value) => typeof value === 'bigint' ? value.toString() : value);
-  const current = JSON.stringify(latest, (_key, value) => typeof value === 'bigint' ? value.toString() : value);
+  const frozen = JSON.stringify(snapshot, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));
+  const current = JSON.stringify(latest, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));
   if (current !== frozen) throw new BackupSecurityReconciliationFailed('current security state changed inside restore fence');
 }
 
 export async function sealStagedDatabase(staged: StagedRestore): Promise<void> {
-  checkpointTruncate(staged.stagingDb);
+  staged.stagingDb.checkpointWriteAheadLog();
   staged.stagingDb.close();
-  if (!await databaseFileIntegrityOk(staged.stagingPath)) {
+  if (!(await databaseFileIntegrityOk(staged.stagingPath))) {
     throw new BackupArchiveInvalid('reconciled database failed integrity validation');
   }
 }
@@ -444,11 +424,7 @@ export function cleanupStagedRestore(stagingPath: string): void {
   removeDatabaseFileSet(stagingPath);
 }
 
-export async function adoptStagedDatabase(
-  dbPath: string,
-  stagingPath: string,
-  validate: (adoptedPath: string) => void | Promise<void>,
-): Promise<void> {
+export async function adoptStagedDatabase(dbPath: string, stagingPath: string, validate: (adoptedPath: string) => void | Promise<void>): Promise<void> {
   const parent = dirname(dbPath);
   const preRestore = `${dbPath}.pre-restore`;
   await removeDatabaseFileSetAsync(preRestore);

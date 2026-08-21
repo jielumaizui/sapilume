@@ -1,0 +1,474 @@
+#include "secure_files_posix_internal.h"
+
+#ifndef _WIN32
+
+namespace sapilume::secure_files {
+
+std::atomic<uint64_t> temporary_file_nonce{0};
+
+void throw_errno(napi_env env, const char* code, const std::string& path) {
+  const int error = errno;
+  if (error == ENOENT) {
+    throw_error(env, "ENOENT", "ENOENT: " + path);
+    return;
+  }
+  throw_error(env, code, std::string(code) + ": " + path + " (" + std::strerror(error) + ")");
+}
+
+bool open_directory(napi_env env, const std::string& path, bool create, FileDescriptor* output) {
+  std::vector<std::string> segments;
+  if (!path_segments(path, &segments)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_DIRECTORY", "path must be an absolute, normalized directory");
+    return false;
+  }
+  FileDescriptor current(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  if (current.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
+    return false;
+  }
+  for (const std::string& segment : segments) {
+    int next = openat(current.get(), segment.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT && create) {
+      if (mkdirat(current.get(), segment.c_str(), 0700) < 0 && errno != EEXIST) {
+        throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
+        return false;
+      }
+      next = openat(current.get(), segment.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (next < 0) {
+      throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
+      return false;
+    }
+    current = FileDescriptor(next);
+  }
+  *output = std::move(current);
+  return true;
+}
+
+bool leaf_name(const std::string& leaf);
+
+bool open_parent(napi_env env, const std::string& path, FileDescriptor* parent, std::string* leaf) {
+  const size_t separator = path.rfind('/');
+  if (separator == std::string::npos || separator == path.size() - 1) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "path must name a file beneath an absolute directory");
+    return false;
+  }
+  *leaf = path.substr(separator + 1);
+  if (!leaf_name(*leaf)) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "path has an invalid leaf");
+    return false;
+  }
+  const std::string directory = separator == 0 ? "/" : path.substr(0, separator);
+  return open_directory(env, directory, false, parent);
+}
+
+struct FileSnapshot {
+  uint64_t dev;
+  uint64_t ino;
+  uint64_t size;
+  uint64_t mtime_ms;
+};
+
+bool read_open_file(napi_env env, int fd, const std::string& path, uint32_t limit, std::string* output,
+                    FileSnapshot* snapshot) {
+  struct stat stat{};
+  if (fstat(fd, &stat) != 0 || !S_ISREG(stat.st_mode)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+    return false;
+  }
+  if (stat.st_size < 0 || static_cast<uint64_t>(stat.st_size) > limit) {
+    throw_error(env, "CONNECTOR_PATH_TOO_LARGE", "CONNECTOR_PATH_TOO_LARGE: " + path);
+    return false;
+  }
+  output->resize(static_cast<size_t>(stat.st_size));
+  size_t offset = 0;
+  while (offset < output->size()) {
+    const ssize_t read_bytes = read(fd, output->data() + offset, output->size() - offset);
+    if (read_bytes <= 0) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return false;
+    }
+    offset += static_cast<size_t>(read_bytes);
+  }
+  struct stat after{};
+  if (fstat(fd, &after) != 0 || !S_ISREG(after.st_mode) || after.st_dev != stat.st_dev || after.st_ino != stat.st_ino ||
+      after.st_size != stat.st_size) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+    return false;
+  }
+  snapshot->dev = static_cast<uint64_t>(after.st_dev);
+  snapshot->ino = static_cast<uint64_t>(after.st_ino);
+  snapshot->size = static_cast<uint64_t>(after.st_size);
+#if defined(__APPLE__)
+  snapshot->mtime_ms = static_cast<uint64_t>(after.st_mtimespec.tv_sec) * 1000 +
+                       static_cast<uint64_t>(after.st_mtimespec.tv_nsec) / 1000000;
+#else
+  snapshot->mtime_ms =
+      static_cast<uint64_t>(after.st_mtim.tv_sec) * 1000 + static_cast<uint64_t>(after.st_mtim.tv_nsec) / 1000000;
+#endif
+  return true;
+}
+
+bool append_open_file(napi_env env, int fd, const std::string& path, const std::string& content) {
+  struct stat stat{};
+  if (fstat(fd, &stat) != 0 || !S_ISREG(stat.st_mode)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+    return false;
+  }
+  size_t offset = 0;
+  while (offset < content.size()) {
+    const ssize_t written = write(fd, content.data() + offset, content.size() - offset);
+    if (written <= 0) {
+      throw_error(env, "CONNECTOR_PATH_WRITE_FAILED", "CONNECTOR_PATH_WRITE_FAILED: " + path);
+      return false;
+    }
+    offset += static_cast<size_t>(written);
+  }
+  return true;
+}
+
+bool lock_regular_file(napi_env env, int fd, const std::string& path) {
+  struct stat stat{};
+  if (fstat(fd, &stat) != 0 || !S_ISREG(stat.st_mode)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+    return false;
+  }
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (errno == EWOULDBLOCK || errno == EAGAIN) {
+      throw_error(env, "CONNECTOR_PATH_BUSY", "CONNECTOR_PATH_BUSY: " + path);
+      return false;
+    }
+    throw_errno(env, "CONNECTOR_PATH_LOCK_FAILED", path);
+    return false;
+  }
+  return true;
+}
+
+std::string retained_complete_lines(const std::string& content, uint32_t retained_bytes) {
+  const size_t start = content.size() > retained_bytes ? content.size() - retained_bytes : 0;
+  const std::string retained = content.substr(start);
+  const size_t first_newline = retained.find('\n');
+  return first_newline == std::string::npos ? retained : retained.substr(first_newline + 1);
+}
+
+napi_value assert_directory(napi_env env, napi_callback_info info) {
+  napi_value args[1];
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  if (count != 1 || !string_argument(env, args[0], &path))
+    return nullptr;
+  FileDescriptor directory;
+  if (!open_directory(env, path, false, &directory))
+    return nullptr;
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value ensure_directory(napi_env env, napi_callback_info info) {
+  napi_value args[1];
+  size_t count = 1;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  if (count != 1 || !string_argument(env, args[0], &path))
+    return nullptr;
+  FileDescriptor directory;
+  if (!open_directory(env, path, true, &directory))
+    return nullptr;
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value read_file(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  uint32_t limit = 0;
+  if (count != 2 || !string_argument(env, args[0], &path) || !uint_argument(env, args[1], &limit))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  std::string content;
+  FileSnapshot snapshot{};
+  if (!read_open_file(env, file.get(), path, limit, &content, &snapshot))
+    return nullptr;
+  napi_value result;
+  napi_create_object(env, &result);
+  napi_value value;
+  napi_create_string_utf8(env, content.data(), content.size(), &value);
+  napi_set_named_property(env, result, "content", value);
+  napi_create_bigint_uint64(env, snapshot.dev, &value);
+  napi_set_named_property(env, result, "dev", value);
+  napi_create_bigint_uint64(env, snapshot.ino, &value);
+  napi_set_named_property(env, result, "ino", value);
+  napi_create_uint32(env, static_cast<uint32_t>(snapshot.size), &value);
+  napi_set_named_property(env, result, "size", value);
+  napi_create_double(env, static_cast<double>(snapshot.mtime_ms), &value);
+  napi_set_named_property(env, result, "mtimeMs", value);
+  return result;
+}
+
+napi_value append_bounded_file(napi_env env, napi_callback_info info) {
+  napi_value args[4];
+  size_t count = 4;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string content;
+  uint32_t max_bytes = 0;
+  uint32_t retained_bytes = 0;
+  if (count != 4 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content) ||
+      !uint_argument(env, args[2], &max_bytes) || !uint_argument(env, args[3], &retained_bytes) || max_bytes == 0 ||
+      retained_bytes == 0 || retained_bytes > max_bytes || content.size() > UINT32_MAX - max_bytes) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a bounded diagnostics append");
+    return nullptr;
+  }
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  if (!lock_regular_file(env, file.get(), path))
+    return nullptr;
+  if (lseek(file.get(), 0, SEEK_END) < 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  if (!append_open_file(env, file.get(), path, content))
+    return nullptr;
+  struct stat stat{};
+  if (fstat(file.get(), &stat) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  if (static_cast<uint64_t>(stat.st_size) > max_bytes) {
+    if (lseek(file.get(), 0, SEEK_SET) < 0) {
+      throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+      return nullptr;
+    }
+    std::string existing;
+    FileSnapshot snapshot{};
+    if (!read_open_file(env, file.get(), path, max_bytes + static_cast<uint32_t>(content.size()), &existing, &snapshot))
+      return nullptr;
+    const std::string retained = retained_complete_lines(existing, retained_bytes);
+    if (ftruncate(file.get(), 0) != 0) {
+      throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+      return nullptr;
+    }
+    if (lseek(file.get(), 0, SEEK_SET) < 0) {
+      throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+      return nullptr;
+    }
+    if (!append_open_file(env, file.get(), path, retained))
+      return nullptr;
+  }
+  if (fsync(file.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+void remove_temporary_file(int parent, const std::string& temporary) {
+  const int preserved = errno;
+  unlinkat(parent, temporary.c_str(), 0);
+  errno = preserved;
+}
+
+bool regular_or_missing_at(napi_env env, int parent, const std::string& leaf, const std::string& path) {
+  struct stat status{};
+  if (fstatat(parent, leaf.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (!S_ISREG(status.st_mode)) {
+      throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "CONNECTOR_PATH_NOT_REGULAR_FILE: " + path);
+      return false;
+    }
+    return true;
+  }
+  if (errno == ENOENT)
+    return true;
+  throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+  return false;
+}
+
+napi_value replace_file(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  const std::string temporary = "." + leaf + ".sapilume-" + std::to_string(getpid()) + "-" +
+                                std::to_string(temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
+  FileDescriptor file(
+      openat(parent.get(), temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  if (!append_open_file(env, file.get(), path, content)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (fsync(file.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (!regular_or_missing_at(env, parent.get(), leaf, path)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (renameat(parent.get(), temporary.c_str(), parent.get(), leaf.c_str()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor existing(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (existing.get() >= 0) {
+    std::string actual;
+    FileSnapshot snapshot{};
+    if (!read_open_file(env, existing.get(), path, static_cast<uint32_t>(content.size()), &actual, &snapshot))
+      return nullptr;
+    if (actual != content) {
+      throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
+      return nullptr;
+    }
+    napi_value result;
+    napi_get_boolean(env, false, &result);
+    return result;
+  }
+  if (errno != ENOENT) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  FileDescriptor created(
+      openat(parent.get(), leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+  if (created.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_CONTENT_MISMATCH", path);
+    return nullptr;
+  }
+  if (!append_open_file(env, created.get(), path, content))
+    return nullptr;
+  if (fsync(created.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_boolean(env, true, &result);
+  return result;
+}
+
+napi_value remove_file_if_exact(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  std::string actual;
+  FileSnapshot snapshot{};
+  if (!read_open_file(env, file.get(), path, static_cast<uint32_t>(content.size()), &actual, &snapshot))
+    return nullptr;
+  if (actual != content) {
+    throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
+    return nullptr;
+  }
+  if (unlinkat(parent.get(), leaf.c_str(), 0) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path);
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+bool bigint_argument(napi_env env, napi_value value, uint64_t* output) {
+  bool lossless = false;
+  if (napi_get_value_bigint_uint64(env, value, output, &lossless) != napi_ok || !lossless) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected an unsigned path identity field");
+    return false;
+  }
+  return true;
+}
+
+bool bool_argument(napi_env env, napi_value value, bool* output) {
+  if (napi_get_value_bool(env, value, output) != napi_ok) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "expected a boolean");
+    return false;
+  }
+  return true;
+}
+
+bool leaf_name(const std::string& leaf) {
+  if (leaf.empty() || leaf.size() > 255 || leaf == "." || leaf == ".." || leaf.back() == '.' || leaf.back() == ' ' ||
+      leaf.find_first_of("\\\\/:*?\"<>|") != std::string::npos || leaf.find('\0') != std::string::npos)
+    return false;
+  std::string stem = leaf.substr(0, leaf.find('.'));
+  std::transform(stem.begin(), stem.end(), stem.begin(),
+                 [](unsigned char value) { return static_cast<char>(std::toupper(value)); });
+  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL")
+    return false;
+  if (stem.size() == 4 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) && stem[3] >= '1' && stem[3] <= '9')
+    return false;
+  return true;
+}
+
+uint64_t mtime_ns(const struct stat& status) {
+#if defined(__APPLE__)
+  return static_cast<uint64_t>(status.st_mtimespec.tv_sec) * 1000000000ULL +
+         static_cast<uint64_t>(status.st_mtimespec.tv_nsec);
+#else
+  return static_cast<uint64_t>(status.st_mtim.tv_sec) * 1000000000ULL + static_cast<uint64_t>(status.st_mtim.tv_nsec);
+#endif
+}
+
+} // namespace sapilume::secure_files
+
+#endif

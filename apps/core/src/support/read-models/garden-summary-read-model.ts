@@ -110,10 +110,7 @@ export class GardenSummaryReadModel {
     );
     this.updateSummary(
       'forming_operations = forming_operations + ?, forming_proposals = forming_proposals + ?',
-      [
-        (after?.forming ?? 0) - (before?.forming ?? 0),
-        (after?.proposals ?? 0) - (before?.proposals ?? 0),
-      ],
+      [(after?.forming ?? 0) - (before?.forming ?? 0), (after?.proposals ?? 0) - (before?.proposals ?? 0)],
       nowMs,
     );
   }
@@ -129,7 +126,10 @@ export class GardenSummaryReadModel {
          ON revision.created_by_operation_id = CAST(selected.value AS TEXT)`,
       JSON.stringify(ids),
     );
-    this.applyCognitions(rows.map((row) => row.cognition_id), nowMs);
+    this.applyCognitions(
+      rows.map((row) => row.cognition_id),
+      nowMs,
+    );
   }
 
   applyCognitions(cognitionIds: readonly string[], nowMs: number): void {
@@ -187,10 +187,7 @@ export class GardenSummaryReadModel {
     );
     this.updateSummary(
       'active_cognitions = active_cognitions + ?, deliverable_influences = deliverable_influences + ?',
-      [
-        (after?.active ?? 0) - (before?.active ?? 0),
-        (after?.influences ?? 0) - (before?.influences ?? 0),
-      ],
+      [(after?.active ?? 0) - (before?.active ?? 0), (after?.influences ?? 0) - (before?.influences ?? 0)],
       nowMs,
     );
   }
@@ -209,23 +206,23 @@ export class GardenSummaryReadModel {
       nowMs,
       nowMs,
     );
-    if (this.db.run(
-      `UPDATE app_garden_summary
+    if (
+      this.db.run(
+        `UPDATE app_garden_summary
        SET deliverable_influences = COALESCE((
              SELECT sum(deliverable_influence_count)
              FROM app_garden_cognition_contributions
            ), 0),
            updated_at_ms = ?
        WHERE summary_id = 1`,
-      nowMs,
-    ).changes !== 1) throw new ReadModelStoreCorrupt();
+        nowMs,
+      ).changes !== 1
+    )
+      throw new ReadModelStoreCorrupt();
   }
 
   private updateSummary(assignments: string, values: readonly number[], nowMs: number): void {
-    if (this.db.run(
-      `UPDATE app_garden_summary SET ${assignments}, updated_at_ms = ? WHERE summary_id = 1`,
-      ...values,
-      nowMs,
-    ).changes !== 1) throw new ReadModelStoreCorrupt();
+    if (this.db.run(`UPDATE app_garden_summary SET ${assignments}, updated_at_ms = ? WHERE summary_id = 1`, ...values, nowMs).changes !== 1)
+      throw new ReadModelStoreCorrupt();
   }
 }

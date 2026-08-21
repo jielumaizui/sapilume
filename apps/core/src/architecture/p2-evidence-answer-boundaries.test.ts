@@ -32,8 +32,7 @@ describe('P2-04D Evidence Answer ownership boundaries', () => {
     const migration = read('db/global-migrations/0026_evidence_answer_qualification.sql');
 
     expect(sources.filter((source) => source.includes('class EvidenceAnswerStage'))).toHaveLength(1);
-    expect(sources.filter((source) => source.includes('class OpenAiCompatibleEvidenceAnswerAdapter')))
-      .toHaveLength(1);
+    expect(sources.filter((source) => source.includes('class OpenAiCompatibleEvidenceAnswerAdapter'))).toHaveLength(1);
     expect(contract).toContain('export const EvidenceAnswerSchema =');
     expect(wire).toContain('EvidenceAnswerResponseSchema = EvidenceAnswerSchema');
     expect(repository).toContain('EvidenceAnswerSchema.safeParse(value)');

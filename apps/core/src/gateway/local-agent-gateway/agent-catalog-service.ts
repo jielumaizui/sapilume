@@ -1,7 +1,5 @@
 import type { AgentListEntry } from './agent-connection-contract.js';
-import type {
-  AgentProviderRegistry,
-} from './agent-provider-registry.js';
+import type { AgentProviderRegistry } from './agent-provider-registry.js';
 import type { AgentSessionStore } from './gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from './local-agent-gateway-contract.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
@@ -19,10 +17,7 @@ export class AgentCatalogService {
     },
   ) {}
 
-  async syncCatalog(options: {
-    initialDeploymentSync: boolean;
-    onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined;
-  }): Promise<void> {
+  async syncCatalog(options: { initialDeploymentSync: boolean; onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined }): Promise<void> {
     const observations = await Promise.all(
       this.dependencies.providers.entries().map(async ({ provider, descriptor }) => ({
         provider,
@@ -32,10 +27,7 @@ export class AgentCatalogService {
     );
     this.dependencies.transaction(() => {
       for (const { descriptor, observation } of observations) {
-        this.dependencies.userControl.registerAgent(
-          descriptor.agentType,
-          options.initialDeploymentSync && observation.usable ? 'enabled' : 'disabled',
-        );
+        this.dependencies.userControl.registerAgent(descriptor.agentType, options.initialDeploymentSync && observation.usable ? 'enabled' : 'disabled');
       }
       options.onCommit?.(observations.map(({ descriptor }) => descriptor.agentType));
     });
@@ -52,9 +44,7 @@ export class AgentCatalogService {
       }
       const { provider, descriptor: adapter } = registered;
       const observation = provider.currentObservation();
-      const connection = this.dependencies.userControl.getPrimaryAgentConnection(
-        adapter.agentType,
-      );
+      const connection = this.dependencies.userControl.getPrimaryAgentConnection(adapter.agentType);
       if (connection === null) {
         throw new LocalAgentGatewayNotSynced();
       }
@@ -66,9 +56,7 @@ export class AgentCatalogService {
           preference: connection.preference,
           openGapCount: this.dependencies.countOpenConnectorGaps(adapter.gapIssueObjectKeys),
           observed: observation.connection({
-            binding: this.dependencies.userControl.getActiveLocalAgentBinding(
-              connection.agentRegistrationId,
-            ),
+            binding: this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId),
             session: this.dependencies.sessions.findOpen(connection.agentRegistrationId),
           }),
         },
@@ -77,8 +65,9 @@ export class AgentCatalogService {
   }
 
   hasPersistedRegistration(): boolean {
-    return this.dependencies.providers.entries().some(({ descriptor }) =>
-      this.dependencies.userControl.getPrimaryAgentConnection(descriptor.agentType) !== null);
+    return this.dependencies.providers
+      .entries()
+      .some(({ descriptor }) => this.dependencies.userControl.getPrimaryAgentConnection(descriptor.agentType) !== null);
   }
 
   /**

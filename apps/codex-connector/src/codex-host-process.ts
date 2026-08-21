@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
-import {
-  canonicalProcessStartMarker,
-  type CodexHostProcessIdentity,
-} from '@sapilume/contracts/codex-connector-extension-contract';
+import { canonicalProcessStartMarker, type CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
 
 const PROCESS_PROBE_TIMEOUT_MS = 1000;
-const WINDOWS_PROCESS_RECORD_SCRIPT = Buffer.from(`
+const WINDOWS_PROCESS_RECORD_SCRIPT = Buffer.from(
+  `
 $ErrorActionPreference = 'Stop'
 $requestedProcessId = [int64]$env:SAPILUME_PROCESS_ID
 $processRecord = Get-CimInstance Win32_Process -Filter "ProcessId = $requestedProcessId"
@@ -17,7 +15,9 @@ if ($null -eq $processRecord) { exit 3 }
   startedAt = $processRecord.CreationDate.ToUniversalTime().ToString('O', [Globalization.CultureInfo]::InvariantCulture)
   commandName = if ($null -ne $processRecord.ExecutablePath) { $processRecord.ExecutablePath } else { $processRecord.Name }
 } | ConvertTo-Json -Compress
-`, 'utf16le').toString('base64');
+`,
+  'utf16le',
+).toString('base64');
 
 export interface ProcessRecord {
   readonly pid: number;
@@ -31,15 +31,11 @@ export type ProcessRecordReader = (pid: number) => ProcessRecord | null;
 function readPosixProcessRecord(pid: number): ProcessRecord | null {
   if (!Number.isInteger(pid) || pid < 2) return null;
   try {
-    const output = execFileSync(
-      '/bin/ps',
-      ['-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm=', '-p', String(pid)],
-      {
-        encoding: 'utf8',
-        timeout: PROCESS_PROBE_TIMEOUT_MS,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    ).trim();
+    const output = execFileSync('/bin/ps', ['-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: PROCESS_PROBE_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
     const fields = output.split(/\s+/);
     if (fields.length < 8) return null;
     const observedPid = Number(fields[0]);
@@ -60,9 +56,7 @@ export function parseWindowsProcessRecord(output: string, requestedPid: number):
     throw new Error('WINDOWS_PROCESS_RECORD_INVALID');
   }
   const { pid, parentPid, startedAt, commandName } = value as Partial<ProcessRecord>;
-  const marker = typeof startedAt === 'string'
-    ? canonicalProcessStartMarker(startedAt)
-    : '';
+  const marker = typeof startedAt === 'string' ? canonicalProcessStartMarker(startedAt) : '';
   if (
     pid !== requestedPid ||
     !Number.isInteger(parentPid) ||
@@ -81,15 +75,7 @@ function readWindowsProcessRecord(pid: number): ProcessRecord | null {
     const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
     const output = execFileSync(
       `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-EncodedCommand',
-        WINDOWS_PROCESS_RECORD_SCRIPT,
-      ],
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_PROCESS_RECORD_SCRIPT],
       {
         encoding: 'utf8',
         env: { ...process.env, SAPILUME_PROCESS_ID: String(pid) },
@@ -106,9 +92,7 @@ function readWindowsProcessRecord(pid: number): ProcessRecord | null {
 
 export function readProcessRecord(pid: number): ProcessRecord | null {
   if (!Number.isInteger(pid) || pid < 2) return null;
-  return process.platform === 'win32'
-    ? readWindowsProcessRecord(pid)
-    : readPosixProcessRecord(pid);
+  return process.platform === 'win32' ? readWindowsProcessRecord(pid) : readPosixProcessRecord(pid);
 }
 
 function isCodexExecutable(commandName: string): boolean {
@@ -123,10 +107,7 @@ function isCodexExecutable(commandName: string): boolean {
  * identify either topology from process metadata only (never argv, which may
  * contain the user's prompt) and require the selected host to be Codex.
  */
-export function resolveCodexHostProcessIdentity(
-  bridgeParentPid: number,
-  readProcess: ProcessRecordReader,
-): CodexHostProcessIdentity | null {
+export function resolveCodexHostProcessIdentity(bridgeParentPid: number, readProcess: ProcessRecordReader): CodexHostProcessIdentity | null {
   const parent = readProcess(bridgeParentPid);
   if (parent === null) return null;
   if (isCodexExecutable(parent.commandName)) {

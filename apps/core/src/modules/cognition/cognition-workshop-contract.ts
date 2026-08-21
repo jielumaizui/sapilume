@@ -6,10 +6,7 @@ import type {
   ProposedCognitionType,
   TemporalValidity,
 } from './cognition-domain-contract.js';
-import type {
-  CognitionInterpretationRecord,
-  CognitionOperationRecord,
-} from './cognition-persistence-contract.js';
+import type { CognitionInterpretationRecord, CognitionOperationRecord } from './cognition-persistence-contract.js';
 
 export const COGNITION_WORKSHOP_PAGE_DEFAULT = 32;
 export const COGNITION_WORKSHOP_PAGE_MAX = 100;
@@ -63,15 +60,11 @@ export const COGNITION_WORKSHOP_OPERATION_REASON_CODES = [
   'DISCARDED_BY_RESTORE',
   'OPERATION_FAILED_UNCLASSIFIED',
 ] as const;
-export type CognitionWorkshopOperationReasonCode =
-  typeof COGNITION_WORKSHOP_OPERATION_REASON_CODES[number];
+export type CognitionWorkshopOperationReasonCode = (typeof COGNITION_WORKSHOP_OPERATION_REASON_CODES)[number];
 
-export function cognitionWorkshopOperationReasonCode(
-  value: string | null,
-): CognitionWorkshopOperationReasonCode | null {
+export function cognitionWorkshopOperationReasonCode(value: string | null): CognitionWorkshopOperationReasonCode | null {
   if (value === null) return null;
-  return COGNITION_WORKSHOP_OPERATION_REASON_CODES.find((code) => code === value)
-    ?? 'OPERATION_FAILED_UNCLASSIFIED';
+  return COGNITION_WORKSHOP_OPERATION_REASON_CODES.find((code) => code === value) ?? 'OPERATION_FAILED_UNCLASSIFIED';
 }
 
 export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
@@ -84,7 +77,7 @@ export const COGNITION_WORKSHOP_ARTIFACT_KINDS = [
   'RELATION_CANDIDATE',
   'ADMISSION',
 ] as const;
-export type CognitionWorkshopArtifactKind = typeof COGNITION_WORKSHOP_ARTIFACT_KINDS[number];
+export type CognitionWorkshopArtifactKind = (typeof COGNITION_WORKSHOP_ARTIFACT_KINDS)[number];
 
 export interface CognitionWorkshopSnapshot {
   readonly episodeHighRowId: string;
@@ -227,11 +220,7 @@ export interface CognitionWorkshopProcessPage {
 }
 
 export interface CognitionWorkshopRepository {
-  readWorkshopProcess(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    limit: number,
-  ): CognitionWorkshopProcessPage | null;
+  readWorkshopProcess(operationId: string, cursor: CognitionWorkshopCursor | null, limit: number): CognitionWorkshopProcessPage | null;
 }
 
 export interface BoundedWorkshopText {

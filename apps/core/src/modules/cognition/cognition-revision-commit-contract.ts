@@ -1,9 +1,4 @@
-import type {
-  AllowedInfluence,
-  ApplicabilityProfile,
-  CognitionType,
-  TemporalValidity,
-} from './cognition-domain-contract.js';
+import type { AllowedInfluence, ApplicabilityProfile, CognitionType, TemporalValidity } from './cognition-domain-contract.js';
 
 export interface CognitionRevisionEvidenceLinkInsert {
   readonly evidenceSpanId: string;

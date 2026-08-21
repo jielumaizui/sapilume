@@ -1,34 +1,28 @@
-import {
-  constants,
-  type Stats,
-} from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type {
-  CodexHistorySession,
-  CodexHistorySnapshot,
-  CodexHistoryTurn,
-} from './codex-conversation-history-reader.js';
-import {
-  CodexRolloutUnavailable,
-  type CodexRolloutSource,
-} from './codex-native-history-source.js';
+import type { CodexHistorySession, CodexHistorySnapshot, CodexHistoryTurn } from './codex-conversation-history-reader.js';
+import { CodexRolloutUnavailable, type CodexRolloutSource } from './codex-native-history-source.js';
 
 const ROLLOUT_MAX_ENTRIES = 10_000;
 const ROLLOUT_MAX_BYTES = 64 * 1024 * 1024;
 const ROLLOUT_HEADER_MAX_BYTES = 64 * 1024;
 
-const envelopeSchema = z.object({
-  timestamp: z.string().optional(),
-  type: z.string().min(1),
-  payload: z.record(z.string(), z.unknown()),
-}).passthrough();
-const messageSchema = z.object({
-  type: z.literal('message'),
-  role: z.enum(['user', 'assistant']),
-  content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()),
-}).passthrough();
+const envelopeSchema = z
+  .object({
+    timestamp: z.string().optional(),
+    type: z.string().min(1),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .passthrough();
+const messageSchema = z
+  .object({
+    type: z.literal('message'),
+    role: z.enum(['user', 'assistant']),
+    content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()),
+  })
+  .passthrough();
 
 interface RolloutFile {
   readonly path: string;
@@ -50,10 +44,12 @@ function checkBoundary(input: { signal: AbortSignal; deadlineAtMs: number }): vo
 
 async function rolloutRoots(codexHome: string): Promise<readonly RolloutDirectory[]> {
   const roots: RolloutDirectory[] = [];
-  for (const [name, archived] of [['sessions', false], ['archived_sessions', true]] as const) {
+  for (const [name, archived] of [
+    ['sessions', false],
+    ['archived_sessions', true],
+  ] as const) {
     const path = join(codexHome, name);
-    const stat = await lstat(path).catch((error: NodeJS.ErrnoException) =>
-      error.code === 'ENOENT' ? null : Promise.reject(error));
+    const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
     if (stat === null) continue;
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ROOT_INVALID');
     roots.push({ path, archived, identity: stat });
@@ -61,10 +57,7 @@ async function rolloutRoots(codexHome: string): Promise<readonly RolloutDirector
   return roots;
 }
 
-async function rolloutFiles(
-  roots: readonly RolloutDirectory[],
-  input: { signal: AbortSignal; deadlineAtMs: number },
-): Promise<readonly RolloutFile[]> {
+async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly RolloutFile[]> {
   const files: RolloutFile[] = [];
   const pending = [...roots];
   let visitedEntries = 0;
@@ -72,14 +65,10 @@ async function rolloutFiles(
     checkBoundary(input);
     const directory = pending.pop()!;
     const before = await lstat(directory.path);
-    if (
-      before.isSymbolicLink() || !before.isDirectory() ||
-      !sameFile(before, directory.identity)
-    ) {
+    if (before.isSymbolicLink() || !before.isDirectory() || !sameFile(before, directory.identity)) {
       throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
     }
-    const entries = (await readdir(directory.path, { withFileTypes: true }))
-      .sort((left, right) => left.name.localeCompare(right.name, 'en'));
+    const entries = (await readdir(directory.path, { withFileTypes: true })).sort((left, right) => left.name.localeCompare(right.name, 'en'));
     const after = await lstat(directory.path);
     if (!after.isDirectory() || !sameFile(before, after)) {
       throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
@@ -95,8 +84,7 @@ async function rolloutFiles(
       if (entry.isDirectory()) {
         if (!stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
         pending.push({ path, archived: directory.archived, identity: stat });
-      }
-      else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
         if (!stat.isFile()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
         files.push({
           path,
@@ -116,10 +104,7 @@ async function rolloutFiles(
   return files;
 }
 
-async function sessionIdentity(
-  file: RolloutFile,
-  input: { signal: AbortSignal; deadlineAtMs: number },
-): Promise<string> {
+async function sessionIdentity(file: RolloutFile, input: { signal: AbortSignal; deadlineAtMs: number }): Promise<string> {
   checkBoundary(input);
   const handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -138,9 +123,7 @@ async function sessionIdentity(
       throw new Error('CODEX_ROLLOUT_SCHEMA_INVALID');
     }
     const envelope = envelopeSchema.safeParse(raw);
-    const id = envelope.success && envelope.data.type === 'session_meta'
-      ? envelope.data.payload.id
-      : null;
+    const id = envelope.success && envelope.data.type === 'session_meta' ? envelope.data.payload.id : null;
     if (typeof id !== 'string' || id.length === 0) throw new Error('CODEX_ROLLOUT_IDENTITY_MISSING');
     const after = await handle.stat();
     if (!sameFile(before, after)) throw new Error('CODEX_ROLLOUT_CHANGED_DURING_READ');
@@ -150,20 +133,11 @@ async function sessionIdentity(
   }
 }
 
-function sameFile(
-  left: Stats,
-  right: Stats,
-): boolean {
-  return left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs;
+function sameFile(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs;
 }
 
-async function* readUtf8Lines(
-  file: FileHandle,
-  input: { readonly signal: AbortSignal; readonly deadlineAtMs: number },
-): AsyncGenerator<string> {
+async function* readUtf8Lines(file: FileHandle, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): AsyncGenerator<string> {
   const chunk = Buffer.allocUnsafe(64 * 1024);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let pending = '';
@@ -207,10 +181,7 @@ interface MutableTurn {
 export class CodexRolloutHistorySource implements CodexRolloutSource {
   constructor(private readonly codexHome: string) {}
 
-  async listSessions(input: {
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<readonly CodexHistorySession[]> {
+  async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly CodexHistorySession[]> {
     const roots = await rolloutRoots(this.codexHome);
     if (roots.length === 0) throw new CodexRolloutUnavailable('CODEX_ROLLOUT_NOT_FOUND');
     const sessions = new Map<string, CodexHistorySession>();
@@ -223,21 +194,17 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
         updatedAtMs: file.updatedAtMs,
       });
     }
-    return [...sessions.values()].sort((left, right) =>
-      (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) ||
-      left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
+    return [...sessions.values()].sort(
+      (left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'),
+    );
   }
 
-  async read(input: {
-    nativeSessionId: string;
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }): Promise<CodexHistorySnapshot> {
+  async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<CodexHistorySnapshot> {
     const roots = await rolloutRoots(this.codexHome);
     if (roots.length === 0) throw new CodexRolloutUnavailable('CODEX_ROLLOUT_NOT_FOUND');
     const files: RolloutFile[] = [];
     for (const file of await rolloutFiles(roots, input)) {
-      if (await sessionIdentity(file, input) === input.nativeSessionId) files.push(file);
+      if ((await sessionIdentity(file, input)) === input.nativeSessionId) files.push(file);
     }
     if (files.length !== 1) throw new Error('CODEX_ROLLOUT_IDENTITY_AMBIGUOUS');
     const file = files[0]!;
@@ -276,9 +243,7 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
           }
           current = turns.get(turnId) ?? {
             turnId,
-            occurredAtMs: envelope.data.timestamp === undefined
-              ? null
-              : Date.parse(envelope.data.timestamp),
+            occurredAtMs: envelope.data.timestamp === undefined ? null : Date.parse(envelope.data.timestamp),
             userText: null,
             assistantText: null,
             reasons: [],

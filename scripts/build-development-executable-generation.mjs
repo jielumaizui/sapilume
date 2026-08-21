@@ -1,16 +1,6 @@
 import { builtinModules, createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  copyFileSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
@@ -72,11 +62,15 @@ function copyTree(sourceRoot, destinationRoot, allow) {
 }
 
 function sqlitePlugins(assetRelative) {
+  const sqliteVectorAsset = `${assetRelative}/vec0${platform === 'win32' ? '.dll' : '.dylib'}`;
   return [
     {
       name: 'sapilume-better-sqlite3-native-owner',
       setup(buildApi) {
-        buildApi.onResolve({ filter: /^better-sqlite3$/ }, () => ({ path: 'better-sqlite3', namespace: 'sapilume-native' }));
+        buildApi.onResolve({ filter: /^better-sqlite3$/ }, () => ({
+          path: 'better-sqlite3',
+          namespace: 'sapilume-native',
+        }));
         buildApi.onLoad({ filter: /^better-sqlite3$/, namespace: 'sapilume-native' }, () => ({
           loader: 'js',
           resolveDir: betterSqliteRoot,
@@ -99,7 +93,7 @@ function sqlitePlugins(assetRelative) {
           loader: 'js',
           contents: `
             import { fileURLToPath } from 'node:url';
-            const extensionPath = fileURLToPath(new URL(${JSON.stringify(`${assetRelative}/vec0${platform === 'win32' ? '.dll' : '.dylib'}`)}, import.meta.url));
+            const extensionPath = fileURLToPath(new URL(${JSON.stringify(sqliteVectorAsset)}, import.meta.url));
             export const load = (database) => database.loadExtension(extensionPath);
           `,
         }));
@@ -166,7 +160,9 @@ async function bundle(entryPoint, outfile, assetRelative, plugins = [], executab
     format: 'esm',
     target: 'node24',
     packages: 'bundle',
-    banner: { js: "import { createRequire as __sapilumeCreateRequire } from 'node:module'; const require = __sapilumeCreateRequire(import.meta.url);" },
+    banner: {
+      js: "import { createRequire as __sapilumeCreateRequire } from 'node:module'; const require = __sapilumeCreateRequire(import.meta.url);",
+    },
     sourcemap: false,
     legalComments: 'none',
     charset: 'utf8',
@@ -204,13 +200,7 @@ function fileDescriptors(root) {
 
 try {
   mkdirSync(stagingRoot, { recursive: false, mode: 0o700 });
-  await bundle(
-    join(coreRoot, 'src', 'candidate-attestation-main.ts'),
-    join(stagingRoot, 'candidate', 'main.mjs'),
-    '../native',
-    [],
-    true,
-  );
+  await bundle(join(coreRoot, 'src', 'candidate-attestation-main.ts'), join(stagingRoot, 'candidate', 'main.mjs'), '../native', [], true);
   const migrationIds = readdirSync(join(repoRoot, 'db', 'global-migrations'))
     .map((name) => /^(\d{4})_[A-Za-z0-9_-]+\.sql$/u.exec(name)?.[1])
     .filter((id) => id !== undefined)
@@ -228,11 +218,7 @@ try {
     output: currentSchemaVersion,
     steps: [],
   };
-  writeFileSync(
-    join(stagingRoot, 'candidate', 'migration-plan.scj1'),
-    canonicalModule.canonicalJsonScj1(candidateMigrationPlan),
-    { mode: 0o600, flag: 'wx' },
-  );
+  writeFileSync(join(stagingRoot, 'candidate', 'migration-plan.scj1'), canonicalModule.canonicalJsonScj1(candidateMigrationPlan), { mode: 0o600, flag: 'wx' });
   await bundle(join(coreRoot, 'src', 'main.ts'), join(stagingRoot, 'core', 'main.mjs'), '../native', [generationPathsPlugin], true);
   await bundle(
     join(coreRoot, 'src', 'modules', 'context', 'worker', 'context-worker-entry.ts'),
@@ -244,11 +230,7 @@ try {
     join(stagingRoot, 'core', 'database-integrity-entry.js'),
     '../native',
   );
-  await bundle(
-    join(coreRoot, 'src', 'support', 'diagnostic-sqlite-child.ts'),
-    join(stagingRoot, 'core', 'diagnostic-sqlite-child.mjs'),
-    '../native',
-  );
+  await bundle(join(coreRoot, 'src', 'support', 'diagnostic-sqlite-child.ts'), join(stagingRoot, 'core', 'diagnostic-sqlite-child.mjs'), '../native');
   await bundle(
     join(coreRoot, 'src', 'modules', 'source-evidence', 'worker', 'office-worker-entry.ts'),
     join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
@@ -264,34 +246,23 @@ try {
     ['openclaw-connector', 'plugin.ts', 'plugin.js'],
   ];
   for (const [application, source, output] of connectorEntries) {
-    await bundle(
-      join(repoRoot, 'apps', application, 'src', source),
-      join(stagingRoot, 'agent-assets', application, output),
-      '../../native',
-    );
+    await bundle(join(repoRoot, 'apps', application, 'src', source), join(stagingRoot, 'agent-assets', application, output), '../../native');
   }
   copyRegular(secureFilesAddon, join(stagingRoot, 'build', 'Release', 'secure_files.node'));
   copyRegular(secureFilesAddon, join(stagingRoot, 'agent-assets', 'build', 'Release', 'secure_files.node'));
   copyRegular(betterSqliteAddon, join(stagingRoot, 'native', 'better_sqlite3.node'));
   copyRegular(sqliteVecAddon, join(stagingRoot, 'native', `vec0${platform === 'win32' ? '.dll' : '.dylib'}`));
   copyTree(join(repoRoot, 'db', 'global-migrations'), join(stagingRoot, 'db', 'global-migrations'), (path) => /^\d{4}_[A-Za-z0-9_-]+\.sql$/u.test(path));
-  copyRegular(
-    join(repoRoot, 'scripts', 'p2-restore-schema-classification.v1.json'),
-    join(stagingRoot, 'db', 'p2-restore-schema-classification.v1.json'),
-  );
-  copyTree(
-    join(repoRoot, 'apps', 'control-center', 'dist'),
-    join(stagingRoot, 'control-center'),
-    (path) => !path.startsWith('.vite/'),
-  );
-  copyTree(
-    join(repoRoot, 'integrations', 'codex-marketplace'),
-    join(stagingRoot, 'agent-assets', 'codex-marketplace'),
-    () => true,
-  );
+  copyRegular(join(repoRoot, 'scripts', 'p2-restore-schema-classification.v1.json'), join(stagingRoot, 'db', 'p2-restore-schema-classification.v1.json'));
+  copyTree(join(repoRoot, 'apps', 'control-center', 'dist'), join(stagingRoot, 'control-center'), (path) => !path.startsWith('.vite/'));
+  copyTree(join(repoRoot, 'integrations', 'codex-marketplace'), join(stagingRoot, 'agent-assets', 'codex-marketplace'), () => true);
   writeFileSync(join(stagingRoot, 'package.json'), '{"version":"0.0.0"}\n', { mode: 0o600, flag: 'wx' });
 
-  const contract = contractModule.developmentExecutableContract({ platform, arch, files: fileDescriptors(stagingRoot) });
+  const contract = contractModule.developmentExecutableContract({
+    platform,
+    arch,
+    files: fileDescriptors(stagingRoot),
+  });
   const receipt = {
     schema: 'SAPILUME_DEVELOPMENT_EXECUTABLE_BUILD_RECEIPT_V1',
     buildIdentity: contract.buildIdentity,

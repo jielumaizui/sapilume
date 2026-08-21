@@ -4,9 +4,7 @@ import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
 import type { ReadModelStatusReader } from './read-models/read-model-status.js';
-import {
-  READ_MODEL_SCHEMA_VERSION,
-} from './read-models/read-model-contract.js';
+import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,8 +13,7 @@ import { DIAGNOSTIC_REGISTRY_VERSION, type DiagnosticRunReceipt } from './diagno
 import { diagnosticRegistry, type DiagnosticCatalogContext } from './diagnostic-catalog.js';
 import { runDiagnosticChecks, runDiagnosticChecksSync, runDiagnosticSqliteChild } from './diagnostic-runner.js';
 import type { DiagnosticSqliteCheckId } from './diagnostic-sqlite-child.js';
-import { OnlineSummaryFactsSchema,
-  type DiagnosticsSummaryFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
+import { OnlineSummaryFactsSchema, type DiagnosticsSummaryFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
 
 export type DiagnosticsSummary = DiagnosticsSummaryFacts;
 export type F1DiagnosticsSummary = OnlineSummaryFacts;
@@ -46,7 +43,9 @@ export interface OnlineDiagnosticLifecycle {
 }
 
 export interface OnlineDiagnosticsFullReceipt extends DiagnosticRunReceipt {
-  readonly cut: Omit<OnlineDiagnosticCut, 'dataRoot' | 'dataRootIdentity' | 'lifecycle'> & { readonly ownerWatermark: number };
+  readonly cut: Omit<OnlineDiagnosticCut, 'dataRoot' | 'dataRootIdentity' | 'lifecycle'> & {
+    readonly ownerWatermark: number;
+  };
   readonly stale: boolean;
 }
 
@@ -66,9 +65,7 @@ export class CoreVersionUnavailable extends Error {
   }
 }
 
-export function readInstalledCoreVersion(
-  packageUrl: URL = corePackageJsonUrl,
-): string {
+export function readInstalledCoreVersion(packageUrl: URL = corePackageJsonUrl): string {
   try {
     const pkg = JSON.parse(readFileSync(packageUrl, 'utf8')) as { version?: unknown };
     if (typeof pkg.version !== 'string' || pkg.version.length === 0) {
@@ -148,28 +145,16 @@ export class DiagnosticsReadModel {
         pendingOperations: operationCounts.pending,
         processingOperations: operationCounts.processing,
         failedOperations: operationCounts.failed,
-        openTails:
-          this.db.get<{ n: number }>(
-            'SELECT COUNT(*) AS n FROM cg_distillation_states WHERE open_tail_revision_id IS NOT NULL',
-          )?.n ?? 0,
+        openTails: this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_distillation_states WHERE open_tail_revision_id IS NOT NULL')?.n ?? 0,
         conflictOperations: operationCounts.conflict,
         technical: {
           processorVersion: COGNITION_AUTOMATIC_PROCESSOR_VERSION,
-          coveredSegments:
-            this.db.get<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'COVERED'",
-            )?.n ?? 0,
-          holeSegments:
-            this.db.get<{ n: number }>(
-              "SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'HOLE'",
-            )?.n ?? 0,
+          coveredSegments: this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'COVERED'")?.n ?? 0,
+          holeSegments: this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM cg_coverage_segments WHERE kind = 'HOLE'")?.n ?? 0,
           lexicalPendingReceipts: lexicalStatus.pending_count,
           lexicalFailedReceipts: lexicalStatus.failed_count,
           lexicalWatermarkSeq: lexicalStatus.owner_watermark,
-          semanticRelations:
-            this.db.get<{ n: number }>(
-              'SELECT COUNT(*) AS n FROM cg_relations',
-            )?.n ?? 0,
+          semanticRelations: this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM cg_relations')?.n ?? 0,
         },
       },
       recentActivity: this.activityLog.recent(5).map((entry) => ({
@@ -182,47 +167,67 @@ export class DiagnosticsReadModel {
   }
 
   private ownerWatermark(): number {
-    return this.db.get<{ watermark: number }>(
-      'SELECT COALESCE(MAX(latest_written_owner_watermark), 0) AS watermark FROM app_projection_watermarks',
-    )?.watermark ?? 0;
+    return (
+      this.db.get<{ watermark: number }>('SELECT COALESCE(MAX(latest_written_owner_watermark), 0) AS watermark FROM app_projection_watermarks')?.watermark ?? 0
+    );
   }
 
   private catalogContext(full?: OnlineFullCheckContext): DiagnosticCatalogContext {
-    return { online: {
-      readSummary: () => this.readF1SummaryFacts(),
-      readLifecycle: () => {
-        if (full === undefined) throw new Error('DIAGNOSTIC_FULL_CONTEXT_REQUIRED');
-        const lifecycle = full.cut.lifecycle;
-        return { storeVersion: lifecycle.storeVersion,
-          operationActive: lifecycle.currentOperationKind !== null,
-          repairRequired: lifecycle.operationalHealth === 'REPAIR_REQUIRED',
-          barrierClosed: lifecycle.applicationBarrierClosed,
-          activePackageIdentityPresent: lifecycle.activePackageIdentityPresent,
-          trustHighwaterPresent: lifecycle.trustHighwaterPresent };
+    return {
+      online: {
+        readSummary: () => this.readF1SummaryFacts(),
+        readLifecycle: () => {
+          if (full === undefined) throw new Error('DIAGNOSTIC_FULL_CONTEXT_REQUIRED');
+          const lifecycle = full.cut.lifecycle;
+          return {
+            storeVersion: lifecycle.storeVersion,
+            operationActive: lifecycle.currentOperationKind !== null,
+            repairRequired: lifecycle.operationalHealth === 'REPAIR_REQUIRED',
+            barrierClosed: lifecycle.applicationBarrierClosed,
+            activePackageIdentityPresent: lifecycle.activePackageIdentityPresent,
+            trustHighwaterPresent: lifecycle.trustHighwaterPresent,
+          };
+        },
+        runSqlite: async (checkId: DiagnosticSqliteCheckId, budget) => {
+          if (full === undefined) throw new Error('DIAGNOSTIC_FULL_CONTEXT_REQUIRED');
+          const response = await runDiagnosticSqliteChild({
+            request: {
+              schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
+              challenge: randomBytes(32).toString('base64url'),
+              checkId,
+              dataRoot: full.cut.dataRoot,
+              dataRootIdentity: full.cut.dataRootIdentity,
+              databaseRelative: 'sapilume.db',
+              activePairBindingId: full.cut.activePairBindingId,
+              storeRevision: full.cut.storeRevision,
+              activePairRevision: full.cut.activePairRevision,
+              ownerWatermark: full.ownerWatermark,
+              maxRows: budget.maximumRows,
+            },
+            nodePath: full.lifecycle.nodePath,
+            childEntrypoint: full.lifecycle.childEntrypoint,
+            executableRoot: full.lifecycle.executableRoot,
+            isolatedTempRoot: full.temporaryRoot,
+            deadlineMs: budget.deadlineMs,
+          });
+          return {
+            status: response.status,
+            reasonCode: response.reasonCode,
+            recoveryAction: response.status === 'PASS' ? ('NONE' as const) : ('CONTACT_SUPPORT' as const),
+            facts: { observedWatermark: response.observedWatermark, ...response.facts },
+          };
+        },
       },
-      runSqlite: async (checkId: DiagnosticSqliteCheckId, budget) => {
-        if (full === undefined) throw new Error('DIAGNOSTIC_FULL_CONTEXT_REQUIRED');
-        const response = await runDiagnosticSqliteChild({
-          request: { schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
-            challenge: randomBytes(32).toString('base64url'), checkId,
-            dataRoot: full.cut.dataRoot, dataRootIdentity: full.cut.dataRootIdentity,
-            databaseRelative: 'sapilume.db', activePairBindingId: full.cut.activePairBindingId,
-            storeRevision: full.cut.storeRevision, activePairRevision: full.cut.activePairRevision,
-            ownerWatermark: full.ownerWatermark, maxRows: budget.maximumRows },
-          nodePath: full.lifecycle.nodePath, childEntrypoint: full.lifecycle.childEntrypoint,
-          executableRoot: full.lifecycle.executableRoot, isolatedTempRoot: full.temporaryRoot,
-          deadlineMs: budget.deadlineMs,
-        });
-        return { status: response.status, reasonCode: response.reasonCode,
-          recoveryAction: response.status === 'PASS' ? 'NONE' as const : 'CONTACT_SUPPORT' as const,
-          facts: { observedWatermark: response.observedWatermark, ...response.facts } };
-      },
-    } };
+    };
   }
 
   private onlineSummary(): F1DiagnosticsSummary {
-    const receipt = runDiagnosticChecksSync({ registry: diagnosticRegistry,
-      context: this.catalogContext(), mode: 'ONLINE', cost: 'SUMMARY' });
+    const receipt = runDiagnosticChecksSync({
+      registry: diagnosticRegistry,
+      context: this.catalogContext(),
+      mode: 'ONLINE',
+      cost: 'SUMMARY',
+    });
     const check = receipt.checks.find((item) => item.checkId === 'ONLINE_SUMMARY');
     if (check === undefined || check.status !== 'PASS') throw new Error('DIAGNOSTIC_ONLINE_SUMMARY_FAILED');
     return OnlineSummaryFactsSchema.parse(check.facts);
@@ -237,14 +242,39 @@ export class DiagnosticsReadModel {
   async fullRecheck(): Promise<OnlineDiagnosticsFullReceipt> {
     if (this.lifecycle === undefined) {
       const now = Date.now();
-      const summary = runDiagnosticChecksSync({ registry: diagnosticRegistry,
-        context: this.catalogContext(), mode: 'ONLINE', cost: 'SUMMARY', nowMs: () => now });
+      const summary = runDiagnosticChecksSync({
+        registry: diagnosticRegistry,
+        context: this.catalogContext(),
+        mode: 'ONLINE',
+        cost: 'SUMMARY',
+        nowMs: () => now,
+      });
       return {
-        schema: 'DIAGNOSTIC_RUN_RECEIPT_V1', registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
-        mode: 'ONLINE', cost: 'FULL', status: 'WARN', startedAtMs: now, completedAtMs: now,
-        checks: [...summary.checks, { checkId: 'ACTIVE_PAIR_REQUIRED', area: 'INSTALLATION', status: 'SKIPPED',
-          reasonCode: 'ACTIVE_PAIR_REQUIRED', recoveryAction: 'NONE', durationMs: 0, facts: {} }],
-        cut: { storeRevision: 0, activePairRevision: 0, activePairBindingId: 'UNAVAILABLE', ownerWatermark: this.ownerWatermark() },
+        schema: 'DIAGNOSTIC_RUN_RECEIPT_V1',
+        registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
+        mode: 'ONLINE',
+        cost: 'FULL',
+        status: 'WARN',
+        startedAtMs: now,
+        completedAtMs: now,
+        checks: [
+          ...summary.checks,
+          {
+            checkId: 'ACTIVE_PAIR_REQUIRED',
+            area: 'INSTALLATION',
+            status: 'SKIPPED',
+            reasonCode: 'ACTIVE_PAIR_REQUIRED',
+            recoveryAction: 'NONE',
+            durationMs: 0,
+            facts: {},
+          },
+        ],
+        cut: {
+          storeRevision: 0,
+          activePairRevision: 0,
+          activePairBindingId: 'UNAVAILABLE',
+          ownerWatermark: this.ownerWatermark(),
+        },
         stale: false,
       };
     }
@@ -254,25 +284,42 @@ export class DiagnosticsReadModel {
     const temporary = realpathSync.native(mkdtempSync(join(this.lifecycle.temporaryRoot, 'run-')));
     try {
       const full = { lifecycle: this.lifecycle, cut: before, ownerWatermark, temporaryRoot: temporary };
-      const run = await runDiagnosticChecks({ registry: diagnosticRegistry,
+      const run = await runDiagnosticChecks({
+        registry: diagnosticRegistry,
         context: this.catalogContext(full),
-        mode: 'ONLINE', cost: 'FULL' });
+        mode: 'ONLINE',
+        cost: 'FULL',
+      });
       const after = this.lifecycle.readCut();
-      const stale = after.storeRevision !== before.storeRevision
-        || after.activePairRevision !== before.activePairRevision
-        || after.activePairBindingId !== before.activePairBindingId
-        || this.ownerWatermark() !== ownerWatermark;
-      const checks = stale ? [...run.checks, Object.freeze({
-        checkId: 'DIAGNOSTIC_CUT_STALE', area: 'INSTALLATION' as const, status: 'FAIL' as const,
-        reasonCode: 'STALE_RETRY_REQUIRED', recoveryAction: 'RETRY' as const,
-        durationMs: 0, facts: Object.freeze({}),
-      })] : run.checks;
+      const stale =
+        after.storeRevision !== before.storeRevision ||
+        after.activePairRevision !== before.activePairRevision ||
+        after.activePairBindingId !== before.activePairBindingId ||
+        this.ownerWatermark() !== ownerWatermark;
+      const checks = stale
+        ? [
+            ...run.checks,
+            Object.freeze({
+              checkId: 'DIAGNOSTIC_CUT_STALE',
+              area: 'INSTALLATION' as const,
+              status: 'FAIL' as const,
+              reasonCode: 'STALE_RETRY_REQUIRED',
+              recoveryAction: 'RETRY' as const,
+              durationMs: 0,
+              facts: Object.freeze({}),
+            }),
+          ]
+        : run.checks;
       return {
         ...run,
         status: stale ? 'FAIL' : run.status,
         checks: Object.freeze(checks),
-        cut: { storeRevision: before.storeRevision, activePairRevision: before.activePairRevision,
-          activePairBindingId: before.activePairBindingId, ownerWatermark },
+        cut: {
+          storeRevision: before.storeRevision,
+          activePairRevision: before.activePairRevision,
+          activePairBindingId: before.activePairBindingId,
+          ownerWatermark,
+        },
         stale,
       };
     } finally {
@@ -284,14 +331,55 @@ export class DiagnosticsReadModel {
   private readF1SummaryFacts(): F1DiagnosticsSummary {
     return {
       ...this.readSummaryFacts(),
-      readModels: this.readModelStatus === undefined
-        ? {
-            sources: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-            workshop: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-            hive: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-            garden: { schemaVersion: READ_MODEL_SCHEMA_VERSION, ownerWatermark: 0, latestWrittenOwnerWatermark: 0, displayCacheGeneration: 0, permissionGeneration: 0, deletionGeneration: 0, readiness: 'CURRENT', backlogCount: 0, lastErrorCode: null },
-          }
-        : this.readModelStatus.all(),
+      readModels:
+        this.readModelStatus === undefined
+          ? {
+              sources: {
+                schemaVersion: READ_MODEL_SCHEMA_VERSION,
+                ownerWatermark: 0,
+                latestWrittenOwnerWatermark: 0,
+                displayCacheGeneration: 0,
+                permissionGeneration: 0,
+                deletionGeneration: 0,
+                readiness: 'CURRENT',
+                backlogCount: 0,
+                lastErrorCode: null,
+              },
+              workshop: {
+                schemaVersion: READ_MODEL_SCHEMA_VERSION,
+                ownerWatermark: 0,
+                latestWrittenOwnerWatermark: 0,
+                displayCacheGeneration: 0,
+                permissionGeneration: 0,
+                deletionGeneration: 0,
+                readiness: 'CURRENT',
+                backlogCount: 0,
+                lastErrorCode: null,
+              },
+              hive: {
+                schemaVersion: READ_MODEL_SCHEMA_VERSION,
+                ownerWatermark: 0,
+                latestWrittenOwnerWatermark: 0,
+                displayCacheGeneration: 0,
+                permissionGeneration: 0,
+                deletionGeneration: 0,
+                readiness: 'CURRENT',
+                backlogCount: 0,
+                lastErrorCode: null,
+              },
+              garden: {
+                schemaVersion: READ_MODEL_SCHEMA_VERSION,
+                ownerWatermark: 0,
+                latestWrittenOwnerWatermark: 0,
+                displayCacheGeneration: 0,
+                permissionGeneration: 0,
+                deletionGeneration: 0,
+                readiness: 'CURRENT',
+                backlogCount: 0,
+                lastErrorCode: null,
+              },
+            }
+          : this.readModelStatus.all(),
     };
   }
 

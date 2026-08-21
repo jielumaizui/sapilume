@@ -3,10 +3,7 @@ import { extname, resolve, sep } from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyMultipart from '@fastify/multipart';
 import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
-import {
-  ControlCenterSessionSchema,
-  WEB_SESSION_HEADER,
-} from './contracts/system.js';
+import { ControlCenterSessionSchema, WEB_SESSION_HEADER } from './contracts/system.js';
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
 import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
 import { registerContextRoutes } from './context-routes.js';
@@ -74,15 +71,8 @@ const CONTENT_TYPES: Record<string, string> = {
 const RESERVED_CONTROL_CENTER_PATHS = ['/api', '/health', '/internal', '/assets'] as const;
 const NON_STATIC_CONTROL_CENTER_PATHS = ['/api', '/health', '/internal'] as const;
 
-function sendError(
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  details?: Record<string, unknown>,
-): FastifyReply {
-  return reply
-    .code(statusCode)
-    .send({ error: details === undefined ? { code } : { code, details } });
+function sendError(reply: FastifyReply, statusCode: number, code: string, details?: Record<string, unknown>): FastifyReply {
+  return reply.code(statusCode).send({ error: details === undefined ? { code } : { code, details } });
 }
 
 /**
@@ -114,11 +104,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   const canonicalHost = `${options.canonicalHostname}:${options.port}`.toLowerCase();
   const canonicalOrigin = `http://${canonicalHost}`;
   const canonicalAddress = `${canonicalOrigin}/`;
-  const directLoopbackHosts = new Set([
-    `127.0.0.1:${options.port}`,
-    `localhost:${options.port}`,
-    `[::1]:${options.port}`,
-  ]);
+  const directLoopbackHosts = new Set([`127.0.0.1:${options.port}`, `localhost:${options.port}`, `[::1]:${options.port}`]);
 
   const requestPath = (request: FastifyRequest): string => request.url.split('?', 1)[0] ?? '';
   const webSessionToken = (request: FastifyRequest): string | undefined => {
@@ -133,14 +119,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   app.addHook('onRequest', (request, reply, done) => {
     const host = request.headers.host?.toLowerCase();
     const path = requestPath(request);
-    const directControlPath =
-      path === '/health/live' ||
-      path === '/api/v1/session/open-ticket' ||
-      path.startsWith('/internal/v2/');
-    if (
-      !host ||
-      (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))
-    ) {
+    const directControlPath = path === '/health/live' || path === '/api/v1/session/open-ticket' || path.startsWith('/internal/v2/');
+    if (!host || (host !== canonicalHost && !(directControlPath && directLoopbackHosts.has(host)))) {
       sendError(reply, 403, 'HOST_NOT_ALLOWED');
       return;
     }
@@ -254,7 +234,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     sendError,
   });
 
-
   const controlCenterRoutes: ControlCenterRouteContext = {
     app,
     options,
@@ -263,10 +242,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     sessionPayload,
     requireWebSession,
     requestSignal,
-    runMutationExclusive: (requestId, operation) =>
-      admissionGate.runExclusive(requestId, 'MUTATION', operation),
-    runRestoreExclusive: (requestId, operation) =>
-      admissionGate.runExclusive(requestId, 'ALL', operation),
+    runMutationExclusive: (requestId, operation) => admissionGate.runExclusive(requestId, 'MUTATION', operation),
+    runRestoreExclusive: (requestId, operation) => admissionGate.runExclusive(requestId, 'ALL', operation),
     sendError,
   };
 
@@ -284,7 +261,6 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerWorkshopRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);
-
 
   app.setNotFoundHandler((request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -323,11 +299,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
 
 function resolveStaticFile(uiRoot: string, pathname: string): string | null {
   const candidate = resolve(uiRoot, pathname.replace(/^\/+/, ''));
-  if (
-    !candidate.startsWith(uiRoot + sep) ||
-    !existsSync(candidate) ||
-    !statSync(candidate).isFile()
-  ) {
+  if (!candidate.startsWith(uiRoot + sep) || !existsSync(candidate) || !statSync(candidate).isFile()) {
     return null;
   }
   try {
@@ -369,13 +341,8 @@ function isBrowserNavigation(request: FastifyRequest, pathname: string): boolean
   return !isInReservedNamespace(pathname, RESERVED_CONTROL_CENTER_PATHS);
 }
 
-function isInReservedNamespace(
-  pathname: string,
-  namespaces: readonly string[],
-): boolean {
-  return namespaces.some(
-    (reserved) => pathname === reserved || pathname.startsWith(`${reserved}/`),
-  );
+function isInReservedNamespace(pathname: string, namespaces: readonly string[]): boolean {
+  return namespaces.some((reserved) => pathname === reserved || pathname.startsWith(`${reserved}/`));
 }
 
 function acceptsHtml(header: string): boolean {
@@ -384,9 +351,7 @@ function acceptsHtml(header: string): boolean {
     if (mediaType?.toLowerCase() !== 'text/html') {
       return false;
     }
-    const quality = parameters
-      .map((parameter) => /^q\s*=\s*(.+)$/i.exec(parameter))
-      .find((match) => match !== null);
+    const quality = parameters.map((parameter) => /^q\s*=\s*(.+)$/i.exec(parameter)).find((match) => match !== null);
     if (quality === undefined || quality === null) {
       return true;
     }
@@ -398,20 +363,14 @@ function acceptsHtml(header: string): boolean {
 function serveUiEntry(uiRoot: string, reply: FastifyReply): FastifyReply {
   const entry = resolveStaticFile(uiRoot, '/index.html');
   if (entry === null) {
-    return reply
-      .code(503)
-      .type('text/plain; charset=utf-8')
-      .send('Control Center UI has not been built yet (apps/control-center/dist missing).');
+    return reply.code(503).type('text/plain; charset=utf-8').send('Control Center UI has not been built yet (apps/control-center/dist missing).');
   }
   return serveStaticFile(entry, reply);
 }
 
 function serveStaticFile(filePath: string, reply: FastifyReply, immutable = false): FastifyReply {
   if (!existsSync(filePath)) {
-    return reply
-      .code(503)
-      .type('text/plain; charset=utf-8')
-      .send('Control Center UI has not been built yet (apps/control-center/dist missing).');
+    return reply.code(503).type('text/plain; charset=utf-8').send('Control Center UI has not been built yet (apps/control-center/dist missing).');
   }
   reply.type(CONTENT_TYPES[extname(filePath)] ?? 'application/octet-stream');
   // Vite emits content-addressed files under /assets. Immutable caching lets a

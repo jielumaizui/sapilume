@@ -1,23 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  copyFileSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
+import { approvedRegularArtifact, extractNodeSelection, validatedNodeArchive } from './node-toolchain-archive.mjs';
 import { NODE_VERSION, nodeArtifactFor } from './node-toolchain-contract.mjs';
-import {
-  approvedRegularArtifact,
-  extractNodeSelection,
-  validatedNodeArchive,
-} from './node-toolchain-archive.mjs';
+import { replaceGeneratedDirectory } from './publish-generated-directory.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const coreRoot = join(repoRoot, 'apps', 'core');
@@ -28,7 +15,9 @@ const extractionRoot = join(coreRoot, 'dist', `.stable-runtime-source-${randomUU
 const archiveArgument = process.env.SAPILUME_VERIFIED_NODE_ARCHIVE;
 const platform = process.platform;
 const arch = process.arch;
-const fail = (detail) => { throw new Error(`STABLE_RUNTIME_BUILD_FAILED: ${detail}`); };
+const fail = (detail) => {
+  throw new Error(`STABLE_RUNTIME_BUILD_FAILED: ${detail}`);
+};
 
 if (archiveArgument === undefined) fail('SAPILUME_VERIFIED_NODE_ARCHIVE is required');
 if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
@@ -38,9 +27,7 @@ if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch))
 const artifact = nodeArtifactFor(platform, arch);
 const archive = approvedRegularArtifact(archiveArgument, artifact, fail);
 const validated = validatedNodeArchive(archive, artifact, fail);
-const relativeFiles = platform === 'win32'
-  ? ['node.exe', 'LICENSE', 'README.md']
-  : ['bin/node', 'LICENSE', 'README.md'];
+const relativeFiles = platform === 'win32' ? ['node.exe', 'LICENSE', 'README.md'] : ['bin/node', 'LICENSE', 'README.md'];
 const selected = relativeFiles.map((path) => `${validated.root}/${path}`);
 
 function descriptor(path, modeClass) {
@@ -88,15 +75,17 @@ try {
     });
   }
   replaceGeneratedDirectory(stagingRoot, finalRoot, previousRoot);
-  process.stdout.write(`${JSON.stringify({
-    schema: 'SAPILUME_STABLE_RUNTIME_BUILD_RECEIPT_V1',
-    nodeVersion: NODE_VERSION,
-    platform,
-    arch,
-    entrypointRelative: contract.entrypointRelative,
-    inventoryDigest: contract.inventoryDigest,
-    files: files.length,
-  })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({
+      schema: 'SAPILUME_STABLE_RUNTIME_BUILD_RECEIPT_V1',
+      nodeVersion: NODE_VERSION,
+      platform,
+      arch,
+      entrypointRelative: contract.entrypointRelative,
+      inventoryDigest: contract.inventoryDigest,
+      files: files.length,
+    })}\n`,
+  );
 } finally {
   rmSync(stagingRoot, { recursive: true, force: true });
   rmSync(previousRoot, { recursive: true, force: true });

@@ -28,19 +28,21 @@ export interface PreparedInstallTransition {
 }
 
 function compareCredentialRef(left: { service: string; account: string }, right: { service: string; account: string }): number {
-  return Buffer.compare(Buffer.from(left.service), Buffer.from(right.service))
-    || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
+  return Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)) || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
 }
 
 /** Owns INSTALL PREPARING -> MATERIALIZED for fresh, retained and crash resume. */
 export class InstallationLifecycleInstallPreparation {
   private readonly store: InstallationLifecycleStore;
 
-  constructor(private readonly layout: InstallLayout, private readonly dependencies: {
-    readonly launcher: CoreServiceController;
-    readonly materializer: InstallationArtifactMaterializer;
-    readonly controlCenterPort: number;
-  }) {
+  constructor(
+    private readonly layout: InstallLayout,
+    private readonly dependencies: {
+      readonly launcher: CoreServiceController;
+      readonly materializer: InstallationArtifactMaterializer;
+      readonly controlCenterPort: number;
+    },
+  ) {
     this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
   }
 
@@ -48,41 +50,46 @@ export class InstallationLifecycleInstallPreparation {
     if (this.store.read() !== null) throw invalid('fresh install requires an absent lifecycle store');
     if (this.dependencies.launcher.readInstalledDefinition() !== null) throw invalid('fresh install found an existing Core service');
     const identities = {
-      installationId: randomUUID(), operationId: randomUUID(), pairId: randomUUID(),
-      executableGenerationId: randomUUID(), dataGenerationId: randomUUID(),
+      installationId: randomUUID(),
+      operationId: randomUUID(),
+      pairId: randomUUID(),
+      executableGenerationId: randomUUID(),
+      dataGenerationId: randomUUID(),
       activePairBindingId: randomUUID().replaceAll('-', ''),
     };
     const descriptor = stableCoreServiceDescriptor(this.layout);
     const definitionBytes = Buffer.from(this.dependencies.launcher.renderDefinition(descriptor), 'utf8');
-    this.store.create(createInitialInstallationPayload({
-      layout: this.layout,
-      controlCenterPort: this.dependencies.controlCenterPort,
-      installationId: identities.installationId,
-      operationId: identities.operationId,
-      planned: this.dependencies.materializer.planStable(),
-      plannedIdentities: {
-        pairId: identities.pairId,
-        executableGenerationId: identities.executableGenerationId,
-        dataGenerationId: identities.dataGenerationId,
-        activePairBindingId: identities.activePairBindingId,
-      },
-      definitionDigest: sha256Bytes(definitionBytes),
-      nowMs: Date.now(),
-    }), baton);
+    this.store.create(
+      createInitialInstallationPayload({
+        layout: this.layout,
+        controlCenterPort: this.dependencies.controlCenterPort,
+        installationId: identities.installationId,
+        operationId: identities.operationId,
+        planned: this.dependencies.materializer.planStable(),
+        plannedIdentities: {
+          pairId: identities.pairId,
+          executableGenerationId: identities.executableGenerationId,
+          dataGenerationId: identities.dataGenerationId,
+          activePairBindingId: identities.activePairBindingId,
+        },
+        definitionDigest: sha256Bytes(definitionBytes),
+        nowMs: Date.now(),
+      }),
+      baton,
+    );
     return this.resume(baton);
   }
 
-  beginRetained(
-    baton: InstallationLifecycleLockBaton,
-    initial: CurrentInstallationLifecyclePayload,
-  ): PreparedInstallTransition {
+  beginRetained(baton: InstallationLifecycleLockBaton, initial: CurrentInstallationLifecyclePayload): PreparedInstallTransition {
     if (initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED') {
       throw invalid('retained reinstall requires retained data');
     }
     const retained = initial.launcherControl.installationState.retainedDataGeneration;
     const identities = {
-      pairId: randomUUID(), executableGenerationId: randomUUID(),
-      dataGenerationId: retained.dataGenerationId, activePairBindingId: retained.activePairBindingId,
+      pairId: randomUUID(),
+      executableGenerationId: randomUUID(),
+      dataGenerationId: retained.dataGenerationId,
+      activePairBindingId: retained.activePairBindingId,
     };
     const operationId = randomUUID();
     const sourceStateRef = {
@@ -102,10 +109,16 @@ export class InstallationLifecycleInstallPreparation {
           operationId,
           kind: 'INSTALL',
           phasePayload: {
-            schema: 'INSTALL_PHASE_V1', phase: 'PREPARING', installMode: 'RETAINED_REINSTALL',
+            schema: 'INSTALL_PHASE_V1',
+            phase: 'PREPARING',
+            installMode: 'RETAINED_REINSTALL',
             baseStoreRevision: initial.launcherControl.storeRevision,
-            operationArtifact: null, sourceStateRef, targetPairRef: null,
-            serviceDefinitionDigest: null, activationReceipt: null, plannedIdentities: identities,
+            operationArtifact: null,
+            sourceStateRef,
+            targetPairRef: null,
+            serviceDefinitionDigest: null,
+            activationReceipt: null,
+            plannedIdentities: identities,
           },
         },
       },
@@ -113,16 +126,15 @@ export class InstallationLifecycleInstallPreparation {
     return this.resume(baton);
   }
 
-  beginFreshReinstall(
-    baton: InstallationLifecycleLockBaton,
-    initial: CurrentInstallationLifecyclePayload,
-  ): PreparedInstallTransition {
+  beginFreshReinstall(baton: InstallationLifecycleLockBaton, initial: CurrentInstallationLifecyclePayload): PreparedInstallTransition {
     if (initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED') {
       throw invalid('fresh reinstall requires deleted data state');
     }
     const operationId = randomUUID();
     const identities = {
-      pairId: randomUUID(), executableGenerationId: randomUUID(), dataGenerationId: randomUUID(),
+      pairId: randomUUID(),
+      executableGenerationId: randomUUID(),
+      dataGenerationId: randomUUID(),
       activePairBindingId: randomUUID().replaceAll('-', ''),
     };
     const sourceStateRef = {
@@ -142,10 +154,16 @@ export class InstallationLifecycleInstallPreparation {
           operationId,
           kind: 'INSTALL',
           phasePayload: {
-            schema: 'INSTALL_PHASE_V1', phase: 'PREPARING', installMode: 'FRESH_REINSTALL',
+            schema: 'INSTALL_PHASE_V1',
+            phase: 'PREPARING',
+            installMode: 'FRESH_REINSTALL',
             baseStoreRevision: initial.launcherControl.storeRevision,
-            operationArtifact: null, sourceStateRef, targetPairRef: null,
-            serviceDefinitionDigest: null, activationReceipt: null, plannedIdentities: identities,
+            operationArtifact: null,
+            sourceStateRef,
+            targetPairRef: null,
+            serviceDefinitionDigest: null,
+            activationReceipt: null,
+            plannedIdentities: identities,
           },
         },
       },
@@ -156,40 +174,52 @@ export class InstallationLifecycleInstallPreparation {
   resume(baton: InstallationLifecycleLockBaton): PreparedInstallTransition {
     let current = this.store.read();
     let operation = current?.coordinatorPayload.currentOperation;
-    if (current === null || operation?.kind !== 'INSTALL'
-      || !['PREPARING', 'MATERIALIZED'].includes(operation.phasePayload.phase)
-      || operation.phasePayload.operationArtifact !== null) throw invalid('recoverable materialization is absent');
+    if (
+      current === null ||
+      operation?.kind !== 'INSTALL' ||
+      !['PREPARING', 'MATERIALIZED'].includes(operation.phasePayload.phase) ||
+      operation.phasePayload.operationArtifact !== null
+    )
+      throw invalid('recoverable materialization is absent');
     const installOperation = operation;
     const identities = installOperation.phasePayload.plannedIdentities;
     const sourceState = installOperation.phasePayload.installMode === 'FRESH' ? null : current.launcherControl.installationState;
     const freshInput = {
-          installationId: current.launcherControl.installationId,
-          controlCenterPort: current.launcherControl.controlCenterPort,
-          ...identities,
-        };
-    const prepared = installOperation.phasePayload.installMode === 'FRESH'
-      ? this.dependencies.materializer.prepare(freshInput)
-      : installOperation.phasePayload.installMode === 'FRESH_REINSTALL'
-        ? (() => {
-            if (sourceState?.mode !== 'UNINSTALLED_DATA_DELETED') throw invalid('fresh reinstall source state changed');
-            const prepare = this.dependencies.materializer.prepareFreshReinstall;
-            if (prepare === undefined) throw invalid('fresh reinstall materializer is absent');
-            return prepare.call(this.dependencies.materializer, freshInput);
-          })()
-        : (() => {
-          if (sourceState?.mode !== 'UNINSTALLED_DATA_RETAINED') throw invalid('retained source state changed');
-          return this.dependencies.materializer.prepareRetained({
-            pairId: identities.pairId,
-            executableGenerationId: identities.executableGenerationId,
-            retained: sourceState.retainedDataGeneration,
-          });
-        })();
-    if (canonicalJsonScj1(identities, invalid) !== canonicalJsonScj1({
-      pairId: prepared.pair.pairId,
-      executableGenerationId: prepared.pair.executableGenerationId,
-      dataGenerationId: prepared.pair.dataGenerationId,
-      activePairBindingId: prepared.pair.activePairBindingId,
-    }, invalid)) throw invalid('materialization differs from its durable identities');
+      installationId: current.launcherControl.installationId,
+      controlCenterPort: current.launcherControl.controlCenterPort,
+      ...identities,
+    };
+    const prepared =
+      installOperation.phasePayload.installMode === 'FRESH'
+        ? this.dependencies.materializer.prepare(freshInput)
+        : installOperation.phasePayload.installMode === 'FRESH_REINSTALL'
+          ? (() => {
+              if (sourceState?.mode !== 'UNINSTALLED_DATA_DELETED') throw invalid('fresh reinstall source state changed');
+              const prepare = this.dependencies.materializer.prepareFreshReinstall;
+              if (prepare === undefined) throw invalid('fresh reinstall materializer is absent');
+              return prepare.call(this.dependencies.materializer, freshInput);
+            })()
+          : (() => {
+              if (sourceState?.mode !== 'UNINSTALLED_DATA_RETAINED') throw invalid('retained source state changed');
+              return this.dependencies.materializer.prepareRetained({
+                pairId: identities.pairId,
+                executableGenerationId: identities.executableGenerationId,
+                retained: sourceState.retainedDataGeneration,
+              });
+            })();
+    if (
+      canonicalJsonScj1(identities, invalid) !==
+      canonicalJsonScj1(
+        {
+          pairId: prepared.pair.pairId,
+          executableGenerationId: prepared.pair.executableGenerationId,
+          dataGenerationId: prepared.pair.dataGenerationId,
+          activePairBindingId: prepared.pair.activePairBindingId,
+        },
+        invalid,
+      )
+    )
+      throw invalid('materialization differs from its durable identities');
     const descriptor = stableCoreServiceDescriptor(this.layout);
     const definitionBytes = Buffer.from(this.dependencies.launcher.renderDefinition(descriptor), 'utf8');
     const definitionDigest = sha256Bytes(definitionBytes);
@@ -201,9 +231,10 @@ export class InstallationLifecycleInstallPreparation {
           storeRevision: value.launcherControl.storeRevision + 1,
           stableRuntime: prepared.stableRuntime,
           stableLauncher: prepared.stableLauncher,
-          installationState: installOperation.phasePayload.installMode === 'FRESH'
-            ? { mode: 'ACTIVE', activePair: prepared.pair, retainedDataGeneration: null }
-            : value.launcherControl.installationState,
+          installationState:
+            installOperation.phasePayload.installMode === 'FRESH'
+              ? { mode: 'ACTIVE', activePair: prepared.pair, retainedDataGeneration: null }
+              : value.launcherControl.installationState,
         },
         coordinatorPayload: {
           ...value.coordinatorPayload,
@@ -229,7 +260,11 @@ export class InstallationLifecycleInstallPreparation {
       { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
     ].sort(compareCredentialRef);
     return {
-      operationId: operation.operationId, descriptor, definitionBytes, definitionDigest, prepared,
+      operationId: operation.operationId,
+      descriptor,
+      definitionBytes,
+      definitionDigest,
+      prepared,
       installMode: operation.phasePayload.installMode,
       sourceStateRef: operation.phasePayload.sourceStateRef,
       sourceInstallationState: sourceState,

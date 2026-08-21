@@ -159,7 +159,11 @@ export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata
     return { kind: 'SESSION_STARTED', sessionId, source: optionalString(raw, fields, 'source') };
   }
   if (event === 'SessionEnd') {
-    return { kind: 'SESSION_ENDED', sessionId, reason: optionalString(raw, fields, 'reason') ?? 'claude_code_session_end' };
+    return {
+      kind: 'SESSION_ENDED',
+      sessionId,
+      reason: optionalString(raw, fields, 'reason') ?? 'claude_code_session_end',
+    };
   }
   if (event === 'UserPromptSubmit') {
     return {

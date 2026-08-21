@@ -6,10 +6,7 @@ import { afterAll, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
-import {
-  READ_MODEL_CLAIM_DUE_SQL,
-  ReadModelStore,
-} from '../src/support/read-models/read-model-store.js';
+import { READ_MODEL_CLAIM_DUE_SQL, ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { READ_MODEL_RECEIPT_BATCH_LIMITS } from '../src/support/read-models/read-model-maintenance.js';
 import { percentile } from './read-model-performance-harness.js';
 
@@ -74,22 +71,24 @@ async function runClaimLoop(store: ReadModelStore, targetCount: number): Promise
 }
 
 function claimPlanIsBounded(database: SqliteDatabase): boolean {
-  const plan = database.all<{ detail: string }>(
-    `EXPLAIN QUERY PLAN ${READ_MODEL_CLAIM_DUE_SQL}`,
-    10,
-    10,
-    10,
-    10,
-    'claim-token',
-    60_010,
-    10,
-    READ_MODEL_RECEIPT_BATCH_LIMITS.sources,
-    READ_MODEL_RECEIPT_BATCH_LIMITS.workshop,
-    READ_MODEL_RECEIPT_BATCH_LIMITS.hive,
-    READ_MODEL_RECEIPT_BATCH_LIMITS.garden,
-  ).map((row) => row.detail).join('\n');
-  return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4
-    && !/SCAN app_projection_work_receipts/u.test(plan);
+  const plan = database
+    .all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN ${READ_MODEL_CLAIM_DUE_SQL}`,
+      10,
+      10,
+      10,
+      10,
+      'claim-token',
+      60_010,
+      10,
+      READ_MODEL_RECEIPT_BATCH_LIMITS.sources,
+      READ_MODEL_RECEIPT_BATCH_LIMITS.workshop,
+      READ_MODEL_RECEIPT_BATCH_LIMITS.hive,
+      READ_MODEL_RECEIPT_BATCH_LIMITS.garden,
+    )
+    .map((row) => row.detail)
+    .join('\n');
+  return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4 && !/SCAN app_projection_work_receipts/u.test(plan);
 }
 
 it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 2 * 60_000 }, async () => {
@@ -109,21 +108,20 @@ it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 
     const spaceCount = Math.floor(250_000 / spaces.length) + (created < 250_000 % spaces.length ? 1 : 0);
     for (let offset = 0; offset < spaceCount; offset += 10_000) {
       const count = Math.min(10_000, spaceCount - offset);
-      store.recordOwnerChanges(Array.from({ length: count }, (_, index) => ({
-        space,
-        ownerKind: space === 'sources' ? 'SOURCE'
-          : space === 'workshop' ? 'OPERATION'
-            : 'COGNITION',
-        ownerObjectId: `${space}-${offset + index}`,
-        dueAtMs: (offset + index) % 5,
-        createdAtMs: created + offset + index,
-        summaryDelta: 0,
-      })));
+      store.recordOwnerChanges(
+        Array.from({ length: count }, (_, index) => ({
+          space,
+          ownerKind: space === 'sources' ? 'SOURCE' : space === 'workshop' ? 'OPERATION' : 'COGNITION',
+          ownerObjectId: `${space}-${offset + index}`,
+          dueAtMs: (offset + index) % 5,
+          createdAtMs: created + offset + index,
+          summaryDelta: 0,
+        })),
+      );
     }
     created += spaceCount;
   }
-  expect(claimDatabase.get('SELECT COUNT(*) AS count FROM app_projection_work_receipts'))
-    .toEqual({ count: 250_000 });
+  expect(claimDatabase.get('SELECT COUNT(*) AS count FROM app_projection_work_receipts')).toEqual({ count: 250_000 });
   expect(claimPlanIsBounded(claimDatabase)).toBe(true);
   claimDatabase.exec('SAVEPOINT claim_space_plan_mutation');
   claimDatabase.exec('DROP INDEX app_projection_work_space_due');
@@ -137,14 +135,10 @@ it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 
   await new Promise((resolve) => setTimeout(resolve, 20));
   const baselineRss = process.memoryUsage.rss();
   const claimStarted = performance.now();
-  const claimMetrics = await Promise.all(
-    Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)),
-  );
+  const claimMetrics = await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));
   const claimWallMs = performance.now() - claimStarted;
   expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);
-  expect(claimDatabase.get(
-    `SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`,
-  )).toEqual({ count: 10_000 });
+  expect(claimDatabase.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({ count: 10_000 });
   await new Promise<void>((resolve) => setImmediate(resolve));
   // Event-loop lag is scoped to the concurrent phase: the serial sampling
   // loop below is deliberately synchronous and would starve the probe.

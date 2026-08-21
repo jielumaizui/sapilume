@@ -35,14 +35,9 @@ interface StreamState {
   readonly totalRanges: number;
 }
 
-export function ConversationHistoryPanel(input: {
-  readonly agents: readonly HistoryAgentOption[];
-  readonly locale: 'zh' | 'en';
-}) {
+export function ConversationHistoryPanel(input: { readonly agents: readonly HistoryAgentOption[]; readonly locale: 'zh' | 'en' }) {
   const { agents, locale } = input;
-  const [agentRegistrationId, setAgentRegistrationId] = useState(
-    agents[0]?.agentRegistrationId ?? '',
-  );
+  const [agentRegistrationId, setAgentRegistrationId] = useState(agents[0]?.agentRegistrationId ?? '');
   const [streams, setStreams] = useState<readonly ConversationHistoryStreamView[] | null>(null);
   const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   const [selectedStream, setSelectedStream] = useState<StreamState | null>(null);
@@ -61,47 +56,45 @@ export function ConversationHistoryPanel(input: {
     }
   }, [agentRegistrationId, agents]);
 
-  const refresh = useCallback(async (preferredStreamId: string | null) => {
-    refreshController.current?.abort();
-    const controller = new AbortController();
-    refreshController.current = controller;
-    const epoch = ++refreshEpoch.current;
-    setError(null);
-    if (agentRegistrationId === '') {
-      setStreams([]);
-      setSelectedStreamId(null);
-      setSelectedStream(null);
-      return;
-    }
-    try {
-      const listed = await conversationHistoryClient.conversationHistoryStreams(
-        { agentRegistrationId, limit: 50 },
-        controller.signal,
-      );
-      const selected = listed.streams.find(
-        ({ historyStreamId }) => historyStreamId === preferredStreamId,
-      ) ?? listed.streams[0] ?? null;
-      const detail = selected === null ? null :
-        await conversationHistoryClient.conversationHistoryStream(
-          selected.historyStreamId,
-          { limit: 100 },
-          controller.signal,
-        );
-      if (epoch === refreshEpoch.current && !controller.signal.aborted) {
-        setStreams(listed.streams);
-        setStreamNextCursor(listed.nextCursor);
-        setSelectedStreamId(selected?.historyStreamId ?? null);
-        setSelectedStream(detail === null ? null : {
-          stream: detail.stream,
-          ranges: detail.ranges,
-          nextCursor: detail.nextCursor,
-          totalRanges: detail.totalRanges,
-        });
+  const refresh = useCallback(
+    async (preferredStreamId: string | null) => {
+      refreshController.current?.abort();
+      const controller = new AbortController();
+      refreshController.current = controller;
+      const epoch = ++refreshEpoch.current;
+      setError(null);
+      if (agentRegistrationId === '') {
+        setStreams([]);
+        setSelectedStreamId(null);
+        setSelectedStream(null);
+        return;
       }
-    } catch (failure) {
-      if (epoch === refreshEpoch.current && !controller.signal.aborted) setError(failure);
-    }
-  }, [agentRegistrationId]);
+      try {
+        const listed = await conversationHistoryClient.conversationHistoryStreams({ agentRegistrationId, limit: 50 }, controller.signal);
+        const selected = listed.streams.find(({ historyStreamId }) => historyStreamId === preferredStreamId) ?? listed.streams[0] ?? null;
+        const detail =
+          selected === null ? null : await conversationHistoryClient.conversationHistoryStream(selected.historyStreamId, { limit: 100 }, controller.signal);
+        if (epoch === refreshEpoch.current && !controller.signal.aborted) {
+          setStreams(listed.streams);
+          setStreamNextCursor(listed.nextCursor);
+          setSelectedStreamId(selected?.historyStreamId ?? null);
+          setSelectedStream(
+            detail === null
+              ? null
+              : {
+                  stream: detail.stream,
+                  ranges: detail.ranges,
+                  nextCursor: detail.nextCursor,
+                  totalRanges: detail.totalRanges,
+                },
+          );
+        }
+      } catch (failure) {
+        if (epoch === refreshEpoch.current && !controller.signal.aborted) setError(failure);
+      }
+    },
+    [agentRegistrationId],
+  );
 
   useEffect(() => {
     setStreams(null);
@@ -136,14 +129,9 @@ export function ConversationHistoryPanel(input: {
     void observeDurableOperation({
       signal: controller.signal,
       readReceipt: async (signal) => {
-        const receipt = await conversationHistoryClient.historyImportOperation(
-          watched.operationId,
-          signal,
-        );
+        const receipt = await conversationHistoryClient.historyImportOperation(watched.operationId, signal);
         return {
-          outcome: historyOperationIsTerminal(receipt.operation.state)
-            ? 'FINAL' as const
-            : 'PROCESSING' as const,
+          outcome: historyOperationIsTerminal(receipt.operation.state) ? ('FINAL' as const) : ('PROCESSING' as const),
           operation: receipt.operation,
         };
       },
@@ -155,25 +143,21 @@ export function ConversationHistoryPanel(input: {
     });
   };
 
-  const importRange = (streamId: string, historyRangeId: string) => runCommand(async () => {
-    const requested = await conversationHistoryClient.requestHistoryImport(
-      streamId,
-      [historyRangeId],
-    );
-    watchOperation(requested.operation);
-  });
+  const importRange = (streamId: string, historyRangeId: string) =>
+    runCommand(async () => {
+      const requested = await conversationHistoryClient.requestHistoryImport(streamId, [historyRangeId]);
+      watchOperation(requested.operation);
+    });
 
   const confirmPreview = () => {
     if (preview === null) return;
     void runCommand(async () => {
       try {
-        const confirmed = await conversationHistoryClient
-          .confirmHistoryImportPreview(preview.requestId);
+        const confirmed = await conversationHistoryClient.confirmHistoryImportPreview(preview.requestId);
         setPreview(null);
         watchOperation(confirmed.operation);
       } catch (failure) {
-        if (failure instanceof ApiCommandError &&
-          failure.code === 'HISTORY_IMPORT_PREVIEW_INVALID') setPreview(null);
+        if (failure instanceof ApiCommandError && failure.code === 'HISTORY_IMPORT_PREVIEW_INVALID') setPreview(null);
         throw failure;
       }
     });
@@ -188,11 +172,7 @@ export function ConversationHistoryPanel(input: {
     setSelectedStream(null);
     setError(null);
     try {
-      const detail = await conversationHistoryClient.conversationHistoryStream(
-        historyStreamId,
-        { limit: 100 },
-        controller.signal,
-      );
+      const detail = await conversationHistoryClient.conversationHistoryStream(historyStreamId, { limit: 100 }, controller.signal);
       if (epoch !== refreshEpoch.current || controller.signal.aborted) return;
       setSelectedStream({
         stream: detail.stream,
@@ -219,9 +199,11 @@ export function ConversationHistoryPanel(input: {
         controller.signal,
       );
       if (epoch !== refreshEpoch.current || controller.signal.aborted) return false;
-      setSelectedStream((current) => current?.stream.historyStreamId === state.stream.historyStreamId
-        ? { ...current, ranges: [...current.ranges, ...page.ranges], nextCursor: page.nextCursor }
-        : current);
+      setSelectedStream((current) =>
+        current?.stream.historyStreamId === state.stream.historyStreamId
+          ? { ...current, ranges: [...current.ranges, ...page.ranges], nextCursor: page.nextCursor }
+          : current,
+      );
       return page.ranges.length > 0;
     } catch (failure) {
       if (epoch === refreshEpoch.current) setError(failure);
@@ -244,7 +226,7 @@ export function ConversationHistoryPanel(input: {
         controller.signal,
       );
       if (epoch !== refreshEpoch.current || controller.signal.aborted) return;
-      setStreams((current) => current === null ? listed.streams : [...current, ...listed.streams]);
+      setStreams((current) => (current === null ? listed.streams : [...current, ...listed.streams]));
       setStreamNextCursor(listed.nextCursor);
     } catch (failure) {
       if (epoch === refreshEpoch.current && !controller.signal.aborted) setError(failure);
@@ -256,16 +238,14 @@ export function ConversationHistoryPanel(input: {
   return (
     <section className={inspector.stack} aria-label={t('historySectionTitle', locale)}>
       <h2>{t('historySectionTitle', locale)}</h2>
-      <p>{locale === 'zh'
-        ? '读取原始 Agent 历史需要单独的数据使用授权；连接 Agent 本身不会自动授权。'
-        : 'Reading original Agent history requires its own data-use grant; connecting an Agent does not grant it.'}</p>
+      <p>
+        {locale === 'zh'
+          ? '读取原始 Agent 历史需要单独的数据使用授权；连接 Agent 本身不会自动授权。'
+          : 'Reading original Agent history requires its own data-use grant; connecting an Agent does not grant it.'}
+      </p>
       <label>
         Agent
-        <select
-          value={agentRegistrationId}
-          disabled={busy}
-          onChange={(event) => setAgentRegistrationId(event.target.value)}
-        >
+        <select value={agentRegistrationId} disabled={busy} onChange={(event) => setAgentRegistrationId(event.target.value)}>
           {agents.length === 0 ? <option value="">—</option> : null}
           {agents.map((agent) => (
             <option key={agent.agentRegistrationId} value={agent.agentRegistrationId}>
@@ -278,9 +258,11 @@ export function ConversationHistoryPanel(input: {
         <button
           type="button"
           disabled={busy || agentRegistrationId === ''}
-          onClick={() => void runCommand(async () => {
-            await conversationHistoryClient.discoverSessions(agentRegistrationId);
-          })}
+          onClick={() =>
+            void runCommand(async () => {
+              await conversationHistoryClient.discoverSessions(agentRegistrationId);
+            })
+          }
         >
           {locale === 'zh' ? '查找历史会话' : 'Find history sessions'}
         </button>
@@ -289,18 +271,15 @@ export function ConversationHistoryPanel(input: {
       {operation === null ? null : (
         <p role="status" data-testid="history-import-operation">
           {t(historyOperationStateLabelKey(operation.state), locale)}
-          {' — '}{operation.importedEventCount}/{operation.plannedEventCount}
+          {' — '}
+          {operation.importedEventCount}/{operation.plannedEventCount}
         </p>
       )}
       {streams === null ? <p>{t('cognitionLoading', locale)}</p> : null}
       {streams !== null && streams.length > 0 ? (
         <label>
           {locale === 'zh' ? '原生会话' : 'Native session'}
-          <select
-            value={selectedStreamId ?? ''}
-            disabled={busy}
-            onChange={(event) => void selectStream(event.target.value)}
-          >
+          <select value={selectedStreamId ?? ''} disabled={busy} onChange={(event) => void selectStream(event.target.value)}>
             {streams.map((stream) => (
               <option key={stream.historyStreamId} value={stream.historyStreamId}>
                 {stream.nativeSessionId}
@@ -309,32 +288,24 @@ export function ConversationHistoryPanel(input: {
           </select>
         </label>
       ) : null}
-      {streams !== null && streams.length === 0 ? (
-        <p>{locale === 'zh' ? '尚未发现历史会话。' : 'No history sessions discovered.'}</p>
-      ) : null}
-      {selectedStreamId !== null && selectedStream === null ? (
-        <p>{t('cognitionLoading', locale)}</p>
-      ) : null}
+      {streams !== null && streams.length === 0 ? <p>{locale === 'zh' ? '尚未发现历史会话。' : 'No history sessions discovered.'}</p> : null}
+      {selectedStreamId !== null && selectedStream === null ? <p>{t('cognitionLoading', locale)}</p> : null}
       {selectedStream === null ? null : (
         <article key={selectedStream.stream.historyStreamId} className={inspector.stack}>
           <h3>{selectedStream.stream.nativeSessionId}</h3>
-          <p>{selectedStream.stream.surfaceId} · {t(
-            historyStreamStateLabelKey(selectedStream.stream.state),
-            locale,
-          )}</p>
+          <p>
+            {selectedStream.stream.surfaceId} · {t(historyStreamStateLabelKey(selectedStream.stream.state), locale)}
+          </p>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void runCommand(async () => {
-              await conversationHistoryClient.discoverRanges(
-                selectedStream.stream.historyStreamId,
-                selectedStream.stream.state === 'COMPLETED',
-              );
-            })}
+            onClick={() =>
+              void runCommand(async () => {
+                await conversationHistoryClient.discoverRanges(selectedStream.stream.historyStreamId, selectedStream.stream.state === 'COMPLETED');
+              })
+            }
           >
-            {selectedStream.stream.state === 'COMPLETED'
-              ? (locale === 'zh' ? '重新扫描' : 'Rescan')
-              : (locale === 'zh' ? '读取下一页' : 'Read next page')}
+            {selectedStream.stream.state === 'COMPLETED' ? (locale === 'zh' ? '重新扫描' : 'Rescan') : locale === 'zh' ? '读取下一页' : 'Read next page'}
           </button>
           {selectedStream.ranges.length === 0 ? (
             <p>{locale === 'zh' ? '尚未读取范围。' : 'No ranges read yet.'}</p>
@@ -348,75 +319,67 @@ export function ConversationHistoryPanel(input: {
               itemKey={(range) => range.historyRangeId}
               loadToIndex={() => loadMore(selectedStream)}
               renderRow={(range, _index, focus) => (
-              <div
-                {...focus}
-                data-testid={`history-range-${range.nativeRangeKey}`}
-                style={{ height: '100%', overflow: 'hidden' }}
-              >
-                <strong>{t(historyFidelityLabelKey(range.fidelity), locale)}</strong>
-                {' · '}{t(historyImportStateLabelKey(range.importState), locale)}
-                {' · '}{t('historyRangeCounts', locale)
-                  .replace('{imported}', String(range.importedEventCount))
-                  .replace('{planned}', String(range.plannedEventCount))}
-                {range.missingReason === null ? null : <p>{range.missingReason}</p>}
-                {rangeIsDirectlyImportable(range) ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void importRange(
-                      selectedStream.stream.historyStreamId,
-                      range.historyRangeId,
-                    )}
-                  >{t('historyImportRange', locale)}</button>
-                ) : null}
-                {rangeNeedsConfirmation(range) ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void runCommand(async () => {
-                      const created = await conversationHistoryClient.createHistoryImportPreview(
-                        selectedStream.stream.historyStreamId,
-                        crypto.randomUUID(),
-                      );
-                      setPreview(created.preview);
-                    })}
-                  >{t('historyReviewCompressed', locale)}</button>
-                ) : null}
-              </div>
+                <div {...focus} data-testid={`history-range-${range.nativeRangeKey}`} style={{ height: '100%', overflow: 'hidden' }}>
+                  <strong>{t(historyFidelityLabelKey(range.fidelity), locale)}</strong>
+                  {' · '}
+                  {t(historyImportStateLabelKey(range.importState), locale)}
+                  {' · '}
+                  {t('historyRangeCounts', locale)
+                    .replace('{imported}', String(range.importedEventCount))
+                    .replace('{planned}', String(range.plannedEventCount))}
+                  {range.missingReason === null ? null : <p>{range.missingReason}</p>}
+                  {rangeIsDirectlyImportable(range) ? (
+                    <button type="button" disabled={busy} onClick={() => void importRange(selectedStream.stream.historyStreamId, range.historyRangeId)}>
+                      {t('historyImportRange', locale)}
+                    </button>
+                  ) : null}
+                  {rangeNeedsConfirmation(range) ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void runCommand(async () => {
+                          const created = await conversationHistoryClient.createHistoryImportPreview(
+                            selectedStream.stream.historyStreamId,
+                            crypto.randomUUID(),
+                          );
+                          setPreview(created.preview);
+                        })
+                      }
+                    >
+                      {t('historyReviewCompressed', locale)}
+                    </button>
+                  ) : null}
+                </div>
               )}
             />
           )}
         </article>
       )}
       {streamNextCursor === null ? null : (
-        <button
-          type="button"
-          data-testid="history-streams-load-more"
-          disabled={busy}
-          onClick={() => void loadMoreStreams()}
-        >
+        <button type="button" data-testid="history-streams-load-more" disabled={busy} onClick={() => void loadMoreStreams()}>
           {t('historyLoadMore', locale)}
         </button>
       )}
-      <Dialog
-        open={preview !== null}
-        title={t('historyPreviewTitle', locale)}
-        closeLabel={t('dialogClose', locale)}
-        onClose={() => !busy && setPreview(null)}
-      >
+      <Dialog open={preview !== null} title={t('historyPreviewTitle', locale)} closeLabel={t('dialogClose', locale)} onClose={() => !busy && setPreview(null)}>
         {preview === null ? null : (
           <>
             <p>{t('historyConfirmContentHidden', locale)}</p>
-            <p>{preview.display.nativeSessionId} · {preview.plannedEventCount}</p>
-            <ul>{preview.display.ranges.map((range) => (
-              <li key={range.nativeRangeKey}>
-                {t(historyFidelityLabelKey(range.fidelity), locale)} · {range.nativeRangeKey}
-                {' · '}{t('historyPreviewPlanned', locale)} {range.plannedEventCount}
-                {range.missingReason === null ? null : <p>{range.missingReason}</p>}
-                {range.compressionSource === null ? null : <p>{range.compressionSource}</p>}
-                {range.estimatedLossNote === null ? null : <p>{range.estimatedLossNote}</p>}
-              </li>
-            ))}</ul>
+            <p>
+              {preview.display.nativeSessionId} · {preview.plannedEventCount}
+            </p>
+            <ul>
+              {preview.display.ranges.map((range) => (
+                <li key={range.nativeRangeKey}>
+                  {t(historyFidelityLabelKey(range.fidelity), locale)} · {range.nativeRangeKey}
+                  {' · '}
+                  {t('historyPreviewPlanned', locale)} {range.plannedEventCount}
+                  {range.missingReason === null ? null : <p>{range.missingReason}</p>}
+                  {range.compressionSource === null ? null : <p>{range.compressionSource}</p>}
+                  {range.estimatedLossNote === null ? null : <p>{range.estimatedLossNote}</p>}
+                </li>
+              ))}
+            </ul>
             <div className={inspector.dialogActions}>
               <button type="button" className="primary" disabled={busy} onClick={confirmPreview}>
                 {t('historyConfirmButton', locale)}

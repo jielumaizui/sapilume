@@ -62,7 +62,9 @@ describe('ApplicationAdmissionGate', () => {
     gate.leave('existing-read');
     const lateRead = gate.enter('late-read', 'READ');
     let lateReadEntered = false;
-    void lateRead.then(() => { lateReadEntered = true; });
+    void lateRead.then(() => {
+      lateReadEntered = true;
+    });
     await Promise.resolve();
     expect(lateReadEntered).toBe(false);
     releaseExclusive.resolve();
@@ -96,9 +98,7 @@ describe('ApplicationAdmissionGate', () => {
   it('reopens the gate when the exclusive operation fails', async () => {
     const gate = new ApplicationAdmissionGate();
     await gate.enter('restore', 'MUTATION');
-    await expect(
-      gate.runExclusive('restore', 'ALL', () => Promise.reject(new Error('switch failed'))),
-    ).rejects.toThrow('switch failed');
+    await expect(gate.runExclusive('restore', 'ALL', () => Promise.reject(new Error('switch failed')))).rejects.toThrow('switch failed');
     await gate.enter('next', 'MUTATION');
     gate.leave('next');
     gate.leave('restore');
@@ -126,7 +126,9 @@ describe('ApplicationAdmissionGate', () => {
     const gate = new ApplicationAdmissionGate();
     gate.close();
     let entered = false;
-    const pending = gate.enter('after-handoff', 'READ').then(() => { entered = true; });
+    const pending = gate.enter('after-handoff', 'READ').then(() => {
+      entered = true;
+    });
     await Promise.resolve();
     expect(entered).toBe(false);
     gate.open();

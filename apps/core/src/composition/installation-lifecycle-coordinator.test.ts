@@ -15,10 +15,7 @@ import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from './paths.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import {
-  LifecycleExternalEffectRegistry,
-  type LifecycleExternalEffect,
-} from './lifecycle-external-effects.js';
+import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect } from './lifecycle-external-effects.js';
 import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
@@ -98,13 +95,18 @@ class HardCrashLifecycleService extends CompletingLifecycleService {
       const withIntent = store.compareAndSwap(beforeIntent.launcherControl.storeRevision, baton, (value) => ({
         ...value,
         launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl, transition: 'WRITE_TARGET_INTENT', nowMs: 10, attemptId,
+          control: value.launcherControl,
+          transition: 'WRITE_TARGET_INTENT',
+          nowMs: 10,
+          attemptId,
         }),
       }));
       store.compareAndSwap(withIntent.launcherControl.storeRevision, baton, (value) => ({
         ...value,
         launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl, transition: 'HANDLE_TARGET_HARD_CRASH', nowMs: 11,
+          control: value.launcherControl,
+          transition: 'HANDLE_TARGET_HARD_CRASH',
+          nowMs: 11,
         }),
       }));
     } finally {
@@ -120,7 +122,9 @@ class BaselineHardCrashLifecycleService extends CompletingLifecycleService {
       return;
     }
     this.seedInstalled(descriptor);
-    setTimeout(() => { this.crashTarget(); }, 0);
+    setTimeout(() => {
+      this.crashTarget();
+    }, 0);
   }
 
   private crashTarget(): void {
@@ -132,13 +136,18 @@ class BaselineHardCrashLifecycleService extends CompletingLifecycleService {
       const withIntent = store.compareAndSwap(beforeIntent.launcherControl.storeRevision, baton, (value) => ({
         ...value,
         launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl, transition: 'WRITE_TARGET_INTENT', nowMs: 10, attemptId,
+          control: value.launcherControl,
+          transition: 'WRITE_TARGET_INTENT',
+          nowMs: 10,
+          attemptId,
         }),
       }));
       store.compareAndSwap(withIntent.launcherControl.storeRevision, baton, (value) => ({
         ...value,
         launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl, transition: 'HANDLE_TARGET_HARD_CRASH', nowMs: 11,
+          control: value.launcherControl,
+          transition: 'HANDLE_TARGET_HARD_CRASH',
+          nowMs: 11,
         }),
       }));
     } finally {
@@ -146,7 +155,6 @@ class BaselineHardCrashLifecycleService extends CompletingLifecycleService {
     }
   }
 }
-
 
 describe('installation lifecycle coordinator', () => {
   it('rejects a nonempty fresh root before creating lifecycle control or native effects', async () => {
@@ -157,8 +165,10 @@ describe('installation lifecycle coordinator', () => {
     const effect = new TestLifecycleEffectOwner();
     const coordinator = new InstallationLifecycleCoordinator(layout, {
       launcher: new CompletingLifecycleService(root, layout.lifecycleStorePath),
-      credentials: new InMemorySecureCredentialStore(), materializer: materializer(layout),
-      externalEffects: new LifecycleExternalEffectRegistry([effect]), controlCenterPort: 43119,
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: materializer(layout),
+      externalEffects: new LifecycleExternalEffectRegistry([effect]),
+      controlCenterPort: 43119,
     });
 
     await expect(coordinator.install()).rejects.toThrow('fresh installation root is not empty');
@@ -178,7 +188,9 @@ describe('installation lifecycle coordinator', () => {
     try {
       runMigrations(database, defaultMigrationsDir);
       database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
-    } finally { database.close(); }
+    } finally {
+      database.close();
+    }
     chmodSync(join(root, 'sapilume.db'), 0o600);
     const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
     const refs = [
@@ -190,14 +202,17 @@ describe('installation lifecycle coordinator', () => {
     const service = new BaselineHardCrashLifecycleService(root, layout.lifecycleStorePath);
     const legacyDescriptor = {
       programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
-      environment: {}, stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
+      environment: {},
+      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
       stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
     };
     service.seedInstalled(legacyDescriptor);
     const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
     await legacyEffect.seed();
     const inventory = JSON.stringify({
-      version: 1, updatedAtMs: 1, entries: [
+      version: 1,
+      updatedAtMs: 1,
+      entries: [
         { kind: 'codex-plugin', objectRef: '/legacy/codex/plugin', action: 'installed', revertAction: 'remove' },
         { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
       ],
@@ -207,11 +222,15 @@ describe('installation lifecycle coordinator', () => {
     await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
     const managedEffect = new TestLifecycleEffectOwner('/managed/codex/plugin');
     const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service, credentials, materializer: materializer(layout),
+      launcher: service,
+      credentials,
+      materializer: materializer(layout),
       legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
       externalEffects: new LifecycleExternalEffectRegistry([managedEffect]),
-      migrationsDir: defaultMigrationsDir, controlCenterPort: 43119,
-      terminalTimeoutMs: 50, terminalPollIntervalMs: 1,
+      migrationsDir: defaultMigrationsDir,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 50,
+      terminalPollIntervalMs: 1,
     });
 
     await expect(coordinator.adoptLegacy()).rejects.toThrow('bounded native transition timed out');
@@ -240,8 +259,13 @@ describe('installation lifecycle coordinator', () => {
     const effect = new TestLifecycleEffectOwner();
     const externalEffects = new LifecycleExternalEffectRegistry([effect]);
     const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service, credentials, materializer: materializer(layout), externalEffects,
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: service,
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
 
     await expect(coordinator.install()).rejects.toThrow('INSTALLATION_LIFECYCLE_ACTIVATION_DID_NOT_COMPLETE');
@@ -251,7 +275,11 @@ describe('installation lifecycle coordinator', () => {
     const credentialRefs = interrupted.coordinatorPayload.credentialRefs;
     expect(interrupted.launcherControl.operationalHealth).toBe('REPAIR_REQUIRED');
 
-    await new InstallationLifecycleInstallRollback(layout, { launcher: service, credentials, externalEffects }).execute();
+    await new InstallationLifecycleInstallRollback(layout, {
+      launcher: service,
+      credentials,
+      externalEffects,
+    }).execute();
 
     expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()).toBeNull();
     expect(service.readInstalledDefinition()).toBeNull();
@@ -273,8 +301,13 @@ describe('installation lifecycle coordinator', () => {
     const externalEffects = new LifecycleExternalEffectRegistry([effect]);
     const installedService = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const first = new InstallationLifecycleCoordinator(layout, {
-      launcher: installedService, credentials, materializer: materializer(layout), externalEffects,
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: installedService,
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await first.install();
     await first.uninstallRetainingData();
@@ -285,8 +318,13 @@ describe('installation lifecycle coordinator', () => {
     const retained = retainedBefore.launcherControl.installationState;
     const crashingService = new HardCrashLifecycleService(root, layout.lifecycleStorePath);
     const second = new InstallationLifecycleCoordinator(layout, {
-      launcher: crashingService, credentials, materializer: materializer(layout), externalEffects,
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: crashingService,
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
 
     await expect(second.reinstallRetained()).rejects.toThrow('INSTALLATION_LIFECYCLE_ACTIVATION_DID_NOT_COMPLETE');
@@ -294,7 +332,9 @@ describe('installation lifecycle coordinator', () => {
     if (interrupted.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test reinstall pair absent');
     const failedExecutable = interrupted.launcherControl.installationState.activePair.executableRoot;
     await new InstallationLifecycleInstallRollback(layout, {
-      launcher: crashingService, credentials, externalEffects,
+      launcher: crashingService,
+      credentials,
+      externalEffects,
     }).execute();
 
     const rolledBack = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
@@ -319,40 +359,59 @@ describe('installation lifecycle coordinator', () => {
     try {
       runMigrations(database, defaultMigrationsDir);
       database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
-    } finally { database.close(); }
+    } finally {
+      database.close();
+    }
     chmodSync(join(root, 'sapilume.db'), 0o600);
     const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
     const refs = [
       { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
       { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
     ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
-    writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({
-      schemaVersion: 1, installationId, credentialAccounts: refs,
-    }), { mode: 0o600 });
+    writeFileSync(
+      join(root, 'installation.identity.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        installationId,
+        credentialAccounts: refs,
+      }),
+      { mode: 0o600 },
+    );
     const service = new FailingStableUnloadService(root, layout.lifecycleStorePath);
     const legacyDescriptor = {
       programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
-      environment: {}, stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
+      environment: {},
+      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
       stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
     };
     service.seedInstalled(legacyDescriptor);
     const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
     await legacyEffect.seed();
-    writeFileSync(join(root, 'external-change-inventory.json'), JSON.stringify({
-      version: 1, updatedAtMs: 1, entries: [
-        { kind: 'codex-plugin', objectRef: '/legacy/codex/plugin', action: 'installed', revertAction: 'remove' },
-        { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
-      ],
-    }), { mode: 0o600 });
+    writeFileSync(
+      join(root, 'external-change-inventory.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: 1,
+        entries: [
+          { kind: 'codex-plugin', objectRef: '/legacy/codex/plugin', action: 'installed', revertAction: 'remove' },
+          { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
+        ],
+      }),
+      { mode: 0o600 },
+    );
     const credentials = new InMemorySecureCredentialStore();
     await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
     const managedEffect = new CrashMatrixLifecycleEffectOwner('/managed/codex/plugin');
     const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service, credentials, materializer: materializer(layout),
+      launcher: service,
+      credentials,
+      materializer: materializer(layout),
       legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
       externalEffects: new LifecycleExternalEffectRegistry([managedEffect]),
-      migrationsDir: defaultMigrationsDir, controlCenterPort: 43119,
-      terminalTimeoutMs: 2_000, terminalPollIntervalMs: 1,
+      migrationsDir: defaultMigrationsDir,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 2_000,
+      terminalPollIntervalMs: 1,
     });
 
     await expect(coordinator.adoptLegacy()).rejects.toThrow('simulated native effect crash');
@@ -434,14 +493,18 @@ describe('installation lifecycle coordinator', () => {
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
     };
-    await expect(new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: crashing }).install())
-      .rejects.toThrow('simulated crash after fresh materialization');
+    await expect(new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: crashing }).install()).rejects.toThrow(
+      'simulated crash after fresh materialization',
+    );
     const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
     if (interrupted.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('test install operation absent');
     expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('PREPARING');
 
-    await new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: delegate }).resumeInterruptedInstall();
+    await new InstallationLifecycleCoordinator(layout, {
+      ...dependencies,
+      materializer: delegate,
+    }).resumeInterruptedInstall();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('ACTIVE');
@@ -456,8 +519,12 @@ describe('installation lifecycle coordinator', () => {
     const externalEffects = new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]);
     const delegate = materializer(layout);
     const dependencies = {
-      launcher: service, credentials, externalEffects, controlCenterPort: 43119,
-      terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: service,
+      credentials,
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     };
     const first = new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: delegate });
     await first.install();
@@ -473,9 +540,13 @@ describe('installation lifecycle coordinator', () => {
         throw new Error('simulated crash after retained materialization');
       },
     };
-    await expect(new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: crashing }).reinstallRetained())
-      .rejects.toThrow('simulated crash after retained materialization');
-    await new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: delegate }).resumeInterruptedInstall();
+    await expect(new InstallationLifecycleCoordinator(layout, { ...dependencies, materializer: crashing }).reinstallRetained()).rejects.toThrow(
+      'simulated crash after retained materialization',
+    );
+    await new InstallationLifecycleCoordinator(layout, {
+      ...dependencies,
+      materializer: delegate,
+    }).resumeInterruptedInstall();
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.launcherControl.installationState.mode).toBe('ACTIVE');
@@ -493,7 +564,9 @@ describe('installation lifecycle coordinator', () => {
       credentials: new FailOnceCredentialDeleteStore(),
       materializer: materializer(layout),
       externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await coordinator.install();
     await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated credential cleanup crash');
@@ -518,7 +591,9 @@ describe('installation lifecycle coordinator', () => {
       credentials: new InMemorySecureCredentialStore(),
       materializer: materializer(layout),
       externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await coordinator.install();
     await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated crash after service removal');
@@ -646,7 +721,9 @@ describe('installation lifecycle coordinator', () => {
       credentials: new InMemorySecureCredentialStore(),
       materializer: materializer(layout),
       externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await coordinator.install();
     await coordinator.uninstallRetainingData();
@@ -667,7 +744,9 @@ describe('installation lifecycle coordinator', () => {
       credentials: new InMemorySecureCredentialStore(),
       materializer: materializer(layout),
       externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await coordinator.install();
     await coordinator.uninstallRetainingData();
@@ -700,8 +779,13 @@ describe('installation lifecycle coordinator', () => {
     const externalEffects = new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]);
     const firstService = new CompletingLifecycleService(root, layout.lifecycleStorePath);
     const first = new InstallationLifecycleCoordinator(layout, {
-      launcher: firstService, credentials, materializer: materializer(layout), externalEffects,
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: firstService,
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await first.install();
     await first.uninstallRetainingData();
@@ -711,15 +795,22 @@ describe('installation lifecycle coordinator', () => {
 
     const crashingService = new HardCrashLifecycleService(root, layout.lifecycleStorePath);
     const second = new InstallationLifecycleCoordinator(layout, {
-      launcher: crashingService, credentials, materializer: materializer(layout), externalEffects,
-      controlCenterPort: 43119, terminalTimeoutMs: 1_000, terminalPollIntervalMs: 1,
+      launcher: crashingService,
+      credentials,
+      materializer: materializer(layout),
+      externalEffects,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
     });
     await expect(second.reinstallFresh()).rejects.toThrow('INSTALLATION_LIFECYCLE_ACTIVATION_DID_NOT_COMPLETE');
     const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (interrupted.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fresh reinstall pair absent');
     const failedPair = interrupted.launcherControl.installationState.activePair;
     await new InstallationLifecycleInstallRollback(layout, {
-      launcher: crashingService, credentials, externalEffects,
+      launcher: crashingService,
+      credentials,
+      externalEffects,
     }).execute();
 
     const rolledBack = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;

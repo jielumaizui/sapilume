@@ -8,10 +8,20 @@ export interface LifecycleExternalEffectContext {
 }
 
 export const LIFECYCLE_EXTERNAL_EFFECT_KINDS = Object.freeze([
-  'codex-marketplace', 'codex-plugin', 'claude-code-hooks', 'claude-code-installation-identity',
-  'opencode-plugin', 'opencode-installation-identity', 'hermes-plugin', 'hermes-installation-identity',
-  'cline-plugin', 'cline-session-shutdown-hook', 'cline-installation-identity',
-  'openclaw-plugin-root', 'openclaw-plugin-registration', 'openclaw-installation-identity',
+  'codex-marketplace',
+  'codex-plugin',
+  'claude-code-hooks',
+  'claude-code-installation-identity',
+  'opencode-plugin',
+  'opencode-installation-identity',
+  'hermes-plugin',
+  'hermes-installation-identity',
+  'cline-plugin',
+  'cline-session-shutdown-hook',
+  'cline-installation-identity',
+  'openclaw-plugin-root',
+  'openclaw-plugin-registration',
+  'openclaw-installation-identity',
 ] as const);
 
 export interface LifecycleExternalEffectNativeOwner {
@@ -31,8 +41,8 @@ function same(left: LifecycleExternalEffect, right: LifecycleExternalEffect): bo
 }
 
 function validate(effect: LifecycleExternalEffect, expectedKind: LifecycleExternalEffect['kind']): void {
-  if (effect.kind !== expectedKind || effect.objectRef.length < 1 || Buffer.byteLength(effect.objectRef) > 4096
-    || !digest.test(effect.definitionDigest)) throw invalid(`invalid ${expectedKind} observation`);
+  if (effect.kind !== expectedKind || effect.objectRef.length < 1 || Buffer.byteLength(effect.objectRef) > 4096 || !digest.test(effect.definitionDigest))
+    throw invalid(`invalid ${expectedKind} observation`);
 }
 
 /** Build-time registry; native adapters remain the only owners of their definitions. */
@@ -93,7 +103,7 @@ export class LifecycleExternalEffectRegistry {
       const before = await owner.query(effect.objectRef, context);
       if (before !== null && !same(before, effect)) throw invalid(`${effect.kind} changed before cleanup`);
       if (before !== null) await owner.remove(effect, context);
-      if (await owner.query(effect.objectRef, context) !== null) throw invalid(`${effect.kind} remained after cleanup`);
+      if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after cleanup`);
     }
   }
 }

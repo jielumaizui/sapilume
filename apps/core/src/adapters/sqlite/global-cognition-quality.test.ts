@@ -10,10 +10,7 @@ import { GardenSummaryReadModel } from '../../support/read-models/garden-summary
 import { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
-import {
-  createGlobalCognitionTestHarness,
-  insertFinalRevision,
-} from './global-cognition-test-support.js';
+import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 import { SqliteCognitionQualityStore } from './cognition-quality-store.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
@@ -66,7 +63,7 @@ function qualityRuntime(database: SqliteDatabase) {
 
 describe('P2-03D Cognition quality owner', () => {
   it('uses UTF-16 code-unit canonical JSON and rejects unsupported values', () => {
-    expect(canonicalJson({ 'ä': 1, z: 2 })).toBe('{"z":2,"ä":1}');
+    expect(canonicalJson({ ä: 1, z: 2 })).toBe('{"z":2,"ä":1}');
     expect(canonicalJson({ '\uE000': 1, '😀': 2 })).toBe('{"😀":2,"":1}');
     expect(() => canonicalJson({ invalid: undefined })).toThrow();
   });
@@ -84,7 +81,9 @@ describe('P2-03D Cognition quality owner', () => {
     const firstClaim = store.claimDue(1_000, 10_000)!;
     store.reconcile(firstClaim.claimToken, 1_000);
     const first = database.get<{
-      sweep_token: string; sweep_stage: string; finding_versions: number;
+      sweep_token: string;
+      sweep_stage: string;
+      finding_versions: number;
     }>(
       `SELECT state.sweep_token, state.sweep_stage,
               (SELECT COUNT(*) FROM cg_quality_finding_versions) AS finding_versions
@@ -103,18 +102,22 @@ describe('P2-03D Cognition quality owner', () => {
     )!;
     expect(restarted.sweep_token).not.toBe(first.sweep_token);
     expect(restarted.finding_versions).toBe(first.finding_versions);
-    expect(database.get<{ stale_seen: number }>(
-      `SELECT COUNT(*) AS stale_seen FROM cg_quality_evaluation_seen WHERE sweep_token=?`,
-      first.sweep_token,
-    )).toEqual({ stale_seen: 0 });
+    expect(
+      database.get<{ stale_seen: number }>(`SELECT COUNT(*) AS stale_seen FROM cg_quality_evaluation_seen WHERE sweep_token=?`, first.sweep_token),
+    ).toEqual({ stale_seen: 0 });
   });
 
   it('versions every typed finding, schedules future attention, and rebuilds consumers', async () => {
-    expect(cognitionFreshness({
-      openFindingCount: 1,
-      firstActiveFromMs: 2_000,
-      firstTemporalReviewAtMs: null,
-    }, 2_000)).toBe('NEEDS_ATTENTION');
+    expect(
+      cognitionFreshness(
+        {
+          openFindingCount: 1,
+          firstActiveFromMs: 2_000,
+          firstTemporalReviewAtMs: null,
+        },
+        2_000,
+      ),
+    ).toBe('NEEDS_ATTENTION');
 
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
@@ -226,49 +229,62 @@ describe('P2-03D Cognition quality owner', () => {
     const { attention, workshop, hive, quality, maintenance } = qualityRuntime(database);
     await drainQuality(quality, 1_000);
     await drainReadModels(maintenance, 1_000);
-    const projected = workshop.listQualityFindings({ limit: 20, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] });
-    expect(new Set(projected.map((finding) => finding.findingKind))).toEqual(new Set([
-      'COVERAGE_GAP',
-      'STALE_OPEN_TAIL',
-      'UNRESOLVED_CONFLICT',
-      'SOURCE_REVISION_DRIFT',
-      'EVIDENCE_DEGRADATION',
-      'TEMPORAL_REVIEW',
-      'CONSOLIDATION_FAILURE',
-    ]));
+    const projected = workshop.listQualityFindings({
+      limit: 20,
+      highSequence: workshop.qualityHighSequence(),
+      beforeSequence: Number.MAX_SAFE_INTEGER,
+      statuses: [],
+    });
+    expect(new Set(projected.map((finding) => finding.findingKind))).toEqual(
+      new Set([
+        'COVERAGE_GAP',
+        'STALE_OPEN_TAIL',
+        'UNRESOLVED_CONFLICT',
+        'SOURCE_REVISION_DRIFT',
+        'EVIDENCE_DEGRADATION',
+        'TEMPORAL_REVIEW',
+        'CONSOLIDATION_FAILURE',
+      ]),
+    );
     expect(attention.pageOpen({ limit: 50 }).issues).toHaveLength(7);
-    expect(database.get(
-      `SELECT status, due_at_ms FROM app_projection_work_receipts
+    expect(
+      database.get(
+        `SELECT status, due_at_ms FROM app_projection_work_receipts
        WHERE projection_kind='HIVE' AND owner_kind='COGNITION'
          AND owner_object_id='quality-cognition-1' AND due_at_ms=2000`,
-    )).toEqual({ status: 'scheduled', due_at_ms: 2_000 });
-    expect(database.all(
-      `SELECT status, due_at_ms, COUNT(*) AS count
+      ),
+    ).toEqual({ status: 'scheduled', due_at_ms: 2_000 });
+    expect(
+      database.all(
+        `SELECT status, due_at_ms, COUNT(*) AS count
        FROM app_projection_work_receipts
        WHERE projection_kind='HIVE' AND owner_kind='COGNITION'
          AND owner_object_id='quality-cognition-1'
        GROUP BY status, due_at_ms ORDER BY due_at_ms`,
-    )).toEqual([
+      ),
+    ).toEqual([
       { status: 'done', due_at_ms: 2, count: 1 },
       { status: 'scheduled', due_at_ms: 2_000, count: 1 },
       { status: 'scheduled', due_at_ms: 86_400_100, count: 1 },
     ]);
 
-    expect(quality.inspectCognition('quality-cognition-1', 1_000).freshness)
-      .toBe('NEEDS_ATTENTION');
-    expect(quality.inspectCognition('quality-cognition-1', 90_000_000).freshness)
-      .toBe('EXPIRED');
+    expect(quality.inspectCognition('quality-cognition-1', 1_000).freshness).toBe('NEEDS_ATTENTION');
+    expect(quality.inspectCognition('quality-cognition-1', 90_000_000).freshness).toBe('EXPIRED');
 
-    const conflict = quality.inspectCognition('quality-cognition-1', 1_000).findings
-      .find((finding) => finding.kind === 'UNRESOLVED_CONFLICT')!;
-    const conflictIssue = attention.pageOpen({ limit: 50 }).issues
-      .find((issue) => issue.objectKey === conflict.findingKey)!;
+    const conflict = quality.inspectCognition('quality-cognition-1', 1_000).findings.find((finding) => finding.kind === 'UNRESOLVED_CONFLICT')!;
+    const conflictIssue = attention.pageOpen({ limit: 50 }).issues.find((issue) => issue.objectKey === conflict.findingKey)!;
     expect(attention.dismiss(conflictIssue.issueId)).toBe(true);
     await drainQuality(quality, 1_000);
     await drainReadModels(maintenance, 1_000);
     expect(attention.pageOpen({ limit: 50 }).issues.some((issue) => issue.objectKey === conflict.findingKey)).toBe(false);
-    expect(workshop.listQualityFindings({ limit: 20, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
-      .toHaveLength(projected.length);
+    expect(
+      workshop.listQualityFindings({
+        limit: 20,
+        highSequence: workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toHaveLength(projected.length);
     expect(hive.cell('quality-cognition-1')).toMatchObject({
       freshnessStatus: 'NEEDS_ATTENTION',
       qualityFindingCount: expect.any(Number),
@@ -290,19 +306,26 @@ describe('P2-03D Cognition quality owner', () => {
       `UPDATE cg_owner_state SET watermark=watermark+1, context_watermark=context_watermark+1
        WHERE owner_id=1`,
     );
-    database.run(
-      `UPDATE cg_quality_evaluation_state SET due_at_ms=1500 WHERE state_id=1`,
-    );
+    database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=1500 WHERE state_id=1`);
     await drainQuality(quality, 1_500);
     await drainReadModels(maintenance, 1_500);
-    expect(workshop.listQualityFindings({ limit: 20, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] })
-      .find((finding) => finding.findingKey === conflict.findingKey))
-      .toMatchObject({ status: 'RESOLVED', findingVersion: 2 });
-    expect(database.get(
-      `SELECT status, due_at_ms FROM app_projection_work_receipts
+    expect(
+      workshop
+        .listQualityFindings({
+          limit: 20,
+          highSequence: workshop.qualityHighSequence(),
+          beforeSequence: Number.MAX_SAFE_INTEGER,
+          statuses: [],
+        })
+        .find((finding) => finding.findingKey === conflict.findingKey),
+    ).toMatchObject({ status: 'RESOLVED', findingVersion: 2 });
+    expect(
+      database.get(
+        `SELECT status, due_at_ms FROM app_projection_work_receipts
        WHERE projection_kind='HIVE' AND owner_kind='COGNITION'
          AND owner_object_id='quality-cognition-1' AND due_at_ms=1500`,
-    )).toEqual({ status: 'done', due_at_ms: 1_500 });
+      ),
+    ).toEqual({ status: 'done', due_at_ms: 1_500 });
 
     database.run(
       `INSERT INTO cg_coverage_segments (
@@ -322,8 +345,16 @@ describe('P2-03D Cognition quality owner', () => {
     );
     await drainQuality(quality, 61_500);
     await drainReadModels(maintenance, 61_500);
-    expect(workshop.listQualityFindings({ limit: 20, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] })
-      .find((finding) => finding.findingKind === 'COVERAGE_GAP')).toMatchObject({
+    expect(
+      workshop
+        .listQualityFindings({
+          limit: 20,
+          highSequence: workshop.qualityHighSequence(),
+          beforeSequence: Number.MAX_SAFE_INTEGER,
+          statuses: [],
+        })
+        .find((finding) => finding.findingKind === 'COVERAGE_GAP'),
+    ).toMatchObject({
       status: 'RESOLVED',
       findingVersion: 2,
     });
@@ -366,12 +397,16 @@ describe('P2-03D Cognition quality owner', () => {
     database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=61650 WHERE state_id=1`);
     await drainQuality(quality, 61_650);
     await drainReadModels(maintenance, 61_650);
-    expect(workshop.listQualityFindings({
-      limit: 50,
-      highSequence: workshop.qualityHighSequence(),
-      beforeSequence: Number.MAX_SAFE_INTEGER,
-      statuses: [],
-    }).find((finding) => finding.findingKind === 'CONSOLIDATION_FAILURE')).toMatchObject({
+    expect(
+      workshop
+        .listQualityFindings({
+          limit: 50,
+          highSequence: workshop.qualityHighSequence(),
+          beforeSequence: Number.MAX_SAFE_INTEGER,
+          statuses: [],
+        })
+        .find((finding) => finding.findingKind === 'CONSOLIDATION_FAILURE'),
+    ).toMatchObject({
       status: 'OPEN',
       findingVersion: 1,
     });
@@ -408,23 +443,26 @@ describe('P2-03D Cognition quality owner', () => {
     database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=62000 WHERE state_id=1`);
     await drainQuality(quality, 62_000);
     await drainReadModels(maintenance, 62_000);
-    expect(workshop.listQualityFindings({
-      limit: 50,
-      highSequence: workshop.qualityHighSequence(),
-      beforeSequence: Number.MAX_SAFE_INTEGER,
-      statuses: [],
-    }).find((finding) => finding.findingKind === 'CONSOLIDATION_FAILURE')).toMatchObject({
+    expect(
+      workshop
+        .listQualityFindings({
+          limit: 50,
+          highSequence: workshop.qualityHighSequence(),
+          beforeSequence: Number.MAX_SAFE_INTEGER,
+          statuses: [],
+        })
+        .find((finding) => finding.findingKind === 'CONSOLIDATION_FAILURE'),
+    ).toMatchObject({
       status: 'RESOLVED',
       findingVersion: 2,
     });
-    expect(() => database.run(
-      `UPDATE cg_quality_finding_versions SET status = 'OPEN' WHERE finding_key = ?`,
-      conflict.findingKey,
-    )).toThrow(/immutable/u);
-    expect(database.all<{ owner_kind: string }>(
-      `SELECT DISTINCT owner_kind FROM app_projection_work_receipts
+    expect(() => database.run(`UPDATE cg_quality_finding_versions SET status = 'OPEN' WHERE finding_key = ?`, conflict.findingKey)).toThrow(/immutable/u);
+    expect(
+      database.all<{ owner_kind: string }>(
+        `SELECT DISTINCT owner_kind FROM app_projection_work_receipts
        WHERE owner_kind IN ('QUALITY_FINDING', 'COGNITION') ORDER BY owner_kind`,
-    )).toEqual([{ owner_kind: 'COGNITION' }, { owner_kind: 'QUALITY_FINDING' }]);
+      ),
+    ).toEqual([{ owner_kind: 'COGNITION' }, { owner_kind: 'QUALITY_FINDING' }]);
 
     database.exec(
       `CREATE TRIGGER reject_redundant_quality_sweep
@@ -433,10 +471,12 @@ describe('P2-03D Cognition quality owner', () => {
     );
     await drainQuality(quality, 122_000);
     database.exec('DROP TRIGGER reject_redundant_quality_sweep');
-    expect(database.get(
-      `SELECT sweep_stage, last_evaluated_at_ms
+    expect(
+      database.get(
+        `SELECT sweep_stage, last_evaluated_at_ms
        FROM cg_quality_evaluation_state WHERE state_id=1`,
-    )).toEqual({ sweep_stage: 'IDLE', last_evaluated_at_ms: 122_000 });
+      ),
+    ).toEqual({ sweep_stage: 'IDLE', last_evaluated_at_ms: 122_000 });
   });
 
   it('resolves a coverage gap only with a same-channel covering segment at the exact boundary', async () => {
@@ -476,10 +516,20 @@ describe('P2-03D Cognition quality owner', () => {
     const { workshop, quality, maintenance } = qualityRuntime(database);
     await drainQuality(quality, 1_000);
     await drainReadModels(maintenance, 1_000);
-    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
-      .toEqual([expect.objectContaining({
-        findingKind: 'COVERAGE_GAP', objectId: 'automatic-gap', status: 'OPEN',
-      })]);
+    expect(
+      workshop.listQualityFindings({
+        limit: 10,
+        highSequence: workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        findingKind: 'COVERAGE_GAP',
+        objectId: 'automatic-gap',
+        status: 'OPEN',
+      }),
+    ]);
 
     database.run(
       `INSERT INTO cg_coverage_segments (
@@ -499,16 +549,26 @@ describe('P2-03D Cognition quality owner', () => {
     );
     await drainQuality(quality, 61_000);
     await drainReadModels(maintenance, 61_000);
-    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
-      .toEqual([
-        expect.objectContaining({
-          findingKind: 'COVERAGE_GAP', objectId: 'automatic-gap', status: 'RESOLVED',
-          findingVersion: 2,
-        }),
-        expect.objectContaining({
-          findingKind: 'COVERAGE_GAP', objectId: 'automatic-gap', status: 'OPEN',
-          findingVersion: 1,
-        }),
-      ]);
+    expect(
+      workshop.listQualityFindings({
+        limit: 10,
+        highSequence: workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        findingKind: 'COVERAGE_GAP',
+        objectId: 'automatic-gap',
+        status: 'RESOLVED',
+        findingVersion: 2,
+      }),
+      expect.objectContaining({
+        findingKind: 'COVERAGE_GAP',
+        objectId: 'automatic-gap',
+        status: 'OPEN',
+        findingVersion: 1,
+      }),
+    ]);
   });
 });

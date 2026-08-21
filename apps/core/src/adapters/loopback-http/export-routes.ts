@@ -19,11 +19,7 @@ import {
 } from './contracts/exports.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
 
-type ExportRouteContext = VerticalRouteContext<
-  | 'humanReadableExport'
-  | 'userControl',
-  'requireWebSession'
->;
+type ExportRouteContext = VerticalRouteContext<'humanReadableExport' | 'userControl', 'requireWebSession'>;
 
 function previewView(preview: ExportPreview): ExportPreviewView {
   return {
@@ -40,11 +36,7 @@ function previewView(preview: ExportPreview): ExportPreviewView {
   };
 }
 
-function exportErrorResponse(
-  reply: FastifyReply,
-  error: unknown,
-  sendError: SendError,
-): FastifyReply | undefined {
+function exportErrorResponse(reply: FastifyReply, error: unknown, sendError: SendError): FastifyReply | undefined {
   if (error instanceof ExportPreviewInvalid) {
     if (error.reason === 'NOT_FOUND') {
       return sendError(reply, 404, error.code, { reason: error.reason });
@@ -95,10 +87,7 @@ export function registerExportRoutes(context: ExportRouteContext): void {
     const parsed = ExportStartCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'EXPORT_COMMAND_INVALID');
     const userId = options.userControl.getState().userId;
-    const preview = options.humanReadableExport.previewByRequest(
-      userId,
-      parsed.data.previewRequestId,
-    );
+    const preview = options.humanReadableExport.previewByRequest(userId, parsed.data.previewRequestId);
     if (preview === null) return sendError(reply, 404, 'EXPORT_PREVIEW_NOT_FOUND');
     try {
       options.humanReadableExport.start({

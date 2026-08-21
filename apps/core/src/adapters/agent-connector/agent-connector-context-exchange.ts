@@ -5,19 +5,12 @@ import {
   type AgentConnectorContextDeliveryResponse,
   type AgentConnectorContextReplayRequest,
 } from '@sapilume/contracts/agent-connector-contract';
-import {
-  AgentRuntimeCommitRejected,
-  type AgentRuntime,
-  type TurnDelivery,
-} from '../../modules/agent-runtime/agent-runtime.js';
+import { AgentRuntimeCommitRejected, type AgentRuntime, type TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import type {
-  AgentSessionStore,
-  GatewayDataLifecyclePort,
-} from '../../gateway/local-agent-gateway/gateway-ports.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
 
 function contextTurnId(parts: readonly string[]): string {
@@ -41,10 +34,7 @@ export class AgentConnectorContextExchange {
       readonly sourceEvidence: SourceEvidence;
       readonly sessions: AgentSessionStore;
       readonly agentRuntime: AgentRuntime;
-      readonly binding: Pick<
-        AgentConnectorBinding,
-        'authenticateCurrentBinding' | 'ensureOpenSession'
-      >;
+      readonly binding: Pick<AgentConnectorBinding, 'authenticateCurrentBinding' | 'ensureOpenSession'>;
       readonly notSynced: () => Error;
     },
   ) {}
@@ -57,45 +47,36 @@ export class AgentConnectorContextExchange {
     const connection = this.connection(request, presentedSecret);
     const base = emptyResponse();
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
-    const session = this.dependencies.binding.ensureOpenSession(
-      connection.agentRegistrationId,
-      request.connectorInstallationId,
-      request.nativeSessionId,
-    );
-    const facts = this.contextEligibility(
-      connection.agentRegistrationId,
-      request.connectorInstallationId,
-      request.nativeSessionId,
-    );
+    const session = this.dependencies.binding.ensureOpenSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     if (!facts.context.eligible) return { ...base, outcome: 'REJECTED' };
-    const turnId = contextTurnId([
-      connection.agentRegistrationId,
-      request.connectorInstallationId,
-      request.nativeSessionId,
-      request.nativeTurnId,
-    ]);
+    const turnId = contextTurnId([connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId]);
     try {
-      const delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext({
-        turnId,
-        userId: this.dependencies.userControl.getState().userId,
-        agentRegistrationId: connection.agentRegistrationId,
-        connectorInstallationId: request.connectorInstallationId,
-        agentSessionGeneration: session.generation,
-        nativeSessionId: request.nativeSessionId,
-        nativeTurnId: request.nativeTurnId,
-        contextPermissionGeneration: facts.context.generation,
-        deletionGenerationObserved: facts.deletionGeneration,
-        taskText: request.taskText,
-        currentCwd: request.cwdHint,
-        signal,
-      }, () => this.commitDisposition({
-        agentRegistrationId: connection.agentRegistrationId,
-        connectorInstallationId: request.connectorInstallationId,
-        nativeSessionId: request.nativeSessionId,
-        sessionGeneration: session.generation,
-        contextPermissionGeneration: facts.context.generation,
-        deletionGenerationObserved: facts.deletionGeneration,
-      }));
+      const delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext(
+        {
+          turnId,
+          userId: this.dependencies.userControl.getState().userId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: request.connectorInstallationId,
+          agentSessionGeneration: session.generation,
+          nativeSessionId: request.nativeSessionId,
+          nativeTurnId: request.nativeTurnId,
+          contextPermissionGeneration: facts.context.generation,
+          deletionGenerationObserved: facts.deletionGeneration,
+          taskText: request.taskText,
+          currentCwd: request.cwdHint,
+          signal,
+        },
+        () =>
+          this.commitDisposition({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.connectorInstallationId,
+            nativeSessionId: request.nativeSessionId,
+            sessionGeneration: session.generation,
+            contextPermissionGeneration: facts.context.generation,
+            deletionGenerationObserved: facts.deletionGeneration,
+          }),
+      );
       if ('transient' in delivered) return { ...base, outcome: delivered.outcome };
       return this.responseOf(delivered);
     } catch (error) {
@@ -104,10 +85,7 @@ export class AgentConnectorContextExchange {
     }
   }
 
-  async replay(
-    request: AgentConnectorContextReplayRequest,
-    presentedSecret: string | undefined,
-  ): Promise<AgentConnectorContextDeliveryResponse> {
+  async replay(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse> {
     const connection = this.connection(request, presentedSecret);
     const base = emptyResponse();
     if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
@@ -126,11 +104,7 @@ export class AgentConnectorContextExchange {
       agentSessionGeneration: session.generation,
     });
     if (record === null) return { ...base, outcome: 'REJECTED' };
-    const facts = this.contextEligibility(
-      connection.agentRegistrationId,
-      request.connectorInstallationId,
-      request.nativeSessionId,
-    );
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     if (!facts.context.eligible || facts.context.generation !== record.contextPermissionGeneration) {
       return { ...base, outcome: 'REJECTED' };
     }
@@ -139,24 +113,20 @@ export class AgentConnectorContextExchange {
   }
 
   private connection(
-    request: Pick<
-      AgentConnectorContextDeliveryRequest,
-      'agentType' | 'surfaceId' | 'connectorInstallationId' | 'capabilityFingerprint'
-    >,
+    request: Pick<AgentConnectorContextDeliveryRequest, 'agentType' | 'surfaceId' | 'connectorInstallationId' | 'capabilityFingerprint'>,
     presentedSecret: string | undefined,
   ) {
     if (request.agentType !== this.dependencies.agentType) throw this.dependencies.notSynced();
     return this.dependencies.binding.authenticateCurrentBinding(request, presentedSecret);
   }
 
-  private contextEligibility(
-    agentRegistrationId: string,
-    connectorInstallationId: string,
-    nativeSessionId: string,
-  ) {
+  private contextEligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {
     const userId = this.dependencies.userControl.getState().userId;
     const sourceId = this.dependencies.sourceEvidence.connectorCapture.findConversationSourceId({
-      userId, agentRegistrationId, connectorInstallationId, nativeSessionId,
+      userId,
+      agentRegistrationId,
+      connectorInstallationId,
+      nativeSessionId,
     });
     return {
       context: this.dependencies.dataLifecycle.checkEligibility({
@@ -167,9 +137,7 @@ export class AgentConnectorContextExchange {
           ...(sourceId === null ? {} : { source: sourceId }),
         }),
       }),
-      deletionGeneration: sourceId === null
-        ? 0
-        : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      deletionGeneration: sourceId === null ? 0 : (this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
     };
   }
 
@@ -193,11 +161,7 @@ export class AgentConnectorContextExchange {
     ) {
       return 'STALE_AGENT_SESSION';
     }
-    const facts = this.contextEligibility(
-      expected.agentRegistrationId,
-      expected.connectorInstallationId,
-      expected.nativeSessionId,
-    );
+    const facts = this.contextEligibility(expected.agentRegistrationId, expected.connectorInstallationId, expected.nativeSessionId);
     return facts.context.eligible &&
       facts.context.generation === expected.contextPermissionGeneration &&
       facts.deletionGeneration === expected.deletionGenerationObserved
@@ -212,10 +176,7 @@ export class AgentConnectorContextExchange {
       contextText: delivered.content,
       contextPackIdentity: delivered.delivery.contextPackIdentity,
       runId: delivered.record.runId,
-      explanationSummary: this.dependencies.agentRuntime.explanationSummary(
-        delivered.record,
-        delivered.delivery,
-      ),
+      explanationSummary: this.dependencies.agentRuntime.explanationSummary(delivered.record, delivered.delivery),
     };
   }
 }

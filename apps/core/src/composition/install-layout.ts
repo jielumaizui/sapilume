@@ -65,12 +65,7 @@ export interface ActiveInstallLayout extends InstallLayout {
 /** Native service bytes are stable across every executable/data pair change. */
 export function stableCoreServiceDescriptor(layout: InstallLayout): CoreServiceDescriptor {
   return {
-    programArguments: [
-      layout.stableRuntimeEntrypointPath,
-      layout.stableLauncherPath,
-      '--installation-root',
-      layout.installationRoot,
-    ],
+    programArguments: [layout.stableRuntimeEntrypointPath, layout.stableLauncherPath, '--installation-root', layout.installationRoot],
     environment: {},
     stdoutPath: layout.stdoutPath,
     stderrPath: layout.stderrPath,
@@ -102,12 +97,25 @@ function lifecycleTopology(
   installationRoot: string,
   platform: 'darwin' | 'win32',
   arch: NodeJS.Architecture,
-): Pick<InstallLayout,
-  | 'installationRoot' | 'controlRoot' | 'generationsRoot' | 'managedOutputRoot'
-  | 'lifecycleStorePath' | 'lifecycleLockPath' | 'stableRuntimeRoot'
-  | 'stableRuntimeEntrypointPath' | 'stableLauncherPath' | 'runtimeDescriptorPath'
-  | 'externalAssetsRoot' | 'externalAssetsInventoryPath'
-  | 'stdoutPath' | 'stderrPath' | 'managedBackupRoot' | 'managedExportRoot'> {
+): Pick<
+  InstallLayout,
+  | 'installationRoot'
+  | 'controlRoot'
+  | 'generationsRoot'
+  | 'managedOutputRoot'
+  | 'lifecycleStorePath'
+  | 'lifecycleLockPath'
+  | 'stableRuntimeRoot'
+  | 'stableRuntimeEntrypointPath'
+  | 'stableLauncherPath'
+  | 'runtimeDescriptorPath'
+  | 'externalAssetsRoot'
+  | 'externalAssetsInventoryPath'
+  | 'stdoutPath'
+  | 'stderrPath'
+  | 'managedBackupRoot'
+  | 'managedExportRoot'
+> {
   if (arch !== 'x64' && arch !== 'arm64') throw new InstallLayoutInvalid('supported architecture');
   const pathJoin = platform === 'win32' ? win32.join : join;
   const controlRoot = pathJoin(installationRoot, 'control');
@@ -122,9 +130,7 @@ function lifecycleTopology(
     lifecycleStorePath: pathJoin(controlRoot, 'installation-lifecycle.json'),
     lifecycleLockPath: pathJoin(controlRoot, 'installation-lifecycle.lock'),
     stableRuntimeRoot,
-    stableRuntimeEntrypointPath: platform === 'win32'
-      ? pathJoin(stableRuntimeRoot, 'node.exe')
-      : pathJoin(stableRuntimeRoot, 'bin', 'node'),
+    stableRuntimeEntrypointPath: platform === 'win32' ? pathJoin(stableRuntimeRoot, 'node.exe') : pathJoin(stableRuntimeRoot, 'bin', 'node'),
     stableLauncherPath: pathJoin(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs'),
     externalAssetsRoot: pathJoin(controlRoot, 'agent-assets'),
     externalAssetsInventoryPath: pathJoin(controlRoot, 'external-assets-inventory.scj1'),
@@ -153,25 +159,15 @@ export function resolveActiveInstallLayout(
 }
 
 /** Resolves the reference macOS install layout; env overrides keep tests isolated. */
-export function resolveInstallLayout(
-  env: NodeJS.ProcessEnv = process.env,
-  dataDirOverride?: string,
-): InstallLayout {
+export function resolveInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
   const homeDir = absoluteLayoutPath(env['HOME'] ?? homedir(), 'HOME');
   const dataDir = absoluteLayoutPath(
-    dataDirOverride ?? env['SAPILUME_DATA_DIR'] ??
-      join(homeDir, 'Library', 'Application Support', 'Sapilume'),
+    dataDirOverride ?? env['SAPILUME_DATA_DIR'] ?? join(homeDir, 'Library', 'Application Support', 'Sapilume'),
     'data directory',
   );
   const codexHome = absoluteLayoutPath(env['CODEX_HOME'] ?? join(homeDir, '.codex'), 'CODEX_HOME');
-  const claudeCodeHome = absoluteLayoutPath(
-    env['CLAUDE_CONFIG_DIR'] ?? join(homeDir, '.claude'),
-    'CLAUDE_CONFIG_DIR',
-  );
-  const openCodeConfigDir = absoluteLayoutPath(
-    defaultOpenCodeConfigDir(env),
-    'OPENCODE_CONFIG_DIR',
-  );
+  const claudeCodeHome = absoluteLayoutPath(env['CLAUDE_CONFIG_DIR'] ?? join(homeDir, '.claude'), 'CLAUDE_CONFIG_DIR');
+  const openCodeConfigDir = absoluteLayoutPath(defaultOpenCodeConfigDir(env), 'OPENCODE_CONFIG_DIR');
   const hermesHome = absoluteLayoutPath(defaultHermesHome(env), 'HERMES_HOME');
   const clineHome = absoluteLayoutPath(defaultClineHome(env), 'CLINE_HOME');
   const openClawStateDir = absoluteLayoutPath(defaultOpenClawStateDir(env), 'OPENCLAW_STATE_DIR');
@@ -203,25 +199,13 @@ export function resolveInstallLayout(
 }
 
 /** Resolves the Windows per-user layout without borrowing macOS paths. */
-export function resolveWindowsInstallLayout(
-  env: NodeJS.ProcessEnv = process.env,
-  dataDirOverride?: string,
-): InstallLayout {
+export function resolveWindowsInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
   const homeDir = absoluteWindowsLayoutPath(env['USERPROFILE'] ?? homedir(), 'USERPROFILE');
-  const localAppData = absoluteWindowsLayoutPath(
-    env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local'),
-    'LOCALAPPDATA',
-  );
+  const localAppData = absoluteWindowsLayoutPath(env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local'), 'LOCALAPPDATA');
   const windowsEnv = { ...env, HOME: homeDir };
-  const dataDir = absoluteWindowsLayoutPath(
-    dataDirOverride ?? env['SAPILUME_DATA_DIR'] ?? win32.join(localAppData, 'Sapilume'),
-    'data directory',
-  );
+  const dataDir = absoluteWindowsLayoutPath(dataDirOverride ?? env['SAPILUME_DATA_DIR'] ?? win32.join(localAppData, 'Sapilume'), 'data directory');
   const codexHome = absoluteWindowsLayoutPath(env['CODEX_HOME'] ?? win32.join(homeDir, '.codex'), 'CODEX_HOME');
-  const claudeCodeHome = absoluteWindowsLayoutPath(
-    env['CLAUDE_CONFIG_DIR'] ?? win32.join(homeDir, '.claude'),
-    'CLAUDE_CONFIG_DIR',
-  );
+  const claudeCodeHome = absoluteWindowsLayoutPath(env['CLAUDE_CONFIG_DIR'] ?? win32.join(homeDir, '.claude'), 'CLAUDE_CONFIG_DIR');
   const openCodeConfigDir = absoluteWindowsLayoutPath(defaultOpenCodeConfigDir(windowsEnv), 'OPENCODE_CONFIG_DIR');
   const hermesHome = absoluteWindowsLayoutPath(defaultHermesHome(windowsEnv), 'HERMES_HOME');
   const clineHome = absoluteWindowsLayoutPath(defaultClineHome(windowsEnv), 'CLINE_HOME');

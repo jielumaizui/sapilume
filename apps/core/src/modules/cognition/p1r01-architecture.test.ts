@@ -33,17 +33,12 @@ describe('P1R-01 architecture boundary', () => {
       'cognition-explicit-pipeline.ts',
       'cognition-scope-contract.ts',
     ]) {
-      expect(
-        existsSync(resolve(repoRoot, 'apps/core/src/modules/cognition', removed)),
-        removed,
-      ).toBe(false);
+      expect(existsSync(resolve(repoRoot, 'apps/core/src/modules/cognition', removed)), removed).toBe(false);
     }
   });
 
   it('keeps generic configuration storage out of SourceEvidence', () => {
-    const sourceContract = read(
-      'apps/core/src/modules/source-evidence/source-evidence-contract.ts',
-    );
+    const sourceContract = read('apps/core/src/modules/source-evidence/source-evidence-contract.ts');
     const sourceOwner = read('apps/core/src/modules/source-evidence/source-evidence.ts');
     const production = [
       'apps/core/src/modules/cognition/cognition-configuration.ts',
@@ -69,9 +64,7 @@ describe('P1R-01 architecture boundary', () => {
     const connector = read('packages/contracts/src/codex-connector-extension-contract.ts');
     const mcp = read('apps/codex-connector/src/mcp-main.ts');
     const domain = read('apps/core/src/modules/cognition/cognition-contract.ts');
-    const browserContract = read(
-      'apps/core/src/adapters/loopback-http/contracts/workshop.ts',
-    );
+    const browserContract = read('apps/core/src/adapters/loopback-http/contracts/workshop.ts');
 
     expect(owner).toContain('refineCognitionCommandIntent');
     expect(connector).toContain('refineCognitionCommandIntent(');

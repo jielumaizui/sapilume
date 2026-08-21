@@ -26,11 +26,7 @@ export function createCoreStackLifecycle(input: {
       input.durableWorkRunner.start(intervalMs, { initialPass: false });
       input.portableArchive.startMaintenance(intervalMs);
     },
-    stopBackgroundWork: () => Promise.all([
-      input.durableWorkRunner.stop(), input.portableArchive.stop(),
-    ]).then(() => undefined),
-    closeForDatabaseReplacement: () => Promise.all([
-      input.portableArchive.stop(), input.context.close(), input.officeParsePool.close(),
-    ]).then(() => undefined),
+    stopBackgroundWork: () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined),
+    closeForDatabaseReplacement: () => Promise.all([input.portableArchive.stop(), input.context.close(), input.officeParsePool.close()]).then(() => undefined),
   };
 }

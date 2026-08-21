@@ -1,13 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   RUNTIME_DESCRIPTOR_FILENAME,
@@ -62,7 +54,10 @@ export class ControlCenterRuntimeFiles {
   private readonly runtimeFile: string;
   private readonly installationIdentityFile: string;
 
-  constructor(private readonly dataDir: string, runtimeRoot?: string) {
+  constructor(
+    private readonly dataDir: string,
+    runtimeRoot?: string,
+  ) {
     this.runtimeFile = join(runtimeRoot ?? dataDir, RUNTIME_FILE);
     this.installationIdentityFile = join(dataDir, INSTALLATION_IDENTITY_FILE);
   }
@@ -117,9 +112,7 @@ export class ControlCenterRuntimeFiles {
       if (error instanceof InstallationIdentityInvalid) {
         throw error;
       }
-      throw new InstallationIdentityInvalid(
-        error instanceof Error ? error.message : String(error),
-      );
+      throw new InstallationIdentityInvalid(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -135,9 +128,7 @@ export class ControlCenterRuntimeFiles {
     const existing = this.readInstallationDocument();
     if (existing !== null) {
       if (existing.installationId !== installationId) {
-        throw new InstallationIdentityInvalid(
-          `identity file names ${existing.installationId}, database names ${installationId}`,
-        );
+        throw new InstallationIdentityInvalid(`identity file names ${existing.installationId}, database names ${installationId}`);
       }
       return;
     }
@@ -153,11 +144,7 @@ export class ControlCenterRuntimeFiles {
     if (document === null) {
       throw new InstallationIdentityInvalid('identity document is missing');
     }
-    if (
-      document.credentialAccounts.some(
-        (entry) => entry.service === service && entry.account === account,
-      )
-    ) {
+    if (document.credentialAccounts.some((entry) => entry.service === service && entry.account === account)) {
       return;
     }
     this.persistInstallationDocument({
@@ -171,9 +158,7 @@ export class ControlCenterRuntimeFiles {
     if (document === null) {
       return;
     }
-    const credentialAccounts = document.credentialAccounts.filter(
-      (entry) => entry.service !== service || entry.account !== account,
-    );
+    const credentialAccounts = document.credentialAccounts.filter((entry) => entry.service !== service || entry.account !== account);
     if (credentialAccounts.length === document.credentialAccounts.length) {
       return;
     }
@@ -183,16 +168,10 @@ export class ControlCenterRuntimeFiles {
   private persistInstallationDocument(document: InstallationIdentityDocument): void {
     mkdirSync(this.dataDir, { recursive: true });
     const temporary = `${this.installationIdentityFile}.${randomUUID()}.tmp`;
-    this.writeAtomicControlFile(
-      this.installationIdentityFile,
-      temporary,
-      `${JSON.stringify(document)}\n`,
-    );
+    this.writeAtomicControlFile(this.installationIdentityFile, temporary, `${JSON.stringify(document)}\n`);
   }
 
-  publish(
-    input: Omit<ControlCenterRuntimeDescriptor, 'schemaVersion'>,
-  ): ControlCenterRuntimeDescriptor {
+  publish(input: Omit<ControlCenterRuntimeDescriptor, 'schemaVersion'>): ControlCenterRuntimeDescriptor {
     mkdirSync(dirname(this.runtimeFile), { recursive: true });
     const descriptor = RuntimeDescriptorSchema.parse({
       schemaVersion: RUNTIME_DESCRIPTOR_SCHEMA_VERSION,
@@ -215,9 +194,7 @@ export class ControlCenterRuntimeFiles {
       chmodSync(temporary, 0o600);
       renameSync(temporary, target);
     } catch (error) {
-      cleanupAndRethrow(error, 'control file publication failed and its temporary file remained', [
-        () => rmSync(temporary, { force: true }),
-      ]);
+      cleanupAndRethrow(error, 'control file publication failed and its temporary file remained', [() => rmSync(temporary, { force: true })]);
     }
   }
 
@@ -236,9 +213,7 @@ export class ControlCenterRuntimeFiles {
       if (error instanceof ControlCenterRuntimeInvalid) {
         throw error;
       }
-      throw new ControlCenterRuntimeInvalid(
-        error instanceof Error ? error.message : String(error),
-      );
+      throw new ControlCenterRuntimeInvalid(error instanceof Error ? error.message : String(error));
     }
   }
 

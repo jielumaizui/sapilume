@@ -24,7 +24,9 @@ const PACKAGE_TEST_FILES = Object.freeze([
   'src/architecture/p2-package-upgrade-boundaries.test.ts',
 ]);
 
-function fail(message) { throw new Error(`P2_PACKAGE_GATE_FAILED: ${message}`); }
+function fail(message) {
+  throw new Error(`P2_PACKAGE_GATE_FAILED: ${message}`);
+}
 
 function main() {
   if (process.argv.length !== 3 || !['test', 'performance'].includes(process.argv[2])) fail('usage: test|performance');
@@ -36,13 +38,14 @@ function main() {
   if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) return false;
   if (!runtime.pnpm('build') || !runtime.pnpm('build:stable-runtime')) return false;
   return process.argv[2] === 'test'
-    ? runtime.pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...PACKAGE_TEST_FILES)
-      && runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-p2-package-mutations.mjs'))
+    ? runtime.pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...PACKAGE_TEST_FILES) &&
+        runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-p2-package-mutations.mjs'))
     : runtime.pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.performance.config.ts', 'performance/p2-package-upgrade.test.ts');
 }
 
-try { if (!main()) process.exitCode = 1; }
-catch (error) {
+try {
+  if (!main()) process.exitCode = 1;
+} catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
 }

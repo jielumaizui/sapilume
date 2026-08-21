@@ -24,7 +24,9 @@ vi.mock('../../api/conversation-history-client', () => ({
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -61,9 +63,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
   it('never lets an older refresh overwrite the snapshot loaded after a command', async () => {
     const oldRefresh = deferred<{ streams: never[]; nextCursor: null }>();
     const newRefresh = deferred<{ streams: [typeof stream]; nextCursor: null }>();
-    mocks.conversationHistoryStreams
-      .mockReturnValueOnce(oldRefresh.promise)
-      .mockReturnValueOnce(newRefresh.promise);
+    mocks.conversationHistoryStreams.mockReturnValueOnce(oldRefresh.promise).mockReturnValueOnce(newRefresh.promise);
     mocks.discoverSessions.mockResolvedValue({ discoveredSessionCount: 1 });
     mocks.conversationHistoryStream.mockResolvedValue({
       stream,
@@ -73,13 +73,9 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     });
 
     await act(async () => {
-      root.render(<ConversationHistoryPanel
-        locale="en"
-        agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]}
-      />);
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
     });
-    const discover = [...container.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Find history sessions');
+    const discover = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Find history sessions');
     if (discover === undefined) throw new Error('missing history discovery command');
     await act(async () => discover.click());
     await act(async () => newRefresh.resolve({ streams: [stream], nextCursor: null }));
@@ -106,10 +102,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     }));
 
     await act(async () => {
-      root.render(<ConversationHistoryPanel
-        locale="en"
-        agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]}
-      />);
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
     });
     await act(async () => {
       await vi.waitFor(() => {
@@ -117,9 +110,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
         expect(container.querySelector('[data-testid="history-streams-load-more"]')).not.toBeNull();
       });
     });
-    const loadMore = container.querySelector<HTMLButtonElement>(
-      '[data-testid="history-streams-load-more"]',
-    );
+    const loadMore = container.querySelector<HTMLButtonElement>('[data-testid="history-streams-load-more"]');
     if (loadMore === null) throw new Error('missing stream pagination command');
 
     await act(async () => loadMore.click());
@@ -159,10 +150,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     }));
 
     await act(async () => {
-      root.render(<ConversationHistoryPanel
-        locale="en"
-        agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]}
-      />);
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
     });
     await act(async () => {
       await vi.waitFor(() => expect(container.textContent).toContain('session-0'));
@@ -170,8 +158,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
 
-    const sessionSelect = [...container.querySelectorAll('select')]
-      .find((candidate) => candidate.value === 'stream-0');
+    const sessionSelect = [...container.querySelectorAll('select')].find((candidate) => candidate.value === 'stream-0');
     if (sessionSelect === undefined) throw new Error('missing native session selector');
     await act(async () => {
       sessionSelect.value = 'stream-1';
@@ -180,11 +167,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     await act(async () => {
       await vi.waitFor(() => expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(2));
     });
-    expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith(
-      'stream-1',
-      { limit: 100 },
-      expect.any(AbortSignal),
-    );
+    expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith('stream-1', { limit: 100 }, expect.any(AbortSignal));
     expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
   });
 });

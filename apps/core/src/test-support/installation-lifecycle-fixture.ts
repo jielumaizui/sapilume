@@ -42,34 +42,66 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
       storeRevision: 0,
       installationId,
       operationalHealth: 'HEALTHY',
-      applicationBarrier: { mode: mode === 'ACTIVE' ? 'OPEN' : 'CLOSED', revision: 0, reason: mode === 'ACTIVE' ? 'installed' : 'retained data', sinceMs: 1 },
+      applicationBarrier: {
+        mode: mode === 'ACTIVE' ? 'OPEN' : 'CLOSED',
+        revision: 0,
+        reason: mode === 'ACTIVE' ? 'installed' : 'retained data',
+        sinceMs: 1,
+      },
       activePairRevision: 0,
       controlCenterPort: 43119,
       stableRuntime: {
-        root: join(root, 'control', 'runtime'), entrypointRelative: 'bin/node', inventoryDigest: 'b'.repeat(64),
-        nodeVersion: '24.19.0', platform: 'darwin', arch: 'arm64',
+        root: join(root, 'control', 'runtime'),
+        entrypointRelative: 'bin/node',
+        inventoryDigest: 'b'.repeat(64),
+        nodeVersion: '24.19.0',
+        platform: 'darwin',
+        arch: 'arm64',
       },
-      stableLauncher: { path: join(root, 'control', 'launcher', 'sapilume-stable-launcher.cjs'), digest: 'c'.repeat(64), contractVersion: 1 },
-      installationState: mode === 'ACTIVE'
-        ? { mode: 'ACTIVE', activePair, retainedDataGeneration: null }
-        : {
-            mode: 'UNINSTALLED_DATA_RETAINED', activePair: null,
-            retainedDataGeneration: {
-              dataGenerationId, activePairBindingId: 'binding', dataDir: activePair.dataDir, dataDirIdentity: identity,
-              lastBuildIdentity: activePair.buildIdentity, provenance: 'DEVELOPMENT_LOCAL', platform: 'darwin', arch: 'arm64',
-              schemaFamily: 'sapilume-global-v1', schemaVersion: 31, restoreEpoch: 0,
+      stableLauncher: {
+        path: join(root, 'control', 'launcher', 'sapilume-stable-launcher.cjs'),
+        digest: 'c'.repeat(64),
+        contractVersion: 1,
+      },
+      installationState:
+        mode === 'ACTIVE'
+          ? { mode: 'ACTIVE', activePair, retainedDataGeneration: null }
+          : {
+              mode: 'UNINSTALLED_DATA_RETAINED',
+              activePair: null,
+              retainedDataGeneration: {
+                dataGenerationId,
+                activePairBindingId: 'binding',
+                dataDir: activePair.dataDir,
+                dataDirIdentity: identity,
+                lastBuildIdentity: activePair.buildIdentity,
+                provenance: 'DEVELOPMENT_LOCAL',
+                platform: 'darwin',
+                arch: 'arm64',
+                schemaFamily: 'sapilume-global-v1',
+                schemaVersion: 31,
+                restoreEpoch: 0,
+              },
             },
-          },
       launcherView: null,
       operationControl: null,
     },
     coordinatorPayload: {
-      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2', createdAtMs: 1,
+      schema: 'INSTALLATION_LIFECYCLE_COORDINATOR_V2',
+      createdAtMs: 1,
       roots: {
-        installationRoot: root, controlRoot: join(root, 'control'), managedOutputRoot: join(root, 'managed'),
-        generationsRoot: join(root, 'generations'), operationsRoot: join(root, 'control', 'operations'),
+        installationRoot: root,
+        controlRoot: join(root, 'control'),
+        managedOutputRoot: join(root, 'managed'),
+        generationsRoot: join(root, 'generations'),
+        operationsRoot: join(root, 'control', 'operations'),
       },
-      serviceRef: null, credentialRefs: [], externalAssets: null, externalEffects: [], currentOperation: null, terminalReceipts: [],
+      serviceRef: null,
+      credentialRefs: [],
+      externalAssets: null,
+      externalEffects: [],
+      currentOperation: null,
+      terminalReceipts: [],
     },
   };
 }

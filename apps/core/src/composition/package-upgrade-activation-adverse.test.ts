@@ -12,8 +12,13 @@ import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
-const digest = (value: unknown): string => createHash('sha256').update(Buffer.from(canonicalJsonScj1(value), 'utf8')).digest('hex');
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+const digest = (value: unknown): string =>
+  createHash('sha256')
+    .update(Buffer.from(canonicalJsonScj1(value), 'utf8'))
+    .digest('hex');
 
 async function preparedScenario(prefix: string) {
   const created = mkdtempSync(join(tmpdir(), prefix));
@@ -33,14 +38,29 @@ describe('package upgrade activation adverse paths', () => {
     const { scenario, prepared } = await preparedScenario('sapilume-package-forged-activation-');
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET'] as const) {
-      stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-        control: stable.launcherControl, transition, nowMs: 10,
-      }), scenario.baton);
+      stable = writeStableLauncherStoreFile(
+        scenario.store.path,
+        stable.launcherControl.storeRevision,
+        applyStableLauncherTransition({
+          control: stable.launcherControl,
+          transition,
+          nowMs: 10,
+        }),
+        scenario.baton,
+      );
     }
     const attemptId = randomUUID();
-    stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-      control: stable.launcherControl, transition: 'WRITE_TARGET_INTENT', nowMs: 10, attemptId,
-    }), scenario.baton);
+    stable = writeStableLauncherStoreFile(
+      scenario.store.path,
+      stable.launcherControl.storeRevision,
+      applyStableLauncherTransition({
+        control: stable.launcherControl,
+        transition: 'WRITE_TARGET_INTENT',
+        nowMs: 10,
+        attemptId,
+      }),
+      scenario.baton,
+    );
     const beforeRestart = scenario.store.readV3()!;
     scenario.store.compareAndSwapV3(beforeRestart.launcherControl.storeRevision, scenario.baton, (current) => {
       const operation = current.coordinatorPayload.currentOperation;
@@ -48,30 +68,41 @@ describe('package upgrade activation adverse paths', () => {
       return InstallationLifecyclePayloadV3Schema.parse({
         ...current,
         launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
-        coordinatorPayload: { ...current.coordinatorPayload, currentOperation: {
-          ...operation, phasePayload: { ...operation.phasePayload, phase: 'RESTART_VERIFYING' },
-        } },
+        coordinatorPayload: {
+          ...current.coordinatorPayload,
+          currentOperation: {
+            ...operation,
+            phasePayload: { ...operation.phasePayload, phase: 'RESTART_VERIFYING' },
+          },
+        },
       });
     });
     const frozen = scenario.store.readV3()!;
-    await expect(finalizePackageUpgradeActivation({
-      storePath: scenario.store.path,
-      generationsRoot: join(scenario.installationRoot, 'generations'),
-      backupRoot: scenario.input.backupRoot,
-      baton: scenario.baton,
-      operationId: prepared.operationId,
-      launchAttemptToken: attemptId,
-      nowMs: 11,
-      activationReceipt: {
-        schema: 'LIFECYCLE_ACTIVATION_RECEIPT_V1', operationId: prepared.operationId,
-        pairRef: { pairId: prepared.targetPair.pairId, pairSha256: digest(prepared.targetPair) },
-        activePairBindingId: prepared.targetPair.activePairBindingId,
-        serviceDefinitionDigest: '0'.repeat(64),
-        buildIdentity: prepared.targetPair.buildIdentity, schemaFamily: prepared.targetPair.schemaFamily,
-        schemaVersion: prepared.targetPair.schemaVersion, restoreEpoch: prepared.targetPair.restoreEpoch,
-        health: 'PASSED', ui: 'PASSED', observedAtMs: 11,
-      },
-    })).rejects.toThrow('target activation receipt is invalid');
+    await expect(
+      finalizePackageUpgradeActivation({
+        storePath: scenario.store.path,
+        generationsRoot: join(scenario.installationRoot, 'generations'),
+        backupRoot: scenario.input.backupRoot,
+        baton: scenario.baton,
+        operationId: prepared.operationId,
+        launchAttemptToken: attemptId,
+        nowMs: 11,
+        activationReceipt: {
+          schema: 'LIFECYCLE_ACTIVATION_RECEIPT_V1',
+          operationId: prepared.operationId,
+          pairRef: { pairId: prepared.targetPair.pairId, pairSha256: digest(prepared.targetPair) },
+          activePairBindingId: prepared.targetPair.activePairBindingId,
+          serviceDefinitionDigest: '0'.repeat(64),
+          buildIdentity: prepared.targetPair.buildIdentity,
+          schemaFamily: prepared.targetPair.schemaFamily,
+          schemaVersion: prepared.targetPair.schemaVersion,
+          restoreEpoch: prepared.targetPair.restoreEpoch,
+          health: 'PASSED',
+          ui: 'PASSED',
+          observedAtMs: 11,
+        },
+      }),
+    ).rejects.toThrow('target activation receipt is invalid');
     expect(scenario.store.readV3()).toEqual(frozen);
     expect(existsSync(prepared.targetPair.executableRoot)).toBe(true);
     scenario.baton.release();
@@ -89,19 +120,24 @@ describe('package upgrade activation adverse paths', () => {
         installationState: { mode: 'ACTIVE', activePair: prepared.targetPair, retainedDataGeneration: null },
         launcherView: null,
         operationControl: {
-          operationId: prepared.operationId, kindToken: 'PACKAGE_UPGRADE', status: 'ROLLED_BACK', updatedAtMs: 12,
+          operationId: prepared.operationId,
+          kindToken: 'PACKAGE_UPGRADE',
+          status: 'ROLLED_BACK',
+          updatedAtMs: 12,
         },
       },
     }));
     const frozen = scenario.store.readV3()!;
-    await expect(finalizePackageUpgradeRollback({
-      storePath: scenario.store.path,
-      generationsRoot: join(scenario.installationRoot, 'generations'),
-      backupRoot: scenario.input.backupRoot,
-      baton: scenario.baton,
-      operationId: prepared.operationId,
-      nowMs: 13,
-    })).rejects.toThrow('rollback context is invalid');
+    await expect(
+      finalizePackageUpgradeRollback({
+        storePath: scenario.store.path,
+        generationsRoot: join(scenario.installationRoot, 'generations'),
+        backupRoot: scenario.input.backupRoot,
+        baton: scenario.baton,
+        operationId: prepared.operationId,
+        nowMs: 13,
+      }),
+    ).rejects.toThrow('rollback context is invalid');
     expect(scenario.store.readV3()).toEqual(frozen);
     expect(existsSync(prepared.targetPair.executableRoot)).toBe(true);
     expect(existsSync(prepared.targetPair.dataDir)).toBe(true);

@@ -1,11 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ContextExplanationSummary,
-  ContextPackSnapshot,
-  ContextPort,
-  ContextRequest,
-  PreparedContextPack,
-} from '../modules/context/context-contract.js';
+import type { ContextExplanationSummary, ContextPackSnapshot, ContextPort, ContextRequest, PreparedContextPack } from '../modules/context/context-contract.js';
 
 /** Test-only F1 Context port: deterministic frozen packs, never a production fallback. */
 export class DeterministicContextPort implements ContextPort {
@@ -14,13 +8,7 @@ export class DeterministicContextPort implements ContextPort {
   constructor(private readonly content = '') {}
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
-    const {
-      taskText: _taskText,
-      currentCwd: _currentCwd,
-      deadlineMs: _deadlineMs,
-      signal: _signal,
-      ...identity
-    } = request;
+    const { taskText: _taskText, currentCwd: _currentCwd, deadlineMs: _deadlineMs, signal: _signal, ...identity } = request;
     return {
       packId: randomUUID(),
       packIdentity: randomUUID(),
@@ -32,18 +20,28 @@ export class DeterministicContextPort implements ContextPort {
       cognitionWatermark: 'test',
       contextWatermark: 0,
       retrievalTrace: {
-        evaluatedAtMs: Date.now(), cognitionWatermark: '0', contextWatermark: 0,
-        eligibilityDigest: '0'.repeat(64), deletionGeneration: 0,
+        evaluatedAtMs: Date.now(),
+        cognitionWatermark: '0',
+        contextWatermark: 0,
+        eligibilityDigest: '0'.repeat(64),
+        deletionGeneration: 0,
         rejectionCounts: {
-          DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0,
-          NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0,
+          DELIVERY_DENIED: 0,
+          INFLUENCE_NOT_RETRIEVAL: 0,
+          NOT_YET_EFFECTIVE: 0,
+          TEMPORALLY_EXPIRED: 0,
         },
-        eligibleCount: 0, lexicalCandidateCount: 0, lexicalState: 'NOT_USED_EMPTY_QUERY',
+        eligibleCount: 0,
+        lexicalCandidateCount: 0,
+        lexicalState: 'NOT_USED_EMPTY_QUERY',
         vectorCandidateCount: 0,
         vectorState: 'DISABLED_INDEX',
         vectorReceipt: null,
-        relationCandidateCount: 0, relationState: 'NOT_USED_NO_SEEDS',
-        rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null,
+        relationCandidateCount: 0,
+        relationState: 'NOT_USED_NO_SEEDS',
+        rerankCandidateCount: 0,
+        rerankState: 'DISABLED_PROFILE',
+        rerankReceipt: null,
       },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
       rendererVersion: 'test',
@@ -56,8 +54,17 @@ export class DeterministicContextPort implements ContextPort {
 
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
     this.packs.set(prepared.packIdentity, {
-      snapshot: { packIdentity: prepared.packIdentity, content: prepared.renderedContent, truncated: prepared.truncated },
-      summary: { includedCount: prepared.items.length, excludedCount: prepared.decisions.filter((decision) => decision.outcome === 'EXCLUDED').length, truncated: prepared.truncated, reasonCodes: [] },
+      snapshot: {
+        packIdentity: prepared.packIdentity,
+        content: prepared.renderedContent,
+        truncated: prepared.truncated,
+      },
+      summary: {
+        includedCount: prepared.items.length,
+        excludedCount: prepared.decisions.filter((decision) => decision.outcome === 'EXCLUDED').length,
+        truncated: prepared.truncated,
+        reasonCodes: [],
+      },
       runId: prepared.runId,
       nativeTurnId: prepared.request.nativeTurnId,
     });

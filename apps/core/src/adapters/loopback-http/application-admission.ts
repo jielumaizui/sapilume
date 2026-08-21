@@ -1,9 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
-import {
-  ApplicationAdmissionCancelled,
-  type ApplicationAdmissionGate,
-} from '../../support/request-quiescence.js';
+import { ApplicationAdmissionCancelled, type ApplicationAdmissionGate } from '../../support/request-quiescence.js';
 
 /**
  * Installs the one HTTP-facing lease lifecycle for the application's canonical
@@ -18,10 +15,7 @@ export function installApplicationAdmissionTransport(input: {
 }): {
   readonly requestSignal: (request: FastifyRequest) => AbortSignal;
 } {
-  const requests = new Map<
-    string,
-    { readonly controller: AbortController; readonly removeListeners: () => void }
-  >();
+  const requests = new Map<string, { readonly controller: AbortController; readonly removeListeners: () => void }>();
 
   const release = (request: FastifyRequest): void => {
     const tracked = requests.get(request.id);
@@ -48,11 +42,7 @@ export function installApplicationAdmissionTransport(input: {
     request.raw.once('aborted', onAborted);
     reply.raw.once('close', onResponseClose);
     try {
-      await input.admissionGate.enter(
-        request.id,
-        request.method === 'GET' || request.method === 'HEAD' ? 'READ' : 'MUTATION',
-        controller.signal,
-      );
+      await input.admissionGate.enter(request.id, request.method === 'GET' || request.method === 'HEAD' ? 'READ' : 'MUTATION', controller.signal);
     } catch (error) {
       release(request);
       throw error;

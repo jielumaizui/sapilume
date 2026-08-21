@@ -28,10 +28,16 @@ it('serializes and validates a fixed 100-span Evidence Answer workload locally',
   const responseBody = JSON.stringify({
     model: 'evidence-answer-performance-v1',
     system_fingerprint: 'synthetic-performance-artifact',
-    choices: [{ message: { content: JSON.stringify({
-      kind: 'ANSWER',
-      claims: [{ text: 'The fixed corpus is grounded.', citations: aliases.slice(0, 16) }],
-    }) } }],
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            kind: 'ANSWER',
+            claims: [{ text: 'The fixed corpus is grounded.', citations: aliases.slice(0, 16) }],
+          }),
+        },
+      },
+    ],
   });
   let maximumOutboundBytes = 0;
   const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
@@ -49,14 +55,18 @@ it('serializes and validates a fixed 100-span Evidence Answer workload locally',
       });
     },
   });
-  const execute = async () => adapter.answer({
-    question: 'What does the fixed evidence corpus establish?',
-    retrievalMode: 'L1V1N1R1',
-    evidence,
-  }, {
-    signal: new AbortController().signal,
-    deadlineMs: Date.now() + 5_000,
-  });
+  const execute = async () =>
+    adapter.answer(
+      {
+        question: 'What does the fixed evidence corpus establish?',
+        retrievalMode: 'L1V1N1R1',
+        evidence,
+      },
+      {
+        signal: new AbortController().signal,
+        deadlineMs: Date.now() + 5_000,
+      },
+    );
 
   for (let warmup = 0; warmup < WARMUPS; warmup += 1) await execute();
   const rssBefore = process.memoryUsage().rss;

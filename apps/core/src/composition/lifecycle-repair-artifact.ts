@@ -1,15 +1,7 @@
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
-import {
-  buildLifecycleActionPlan,
-  credentialPresenceState,
-  lifecycleStateBytes,
-} from './lifecycle-action-plan.js';
-import {
-  lifecycleArtifactEntry,
-  lifecycleArtifactEntryRef,
-  scj1Bytes,
-} from './lifecycle-artifact-entry.js';
+import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
+import { lifecycleArtifactEntry, lifecycleArtifactEntryRef, scj1Bytes } from './lifecycle-artifact-entry.js';
 import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
 import {
   discoverLifecycleOperationArtifact,
@@ -61,15 +53,19 @@ function planEntries(plan: RepairArtifactPlan) {
       after: credentialPresenceState(service, account, 'PRESENT'),
     })),
   ]);
-  const facts = lifecycleArtifactEntry('facts.scj1', 'REPAIR_FACTS_V1', scj1({
-    schema: 'REPAIR_FACTS_V1',
-    operationId: plan.operationId,
-    repairScope: plan.repairScope,
-    expectedPair: plan.expectedPair,
-    beforeStateRef: plan.beforeStateRef,
-    expectedStateRef: plan.expectedStateRef,
-    actionPlanRef: lifecycleArtifactEntryRef(actions.plan),
-  }));
+  const facts = lifecycleArtifactEntry(
+    'facts.scj1',
+    'REPAIR_FACTS_V1',
+    scj1({
+      schema: 'REPAIR_FACTS_V1',
+      operationId: plan.operationId,
+      repairScope: plan.repairScope,
+      expectedPair: plan.expectedPair,
+      beforeStateRef: plan.beforeStateRef,
+      expectedStateRef: plan.expectedStateRef,
+      actionPlanRef: lifecycleArtifactEntryRef(actions.plan),
+    }),
+  );
   return { facts, actions };
 }
 
@@ -109,9 +105,12 @@ export function readRepairOperationArtifact(input: {
     operationsRoot: input.operationsRoot,
   });
   const expectedFacts = {
-    schema: 'REPAIR_FACTS_V1', operationId: input.plan.operationId,
-    repairScope: input.plan.repairScope, expectedPair: input.plan.expectedPair,
-    beforeStateRef: input.plan.beforeStateRef, expectedStateRef: input.plan.expectedStateRef,
+    schema: 'REPAIR_FACTS_V1',
+    operationId: input.plan.operationId,
+    repairScope: input.plan.repairScope,
+    expectedPair: input.plan.expectedPair,
+    beforeStateRef: input.plan.beforeStateRef,
+    expectedStateRef: input.plan.expectedStateRef,
   };
   const { actionPlanRef: _actionPlanRef, ...actualFacts } = facts;
   if (canonicalJsonScj1(actualFacts, invalid) !== canonicalJsonScj1(expectedFacts, invalid)) {
@@ -125,15 +124,27 @@ export function readRepairOperationArtifact(input: {
     operationsRoot: input.operationsRoot,
     planRef: facts['actionPlanRef'],
   });
-  const normalize = (actions: readonly { ordinal: number; ownerKind: string; actionKind: string; objectRef: string; before: Uint8Array | null; after: Uint8Array | null }[]) =>
-    actions.map((action) => ({ ...action, before: action.before === null ? null : Buffer.from(action.before).toString('base64'), after: action.after === null ? null : Buffer.from(action.after).toString('base64') }));
+  const normalize = (
+    actions: readonly {
+      ordinal: number;
+      ownerKind: string;
+      actionKind: string;
+      objectRef: string;
+      before: Uint8Array | null;
+      after: Uint8Array | null;
+    }[],
+  ) =>
+    actions.map((action) => ({
+      ...action,
+      before: action.before === null ? null : Buffer.from(action.before).toString('base64'),
+      after: action.after === null ? null : Buffer.from(action.after).toString('base64'),
+    }));
   const expectedPlan = parseCanonicalJsonScj1(Buffer.from(expected.plan.content).toString('utf8'), invalid) as {
     actions: Array<{ ordinal: number; ownerKind: string; actionKind: string; objectRef: string }>;
   };
   const expectedActions = expectedPlan.actions.map((action) => {
-    const state = (name: 'before' | 'after') => expected.states.find(
-      ({ path }) => path === `action-states/${String(action.ordinal).padStart(3, '0')}/${name}.bin`,
-    )?.content ?? null;
+    const state = (name: 'before' | 'after') =>
+      expected.states.find(({ path }) => path === `action-states/${String(action.ordinal).padStart(3, '0')}/${name}.bin`)?.content ?? null;
     return { ...action, before: state('before'), after: state('after') };
   });
   if (canonicalJsonScj1(normalize(actual), invalid) !== canonicalJsonScj1(normalize(expectedActions), invalid)) {

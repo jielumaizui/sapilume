@@ -24,8 +24,11 @@ describe('portable archive inventory scratch journal', () => {
     const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
     const journal = new PortableArchiveFileInventoryJournal(scratch, invalid);
     const digest = 'a'.repeat(64);
-    const append = (ownerId: 'user-control' | 'data-lifecycle' | 'source-evidence' | 'cognition', id: string, kind: 'OWNER_RECORD' | 'CONTENT' = 'OWNER_RECORD') =>
-      journal.append({ kind, ownerId, id, totalBytes: 1, fullDigest: digest, firstGlobalSequence: 0, partCount: 1 });
+    const append = (
+      ownerId: 'user-control' | 'data-lifecycle' | 'source-evidence' | 'cognition',
+      id: string,
+      kind: 'OWNER_RECORD' | 'CONTENT' = 'OWNER_RECORD',
+    ) => journal.append({ kind, ownerId, id, totalBytes: 1, fullDigest: digest, firstGlobalSequence: 0, partCount: 1 });
 
     await append('user-control', 'z-user');
     await append('user-control', 'a-user');

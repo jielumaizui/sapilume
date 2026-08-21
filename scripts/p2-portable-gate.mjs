@@ -71,7 +71,7 @@ function runTests(runtime) {
 function runPerformance(runtime) {
   const { checked, pnpm } = runtime;
   return [
-    () => pnpm('--filter', '@sapilume/core', 'build'),
+    () => pnpm('build'),
     () => checked(join(REPOSITORY_ROOT, 'scripts', 'p2-portable-prewire.mjs')),
     () => checked(join(REPOSITORY_ROOT, 'scripts', 'p2-portable-performance.mjs')),
   ].every((step) => step());
@@ -87,9 +87,7 @@ function main() {
     errorCode: 'P2_PORTABLE_GATE_FAILED',
   });
   if (!runtime.checked(join(REPOSITORY_ROOT, 'scripts', 'check-node-runtime-version.mjs'))) return;
-  const passed = process.argv[2] === 'test'
-    ? runTests(runtime)
-    : runPerformance(runtime);
+  const passed = process.argv[2] === 'test' ? runTests(runtime) : runPerformance(runtime);
   if (!passed) process.exitCode = 1;
 }
 

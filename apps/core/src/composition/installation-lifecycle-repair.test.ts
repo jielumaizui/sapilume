@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,14 +11,47 @@ import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
 import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { corePackageDir, defaultMigrationsDir } from './paths.js';
+import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+// These are filesystem integration proofs: each test publishes and attests the
+// complete executable generation, Node runtime, data generation and launcher.
+// Lifecycle performance remains owned by the separate frozen performance gate.
+const FILESYSTEM_INTEGRATION_TIMEOUT_MS = 15_000;
+
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
+
+function testRuntimeRoot(): string {
+  const runtime = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-test-runtime-'));
+  roots.push(runtime);
+  const bin = join(runtime, 'bin');
+  mkdirSync(bin, { recursive: true, mode: 0o700 });
+  const node = join(bin, 'node');
+  copyFileSync(
+    join(
+      repoRootDir,
+      '.sapilume-toolchains',
+      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
+      'runtime',
+      process.platform === 'win32' ? 'node.exe' : 'bin/node',
+    ),
+    node,
+  );
+  const license = join(runtime, 'LICENSE');
+  writeFileSync(license, 'synthetic runtime license fixture', { mode: 0o600 });
+  chmodSync(bin, 0o700);
+  chmodSync(node, 0o700);
+  chmodSync(license, 0o600);
+  return runtime;
+}
 
 class ArmedRepairEffectOwner extends TestLifecycleEffectOwner {
   private failNextApply = false;
-  arm(): void { this.failNextApply = true; }
+  arm(): void {
+    this.failNextApply = true;
+  }
   override apply(expected: LifecycleExternalEffect): Promise<void> {
     if (this.failNextApply) {
       this.failNextApply = false;
@@ -30,7 +63,9 @@ class ArmedRepairEffectOwner extends TestLifecycleEffectOwner {
 
 class ArmedRepairService extends CompletingLifecycleService {
   private failNextInstall = false;
-  arm(): void { this.failNextInstall = true; }
+  arm(): void {
+    this.failNextInstall = true;
+  }
   override async install(descriptor: CoreServiceDescriptor): Promise<void> {
     await super.install(descriptor);
     if (this.failNextInstall) {
@@ -41,7 +76,9 @@ class ArmedRepairService extends CompletingLifecycleService {
 }
 
 describe('installation lifecycle repair', () => {
-  it('freezes one repair artifact, restores missing owned effects/credentials, and preserves the exact pair', async () => {
+  it('freezes one repair artifact, restores missing owned effects/credentials, and preserves the exact pair', {
+    timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
+  }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-'));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
@@ -51,7 +88,7 @@ describe('installation lifecycle repair', () => {
     const externalEffects = new LifecycleExternalEffectRegistry([effectOwner]);
     const materializer = new DevelopmentFreshInstallMaterializer(layout, {
       executableRoot: join(corePackageDir, 'dist', 'development-executable'),
-      runtimeRoot: join(corePackageDir, 'dist', 'stable-runtime'),
+      runtimeRoot: testRuntimeRoot(),
       stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
       nodeVersion: '24.19.0',
       platform: 'darwin',
@@ -66,7 +103,9 @@ describe('installation lifecycle repair', () => {
       controlCenterPort: 43119,
       terminalTimeoutMs: 2_000,
       terminalPollIntervalMs: 1,
-      verifyHealthy: async () => { expect(await service.isLoaded()).toBe(true); },
+      verifyHealthy: async () => {
+        expect(await service.isLoaded()).toBe(true);
+      },
     });
     await coordinator.install();
     const before = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
@@ -86,13 +125,15 @@ describe('installation lifecycle repair', () => {
     if (after.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('repair changed installation mode');
     expect(after.launcherControl.installationState.activePair.pairId).toBe(pairId);
     expect(await credentials.read(missingCredential.service, missingCredential.account)).not.toBeNull();
-    expect(await externalEffects.query(after.coordinatorPayload.externalEffects, {
-      installationId: after.launcherControl.installationId,
-      pair: after.launcherControl.installationState.activePair,
-    })).toBe(true);
+    expect(
+      await externalEffects.query(after.coordinatorPayload.externalEffects, {
+        installationId: after.launcherControl.installationId,
+        pair: after.launcherControl.installationState.activePair,
+      }),
+    ).toBe(true);
   });
 
-  it('resumes the same repair artifact after effect and service crash boundaries', async () => {
+  it('resumes the same repair artifact after effect and service crash boundaries', { timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-crash-'));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
@@ -101,16 +142,24 @@ describe('installation lifecycle repair', () => {
     const effectOwner = new ArmedRepairEffectOwner();
     const materializer = new DevelopmentFreshInstallMaterializer(layout, {
       executableRoot: join(corePackageDir, 'dist', 'development-executable'),
-      runtimeRoot: join(corePackageDir, 'dist', 'stable-runtime'),
+      runtimeRoot: testRuntimeRoot(),
       stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
-      nodeVersion: '24.19.0', platform: 'darwin',
-      arch: process.arch === 'x64' ? 'x64' : 'arm64', migrationsDir: defaultMigrationsDir,
+      nodeVersion: '24.19.0',
+      platform: 'darwin',
+      arch: process.arch === 'x64' ? 'x64' : 'arm64',
+      migrationsDir: defaultMigrationsDir,
     });
     const coordinator = new InstallationLifecycleCoordinator(layout, {
-      launcher: service, credentials, materializer,
+      launcher: service,
+      credentials,
+      materializer,
       externalEffects: new LifecycleExternalEffectRegistry([effectOwner]),
-      controlCenterPort: 43119, terminalTimeoutMs: 2_000, terminalPollIntervalMs: 1,
-      verifyHealthy: async () => { expect(await service.isLoaded()).toBe(true); },
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 2_000,
+      terminalPollIntervalMs: 1,
+      verifyHealthy: async () => {
+        expect(await service.isLoaded()).toBe(true);
+      },
     });
     await coordinator.install();
     effectOwner.clear();

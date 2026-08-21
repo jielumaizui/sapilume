@@ -38,6 +38,7 @@ export function createP2GateRuntime(input) {
         npm_config_fund: 'false',
         PNPM_HOME: '',
         COREPACK_HOME: '',
+        ...input.env,
       },
       stdio: 'inherit',
     });

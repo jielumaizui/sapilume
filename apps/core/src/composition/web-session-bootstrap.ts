@@ -22,18 +22,12 @@ export class WebSessionBootstrap {
   ) {}
 
   issueOpenTicket(providedCredential: string | undefined): string | null {
-    if (
-      providedCredential === undefined ||
-      !matchesSecret(providedCredential, this.installationCredential)
-    ) {
+    if (providedCredential === undefined || !matchesSecret(providedCredential, this.installationCredential)) {
       return null;
     }
     this.prune();
     const ticket = randomBytes(32).toString('base64url');
-    this.tickets.set(
-      createHash('sha256').update(ticket).digest('hex'),
-      Date.now() + this.ticketTtlMs,
-    );
+    this.tickets.set(createHash('sha256').update(ticket).digest('hex'), Date.now() + this.ticketTtlMs);
     return ticket;
   }
 

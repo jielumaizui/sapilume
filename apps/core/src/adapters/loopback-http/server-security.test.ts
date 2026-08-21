@@ -8,11 +8,7 @@ import { openControlCenter } from '../../composition/control-center-launcher.js'
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
-import {
-  freePort,
-  loopbackHttp as http,
-  type TestHttpResult,
-} from '../../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http, type TestHttpResult } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { buildControlCenterServer, NonLoopbackBindRejected } from './server.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
@@ -75,9 +71,11 @@ async function bootstrapSession(input: {
 
 describe('Control Center loopback HTTP boundary', () => {
   it('rejects a non-loopback bind before constructing transport state', () => {
-    expect(() => buildControlCenterServer({
-      host: '0.0.0.0',
-    } as ControlCenterServerOptions)).toThrow(NonLoopbackBindRejected);
+    expect(() =>
+      buildControlCenterServer({
+        host: '0.0.0.0',
+      } as ControlCenterServerOptions),
+    ).toThrow(NonLoopbackBindRejected);
   });
 
   it('rejects a connector body above the shared wire budget before route processing', async () => {
@@ -146,11 +144,7 @@ describe('Control Center loopback HTTP boundary', () => {
     expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expectBrowserIsolationHeaders(asset);
 
-    for (const path of [
-      '/assets/outside.txt',
-      '/assets/%252e%252e%252foutside.txt',
-      '/api/not-a-page',
-    ]) {
+    for (const path of ['/assets/outside.txt', '/assets/%252e%252e%252foutside.txt', '/api/not-a-page']) {
       const result = await http({
         port: core.port,
         path,
@@ -334,10 +328,7 @@ describe('Control Center loopback HTTP boundary', () => {
     };
     expect(secondAttentionBody).toMatchObject({ totalCount: 45 });
     expect(secondAttentionBody.issues).toHaveLength(20);
-    expect(new Set([
-      ...firstAttentionBody.issues,
-      ...secondAttentionBody.issues,
-    ].map((issue) => issue.issueId)).size).toBe(40);
+    expect(new Set([...firstAttentionBody.issues, ...secondAttentionBody.issues].map((issue) => issue.issueId)).size).toBe(40);
 
     const invalidAttentionCursor = await http({
       port: core.port,
@@ -349,10 +340,7 @@ describe('Control Center loopback HTTP boundary', () => {
       error: { code: 'NEEDS_ATTENTION_CURSOR_INVALID' },
     });
 
-    for (const path of [
-      '/api/v1/cognitions/missing/collections/missing',
-      '/api/v1/cognitions/missing/topics/missing',
-    ]) {
+    for (const path of ['/api/v1/cognitions/missing/collections/missing', '/api/v1/cognitions/missing/topics/missing']) {
       const missingOrganizationTarget = await http({
         port: core.port,
         path,

@@ -1,7 +1,10 @@
 import { secureNativeFiles } from './secure-native-files.js';
 
 export class ConnectorPathRejected extends Error {
-  constructor(readonly code: string, path: string) {
+  constructor(
+    readonly code: string,
+    path: string,
+  ) {
     super(`${code}: ${path}`);
     this.name = 'ConnectorPathRejected';
   }
@@ -44,7 +47,10 @@ export function ensureNonSymlinkDirectory(path: string): void {
 }
 
 /** Reads one regular file through a stable no-follow descriptor anchored at the filesystem root. */
-export function readUtf8RegularFileNoFollow(path: string, maxBytes: number): {
+export function readUtf8RegularFileNoFollow(
+  path: string,
+  maxBytes: number,
+): {
   readonly content: string;
   readonly identity: RegularFileSnapshot;
 } {
@@ -65,12 +71,7 @@ export function readUtf8RegularFileNoFollow(path: string, maxBytes: number): {
 }
 
 /** Appends and trims one diagnostics stream while holding a real-file lock. */
-export function appendBoundedUtf8RegularFileNoFollow(
-  path: string,
-  content: string,
-  maxBytes: number,
-  retainedBytes: number,
-): void {
+export function appendBoundedUtf8RegularFileNoFollow(path: string, content: string, maxBytes: number, retainedBytes: number): void {
   try {
     secureNativeFiles.appendBoundedFile(path, content, maxBytes, retainedBytes);
   } catch (error) {

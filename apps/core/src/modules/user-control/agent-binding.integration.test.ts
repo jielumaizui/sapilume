@@ -67,21 +67,17 @@ describe('UserControl local agent bindings', () => {
     const registrationId = registeredAgentId();
     userControl.createLocalAgentBinding(bindingInput(registrationId));
 
-    expect(() =>
-      userControl.createLocalAgentBinding(bindingInput(registrationId)),
-    ).toThrowError(/already has an active/);
-    expect(thrownBy(() => userControl.createLocalAgentBinding(bindingInput(registrationId))))
-      .toMatchObject({ code: 'AGENT_BINDING_ACTIVE_EXISTS' });
+    expect(() => userControl.createLocalAgentBinding(bindingInput(registrationId))).toThrowError(/already has an active/);
+    expect(thrownBy(() => userControl.createLocalAgentBinding(bindingInput(registrationId)))).toMatchObject({
+      code: 'AGENT_BINDING_ACTIVE_EXISTS',
+    });
   });
 
   it('persists the exact plugin definition observed by a successful Hook handshake', () => {
     const registrationId = registeredAgentId();
     const binding = userControl.createLocalAgentBinding(bindingInput(registrationId));
 
-    const observed = userControl.observeLocalAgentBindingPluginDefinition(
-      binding.bindingId,
-      'sha256:plugin-definition-1',
-    );
+    const observed = userControl.observeLocalAgentBindingPluginDefinition(binding.bindingId, 'sha256:plugin-definition-1');
 
     expect(observed.observedPluginDefinitionDigest).toBe('sha256:plugin-definition-1');
     expect(userControl.getActiveLocalAgentBinding(registrationId)).toEqual(observed);

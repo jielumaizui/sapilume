@@ -18,10 +18,12 @@ export function isolatedPackageUpgradeToken(isolationRoot: string): string {
 }
 
 /** Test-only first consumer. It refuses default-user roots and any path that escapes its explicit root anchor. */
-export async function runIsolatedPackageUpgrade(input: UpgradeInput & {
-  readonly isolationRoot: string;
-  readonly isolationToken: string;
-}) {
+export async function runIsolatedPackageUpgrade(
+  input: UpgradeInput & {
+    readonly isolationRoot: string;
+    readonly isolationToken: string;
+  },
+) {
   const root = realpathSync.native(resolve(input.isolationRoot));
   const userHome = realpathSync.native(homedir());
   if (root === userHome || input.isolationToken !== rootTokens.get(root)) throw new Error('ISOLATED_PACKAGE_UPGRADE_TOKEN_INVALID');
@@ -31,8 +33,13 @@ export async function runIsolatedPackageUpgrade(input: UpgradeInput & {
     return pathRelative !== '' ? !pathRelative.startsWith('..') && !isAbsolute(pathRelative) : true;
   };
   const paths = [
-    input.store.path, input.packagePath, input.operationsRoot, input.executableGenerationsRoot,
-    input.dataGenerationsRoot, input.backupRoot, input.isolatedTempRoot,
+    input.store.path,
+    input.packagePath,
+    input.operationsRoot,
+    input.executableGenerationsRoot,
+    input.dataGenerationsRoot,
+    input.backupRoot,
+    input.isolatedTempRoot,
   ];
   if (!paths.every(contained)) throw new Error('ISOLATED_PACKAGE_UPGRADE_PATH_ESCAPE');
   return prepareTrustedPackageUpgrade(input);

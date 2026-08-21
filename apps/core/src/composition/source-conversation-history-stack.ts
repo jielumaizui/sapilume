@@ -12,10 +12,7 @@ import { createOpenClawHistoryIntegration } from '../adapters/openclaw/openclaw-
 import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import type {
-  ConversationHistoryPorts,
-  ConversationHistoryReader,
-} from '../modules/source-evidence/source-conversation-history-contract.js';
+import type { ConversationHistoryPorts, ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import { ConversationHistoryRegistrationInvalid } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
@@ -28,11 +25,7 @@ export interface AgentConversationHistoryIntegration {
     readonly signal: AbortSignal;
     readonly deadlineAtMs: number;
   }): Promise<{ readonly discoveredSessionCount: number }>;
-  observeSession(input: {
-    readonly agentRegistrationId: string;
-    readonly connectorInstallationId: string;
-    readonly nativeSessionId: string;
-  }): void;
+  observeSession(input: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void;
 }
 
 export interface ConversationHistoryDiscovery {
@@ -43,7 +36,10 @@ export interface ConversationHistoryDiscovery {
   }): Promise<{ readonly discoveredSessionCount: number }>;
 }
 
-function registrationFor(userControl: UserControl, agentRegistrationId: string): {
+function registrationFor(
+  userControl: UserControl,
+  agentRegistrationId: string,
+): {
   readonly agentType: string;
   readonly connectorInstallationId: string | null;
 } | null {
@@ -51,8 +47,7 @@ function registrationFor(userControl: UserControl, agentRegistrationId: string):
   if (connection === null) return null;
   return {
     agentType: connection.agentType,
-    connectorInstallationId: userControl
-      .getActiveLocalAgentBinding(agentRegistrationId)?.agentInstallationId ?? null,
+    connectorInstallationId: userControl.getActiveLocalAgentBinding(agentRegistrationId)?.agentInstallationId ?? null,
   };
 }
 
@@ -166,7 +161,7 @@ export function buildConversationHistoryStack(input: {
   const discovery: ConversationHistoryDiscovery = {
     discoverSessions: async (request) => {
       const connection = input.userControl.getAgentConnection(request.agentRegistrationId);
-      const integration = connection === null ? null : integrations.get(connection.agentType) ?? null;
+      const integration = connection === null ? null : (integrations.get(connection.agentType) ?? null);
       if (integration === null) throw new ConversationHistoryRegistrationInvalid();
       return integration.discoverSessions(request);
     },

@@ -43,7 +43,9 @@ describe('CodexAppServerThreadClient', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-codex-app-server-list-'));
     directories.push(directory);
     const script = join(directory, 'fake-list-server.mjs');
-    writeFileSync(script, `
+    writeFileSync(
+      script,
+      `
       import readline from 'node:readline';
       const lines = readline.createInterface({ input: process.stdin });
       for await (const line of lines) {
@@ -61,16 +63,19 @@ describe('CodexAppServerThreadClient', () => {
           }) + '\\n');
         }
       }
-    `);
+    `,
+    );
     const client = new CodexAppServerThreadClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
     });
-    await expect(client.list({
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).resolves.toEqual([
+    await expect(
+      client.list({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).resolves.toEqual([
       { archived: false, page: { data: [{ id: 'active' }], nextCursor: null } },
       { archived: true, page: { data: [{ id: 'archived' }], nextCursor: null } },
     ]);
@@ -81,7 +86,9 @@ describe('CodexAppServerThreadClient', () => {
     directories.push(directory);
     const script = join(directory, 'fake-app-server.mjs');
     const closedMarker = join(directory, 'closed');
-    writeFileSync(script, `
+    writeFileSync(
+      script,
+      `
       import { writeFileSync } from 'node:fs';
       import readline from 'node:readline';
       const lines = readline.createInterface({ input: process.stdin });
@@ -103,17 +110,20 @@ describe('CodexAppServerThreadClient', () => {
         }
       }
       writeFileSync(${JSON.stringify(closedMarker)}, 'closed');
-    `);
+    `,
+    );
     const client = new CodexAppServerThreadClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
     });
-    await expect(client.read({
-      nativeSessionId: 'thread-1',
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).resolves.toMatchObject({ thread: { id: 'thread-1', cliVersion: '0.147.0' } });
+    await expect(
+      client.read({
+        nativeSessionId: 'thread-1',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).resolves.toMatchObject({ thread: { id: 'thread-1', cliVersion: '0.147.0' } });
     expect(readFileSync(closedMarker, 'utf8')).toBe('closed');
   });
 
@@ -122,12 +132,15 @@ describe('CodexAppServerThreadClient', () => {
     directories.push(directory);
     const script = join(directory, 'hung-app-server.mjs');
     const pidFile = join(directory, 'pid');
-    writeFileSync(script, `
+    writeFileSync(
+      script,
+      `
       import { writeFileSync } from 'node:fs';
       writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
       process.on('SIGTERM', () => {});
       setInterval(() => {}, 1000);
-    `);
+    `,
+    );
     const controller = new AbortController();
     const client = new CodexAppServerThreadClient({
       executable: process.execPath,
@@ -151,7 +164,9 @@ describe('CodexAppServerThreadClient', () => {
     directories.push(directory);
     const script = join(directory, 'parent.mjs');
     const pidsFile = join(directory, 'pids.json');
-    writeFileSync(script, `
+    writeFileSync(
+      script,
+      `
       import { spawn } from 'node:child_process';
       import { writeFileSync } from 'node:fs';
       const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -159,7 +174,8 @@ describe('CodexAppServerThreadClient', () => {
       });
       writeFileSync(${JSON.stringify(pidsFile)}, JSON.stringify([process.pid, grandchild.pid]));
       setInterval(() => {}, 1000);
-    `);
+    `,
+    );
     const controller = new AbortController();
     const request = new CodexAppServerThreadClient({
       executable: process.execPath,
@@ -182,7 +198,9 @@ describe('CodexAppServerThreadClient', () => {
     directories.push(directory);
     const script = join(directory, 'parent.mjs');
     const pidsFile = join(directory, 'pids.json');
-    writeFileSync(script, `
+    writeFileSync(
+      script,
+      `
       import { spawn } from 'node:child_process';
       import { writeFileSync } from 'node:fs';
       const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -190,7 +208,8 @@ describe('CodexAppServerThreadClient', () => {
       });
       writeFileSync(${JSON.stringify(pidsFile)}, JSON.stringify([process.pid, grandchild.pid]));
       setInterval(() => {}, 1000);
-    `);
+    `,
+    );
     const controller = new AbortController();
     const request = new CodexAppServerThreadClient({
       executable: process.execPath,

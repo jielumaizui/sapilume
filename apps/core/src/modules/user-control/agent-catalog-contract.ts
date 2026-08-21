@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import {
-  AgentTypeIdSchema,
-  type AgentTypeId,
-} from './user-control-contract.js';
+import { AgentTypeIdSchema, type AgentTypeId } from './user-control-contract.js';
 
 export const AgentSurfaceIdSchema = z
   .string()
@@ -48,40 +45,55 @@ export const AgentEvidenceLimitationSchema = z.enum([
 ]);
 export type AgentEvidenceLimitation = z.infer<typeof AgentEvidenceLimitationSchema>;
 
-export const AgentProductVersionRangeSchema = z.object({
-  minimumInclusive: z.string().min(1),
-  maximumInclusive: z.string().min(1),
-}).strict().readonly();
+export const AgentProductVersionRangeSchema = z
+  .object({
+    minimumInclusive: z.string().min(1),
+    maximumInclusive: z.string().min(1),
+  })
+  .strict()
+  .readonly();
 
-export const AgentPlatformSchema = z.object({
-  os: AgentOperatingSystemSchema,
-  arch: AgentArchitectureSchema,
-  environment: AgentRuntimeEnvironmentSchema,
-}).strict().readonly();
+export const AgentPlatformSchema = z
+  .object({
+    os: AgentOperatingSystemSchema,
+    arch: AgentArchitectureSchema,
+    environment: AgentRuntimeEnvironmentSchema,
+  })
+  .strict()
+  .readonly();
 export type AgentPlatform = z.infer<typeof AgentPlatformSchema>;
 
 /** Version- and platform-bound evidence for one native Agent surface. */
-export const AgentCapabilityEvidenceSchema = z.object({
-  productVersionRange: AgentProductVersionRangeSchema,
-  platform: AgentPlatformSchema,
-  contractVersion: z.string().min(1).nullable(),
-  evidenceGrade: AgentEvidenceGradeSchema,
-  limitations: z.array(AgentEvidenceLimitationSchema).readonly(),
-}).strict().readonly();
+export const AgentCapabilityEvidenceSchema = z
+  .object({
+    productVersionRange: AgentProductVersionRangeSchema,
+    platform: AgentPlatformSchema,
+    contractVersion: z.string().min(1).nullable(),
+    evidenceGrade: AgentEvidenceGradeSchema,
+    limitations: z.array(AgentEvidenceLimitationSchema).readonly(),
+  })
+  .strict()
+  .readonly();
 export type AgentCapabilityEvidence = z.infer<typeof AgentCapabilityEvidenceSchema>;
 
-export const AgentSurfaceDescriptorSchema = z.object({
-  surfaceId: AgentSurfaceIdSchema,
-  kind: AgentNativeSurfaceSchema,
-  evidence: z.array(AgentCapabilityEvidenceSchema).min(1).readonly(),
-}).strict().readonly();
+export const AgentSurfaceDescriptorSchema = z
+  .object({
+    surfaceId: AgentSurfaceIdSchema,
+    kind: AgentNativeSurfaceSchema,
+    evidence: z.array(AgentCapabilityEvidenceSchema).min(1).readonly(),
+  })
+  .strict()
+  .readonly();
 export type AgentSurfaceDescriptor = z.infer<typeof AgentSurfaceDescriptorSchema>;
 
-export const SupportedAgentDescriptorSchema = z.object({
-  agentType: AgentTypeIdSchema,
-  displayName: z.string().min(1),
-  surfaces: z.array(AgentSurfaceDescriptorSchema).min(1).readonly(),
-}).strict().readonly();
+export const SupportedAgentDescriptorSchema = z
+  .object({
+    agentType: AgentTypeIdSchema,
+    displayName: z.string().min(1),
+    surfaces: z.array(AgentSurfaceDescriptorSchema).min(1).readonly(),
+  })
+  .strict()
+  .readonly();
 export type SupportedAgentDescriptor = z.infer<typeof SupportedAgentDescriptorSchema>;
 
 const AGENT_ADAPTER_IDENTITY_SHAPE = {
@@ -93,15 +105,16 @@ const AGENT_ADAPTER_IDENTITY_SHAPE = {
 export const AgentAdapterIdentitySchema = z.object(AGENT_ADAPTER_IDENTITY_SHAPE).strict().readonly();
 export type AgentAdapterIdentity = z.infer<typeof AgentAdapterIdentitySchema>;
 
-export const AgentAdapterDescriptorSchema = z.object({
-  ...AGENT_ADAPTER_IDENTITY_SHAPE,
-  gapIssueObjectKeys: z.array(z.string().min(1)).readonly(),
-}).strict().readonly();
+export const AgentAdapterDescriptorSchema = z
+  .object({
+    ...AGENT_ADAPTER_IDENTITY_SHAPE,
+    gapIssueObjectKeys: z.array(z.string().min(1)).readonly(),
+  })
+  .strict()
+  .readonly();
 export type AgentAdapterDescriptor = z.infer<typeof AgentAdapterDescriptorSchema>;
 
-export function agentAdapterIdentity(
-  descriptor: AgentAdapterDescriptor,
-): AgentAdapterIdentity {
+export function agentAdapterIdentity(descriptor: AgentAdapterDescriptor): AgentAdapterIdentity {
   const { agentType, surfaceId, contractVersion } = descriptor;
   return { agentType, surfaceId, contractVersion };
 }

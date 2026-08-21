@@ -13,7 +13,9 @@ import { materializeVerifiedSapkg01, runPackageCandidateAttestation } from './pa
 import { readVerifiedSapkg01 } from './package-format.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 const invalid = (detail: string): Error => new Error(detail);
 
 describe('trusted package candidate permission envelope', () => {
@@ -44,7 +46,14 @@ describe('trusted package candidate permission envelope', () => {
       import { spawnSync } from 'node:child_process';
       import { Worker } from 'node:worker_threads';
       const results = {};
-      const attempt = (name, action) => { try { action(); results[name] = 'ALLOWED'; } catch (error) { results[name] = error?.code ?? error?.name ?? 'REJECTED'; } };
+      const attempt = (name, action) => {
+        try {
+          action();
+          results[name] = 'ALLOWED';
+        } catch (error) {
+          results[name] = error?.code ?? error?.name ?? 'REJECTED';
+        }
+      };
       attempt('profileRead', () => fs.readFileSync(${JSON.stringify(profile)}));
       attempt('serviceRead', () => fs.readFileSync(${JSON.stringify(service)}));
       attempt('outsideWrite', () => fs.writeFileSync(${JSON.stringify(writeTarget)}, 'BAD'));
@@ -59,53 +68,106 @@ describe('trusted package candidate permission envelope', () => {
       process.stderr.write('CANDIDATE_ATTESTATION_ADVERSE_COMPLETE\\n');
       process.exitCode = 7;
     `;
-    const migrationPlan = { schema: 'SAPKG_MIGRATION_PLAN_V1' as const, family: 'sapilume-global-v1', inputMin: 31, inputMax: 31, output: 31, steps: [] };
+    const migrationPlan = {
+      schema: 'SAPKG_MIGRATION_PLAN_V1' as const,
+      family: 'sapilume-global-v1',
+      inputMin: 31,
+      inputMax: 31,
+      output: 31,
+      steps: [],
+    };
     const files: SapkgTestFile[] = [
       { path: 'candidate/adverse.node', content: Buffer.from('not-a-native-addon'), modeClass: 'REGULAR_0644' },
       { path: 'candidate/main.mjs', content: Buffer.from(script), modeClass: 'EXECUTABLE_0755' },
-      { path: 'candidate/migration-plan.scj1', content: Buffer.from(canonicalJsonScj1(migrationPlan)), modeClass: 'REGULAR_0644' },
+      {
+        path: 'candidate/migration-plan.scj1',
+        content: Buffer.from(canonicalJsonScj1(migrationPlan)),
+        modeClass: 'REGULAR_0644',
+      },
       { path: 'control-center/index.html', content: Buffer.from('<main>Sapilume</main>'), modeClass: 'REGULAR_0644' },
       { path: 'core/main.mjs', content: Buffer.from('export {}'), modeClass: 'EXECUTABLE_0755' },
     ];
     const contract = developmentExecutableContract({
-      platform: process.platform, arch: process.arch,
-      files: files.map(({ path, content, modeClass }) => ({ path, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), modeClass })),
+      platform: process.platform,
+      arch: process.arch,
+      files: files.map(({ path, content, modeClass }) => ({
+        path,
+        bytes: content.length,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        modeClass,
+      })),
     });
     const packageRoot = join(installation, 'package');
     mkdirSync(packageRoot, { mode: 0o700 });
     const built = writeSapkgTestPackage({
-      root: packageRoot, files,
-      manifest: { platform: process.platform, arch: process.arch, buildIdentity: contract.buildIdentity, uiRootRelative: 'control-center', migrationPlan },
+      root: packageRoot,
+      files,
+      manifest: {
+        platform: process.platform,
+        arch: process.arch,
+        buildIdentity: contract.buildIdentity,
+        uiRootRelative: 'control-center',
+        migrationPlan,
+      },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
     const executableGenerationId = randomUUID();
     const executable = materializeVerifiedSapkg01({
-      packagePath: built.packagePath, verifiedPackage: verified,
-      executableGenerationsRoot: join(installation, 'generations', 'executable'), executableGenerationId,
+      packagePath: built.packagePath,
+      verifiedPackage: verified,
+      executableGenerationsRoot: join(installation, 'generations', 'executable'),
+      executableGenerationId,
     });
     const pair = ActivePairSchema.parse({
-      pairId: randomUUID(), executableGenerationId, dataGenerationId, activePairBindingId: randomBytes(32).toString('hex'),
-      executableRoot: executable.root, executableRootIdentity: executable.rootIdentity,
-      dataDir, dataDirIdentity: rootIdentityV1(dataDir, invalid, process.platform),
+      pairId: randomUUID(),
+      executableGenerationId,
+      dataGenerationId,
+      activePairBindingId: randomBytes(32).toString('hex'),
+      executableRoot: executable.root,
+      executableRootIdentity: executable.rootIdentity,
+      dataDir,
+      dataDirIdentity: rootIdentityV1(dataDir, invalid, process.platform),
       entrypointRelative: built.manifest.entrypointRelative,
       entrypointDigest: built.manifest.entries.find(({ path }) => path === built.manifest.entrypointRelative)!.sha256,
-      uiRootRelative: built.manifest.uiRootRelative, executableInventoryDigest: executable.inventoryDigest,
-      buildIdentity: built.manifest.buildIdentity, provenance: 'TEST_SIGNED_ISOLATED', platform: process.platform, arch: process.arch,
-      schemaFamily: built.manifest.databaseSchema.family, schemaVersion: built.manifest.databaseSchema.output, restoreEpoch: 0,
+      uiRootRelative: built.manifest.uiRootRelative,
+      executableInventoryDigest: executable.inventoryDigest,
+      buildIdentity: built.manifest.buildIdentity,
+      provenance: 'TEST_SIGNED_ISOLATED',
+      platform: process.platform,
+      arch: process.arch,
+      schemaFamily: built.manifest.databaseSchema.family,
+      schemaVersion: built.manifest.databaseSchema.output,
+      restoreEpoch: 0,
     });
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-    const stableRuntimeNodePath = join(repoRoot, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`, 'runtime', 'bin', 'node');
+    const stableRuntimeNodePath = join(
+      repoRoot,
+      '.sapilume-toolchains',
+      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
+      'runtime',
+      'bin',
+      'node',
+    );
     const previousSecret = process.env['SAPILUME_TEST_SECRET'];
     process.env['SAPILUME_TEST_SECRET'] = 'MUST_NOT_INHERIT';
     try {
-      await expect(runPackageCandidateAttestation({
-        phase: 'ATTEST', stableRuntimeNodePath, isolatedTempRoot, operationId: randomUUID(), pair,
-        packageDigest: verified.packageDigest,
-        migrationPlanDigest: createHash('sha256').update(Buffer.from(canonicalJsonScj1(migrationPlan), 'utf8')).digest('hex'),
-        candidateAttestationEntrypointRelative: built.manifest.candidateAttestationEntrypointRelative,
-        candidateAttestationEntrypointDigest: built.manifest.entries.find(({ path }) => path === built.manifest.candidateAttestationEntrypointRelative)!.sha256,
-        challenge: randomBytes(32).toString('base64url'),
-      })).rejects.toThrow('ADVERSE_COMPLETE');
+      await expect(
+        runPackageCandidateAttestation({
+          phase: 'ATTEST',
+          stableRuntimeNodePath,
+          isolatedTempRoot,
+          operationId: randomUUID(),
+          pair,
+          packageDigest: verified.packageDigest,
+          migrationPlanDigest: createHash('sha256')
+            .update(Buffer.from(canonicalJsonScj1(migrationPlan), 'utf8'))
+            .digest('hex'),
+          candidateAttestationEntrypointRelative: built.manifest.candidateAttestationEntrypointRelative,
+          candidateAttestationEntrypointDigest: built.manifest.entries.find(({ path }) => path === built.manifest.candidateAttestationEntrypointRelative)!
+            .sha256,
+          challenge: randomBytes(32).toString('base64url'),
+        }),
+      ).rejects.toThrow('ADVERSE_COMPLETE');
     } finally {
       if (previousSecret === undefined) delete process.env['SAPILUME_TEST_SECRET'];
       else process.env['SAPILUME_TEST_SECRET'] = previousSecret;

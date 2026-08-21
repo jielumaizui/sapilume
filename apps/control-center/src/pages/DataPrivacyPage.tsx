@@ -15,12 +15,7 @@ export default function DataPrivacyPage({ eyebrow, title, displayTitle }: PageEn
   const locale = session.userControl.locale ?? 'en';
   return (
     <div className={primitives.pageStack} data-page-stack>
-      <PageHeader
-        eyebrow={eyebrow}
-        title={title}
-        displayTitle={displayTitle}
-        description={t('dataPrivacyDescription', locale)}
-      />
+      <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('dataPrivacyDescription', locale)} />
       <DataUsePanel dataUses={session.dataUses} locale={locale} />
       <FileImportPanel locale={locale} />
       <BackupRestorePanel locale={locale} />

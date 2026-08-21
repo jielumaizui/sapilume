@@ -41,10 +41,7 @@ export class BoundedRetryPolicy {
       throw new Error('retry work key must be non-empty');
     }
     const exponentialDelay = this.baseDelayMs * 2 ** (attempt - 1);
-    const sample = createHash('sha256')
-      .update(`${workKey}\u0000${attempt}`)
-      .digest()
-      .readUInt32BE(0);
+    const sample = createHash('sha256').update(`${workKey}\u0000${attempt}`).digest().readUInt32BE(0);
     const centered = sample / 0xffffffff - 0.5;
     const multiplier = 1 + centered * 2 * this.jitterRatio;
     const delay = Math.max(1, Math.round(exponentialDelay * multiplier));

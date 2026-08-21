@@ -7,11 +7,21 @@ import { CLINE_PLUGIN_FILENAME, CLINE_SESSION_SHUTDOWN_HOOK_FILENAME, clineInsta
 import { FileClinePluginProbe } from './cline-plugin-probe.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 function make(): { readonly root: string; readonly pluginDir: string; readonly installer: ClinePluginInstaller } {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-cline-installer-')); roots.push(root);
-  const pluginDir = join(root, '.cline', 'plugins'); const dataDir = join(root, 'data'); const bridgePluginPath = join(root, 'runtime', 'plugin.js');
-  const installer = new ClinePluginInstaller(pluginDir, { bridgePluginPath, dataDir, installationIdPath: join(pluginDir, '.sapilume-installation-id'), installationId: clineInstallationIdForDataDir(dataDir) });
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-cline-installer-'));
+  roots.push(root);
+  const pluginDir = join(root, '.cline', 'plugins');
+  const dataDir = join(root, 'data');
+  const bridgePluginPath = join(root, 'runtime', 'plugin.js');
+  const installer = new ClinePluginInstaller(pluginDir, {
+    bridgePluginPath,
+    dataDir,
+    installationIdPath: join(pluginDir, '.sapilume-installation-id'),
+    installationId: clineInstallationIdForDataDir(dataDir),
+  });
   return { root, pluginDir, installer };
 }
 describe('ClinePluginInstaller', () => {
@@ -31,7 +41,9 @@ describe('ClinePluginInstaller', () => {
   });
   it('rolls back every newly written file when its post-write proof fails', async () => {
     const { installer } = make();
-    const probe = vi.spyOn(FileClinePluginProbe.prototype, 'probeClinePlugin').mockResolvedValue({ configured: false, definitionDigest: null, error: 'verification failed' });
+    const probe = vi
+      .spyOn(FileClinePluginProbe.prototype, 'probeClinePlugin')
+      .mockResolvedValue({ configured: false, definitionDigest: null, error: 'verification failed' });
     await expect(installer.installOrRepair()).rejects.toBeInstanceOf(ClinePluginInstallFailed);
     expect(installer.residue()).toEqual([]);
     probe.mockRestore();

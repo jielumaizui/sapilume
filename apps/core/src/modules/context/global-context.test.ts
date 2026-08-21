@@ -8,10 +8,7 @@ import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtim
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
-import {
-  canonicalDataUseScopeJson,
-  exactDataUseScope,
-} from '../data-lifecycle/data-lifecycle-contract.js';
+import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { ContextDependencies, ContextRequest } from './context-contract.js';
 import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
@@ -37,10 +34,7 @@ const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
   ...overrides,
 });
 
-function revision(
-  revisionId: string,
-  overrides: Partial<CurrentCognitionRevision> = {},
-): CurrentCognitionRevision {
+function revision(revisionId: string, overrides: Partial<CurrentCognitionRevision> = {}): CurrentCognitionRevision {
   return {
     revisionId,
     cognitionId: `cognition-${revisionId}`,
@@ -62,18 +56,19 @@ function revision(
     conflictNotice: null,
     revisionCreatedAtMs: 1,
     sourceIds: ['source-1'],
-    evidenceRefs: [{
-      evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1',
-      linkRole: 'BASIS', ordinal: 0,
-    }],
+    evidenceRefs: [
+      {
+        evidenceSpanId: 'span-1',
+        sourceRevisionId: 'source-revision-1',
+        linkRole: 'BASIS',
+        ordinal: 0,
+      },
+    ],
     ...overrides,
   };
 }
 
-function harness(
-  evidenceAnswer?: ContextDependencies['evidenceAnswer'],
-  outputBudgetChars = 2_200,
-) {
+function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputBudgetChars = 2_200) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-context-owner-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -90,9 +85,14 @@ function harness(
        'https://models.example.test/v1/chat/completions', 'model-test', ?, NULL, NULL, ?, ?,
        'active', 1, 1, 1)`,
     JSON.stringify({
-      scheme: 'https', host: 'models.example.test', port: 443,
-      basePath: '/v1/chat/completions', tls: 'required', proxy: 'none',
-      redirect: 'deny', transport: 'https-fetch/1',
+      scheme: 'https',
+      host: 'models.example.test',
+      port: 443,
+      basePath: '/v1/chat/completions',
+      tls: 'required',
+      proxy: 'none',
+      redirect: 'deny',
+      transport: 'https-fetch/1',
     }),
     JSON.stringify({ kind: 'LLM', inputBudgetTokens: 8_000, outputBudgetTokens: 1_000, timeoutMs: 5_000 }),
     `sha256:${'a'.repeat(64)}`,
@@ -108,7 +108,8 @@ function harness(
        'IMMUTABLE_REVISION', 'artifact-test', 'evidence-qa-human-labels-v1', ?,
        1000, 4, 4, 1, NULL
      )`,
-    'b'.repeat(64), 'c'.repeat(64),
+    'b'.repeat(64),
+    'c'.repeat(64),
   );
   const payload = Buffer.from('x');
   database.run(
@@ -117,10 +118,7 @@ function harness(
        lifecycle_state, created_at_ms
      ) VALUES ('source-1', 'user-1', 'FILE', x'01', 1, 'ACTIVE', 1)`,
   );
-  database.run(
-    `INSERT INTO se_content_objects VALUES ('content-1', ?, 1, ?, 1, NULL)`,
-    createHash('sha256').update(payload).digest('hex'), payload,
-  );
+  database.run(`INSERT INTO se_content_objects VALUES ('content-1', ?, 1, ?, 1, NULL)`, createHash('sha256').update(payload).digest('hex'), payload);
   database.run(
     `INSERT INTO se_source_revisions (
        source_revision_id, source_id, parent_source_revision_id, revision_seq,
@@ -136,10 +134,7 @@ function harness(
     evidence_id, source_revision_id, role, fragment_ordinal,
     agent_registration_id, created_at_ms
   ) VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, NULL, 1)`);
-  database.run(
-    `INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, 1, ?, 1, 1, 1)`,
-    createHash('sha256').update(payload).digest('hex'),
-  );
+  database.run(`INSERT INTO se_evidence_spans VALUES ('span-1', 'evidence-1', 0, 1, ?, 1, 1, 1)`, createHash('sha256').update(payload).digest('hex'));
   database.run(`UPDATE dl_data_use_generations SET current_generation = 3 WHERE use_kind = 'CONTEXT_DELIVERY'`);
   database.run(
     `INSERT INTO dl_data_use_grants (
@@ -196,41 +191,44 @@ function harness(
       close: async () => undefined,
     },
     evidencePackager: {
-      package: (refs) => refs.map((ref) => {
-        const entry = revisions.find(({ revisionId, cognitionId }) =>
-          revisionId === ref.revisionId && cognitionId === ref.cognitionId);
-        if (entry === undefined) throw new ContextIndexStale();
-        return {
-          revision: entry,
-          evidenceSpans: entry.evidenceRefs.map((link) => ({
-            evidenceSpanId: link.evidenceSpanId,
-            sourceRevisionId: link.sourceRevisionId,
-            sourceId: 'source-1',
-            revisionSeq: 1,
-            fragmentOrdinal: 0,
-            role: 'DOCUMENT' as const,
-            linkRole: link.linkRole,
-            linkOrdinal: link.ordinal,
-            startUtf8Byte: 0,
-            endUtf8Byte: 1,
-            quoteSha256: createHash('sha256').update(payload).digest('hex'),
-            lineStart: 1,
-            lineEnd: 1,
-          })),
-          evidenceContents: entry.evidenceRefs.map((link) => ({
-            evidenceSpanId: link.evidenceSpanId,
-            quoteSha256: createHash('sha256').update(payload).digest('hex'),
-            quote: payload.toString('utf8'),
-          })),
-        };
-      }),
+      package: (refs) =>
+        refs.map((ref) => {
+          const entry = revisions.find(({ revisionId, cognitionId }) => revisionId === ref.revisionId && cognitionId === ref.cognitionId);
+          if (entry === undefined) throw new ContextIndexStale();
+          return {
+            revision: entry,
+            evidenceSpans: entry.evidenceRefs.map((link) => ({
+              evidenceSpanId: link.evidenceSpanId,
+              sourceRevisionId: link.sourceRevisionId,
+              sourceId: 'source-1',
+              revisionSeq: 1,
+              fragmentOrdinal: 0,
+              role: 'DOCUMENT' as const,
+              linkRole: link.linkRole,
+              linkOrdinal: link.ordinal,
+              startUtf8Byte: 0,
+              endUtf8Byte: 1,
+              quoteSha256: createHash('sha256').update(payload).digest('hex'),
+              lineStart: 1,
+              lineEnd: 1,
+            })),
+            evidenceContents: entry.evidenceRefs.map((link) => ({
+              evidenceSpanId: link.evidenceSpanId,
+              quoteSha256: createHash('sha256').update(payload).digest('hex'),
+              quote: payload.toString('utf8'),
+            })),
+          };
+        }),
     },
     evidenceAnswer: evidenceAnswer ?? {
       answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
       qualify: async () => undefined,
       status: () => ({
-        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-        modelIdentityKind: null, expiresAtMs: null,
+        state: 'UNQUALIFIED',
+        qualifiedModes: 0,
+        executableModes: 1,
+        modelIdentityKind: null,
+        expiresAtMs: null,
       }),
       isCurrent: () => true,
     },
@@ -283,11 +281,7 @@ function harness(
           entry.assertion,
           `operation-${entry.revisionId}`,
         );
-        database.run(
-          'UPDATE cg_cognitions SET current_revision_id = ? WHERE cognition_id = ?',
-          entry.revisionId,
-          entry.cognitionId,
-        );
+        database.run('UPDATE cg_cognitions SET current_revision_id = ? WHERE cognition_id = ?', entry.revisionId, entry.cognitionId);
         for (const link of entry.evidenceRefs) {
           database.run(
             `INSERT OR IGNORE INTO cg_revision_evidence (
@@ -310,8 +304,12 @@ function harness(
       appliedWatermark = applied;
       ownerWatermark = owner;
     },
-    setNow: (value: number) => { nowMs = value; },
-    setDeadlineNow: (value: number) => { monotonicNowMs = value; },
+    setNow: (value: number) => {
+      nowMs = value;
+    },
+    setDeadlineNow: (value: number) => {
+      monotonicNowMs = value;
+    },
     selectorSignal: () => selectorSignal,
   };
 }
@@ -332,8 +330,11 @@ describe('global Context owner', () => {
       },
       qualify: async () => undefined,
       status: () => ({
-        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-        modelIdentityKind: null, expiresAtMs: null,
+        state: 'UNQUALIFIED',
+        qualifiedModes: 0,
+        executableModes: 1,
+        modelIdentityKind: null,
+        expiresAtMs: null,
       }),
       isCurrent: () => true,
     };
@@ -350,20 +351,27 @@ describe('global Context owner', () => {
     let current = true;
     const answer = {
       kind: 'ANSWER' as const,
-      claims: [{
-        text: 'The exact source says x. The exact source says x. The exact source says x.',
-        evidenceSpanIds: ['span-1'],
-      }],
-      qualificationId: 'qualification-test', bindingDigest: 'b'.repeat(64),
+      claims: [
+        {
+          text: 'The exact source says x. The exact source says x. The exact source says x.',
+          evidenceSpanIds: ['span-1'],
+        },
+      ],
+      qualificationId: 'qualification-test',
+      bindingDigest: 'b'.repeat(64),
       retrievalMode: 'L1V0N0R0' as const,
-      permissionId: 'evidence-grant', permissionGeneration: 1,
+      permissionId: 'evidence-grant',
+      permissionGeneration: 1,
     };
     const evidenceAnswer: ContextDependencies['evidenceAnswer'] = {
       answer: async () => answer,
       qualify: async () => undefined,
       status: () => ({
-        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
-        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+        state: 'QUALIFIED',
+        qualifiedModes: 1,
+        executableModes: 1,
+        modelIdentityKind: 'IMMUTABLE_REVISION',
+        expiresAtMs: null,
       }),
       isCurrent: () => current,
     };
@@ -372,11 +380,8 @@ describe('global Context owner', () => {
     const prepared = await persisted.context.prepare(request());
     expect(prepared.renderedContent).toContain('evidence:span-1');
     persisted.context.commit(prepared, () => undefined);
-    expect(persisted.context.explain({ packId: prepared.packId })?.evidenceAnswer)
-      .toEqual(answer);
-    expect(persisted.database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ct_context_evidence_answer_citations',
-    )?.count).toBe(1);
+    expect(persisted.context.explain({ packId: prepared.packId })?.evidenceAnswer).toEqual(answer);
+    expect(persisted.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_evidence_answer_citations')?.count).toBe(1);
 
     const stale = harness(evidenceAnswer, 160);
     stale.setRevisions([revision('stale-answer')]);
@@ -385,27 +390,37 @@ describe('global Context owner', () => {
     current = false;
     stale.context.commit(stalePrepared, () => undefined);
     expect(stale.context.explain({ packId: stalePrepared.packId })?.evidenceAnswer).toEqual({
-      kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE',
+      kind: 'EVIDENCE_LIST_ONLY',
+      reasonCode: 'OWNER_STALE',
     });
-    expect(stale.context.readFrozen({
-      runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: stalePrepared.packIdentity,
-    })).toMatchObject({ truncated: false, content: expect.stringContaining('blue policy') });
-    expect(stale.database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ct_context_evidence_answer_claims',
-    )?.count).toBe(0);
+    expect(
+      stale.context.readFrozen({
+        runId: 'run-1',
+        nativeTurnId: 'turn-1',
+        packIdentity: stalePrepared.packIdentity,
+      }),
+    ).toMatchObject({ truncated: false, content: expect.stringContaining('blue policy') });
+    expect(stale.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_evidence_answer_claims')?.count).toBe(0);
   });
 
   it('rejects an answer citing evidence outside the prepared pack before persistence', async () => {
     const foreignAnswer: ContextDependencies['evidenceAnswer'] = {
       answer: async () => ({
-        kind: 'ANSWER', claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],
-        qualificationId: 'qualification-test', bindingDigest: 'b'.repeat(64),
-        retrievalMode: 'L1V0N0R0', permissionId: 'evidence-grant', permissionGeneration: 1,
+        kind: 'ANSWER',
+        claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],
+        qualificationId: 'qualification-test',
+        bindingDigest: 'b'.repeat(64),
+        retrievalMode: 'L1V0N0R0',
+        permissionId: 'evidence-grant',
+        permissionGeneration: 1,
       }),
       qualify: async () => undefined,
       status: () => ({
-        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
-        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
+        state: 'QUALIFIED',
+        qualifiedModes: 1,
+        executableModes: 1,
+        modelIdentityKind: 'IMMUTABLE_REVISION',
+        expiresAtMs: null,
       }),
       isCurrent: () => true,
     };
@@ -413,10 +428,7 @@ describe('global Context owner', () => {
     setRevisions([revision('foreign-citation')]);
     const prepared = await context.prepare(request());
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextStateCorrupt);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?`,
-      prepared.packId,
-    )?.count).toBe(0);
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?`, prepared.packId)?.count).toBe(0);
   });
 
   it('filters temporal and influence facts once and freezes content-safe explanations', async () => {
@@ -440,16 +452,23 @@ describe('global Context owner', () => {
     expect(prepared.items[0]?.conflictNotice).toBe('CONFLICTING_CURRENT_COGNITION');
     expect(prepared.items[0]).toMatchObject({
       evidenceState: 'PACKAGED',
-      evidenceSpans: [{
-        evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1',
-        linkRole: 'BASIS', linkOrdinal: 0,
-      }],
+      evidenceSpans: [
+        {
+          evidenceSpanId: 'span-1',
+          sourceRevisionId: 'source-revision-1',
+          sourceId: 'source-1',
+          linkRole: 'BASIS',
+          linkOrdinal: 0,
+        },
+      ],
     });
     expect(JSON.stringify(prepared)).not.toContain('"quote"');
-    expect(prepared.decisions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ revisionId: 'expired', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
-      expect.objectContaining({ revisionId: 'no-influence', reasonCodes: ['EXCLUDED_INFLUENCE_NOT_APPLICABLE'] }),
-    ]));
+    expect(prepared.decisions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ revisionId: 'expired', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }),
+        expect.objectContaining({ revisionId: 'no-influence', reasonCodes: ['EXCLUDED_INFLUENCE_NOT_APPLICABLE'] }),
+      ]),
+    );
     expect(JSON.stringify(prepared)).not.toContain('/must/not/persist');
     expect(JSON.stringify(prepared)).not.toContain('blue deployment policy');
     context.commit(prepared, () => undefined);
@@ -457,13 +476,14 @@ describe('global Context owner', () => {
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('blue deployment policy');
 
     setRevisions([]);
-    expect(context.explain({ packId: prepared.packId, cognitionId: 'cognition-expired' }))
-      .toMatchObject({
-        status: 'FROZEN',
-        decisions: [{ outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }],
-      });
-    expect(context.explain({ packId: prepared.packId, cognitionId: 'never-evaluated' }))
-      .toMatchObject({ status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] });
+    expect(context.explain({ packId: prepared.packId, cognitionId: 'cognition-expired' })).toMatchObject({
+      status: 'FROZEN',
+      decisions: [{ outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }],
+    });
+    expect(context.explain({ packId: prepared.packId, cognitionId: 'never-evaluated' })).toMatchObject({
+      status: 'HISTORICAL_DECISION_UNAVAILABLE',
+      decisions: [],
+    });
   });
 
   it('fails closed on a stale lexical watermark before writing a pack', async () => {
@@ -483,8 +503,7 @@ describe('global Context owner', () => {
        WHERE metadata_id = 1`,
     );
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
-    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
-      .toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
   it('repackages exact evidence inside the commit transaction and rejects head drift', async () => {
@@ -493,29 +512,27 @@ describe('global Context owner', () => {
     const prepared = await context.prepare(request());
     setRevisions([]);
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextIndexStale);
-    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
-      .toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
   it('keeps an exact Agent grant valid across unrelated grant-set generations', async () => {
     const { database, context, setRevisions } = harness();
-    database.run(
-      `UPDATE dl_data_use_grants SET generation = 2 WHERE permission_id = 'context-grant'`,
-    );
+    database.run(`UPDATE dl_data_use_grants SET generation = 2 WHERE permission_id = 'context-grant'`);
     setRevisions([revision('still-granted')]);
     const prepared = await context.prepare(request({ contextPermissionGeneration: 3 }));
     expect(() => context.commit(prepared, () => undefined)).not.toThrow();
-    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count)
-      .toBe(1);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(1);
   });
 
   it('rolls back a pack and its run commit when the cooperative deadline is crossed', async () => {
     const { database, context, setDeadlineNow, setRevisions } = harness();
     setRevisions([revision('deadline')]);
     const prepared = await context.prepare(request({ deadlineMs: 10 }));
-    expect(() => context.commit(prepared, () => {
-      setDeadlineNow(10);
-    })).toThrow(ContextDeadlineExceeded);
+    expect(() =>
+      context.commit(prepared, () => {
+        setDeadlineNow(10);
+      }),
+    ).toThrow(ContextDeadlineExceeded);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
@@ -538,18 +555,24 @@ describe('global Context owner', () => {
   });
 
   it.each([
-    ['the exact grant is revoked', (database: SqliteDatabase) => {
-      database.run(
-        `UPDATE dl_data_use_grants SET state = 'revoked', updated_at_ms = 2
+    [
+      'the exact grant is revoked',
+      (database: SqliteDatabase) => {
+        database.run(
+          `UPDATE dl_data_use_grants SET state = 'revoked', updated_at_ms = 2
          WHERE permission_id = 'context-grant'`,
-      );
-    }],
-    ['the permission generation advances', (database: SqliteDatabase) => {
-      database.run(
-        `UPDATE dl_data_use_generations SET current_generation = 4
+        );
+      },
+    ],
+    [
+      'the permission generation advances',
+      (database: SqliteDatabase) => {
+        database.run(
+          `UPDATE dl_data_use_generations SET current_generation = 4
          WHERE use_kind = 'CONTEXT_DELIVERY'`,
-      );
-    }],
+        );
+      },
+    ],
   ] as const)('atomically rejects a prepared pack and Agent Run when %s', async (_label, mutate) => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('permission-race')]);
@@ -557,41 +580,45 @@ describe('global Context owner', () => {
     mutate(database);
     const runtime = new SqliteAgentRuntimeRepository(database);
 
-    expect(() => context.commit(prepared, () => runtime.insertRunWithDeliveryInContextTransaction({
-      runId: prepared.runId,
-      turnId: 'permission-race-turn',
-      agentRegistrationId: prepared.request.agentRegistrationId,
-      connectorInstallationId: prepared.request.connectorInstallationId,
-      agentSessionGeneration: prepared.request.agentSessionGeneration,
-      nativeSessionId: prepared.request.nativeSessionId,
-      nativeTurnId: prepared.request.nativeTurnId,
-      contextPermissionGeneration: prepared.request.contextPermissionGeneration,
-      deletionGenerationObserved: prepared.request.deletionGenerationObserved,
-      observability: 'OBSERVABLE',
-      state: 'OPEN',
-    }, {
-      outcome: 'PREPARED',
-      contextPackIdentity: prepared.packIdentity,
-      durationMs: 1,
-      content: prepared.renderedContent,
-    }))).toThrow(ContextCommitRejected);
+    expect(() =>
+      context.commit(prepared, () =>
+        runtime.insertRunWithDeliveryInContextTransaction(
+          {
+            runId: prepared.runId,
+            turnId: 'permission-race-turn',
+            agentRegistrationId: prepared.request.agentRegistrationId,
+            connectorInstallationId: prepared.request.connectorInstallationId,
+            agentSessionGeneration: prepared.request.agentSessionGeneration,
+            nativeSessionId: prepared.request.nativeSessionId,
+            nativeTurnId: prepared.request.nativeTurnId,
+            contextPermissionGeneration: prepared.request.contextPermissionGeneration,
+            deletionGenerationObserved: prepared.request.deletionGenerationObserved,
+            observability: 'OBSERVABLE',
+            state: 'OPEN',
+          },
+          {
+            outcome: 'PREPARED',
+            contextPackIdentity: prepared.packIdentity,
+            durationMs: 1,
+            content: prepared.renderedContent,
+          },
+        ),
+      ),
+    ).toThrow(ContextCommitRejected);
 
-    for (const table of [
-      'ct_context_packs',
-      'ar_run_coordination_records',
-      'ar_context_delivery_results',
-    ]) {
-      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
-        .toBe(0);
+    for (const table of ['ct_context_packs', 'ar_run_coordination_records', 'ar_context_delivery_results']) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
     }
   });
 
   it('rejects a revision that expires after selection but before the commit transaction', async () => {
     const { database, context, setNow, setRevisions } = harness();
     setNow(100);
-    setRevisions([revision('expiring', {
-      temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: 101 },
-    })]);
+    setRevisions([
+      revision('expiring', {
+        temporalValidity: { kind: 'EXPIRES_AT', expiresAtMs: 101 },
+      }),
+    ]);
     database.run(
       `UPDATE cg_revisions
        SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 101
@@ -602,25 +629,35 @@ describe('global Context owner', () => {
 
     setNow(101);
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextCommitRejected);
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count)
-      .toBe(0);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
   it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', async () => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('source-backed')]);
     const prepared = await context.prepare(request());
-    expect(() => context.commit(prepared, () => { throw new Error('run write failed'); }))
-      .toThrow('run write failed');
+    expect(() =>
+      context.commit(prepared, () => {
+        throw new Error('run write failed');
+      }),
+    ).toThrow('run write failed');
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
 
     context.commit(prepared, () => undefined);
-    expect(context.readFrozen({
-      runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity,
-    })).not.toBeNull();
+    expect(
+      context.readFrozen({
+        runId: 'run-1',
+        nativeTurnId: 'turn-1',
+        packIdentity: prepared.packIdentity,
+      }),
+    ).not.toBeNull();
     context.applySourceDeletion({ sourceId: 'source-1' });
-    expect(context.readFrozen({
-      runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity,
-    })).toBeNull();
+    expect(
+      context.readFrozen({
+        runId: 'run-1',
+        nativeTurnId: 'turn-1',
+        packIdentity: prepared.packIdentity,
+      }),
+    ).toBeNull();
   });
 });

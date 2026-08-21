@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  EvidenceBundle,
-} from '../source-evidence/source-evidence-contract.js';
+import type { EvidenceBundle } from '../source-evidence/source-evidence-contract.js';
 import {
   CognitionModelEvidenceTimeSchema,
   CognitionInterpretationBatchSchema,
@@ -79,17 +77,11 @@ export class CognitionAdmissionPolicy {
           return role;
         }),
       );
-      if (
-        ![...citedRoles].every((role) =>
-          SOURCE_ROLE_ALLOWED_TYPES[role].includes(interpretation.proposedType),
-        )
-      ) {
+      if (![...citedRoles].every((role) => SOURCE_ROLE_ALLOWED_TYPES[role].includes(interpretation.proposedType))) {
         skipped += 1;
         continue;
       }
-      const influence = interpretation.proposedAllowedInfluence.filter((entry) =>
-        TYPE_ALLOWED_INFLUENCE[interpretation.proposedType].includes(entry),
-      );
+      const influence = interpretation.proposedAllowedInfluence.filter((entry) => TYPE_ALLOWED_INFLUENCE[interpretation.proposedType].includes(entry));
       if (influence.length === 0) {
         skipped += 1;
         continue;
@@ -97,9 +89,7 @@ export class CognitionAdmissionPolicy {
       const candidate = {
         interpretation,
         citedSpanIds: cited,
-        citedRevisionIds: [
-          ...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? '')),
-        ],
+        citedRevisionIds: [...new Set(cited.map((spanId) => refsById.get(spanId)?.sourceRevisionId ?? ''))],
         influence,
       } satisfies AdmittedInterpretation;
       if (interpretation.proposedType === 'ProcedureHypothesis') {
@@ -110,10 +100,7 @@ export class CognitionAdmissionPolicy {
         skipped += 1;
         continue;
       }
-      if (
-        USER_CONFIRMATION_REQUIRED_TYPES.includes(interpretation.proposedType as never) &&
-        ![...citedRoles].includes('USER')
-      ) {
+      if (USER_CONFIRMATION_REQUIRED_TYPES.includes(interpretation.proposedType as never) && ![...citedRoles].includes('USER')) {
         // Agent-generated content becomes a user type only with an explicit
         // user confirmation; an automatic window is not one.
         skipped += 1;
@@ -125,11 +112,7 @@ export class CognitionAdmissionPolicy {
   }
 
   /** Persist a Workshop-only proposal and its terminal admission trace. */
-  deferWorkshopProposal(
-    operation: CognitionOperationRecord,
-    candidate: AdmittedInterpretation,
-    nowMs: number,
-  ): string {
+  deferWorkshopProposal(operation: CognitionOperationRecord, candidate: AdmittedInterpretation, nowMs: number): string {
     const identity = cognitionProposalIdentity({
       sourceRevisionIds: candidate.citedRevisionIds,
       evidenceSpanIds: candidate.citedSpanIds,
@@ -219,9 +202,13 @@ export class CognitionAdmissionPolicy {
       createdAtMs: nowMs,
     });
     const proposalId = commitCognitionProposal({
-      repository: this.dependencies.repository, identity,
-      existing: decision.existingProposal, admitted: decision.admitted,
-      operationId: operation.operationId, cognitionId: decision.cognitionId, nowMs,
+      repository: this.dependencies.repository,
+      identity,
+      existing: decision.existingProposal,
+      admitted: decision.admitted,
+      operationId: operation.operationId,
+      cognitionId: decision.cognitionId,
+      nowMs,
     });
     const admissionDecisionId = randomUUID();
     this.dependencies.repository.insertAdmissionDecision({
@@ -286,11 +273,7 @@ export class CognitionAdmissionPolicy {
     return decision.revisionId;
   }
 
-  private applyMergeDecision(
-    operation: CognitionOperationRecord,
-    decision: ProposalDecisionMerged,
-    nowMs: number,
-  ): string {
+  private applyMergeDecision(operation: CognitionOperationRecord, decision: ProposalDecisionMerged, nowMs: number): string {
     return applySemanticMerge({ dependencies: this.dependencies, operation, decision, nowMs });
   }
 
@@ -321,10 +304,7 @@ export class CognitionAdmissionPolicy {
           // An explicit confirmation upgrades an auto-derived head to a
           // confirmation revision on the same cognition; anything else keeps
           // the head's own assertion.
-          assertion:
-            decision.inputAssertion === 'USER_CONFIRMED' && head.assertion === 'AUTO_DERIVED'
-              ? 'USER_CONFIRMED'
-              : head.assertion,
+          assertion: decision.inputAssertion === 'USER_CONFIRMED' && head.assertion === 'AUTO_DERIVED' ? 'USER_CONFIRMED' : head.assertion,
           createdByOperationId: operation.operationId,
           parentRevisionId: head.revisionId,
           parentRelation: 'REVISES',
@@ -332,21 +312,19 @@ export class CognitionAdmissionPolicy {
           basisSpanRefs: mergedBasisRefs.map((ref, ordinal) => ({ ...ref, ordinal })),
           createdAtMs: nowMs,
         });
-        if (
-          !this.dependencies.repository.compareAndSwapHead(
-            decision.cognitionId,
-            head.revisionId,
-            successorRevisionId,
-          )
-        ) {
+        if (!this.dependencies.repository.compareAndSwapHead(decision.cognitionId, head.revisionId, successorRevisionId)) {
           // Unreachable inside one transaction (the probe above read the same
           // head); kept as the honest guard against a moved head.
           throw new CognitionHeadConflict();
         }
         const proposalId = commitCognitionProposal({
-          repository: this.dependencies.repository, identity: decision.identity,
-          existing: decision.existingProposal, admitted: decision.admitted,
-          operationId: operation.operationId, cognitionId: decision.cognitionId, nowMs,
+          repository: this.dependencies.repository,
+          identity: decision.identity,
+          existing: decision.existingProposal,
+          admitted: decision.admitted,
+          operationId: operation.operationId,
+          cognitionId: decision.cognitionId,
+          nowMs,
         });
         const admissionDecisionId = randomUUID();
         this.dependencies.repository.insertAdmissionDecision({
@@ -379,21 +357,13 @@ export class CognitionAdmissionPolicy {
         current.lifecycle !== 'ACTIVE' ||
         current.deleted ||
         digestOfStatement(current.statement) !== expectedStatementDigest ||
-        !temporalValidityEquals(
-          current.temporalValidity,
-          decision.admitted.interpretation.temporalValidity,
-        )
+        !temporalValidityEquals(current.temporalValidity, decision.admitted.interpretation.temporalValidity)
       ) {
         throw new CognitionHeadConflict();
       }
-      const currentBasis = this.dependencies.repository.listRevisionBasisRefs(
-        current.revisionId,
-      );
+      const currentBasis = this.dependencies.repository.listRevisionBasisRefs(current.revisionId);
       const currentRefs = this.provenance.resolve(currentBasis);
-      if (
-        currentRefs.length !== currentBasis.length ||
-        this.provenance.barrierTripped(currentRefs, 0)
-      ) {
+      if (currentRefs.length !== currentBasis.length || this.provenance.barrierTripped(currentRefs, 0)) {
         throw new CognitionHeadConflict();
       }
       const merged = new Map<string, CognitionTargetSpanRef>();
@@ -403,9 +373,7 @@ export class CognitionAdmissionPolicy {
       for (const spanId of decision.admitted.citedSpanIds) {
         const ref = merged.get(spanId);
         if (ref === undefined) {
-          const source = decision.mergedBasisRefs.find(
-            (candidate) => candidate.evidenceSpanId === spanId,
-          );
+          const source = decision.mergedBasisRefs.find((candidate) => candidate.evidenceSpanId === spanId);
           if (source === undefined) {
             throw new CognitionStateCorrupt();
           }
@@ -437,9 +405,7 @@ export class CognitionAdmissionPolicy {
     }
     const groups = new Map<string, Group>();
     for (const ref of refs) {
-      const context = this.dependencies.sourceEvidence.distillationSubjectForRevision(
-        ref.sourceRevisionId,
-      );
+      const context = this.dependencies.sourceEvidence.distillationSubjectForRevision(ref.sourceRevisionId);
       if (context === null) {
         continue;
       }
@@ -500,10 +466,7 @@ export class CognitionAdmissionPolicy {
   }
 
   /** Stale lexical index before the model call: bounded retry, no burned round. */
-  deferInterpretForStaleLexicalIndex(
-    operation: CognitionOperationRecord,
-    claimToken: string,
-  ): void {
+  deferInterpretForStaleLexicalIndex(operation: CognitionOperationRecord, claimToken: string): void {
     const attempts = operation.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
       this.terminate(operation, claimToken, {
@@ -521,8 +484,7 @@ export class CognitionAdmissionPolicy {
     this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
       state: 'retry_pending',
       retryCount: attempts,
-      nextRunAtMs:
-        Date.now() + this.dependencies.retryPolicy.delayMs(attempts, operation.operationId),
+      nextRunAtMs: Date.now() + this.dependencies.retryPolicy.delayMs(attempts, operation.operationId),
       lastErrorCode: 'COGNITION_LEXICAL_INDEX_STALE',
       releaseClaim: true,
     });
@@ -535,25 +497,14 @@ export class CognitionAdmissionPolicy {
    * model call or any `cg_*` fact; the adapter's earlier validation is a
    * latency optimisation, never the authority boundary.
    */
-  validateModelBatch(
-    rawBatch: unknown,
-    request: CognitionModelRequest,
-    attemptsUsed: number,
-  ): CognitionInterpretationBatch {
+  validateModelBatch(rawBatch: unknown, request: CognitionModelRequest, attemptsUsed: number): CognitionInterpretationBatch {
     const parsed = CognitionInterpretationBatchSchema.safeParse(rawBatch);
     if (!parsed.success) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_OUTPUT_INVALID',
-        'the model port returned an invalid interpretation batch',
-        null,
-        attemptsUsed,
-      );
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the model port returned an invalid interpretation batch', null, attemptsUsed);
     }
     const spanWindow = new Set(request.spans.map((span) => span.spanId));
     const revisionWindow = new Set(request.spans.map((span) => span.sourceRevisionId));
-    const candidateWindow = new Set(
-      request.candidateRevisions.map((candidate) => candidate.revisionId),
-    );
+    const candidateWindow = new Set(request.candidateRevisions.map((candidate) => candidate.revisionId));
     const typeWindow = new Set(request.allowedTypes);
     const content = parsed.data.windowContentResult ?? null;
     const boundary = parsed.data.windowBoundaryReview ?? null;
@@ -567,13 +518,10 @@ export class CognitionAdmissionPolicy {
       consolidating !== (consolidation !== null) ||
       boundaryExpected !== (boundary !== null) ||
       (!automatic && !consolidating && parsed.data.interpretations.length === 0) ||
-      (consolidating && (consolidation?.decision === 'PROPOSE') !==
-        (parsed.data.interpretations.length > 0)) ||
+      (consolidating && (consolidation?.decision === 'PROPOSE') !== parsed.data.interpretations.length > 0) ||
       (request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' && boundary?.decision !== 'KEEP_OPEN') ||
-      (boundary !== null &&
-        boundary.openClaimSpanIds.some((spanId) => !spanWindow.has(spanId))) ||
-      (content !== null &&
-        (content.kind === 'PROPOSED') !== (parsed.data.interpretations.length > 0)) ||
+      (boundary !== null && boundary.openClaimSpanIds.some((spanId) => !spanWindow.has(spanId))) ||
+      (content !== null && (content.kind === 'PROPOSED') !== parsed.data.interpretations.length > 0) ||
       (boundary === null && content?.kind === 'DEFERRED') ||
       (boundary !== null && waiting !== (content?.kind === 'DEFERRED')) ||
       (content?.kind === 'DEFERRED' && content.revisitTrigger !== boundary?.revisitTrigger)
@@ -587,19 +535,16 @@ export class CognitionAdmissionPolicy {
     }
     const claimedMergeParents = new Set<string>();
     for (const interpretation of parsed.data.interpretations) {
-      const sameCount = interpretation.relations.filter(
-        (relation) => relation.kind === 'SAME',
-      ).length;
-      const overlapsMerge = sameCount > 1 && interpretation.relations.some(
-        (relation) => claimedMergeParents.has(relation.revisionId),
-      );
+      const sameCount = interpretation.relations.filter((relation) => relation.kind === 'SAME').length;
+      const overlapsMerge = sameCount > 1 && interpretation.relations.some((relation) => claimedMergeParents.has(relation.revisionId));
       if (
         !typeWindow.has(interpretation.type) ||
         interpretation.targetSpanIds.some((spanId) => !spanWindow.has(spanId)) ||
         interpretation.sourceRevisionIds.some((revisionId) => !revisionWindow.has(revisionId)) ||
         interpretation.relations.some((relation) => !candidateWindow.has(relation.revisionId)) ||
         (sameCount > 0 && sameCount !== interpretation.relations.length) ||
-        (sameCount > 1 && !consolidating) || overlapsMerge
+        (sameCount > 1 && !consolidating) ||
+        overlapsMerge
       ) {
         throw new CognitionModelPermanentFailure(
           'MODEL_OUTPUT_INVALID',
@@ -624,12 +569,8 @@ export class CognitionAdmissionPolicy {
     round: number,
     candidates: readonly CognitionModelCandidateRevision[],
   ): CognitionModelRequest {
-    const sourceAllowedTypes = [...new Set(bundle.spans.flatMap(
-      (span) => [...SOURCE_ROLE_ALLOWED_TYPES[span.role]],
-    ))];
-    const cut = operation.operationKind === 'CONSOLIDATION'
-      ? this.dependencies.repository.getConsolidationCut(operation.operationId)
-      : null;
+    const sourceAllowedTypes = [...new Set(bundle.spans.flatMap((span) => [...SOURCE_ROLE_ALLOWED_TYPES[span.role]]))];
+    const cut = operation.operationKind === 'CONSOLIDATION' ? this.dependencies.repository.getConsolidationCut(operation.operationId) : null;
     if (operation.operationKind === 'CONSOLIDATION' && cut === null) {
       throw new CognitionStateCorrupt();
     }
@@ -643,9 +584,8 @@ export class CognitionAdmissionPolicy {
     return {
       requestId: `${operation.operationId}:${round}`,
       referenceTimeMs: operation.createdAtMs,
-      triggerKind: operation.operationKind === 'CONSOLIDATION'
-        ? 'CONSOLIDATION' : operation.triggerKind === 'AUTOMATIC_WINDOW'
-          ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
+      triggerKind:
+        operation.operationKind === 'CONSOLIDATION' ? 'CONSOLIDATION' : operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',
       spans: bundle.spans.map((span) => {
         const role = this.modelRoleFor(span.role);
         if (role === null) {
@@ -670,10 +610,11 @@ export class CognitionAdmissionPolicy {
       allowedTypes,
       allowedInfluenceCaps: influenceCaps,
       windowBoundaryConstraint:
-        operation.triggerKind === 'AUTOMATIC_WINDOW' &&
-        operation.windowPlan !== null && operation.windowPlan.episodeId !== null
-        ? (operation.windowPlan?.boundaryCloseAllowed === true ? 'MAY_CLOSE' : 'MUST_KEEP_OPEN')
-        : undefined,
+        operation.triggerKind === 'AUTOMATIC_WINDOW' && operation.windowPlan !== null && operation.windowPlan.episodeId !== null
+          ? operation.windowPlan?.boundaryCloseAllowed === true
+            ? 'MAY_CLOSE'
+            : 'MUST_KEEP_OPEN'
+          : undefined,
       explicitCommand:
         command === null
           ? undefined
@@ -710,12 +651,7 @@ export class CognitionAdmissionPolicy {
   }
 
   /** Terminal transition + command finalization in the caller's transaction. */
-  transitionTerminalLocked(
-    operation: CognitionOperationRecord,
-    claimToken: string,
-    commandId: string | null,
-    finalization: TerminalFinalization,
-  ): void {
+  transitionTerminalLocked(operation: CognitionOperationRecord, claimToken: string, commandId: string | null, finalization: TerminalFinalization): void {
     const now = Date.now();
     this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
       state: finalization.state,
@@ -737,36 +673,22 @@ export class CognitionAdmissionPolicy {
     }
   }
 
-  terminate(
-    operation: CognitionOperationRecord,
-    claimToken: string,
-    finalization: TerminalFinalization,
-  ): void {
+  terminate(operation: CognitionOperationRecord, claimToken: string, finalization: TerminalFinalization): void {
     this.dependencies.repository.transact(() => {
-      const continueAutomatic = finalization.state === 'failed' &&
-        operation.triggerKind === 'AUTOMATIC_WINDOW' &&
-        operation.subjectKey !== null && operation.windowPlan !== null;
+      const continueAutomatic =
+        finalization.state === 'failed' && operation.triggerKind === 'AUTOMATIC_WINDOW' && operation.subjectKey !== null && operation.windowPlan !== null;
       if (continueAutomatic) {
         // A model/structural failure of a planned window becomes a HOLE; the
         // contiguous cursor never advances past it, while later ranges keep
         // moving from the immutable scan frontier.
         recordModelFailureHole(this.repository, operation);
       }
-      const command = this.dependencies.repository.findCommandByOperationId(
-        operation.operationId,
-      );
-      this.transitionTerminalLocked(
-        operation,
-        claimToken,
-        command?.commandId ?? null,
-        finalization,
-      );
+      const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
+      this.transitionTerminalLocked(operation, claimToken, command?.commandId ?? null, finalization);
       if (continueAutomatic) {
         this.owner.insertAutomaticOperation(
           operation.subjectKey!,
-          operation.sourceRevisionId === null
-            ? COGNITION_AUTOMATIC_WINDOW_PRIORITY
-            : COGNITION_MANUAL_FILE_PRIORITY,
+          operation.sourceRevisionId === null ? COGNITION_AUTOMATIC_WINDOW_PRIORITY : COGNITION_MANUAL_FILE_PRIORITY,
           operation.sourceRevisionId,
         );
       }

@@ -11,16 +11,9 @@ import {
 } from '@sapilume/contracts/codex-connector-extension-contract';
 import type { ApplicationCommandRouter } from '../../application/application-command-router.js';
 import { CognitionCommandInvalid } from '../../modules/cognition/cognition-contract.js';
-import {
-  AgentBindingInvalid,
-  LocalAgentGatewayNotSynced,
-} from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
-import { CodexAgentAdapter } from './codex-agent-adapter.js';
-import {
-  SessionEndWatchCapacityExceeded,
-  SessionEndWatcherClosed,
-  type SessionEndWatcher,
-} from './codex-session-end-watcher.js';
+import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+import type { CodexAgentAdapter } from './codex-agent-adapter.js';
+import { SessionEndWatchCapacityExceeded, SessionEndWatcherClosed, type SessionEndWatcher } from './codex-session-end-watcher.js';
 
 interface CodexExtensionRouteContext {
   readonly app: FastifyInstance;
@@ -30,12 +23,7 @@ interface CodexExtensionRouteContext {
     readonly commandRouter: ApplicationCommandRouter;
     readonly sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   };
-  readonly sendError: (
-    reply: FastifyReply,
-    statusCode: number,
-    code: string,
-    details?: Record<string, unknown>,
-  ) => FastifyReply;
+  readonly sendError: (reply: FastifyReply, statusCode: number, code: string, details?: Record<string, unknown>) => FastifyReply;
 }
 
 function bindingSecret(request: FastifyRequest): string | undefined {
@@ -56,7 +44,7 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
   };
   const checkBootstrap = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const value = request.headers['x-sapilume-connector-bootstrap'];
-    const provided = Buffer.from(Array.isArray(value) ? value[0] ?? '' : value ?? '', 'utf8');
+    const provided = Buffer.from(Array.isArray(value) ? (value[0] ?? '') : (value ?? ''), 'utf8');
     const expected = Buffer.from(options.connectorBootstrapCredential, 'utf8');
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
       sendError(reply, 401, 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID');
@@ -116,15 +104,17 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     const parsed = CodexCognitionCommandRequestSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     try {
-      const binding = options.codexAdapter.authenticateExtensionCognitionBinding(
-        parsed.data.connectorInstallationId,
-        bindingSecret(request),
-      );
+      const binding = options.codexAdapter.authenticateExtensionCognitionBinding(parsed.data.connectorInstallationId, bindingSecret(request));
       if (binding.preference === 'disabled') {
         return CodexCognitionCommandResponseSchema.parse({
           extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
-          outcome: 'AGENT_DISABLED', operationId: null, commandId: null, finalResult: null,
-          cognitionId: null, detailCode: null, userAction: null,
+          outcome: 'AGENT_DISABLED',
+          operationId: null,
+          commandId: null,
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
         });
       }
       const result = await options.commandRouter.submitConnectorCommand({
@@ -132,19 +122,24 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
         commandText: parsed.data.commandText,
         agentRegistrationId: binding.agentRegistrationId,
         callerIdempotencyKey: parsed.data.idempotencyKey,
-        targetHint: parsed.data.cognitionId !== null
-          ? { kind: 'COGNITION_ID', cognitionId: parsed.data.cognitionId }
-          : parsed.data.evidenceRefs !== null
-            ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
-            : parsed.data.exactQuote !== null
-              ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
-              : null,
+        targetHint:
+          parsed.data.cognitionId !== null
+            ? { kind: 'COGNITION_ID', cognitionId: parsed.data.cognitionId }
+            : parsed.data.evidenceRefs !== null
+              ? { kind: 'EVIDENCE_REFS', evidenceSpanIds: parsed.data.evidenceRefs }
+              : parsed.data.exactQuote !== null
+                ? { kind: 'EXACT_QUOTE', quote: parsed.data.exactQuote }
+                : null,
       });
       return CodexCognitionCommandResponseSchema.parse({
         extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
-        outcome: result.outcome, operationId: result.operationId, commandId: result.commandId,
-        finalResult: result.finalResult, cognitionId: result.cognitionId,
-        detailCode: result.detailCode, userAction: result.userAction,
+        outcome: result.outcome,
+        operationId: result.operationId,
+        commandId: result.commandId,
+        finalResult: result.finalResult,
+        cognitionId: result.cognitionId,
+        detailCode: result.detailCode,
+        userAction: result.userAction,
       });
     } catch (error) {
       if (error instanceof AgentBindingInvalid) return sendError(reply, 401, error.code);
@@ -159,27 +154,29 @@ export function registerCodexExtensionRoutes({ app, options, sendError }: CodexE
     const parsed = CodexCognitionCommandStatusRequestSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
     try {
-      const binding = options.codexAdapter.authenticateExtensionCognitionBinding(
-        parsed.data.connectorInstallationId,
-        bindingSecret(request),
-      );
+      const binding = options.codexAdapter.authenticateExtensionCognitionBinding(parsed.data.connectorInstallationId, bindingSecret(request));
       if (binding.preference === 'disabled') {
         return CodexCognitionCommandStatusResponseSchema.parse({
           extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
-          outcome: 'AGENT_DISABLED', operationId: null, commandId: null, finalResult: null,
-          cognitionId: null, detailCode: null, userAction: null,
+          outcome: 'AGENT_DISABLED',
+          operationId: null,
+          commandId: null,
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
         });
       }
-      const status = options.commandRouter.connectorCommandStatus(
-        parsed.data.operationId,
-        binding.agentRegistrationId,
-      );
+      const status = options.commandRouter.connectorCommandStatus(parsed.data.operationId, binding.agentRegistrationId);
       return CodexCognitionCommandStatusResponseSchema.parse({
         extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
         outcome: status === null ? 'OPERATION_UNKNOWN' : status.outcome,
-        operationId: status?.operationId ?? null, commandId: status?.commandId ?? null,
-        finalResult: status?.finalResult ?? null, cognitionId: status?.cognitionId ?? null,
-        detailCode: status?.detailCode ?? null, userAction: status?.userAction ?? null,
+        operationId: status?.operationId ?? null,
+        commandId: status?.commandId ?? null,
+        finalResult: status?.finalResult ?? null,
+        cognitionId: status?.cognitionId ?? null,
+        detailCode: status?.detailCode ?? null,
+        userAction: status?.userAction ?? null,
       });
     } catch (error) {
       if (error instanceof AgentBindingInvalid) return sendError(reply, 401, error.code);

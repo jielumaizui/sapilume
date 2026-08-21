@@ -1,10 +1,4 @@
-import {
-  NODE_VERSION,
-  PNPM_ARTIFACT,
-  PNPM_VERSION,
-  nodeArtifactFor,
-  toolchainDirectoryName,
-} from './node-toolchain-contract.mjs';
+import { NODE_VERSION, PNPM_ARTIFACT, PNPM_VERSION, nodeArtifactFor, toolchainDirectoryName } from './node-toolchain-contract.mjs';
 
 function fail(message) {
   throw new Error(`NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_FAILED: ${message}`);
@@ -25,16 +19,18 @@ function parseArguments(argv) {
 try {
   const { platform, arch } = parseArguments(process.argv.slice(2));
   const node = nodeArtifactFor(platform, arch);
-  process.stdout.write(`${JSON.stringify({
-    schema: 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V1',
-    platform,
-    arch,
-    nodeVersion: NODE_VERSION,
-    pnpmVersion: PNPM_VERSION,
-    node,
-    pnpm: PNPM_ARTIFACT,
-    toolchainDirectory: toolchainDirectoryName(platform, arch),
-  })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({
+      schema: 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V1',
+      platform,
+      arch,
+      nodeVersion: NODE_VERSION,
+      pnpmVersion: PNPM_VERSION,
+      node,
+      pnpm: PNPM_ARTIFACT,
+      toolchainDirectory: toolchainDirectoryName(platform, arch),
+    })}\n`,
+  );
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

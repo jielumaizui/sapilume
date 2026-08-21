@@ -16,16 +16,18 @@ import {
 } from './cognition-organization-contract.js';
 
 const ORGANIZATION_NAME_MAX_BYTES = 512;
-const organizationCursorSchema = z.object({
-  version: z.literal(1),
-  cognitionId: z.string().min(1).max(256),
-  topicAfterSeq: z.number().int().safe().nonnegative(),
-  topicHighSeq: z.number().int().safe().nonnegative(),
-  collectionAfterSeq: z.number().int().safe().nonnegative(),
-  collectionHighSeq: z.number().int().safe().nonnegative(),
-  exceptionAfterSeq: z.number().int().safe().nonnegative(),
-  exceptionHighSeq: z.number().int().safe().nonnegative(),
-}).strict();
+const organizationCursorSchema = z
+  .object({
+    version: z.literal(1),
+    cognitionId: z.string().min(1).max(256),
+    topicAfterSeq: z.number().int().safe().nonnegative(),
+    topicHighSeq: z.number().int().safe().nonnegative(),
+    collectionAfterSeq: z.number().int().safe().nonnegative(),
+    collectionHighSeq: z.number().int().safe().nonnegative(),
+    exceptionAfterSeq: z.number().int().safe().nonnegative(),
+    exceptionHighSeq: z.number().int().safe().nonnegative(),
+  })
+  .strict();
 
 export class CognitionOrganizationCursorInvalid extends Error {
   readonly code = 'COGNITION_ORGANIZATION_CURSOR_INVALID';
@@ -49,22 +51,16 @@ export class CognitionOrganization {
       readonly limit: number;
     } = { cursor: null, limit: COGNITION_ORGANIZATION_PAGE_DEFAULT },
   ): CognitionOrganizationView | null {
-    if (!Number.isSafeInteger(input.limit)
-      || input.limit < 1
-      || input.limit > COGNITION_ORGANIZATION_PAGE_MAX) {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > COGNITION_ORGANIZATION_PAGE_MAX) {
       throw new CognitionOrganizationCursorInvalid();
     }
-    const position = input.cursor === null
-      ? null
-      : decodeOrganizationCursor(input.cursor, cognitionId);
+    const position = input.cursor === null ? null : decodeOrganizationCursor(input.cursor, cognitionId);
     const slice = this.repository.readOrganization(cognitionId, position, input.limit);
     if (slice === null) return null;
     const { nextPosition, ...view } = slice;
     return {
       ...view,
-      nextCursor: nextPosition === null
-        ? null
-        : encodeOrganizationCursor(cognitionId, nextPosition),
+      nextCursor: nextPosition === null ? null : encodeOrganizationCursor(cognitionId, nextPosition),
     };
   }
 
@@ -91,12 +87,15 @@ export class CognitionOrganization {
         return this.requireTopic(replay.resultObjectId);
       }
       this.repository.insertTopic(topic, cognitionId);
-      this.repository.insertCreateReceipt({
-        idempotencyKey: key,
-        commandKind: 'CREATE_TOPIC',
-        payloadDigest,
-        resultObjectId: topic.topicId,
-      }, nowMs);
+      this.repository.insertCreateReceipt(
+        {
+          idempotencyKey: key,
+          commandKind: 'CREATE_TOPIC',
+          payloadDigest,
+          resultObjectId: topic.topicId,
+        },
+        nowMs,
+      );
       this.repository.advanceContextWatermark();
       return topic;
     });
@@ -125,18 +124,19 @@ export class CognitionOrganization {
       const current = this.requireTopic(topicId);
       const normalized = organizationName(displayName);
       if (current.state !== 'SUGGESTED' && current.displayName === normalized) return current;
-      const state = current.state === 'SUGGESTED' && current.displayName === normalized
-        ? 'CONFIRMED'
-        : 'CORRECTED';
+      const state = current.state === 'SUGGESTED' && current.displayName === normalized ? 'CONFIRMED' : 'CORRECTED';
       const nowMs = Date.now();
       const userId = this.currentUserId();
-      if (!this.repository.confirmOrCorrectTopic({
-        topicId,
-        displayName: normalized,
-        state,
-        authorizedByUserId: userId,
-        updatedAtMs: nowMs,
-      })) throw new CognitionOrganizationConflict('topic changed concurrently');
+      if (
+        !this.repository.confirmOrCorrectTopic({
+          topicId,
+          displayName: normalized,
+          state,
+          authorizedByUserId: userId,
+          updatedAtMs: nowMs,
+        })
+      )
+        throw new CognitionOrganizationConflict('topic changed concurrently');
       this.repository.advanceContextWatermark();
       return { ...current, displayName: normalized, state, authorizedByUserId: userId, updatedAtMs: nowMs };
     });
@@ -162,11 +162,7 @@ export class CognitionOrganization {
     });
   }
 
-  createCollection(
-    displayName: string,
-    cognitionId: string | null,
-    idempotencyKey: string,
-  ): CognitionCollection {
+  createCollection(displayName: string, cognitionId: string | null, idempotencyKey: string): CognitionCollection {
     const nowMs = Date.now();
     const normalizedName = organizationName(displayName);
     const key = organizationIdempotencyKey(idempotencyKey);
@@ -182,21 +178,19 @@ export class CognitionOrganization {
       if (cognitionId !== null) this.requireCognition(cognitionId);
       const replay = this.repository.readCreateReceipt(key);
       if (replay !== null) {
-        this.requireMatchingReplay(
-          replay.commandKind,
-          replay.payloadDigest,
-          'CREATE_COLLECTION',
-          payloadDigest,
-        );
+        this.requireMatchingReplay(replay.commandKind, replay.payloadDigest, 'CREATE_COLLECTION', payloadDigest);
         return this.requireCollection(replay.resultObjectId);
       }
       this.repository.insertCollection(collection, cognitionId);
-      this.repository.insertCreateReceipt({
-        idempotencyKey: key,
-        commandKind: 'CREATE_COLLECTION',
-        payloadDigest,
-        resultObjectId: collection.collectionId,
-      }, nowMs);
+      this.repository.insertCreateReceipt(
+        {
+          idempotencyKey: key,
+          commandKind: 'CREATE_COLLECTION',
+          payloadDigest,
+          resultObjectId: collection.collectionId,
+        },
+        nowMs,
+      );
       this.repository.advanceContextWatermark();
       return collection;
     });
@@ -269,33 +263,29 @@ export class CognitionOrganization {
     });
   }
 
-  setDeliveryException(
-    cognitionId: string,
-    agentRegistrationId: string,
-    decision: CognitionDeliveryException,
-  ): void {
+  setDeliveryException(cognitionId: string, agentRegistrationId: string, decision: CognitionDeliveryException): void {
     this.repository.transact(() => {
       this.requireCognition(cognitionId);
       this.requireAgentRegistration(agentRegistrationId);
       const current = this.repository.deliveryException(cognitionId, agentRegistrationId);
       if (decision === 'INHERIT') {
         if (current === 'INHERIT') return;
-        this.advanceContextOnChange(
-          this.repository.clearDeliveryException(cognitionId, agentRegistrationId, Date.now()),
-        );
+        this.advanceContextOnChange(this.repository.clearDeliveryException(cognitionId, agentRegistrationId, Date.now()));
         return;
       }
       if (decision === 'ALLOW' && current === 'INHERIT') {
         throw new CognitionOrganizationConflict('ALLOW can only clear an existing DENY');
       }
       if (current === decision) return;
-      this.advanceContextOnChange(this.repository.setDeliveryException({
-        cognitionId,
-        agentRegistrationId,
-        decision,
-        authorizedByUserId: this.currentUserId(),
-        nowMs: Date.now(),
-      }));
+      this.advanceContextOnChange(
+        this.repository.setDeliveryException({
+          cognitionId,
+          agentRegistrationId,
+          decision,
+          authorizedByUserId: this.currentUserId(),
+          nowMs: Date.now(),
+        }),
+      );
     });
   }
 
@@ -327,12 +317,7 @@ export class CognitionOrganization {
     if (changed) this.repository.advanceContextWatermark();
   }
 
-  private requireMatchingReplay(
-    actualKind: string,
-    actualDigest: string,
-    expectedKind: string,
-    expectedDigest: string,
-  ): void {
+  private requireMatchingReplay(actualKind: string, actualDigest: string, expectedKind: string, expectedDigest: string): void {
     if (actualKind !== expectedKind || actualDigest !== expectedDigest) {
       throw new CognitionOrganizationConflict('idempotency key was already used for another command');
     }
@@ -361,30 +346,22 @@ function createPayloadDigest(commandKind: string, displayName: string, cognition
     .digest('hex');
 }
 
-function encodeOrganizationCursor(
-  cognitionId: string,
-  position: CognitionOrganizationReadPosition,
-): string {
-  return Buffer.from(JSON.stringify({ version: 1, cognitionId, ...position }), 'utf8')
-    .toString('base64url');
+function encodeOrganizationCursor(cognitionId: string, position: CognitionOrganizationReadPosition): string {
+  return Buffer.from(JSON.stringify({ version: 1, cognitionId, ...position }), 'utf8').toString('base64url');
 }
 
-function decodeOrganizationCursor(
-  cursor: string,
-  cognitionId: string,
-): CognitionOrganizationReadPosition {
-  if (cursor.length > COGNITION_ORGANIZATION_CURSOR_MAX_CHARS
-    || !/^[A-Za-z0-9_-]+$/u.test(cursor)) {
+function decodeOrganizationCursor(cursor: string, cognitionId: string): CognitionOrganizationReadPosition {
+  if (cursor.length > COGNITION_ORGANIZATION_CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/u.test(cursor)) {
     throw new CognitionOrganizationCursorInvalid();
   }
   try {
-    const parsed = organizationCursorSchema.parse(
-      JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')),
-    );
-    if (parsed.cognitionId !== cognitionId
-      || parsed.topicAfterSeq > parsed.topicHighSeq
-      || parsed.collectionAfterSeq > parsed.collectionHighSeq
-      || parsed.exceptionAfterSeq > parsed.exceptionHighSeq) {
+    const parsed = organizationCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    if (
+      parsed.cognitionId !== cognitionId ||
+      parsed.topicAfterSeq > parsed.topicHighSeq ||
+      parsed.collectionAfterSeq > parsed.collectionHighSeq ||
+      parsed.exceptionAfterSeq > parsed.exceptionHighSeq
+    ) {
       throw new CognitionOrganizationCursorInvalid();
     }
     return parsed;

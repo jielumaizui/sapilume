@@ -25,8 +25,11 @@ afterEach(() => {
 
 describe('FileOpenCodePluginProbe', () => {
   it('treats a missing documented plugin directory as unconfigured rather than an error', async () => {
-    await expect(new FileOpenCodePluginProbe(join(fixture(), 'plugins'), expectation).probeOpenCodePlugin())
-      .resolves.toEqual({ configured: false, definitionDigest: null, error: null });
+    await expect(new FileOpenCodePluginProbe(join(fixture(), 'plugins'), expectation).probeOpenCodePlugin()).resolves.toEqual({
+      configured: false,
+      definitionDigest: null,
+      error: null,
+    });
   });
 
   it('accepts only the exact Sapilume-owned entry and reports definition drift without replacing it', async () => {

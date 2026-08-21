@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
-import {
-  freezeModelDestination,
-  type CognitionModelProfile,
-} from '../modules/user-control/user-control-contract.js';
+import { freezeModelDestination, type CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
@@ -78,14 +75,18 @@ describe('Cognition exact model resolver', () => {
     ];
     expect(await resolver(snapshot)).toBeNull();
     expect(adapterFor).toHaveBeenCalledTimes(1);
-    expect(adapterFor).toHaveBeenLastCalledWith(expect.objectContaining({
-      endpointUrl: a.endpointUrl,
-    }));
+    expect(adapterFor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        endpointUrl: a.endpointUrl,
+      }),
+    );
     expect((await resolver(null))?.profileId).toBe('b');
     expect(adapterFor).toHaveBeenCalledTimes(2);
-    expect(adapterFor).toHaveBeenLastCalledWith(expect.objectContaining({
-      endpointUrl: b.endpointUrl,
-    }));
+    expect(adapterFor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        endpointUrl: b.endpointUrl,
+      }),
+    );
   });
 
   it('rejects generation, destination, capability, credential and legacy LOCAL drift', async () => {
@@ -100,8 +101,11 @@ describe('Cognition exact model resolver', () => {
       permissionId: 'grant-a',
       permissionGeneration: 1,
       permissionScope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: 'a', profileGeneration: 1,
-        modelRole: 'LLM', modelPurpose: 'COGNITION_INTERPRETATION',
+        processingLocation: 'REMOTE',
+        provider: 'a',
+        profileGeneration: 1,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
         destinationFingerprint: modelDestinationFingerprint(destinationA),
       }),
       modelRole: 'LLM' as const,
@@ -116,21 +120,25 @@ describe('Cognition exact model resolver', () => {
     expect(await resolver({ ...base, destinationFingerprint: modelDestinationFingerprint(destinationB) })).toBeNull();
     expect(await resolver({ ...base, capabilityFingerprint: `sha256:${'f'.repeat(64)}` })).toBeNull();
     expect(await resolver(base)).toBeNull();
-    expect(await resolver({
-      generation: 1,
-      matchedPermissionIds: ['grant-a'],
-      providerId: 'a',
-      profileGeneration: 1,
-      processingLocation: 'REMOTE',
-      destinationFingerprint: modelDestinationFingerprint(destinationA),
-      capabilityFingerprint: a.capabilityFingerprint!,
-    })).toBeNull();
-    expect(await resolver({
-      generation: 1,
-      matchedPermissionIds: ['grant-local'],
-      providerId: 'legacy-local',
-      profileGeneration: 1,
-      processingLocation: 'LOCAL',
-    })).toBeNull();
+    expect(
+      await resolver({
+        generation: 1,
+        matchedPermissionIds: ['grant-a'],
+        providerId: 'a',
+        profileGeneration: 1,
+        processingLocation: 'REMOTE',
+        destinationFingerprint: modelDestinationFingerprint(destinationA),
+        capabilityFingerprint: a.capabilityFingerprint!,
+      }),
+    ).toBeNull();
+    expect(
+      await resolver({
+        generation: 1,
+        matchedPermissionIds: ['grant-local'],
+        providerId: 'legacy-local',
+        profileGeneration: 1,
+        processingLocation: 'LOCAL',
+      }),
+    ).toBeNull();
   });
 });

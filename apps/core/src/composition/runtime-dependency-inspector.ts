@@ -33,7 +33,10 @@ function rpaths(output: string): readonly string[] {
 }
 
 function dependencies(output: string): readonly string[] {
-  const lines = output.split('\n').slice(1).filter((line) => line.trim().length > 0);
+  const lines = output
+    .split('\n')
+    .slice(1)
+    .filter((line) => line.trim().length > 0);
   return lines.map((line) => {
     const match = /^\s*(\S+) \(compatibility version [^)]+, current version [^)]+\)$/u.exec(line);
     if (match?.[1] === undefined) throw invalid('Mach-O dependency listing is malformed');
@@ -50,8 +53,7 @@ function expandToken(value: string, loaderDirectory: string, executableDirectory
   throw invalid(`unknown Mach-O path token: ${value}`);
 }
 
-const isSystemDependency = (path: string): boolean => path.startsWith('/usr/lib/')
-  || path.startsWith('/System/Library/Frameworks/');
+const isSystemDependency = (path: string): boolean => path.startsWith('/usr/lib/') || path.startsWith('/System/Library/Frameworks/');
 const isWithin = (root: string, path: string): boolean => {
   const fromRoot = relative(root, path);
   return fromRoot === '' || (fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot));
@@ -73,9 +75,15 @@ export function inspectMacosRuntimeDependencies(input: {
   const resolved = dependencies(runner('-L', executable)).map((dependency) => {
     if (!dependency.startsWith('@rpath/')) return expandToken(dependency, loaderDirectory, executableDirectory);
     const suffix = dependency.slice('@rpath/'.length);
-    const matches = searchRoots.map((searchRoot) => resolve(searchRoot, suffix)).filter((candidate) => {
-      try { return lstatSync(candidate).isFile(); } catch { return false; }
-    });
+    const matches = searchRoots
+      .map((searchRoot) => resolve(searchRoot, suffix))
+      .filter((candidate) => {
+        try {
+          return lstatSync(candidate).isFile();
+        } catch {
+          return false;
+        }
+      });
     if (matches.length !== 1) throw invalid(`Mach-O @rpath dependency is not uniquely resolved: ${dependency}`);
     return matches[0]!;
   });

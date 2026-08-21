@@ -68,17 +68,19 @@ describe('bounded physical display cache', () => {
     expect(displayCacheKey(baseKey)).not.toBe(displayCacheKey({ ...baseKey, generation: 5 }));
     expect(displayCacheKey(baseKey)).not.toBe(displayCacheKey({ ...baseKey, permissionGeneration: 9 }));
     expect(displayCacheKey(baseKey)).not.toBe(displayCacheKey({ ...baseKey, deletionGeneration: 4 }));
-    await expect(cache.readMatching<{ rows: string[] }>({
-      installation: baseKey.installation,
-      userId: baseKey.userId,
-      space: baseKey.space,
-      queryKey: baseKey.queryKey,
-      generation: baseKey.generation,
-      permissionGeneration: baseKey.permissionGeneration,
-      deletionGeneration: baseKey.deletionGeneration,
-      schemaVersion: baseKey.schemaVersion,
-      watermark: baseKey.watermark,
-    })).resolves.toMatchObject({ value: { rows: ['first'] } });
+    await expect(
+      cache.readMatching<{ rows: string[] }>({
+        installation: baseKey.installation,
+        userId: baseKey.userId,
+        space: baseKey.space,
+        queryKey: baseKey.queryKey,
+        generation: baseKey.generation,
+        permissionGeneration: baseKey.permissionGeneration,
+        deletionGeneration: baseKey.deletionGeneration,
+        schemaVersion: baseKey.schemaVersion,
+        watermark: baseKey.watermark,
+      }),
+    ).resolves.toMatchObject({ value: { rows: ['first'] } });
   });
 
   it('resolves the latest exact query without enumerating every cached record', async () => {
@@ -87,30 +89,35 @@ describe('bounded physical display cache', () => {
     await cache.write(baseKey, { rows: ['first'] });
     backend.denyEnumeration = true;
 
-    await expect(cache.readMatching<{ rows: string[] }>({
-      installation: baseKey.installation,
-      userId: baseKey.userId,
-      space: baseKey.space,
-      queryKey: baseKey.queryKey,
-      generation: baseKey.generation,
-      permissionGeneration: baseKey.permissionGeneration,
-      deletionGeneration: baseKey.deletionGeneration,
-      schemaVersion: baseKey.schemaVersion,
-      watermark: baseKey.watermark,
-    })).resolves.toMatchObject({ value: { rows: ['first'] } });
+    await expect(
+      cache.readMatching<{ rows: string[] }>({
+        installation: baseKey.installation,
+        userId: baseKey.userId,
+        space: baseKey.space,
+        queryKey: baseKey.queryKey,
+        generation: baseKey.generation,
+        permissionGeneration: baseKey.permissionGeneration,
+        deletionGeneration: baseKey.deletionGeneration,
+        schemaVersion: baseKey.schemaVersion,
+        watermark: baseKey.watermark,
+      }),
+    ).resolves.toMatchObject({ value: { rows: ['first'] } });
   });
 
   it('physically removes old generations, installations and expired records', async () => {
     let nowMs = 1_000;
     const cache = new IndexedDisplayCache(new InMemoryDisplayCacheBackend(), () => nowMs);
     await cache.write(baseKey, { rows: ['old'] });
-    await cache.write({
-      ...baseKey,
-      generation: 5,
-      permissionGeneration: 9,
-      deletionGeneration: 4,
-      watermark: 5,
-    }, { rows: ['current'] });
+    await cache.write(
+      {
+        ...baseKey,
+        generation: 5,
+        permissionGeneration: 9,
+        deletionGeneration: 4,
+        watermark: 5,
+      },
+      { rows: ['current'] },
+    );
     expect(await cache.stats()).toEqual({ records: 1, bytes: 20 });
 
     await cache.write({ ...baseKey, installation: 'http://old.localhost:1/' }, { rows: ['other'] });
@@ -167,8 +174,7 @@ describe('bounded physical display cache', () => {
 
   it('enforces the per-entry byte cap before touching storage', async () => {
     const cache = new IndexedDisplayCache(new InMemoryDisplayCacheBackend());
-    await expect(cache.write(baseKey, { payload: 'x'.repeat(512 * 1024) }))
-      .rejects.toBeInstanceOf(DisplayCacheEntryTooLarge);
+    await expect(cache.write(baseKey, { payload: 'x'.repeat(512 * 1024) })).rejects.toBeInstanceOf(DisplayCacheEntryTooLarge);
     expect(await cache.stats()).toEqual({ records: 0, bytes: 0 });
   });
 

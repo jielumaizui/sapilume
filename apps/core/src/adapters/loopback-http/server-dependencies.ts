@@ -17,10 +17,7 @@ import type { GlobalDiscoveryReadModel } from '../../support/read-models/global-
 import type { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
 import type { ContextPort } from '../../modules/context/context-contract.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
-import type {
-  ApplicationAdmissionGate,
-  ApplicationExclusiveAdmission,
-} from '../../support/request-quiescence.js';
+import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../../support/request-quiescence.js';
 import type { SessionEndWatcher } from '../codex/codex-session-end-watcher.js';
 import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { CodexAgentAdapter } from '../codex/codex-agent-adapter.js';
@@ -47,9 +44,7 @@ export interface BackupRestoreRoutes {
   create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
   restore(
     input: { path: string },
-    runExclusive: <T>(
-      operation: (admission: ApplicationExclusiveAdmission) => Promise<T>,
-    ) => Promise<T>,
+    runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
   ): Promise<{
     restored: true;
     backup: BackupRestorePreview;
@@ -94,13 +89,7 @@ export interface ControlCenterServerOptions {
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;
-  context: Pick<
-    ContextPort,
-    | 'explain'
-    | 'latestPackForCognition'
-    | 'qualifyEvidenceAnswer'
-    | 'evidenceAnswerQualificationStatus'
-  >;
+  context: Pick<ContextPort, 'explain' | 'latestPackForCognition' | 'qualifyEvidenceAnswer' | 'evidenceAnswerQualificationStatus'>;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;

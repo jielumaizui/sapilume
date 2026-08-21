@@ -52,7 +52,10 @@ function planDigest(plan: Omit<LifecycleDeleteDataPlan, 'authorizationDigest'>):
 export class InstallationLifecycleDeleteData {
   private readonly store: InstallationLifecycleStore;
 
-  constructor(private readonly layout: InstallLayout, private readonly launcher: CoreServiceController) {
+  constructor(
+    private readonly layout: InstallLayout,
+    private readonly launcher: CoreServiceController,
+  ) {
     this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
   }
 
@@ -87,8 +90,11 @@ export class InstallationLifecycleDeleteData {
         current = this.bindAuthorizedArtifact(current, baton, plan);
         operation = this.operation(current);
       }
-      if (operation.phasePayload.phase !== 'DELETE_AUTHORIZED'
-        && operation.phasePayload.phase !== 'DATA_DELETED' && operation.phasePayload.phase !== 'FINALIZING') {
+      if (
+        operation.phasePayload.phase !== 'DELETE_AUTHORIZED' &&
+        operation.phasePayload.phase !== 'DATA_DELETED' &&
+        operation.phasePayload.phase !== 'FINALIZING'
+      ) {
         throw invalid(`delete-data authorization cannot resume from ${operation.phasePayload.phase}`);
       }
     } finally {
@@ -137,7 +143,9 @@ export class InstallationLifecycleDeleteData {
             installationState: { mode: 'UNINSTALLED_DATA_DELETED', activePair: null, retainedDataGeneration: null },
             applicationBarrier: {
               ...value.launcherControl.applicationBarrier,
-              mode: 'CLOSED', reason: 'UNINSTALLED_DATA_DELETED', sinceMs: Date.now(),
+              mode: 'CLOSED',
+              reason: 'UNINSTALLED_DATA_DELETED',
+              sinceMs: Date.now(),
             },
           },
         }));
@@ -164,18 +172,27 @@ export class InstallationLifecycleDeleteData {
 
   private planFrom(current: Payload, sourceStoreRevision: number): LifecycleDeleteDataPlan {
     const state = current.launcherControl.installationState;
-    if (state.mode !== 'UNINSTALLED_DATA_RETAINED' || current.launcherControl.launcherView !== null
-      || current.coordinatorPayload.serviceRef !== null || current.coordinatorPayload.credentialRefs.length !== 0
-      || current.coordinatorPayload.externalAssets !== null || current.coordinatorPayload.externalEffects.length !== 0
-      || this.launcher.readInstalledDefinition() !== null) {
+    if (
+      state.mode !== 'UNINSTALLED_DATA_RETAINED' ||
+      current.launcherControl.launcherView !== null ||
+      current.coordinatorPayload.serviceRef !== null ||
+      current.coordinatorPayload.credentialRefs.length !== 0 ||
+      current.coordinatorPayload.externalAssets !== null ||
+      current.coordinatorPayload.externalEffects.length !== 0 ||
+      this.launcher.readInstalledDefinition() !== null
+    ) {
       throw invalid('delete-data planning requires one clean retained installation with no native service');
     }
     const retained = state.retainedDataGeneration;
     const roots = current.coordinatorPayload.roots;
-    if (roots.installationRoot !== this.layout.installationRoot || roots.controlRoot !== this.layout.controlRoot
-      || roots.generationsRoot !== this.layout.generationsRoot || roots.managedOutputRoot !== this.layout.managedOutputRoot
-      || roots.operationsRoot !== join(this.layout.controlRoot, 'operations')
-      || retained.dataDir !== join(this.layout.generationsRoot, 'data', retained.dataGenerationId)) {
+    if (
+      roots.installationRoot !== this.layout.installationRoot ||
+      roots.controlRoot !== this.layout.controlRoot ||
+      roots.generationsRoot !== this.layout.generationsRoot ||
+      roots.managedOutputRoot !== this.layout.managedOutputRoot ||
+      roots.operationsRoot !== join(this.layout.controlRoot, 'operations') ||
+      retained.dataDir !== join(this.layout.generationsRoot, 'data', retained.dataGenerationId)
+    ) {
       throw invalid('retained data is outside the bound lifecycle layout');
     }
     verifyRootIdentityV1(retained.dataDir, retained.dataDirIdentity, invalid);
@@ -194,11 +211,7 @@ export class InstallationLifecycleDeleteData {
     return Object.freeze({ ...base, authorizationDigest: planDigest(base) });
   }
 
-  private beginPreparing(
-    initial: Payload,
-    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
-    plan: LifecycleDeleteDataPlan,
-  ): Payload {
+  private beginPreparing(initial: Payload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, plan: LifecycleDeleteDataPlan): Payload {
     const operationId = randomUUID();
     const sourceStateRef = { storeRevision: plan.sourceStoreRevision, stateSha256: plan.sourceStateSha256 };
     const preparing = this.store.compareAndSwap(initial.launcherControl.storeRevision, baton, (current) => ({
@@ -211,11 +224,17 @@ export class InstallationLifecycleDeleteData {
       coordinatorPayload: {
         ...current.coordinatorPayload,
         currentOperation: {
-          operationId, kind: 'UNINSTALL',
+          operationId,
+          kind: 'UNINSTALL',
           phasePayload: {
-            schema: 'UNINSTALL_PHASE_V1', phase: 'PREPARING', uninstallMode: 'DELETE_DATA',
-            baseStoreRevision: initial.launcherControl.storeRevision, operationArtifact: null,
-            sourceStateRef, retainedSnapshotRef: null, deletionAuthorizationDigest: plan.authorizationDigest,
+            schema: 'UNINSTALL_PHASE_V1',
+            phase: 'PREPARING',
+            uninstallMode: 'DELETE_DATA',
+            baseStoreRevision: initial.launcherControl.storeRevision,
+            operationArtifact: null,
+            sourceStateRef,
+            retainedSnapshotRef: null,
+            deletionAuthorizationDigest: plan.authorizationDigest,
           },
         },
       },
@@ -223,28 +242,39 @@ export class InstallationLifecycleDeleteData {
     return preparing;
   }
 
-  private bindAuthorizedArtifact(
-    preparing: Payload,
-    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
-    plan: LifecycleDeleteDataPlan,
-  ): Payload {
+  private bindAuthorizedArtifact(preparing: Payload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, plan: LifecycleDeleteDataPlan): Payload {
     const operation = this.operation(preparing);
-    if (operation.phasePayload.phase !== 'PREPARING' || operation.phasePayload.operationArtifact !== null
-      || operation.phasePayload.baseStoreRevision !== plan.sourceStoreRevision
-      || operation.phasePayload.sourceStateRef.stateSha256 !== plan.sourceStateSha256) {
+    if (
+      operation.phasePayload.phase !== 'PREPARING' ||
+      operation.phasePayload.operationArtifact !== null ||
+      operation.phasePayload.baseStoreRevision !== plan.sourceStoreRevision ||
+      operation.phasePayload.sourceStateRef.stateSha256 !== plan.sourceStateSha256
+    ) {
       throw invalid('delete-data artifact publication context changed');
     }
-    const deletionPlan = buildLifecycleActionPlan('deletion-plan.scj1', [{
-      ownerKind: 'DATA', actionKind: 'DELETE', objectRef: plan.dataDir,
-      before: lifecycleStateBytes(inventoryBytes(plan.files)),
-    }]);
-    const facts = lifecycleArtifactEntry('facts.scj1', 'UNINSTALL_FACTS_V1', scj1({
-      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'DELETE_DATA',
-      deletionPlanRef: lifecycleArtifactEntryRef(deletionPlan.plan),
-      deletionAuthorizationDigest: plan.authorizationDigest,
-    }));
+    const deletionPlan = buildLifecycleActionPlan('deletion-plan.scj1', [
+      {
+        ownerKind: 'DATA',
+        actionKind: 'DELETE',
+        objectRef: plan.dataDir,
+        before: lifecycleStateBytes(inventoryBytes(plan.files)),
+      },
+    ]);
+    const facts = lifecycleArtifactEntry(
+      'facts.scj1',
+      'UNINSTALL_FACTS_V1',
+      scj1({
+        schema: 'UNINSTALL_FACTS_V1',
+        operationId: operation.operationId,
+        uninstallMode: 'DELETE_DATA',
+        deletionPlanRef: lifecycleArtifactEntryRef(deletionPlan.plan),
+        deletionAuthorizationDigest: plan.authorizationDigest,
+      }),
+    );
     const artifact = publishLifecycleOperationArtifact({
-      operationId: operation.operationId, kind: 'UNINSTALL', operationsRoot: preparing.coordinatorPayload.roots.operationsRoot,
+      operationId: operation.operationId,
+      kind: 'UNINSTALL',
+      operationsRoot: preparing.coordinatorPayload.roots.operationsRoot,
       entries: [facts, deletionPlan.plan, ...deletionPlan.states],
       platform: plan.dataDirIdentity.platform,
     });
@@ -253,7 +283,10 @@ export class InstallationLifecycleDeleteData {
       launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
       coordinatorPayload: {
         ...current.coordinatorPayload,
-        currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase: 'DELETE_AUTHORIZED', operationArtifact: artifact } },
+        currentOperation: {
+          ...operation,
+          phasePayload: { ...operation.phasePayload, phase: 'DELETE_AUTHORIZED', operationArtifact: artifact },
+        },
       },
     }));
   }
@@ -262,29 +295,40 @@ export class InstallationLifecycleDeleteData {
     const artifact = operation.phasePayload.operationArtifact;
     if (artifact === null) throw invalid('delete-data artifact is absent');
     const facts = readLifecycleOperationFacts({
-      descriptor: artifact, operationId: operation.operationId, kind: 'UNINSTALL',
+      descriptor: artifact,
+      operationId: operation.operationId,
+      kind: 'UNINSTALL',
       operationsRoot: current.coordinatorPayload.roots.operationsRoot,
     });
     if (facts['deletionAuthorizationDigest'] !== operation.phasePayload.deletionAuthorizationDigest) {
       throw invalid('delete-data facts differ from their phase');
     }
     const actions = readLifecycleActionPlan({
-      descriptor: artifact, operationId: operation.operationId, kind: 'UNINSTALL',
-      operationsRoot: current.coordinatorPayload.roots.operationsRoot, planRef: facts['deletionPlanRef'],
+      descriptor: artifact,
+      operationId: operation.operationId,
+      kind: 'UNINSTALL',
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+      planRef: facts['deletionPlanRef'],
     });
     const action = actions.length === 1 ? actions[0] : undefined;
     if (action?.ownerKind !== 'DATA' || action.actionKind !== 'DELETE' || action.before === null) {
       throw invalid('delete-data action denominator is invalid');
     }
     const state = current.launcherControl.installationState;
-    if (state.mode !== 'UNINSTALLED_DATA_RETAINED' || action.objectRef !== state.retainedDataGeneration.dataDir
-      || sha256Bytes(scj1(state)) !== operation.phasePayload.sourceStateRef.stateSha256) {
+    if (
+      state.mode !== 'UNINSTALLED_DATA_RETAINED' ||
+      action.objectRef !== state.retainedDataGeneration.dataDir ||
+      sha256Bytes(scj1(state)) !== operation.phasePayload.sourceStateRef.stateSha256
+    ) {
       throw invalid('retained source changed after authorization');
     }
     if (!existsSync(action.objectRef)) return;
     verifyRootIdentityV1(action.objectRef, state.retainedDataGeneration.dataDirIdentity, invalid);
     const expected = parseCanonicalJsonScj1(Buffer.from(action.before).toString('utf8'), invalid);
-    const actual = { schema: 'DATA_GENERATION_DELETE_INVENTORY_V1', files: walkArtifactFilesV1({ root: action.objectRef, invalid }) };
+    const actual = {
+      schema: 'DATA_GENERATION_DELETE_INVENTORY_V1',
+      files: walkArtifactFilesV1({ root: action.objectRef, invalid }),
+    };
     if (canonicalJsonScj1(expected, invalid) !== canonicalJsonScj1(actual, invalid)) {
       throw invalid('data generation changed after authorization');
     }
@@ -293,8 +337,11 @@ export class InstallationLifecycleDeleteData {
 
   private operation(current: Payload): DeleteOperation {
     const operation = current.coordinatorPayload.currentOperation;
-    if (operation?.kind !== 'UNINSTALL' || operation.phasePayload.uninstallMode !== 'DELETE_DATA'
-      || current.launcherControl.operationControl?.operationId !== operation.operationId) {
+    if (
+      operation?.kind !== 'UNINSTALL' ||
+      operation.phasePayload.uninstallMode !== 'DELETE_DATA' ||
+      current.launcherControl.operationControl?.operationId !== operation.operationId
+    ) {
       throw invalid('delete-data operation is absent or changed');
     }
     return operation;
@@ -314,7 +361,12 @@ export class InstallationLifecycleDeleteData {
         launcherControl: {
           ...base.launcherControl,
           storeRevision: value.launcherControl.storeRevision + 1,
-          operationControl: { operationId: operation.operationId, kindToken: 'UNINSTALL', status: 'RUNNING', updatedAtMs: Date.now() },
+          operationControl: {
+            operationId: operation.operationId,
+            kindToken: 'UNINSTALL',
+            status: 'RUNNING',
+            updatedAtMs: Date.now(),
+          },
         },
         coordinatorPayload: {
           ...base.coordinatorPayload,
@@ -324,25 +376,27 @@ export class InstallationLifecycleDeleteData {
     });
   }
 
-  private finalize(
-    current: Payload,
-    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
-    operation: DeleteOperation,
-  ): void {
+  private finalize(current: Payload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, operation: DeleteOperation): void {
     this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const finalStoreRevision = value.launcherControl.storeRevision + 1;
       return {
         ...value,
         launcherControl: {
-          ...value.launcherControl, storeRevision: finalStoreRevision,
-          operationalHealth: 'HEALTHY', operationControl: null,
+          ...value.launcherControl,
+          storeRevision: finalStoreRevision,
+          operationalHealth: 'HEALTHY',
+          operationControl: null,
         },
         coordinatorPayload: {
           ...value.coordinatorPayload,
           currentOperation: null,
           terminalReceipts: appendLifecycleTerminalReceipt(value.coordinatorPayload.terminalReceipts, {
-            schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1', operationId: operation.operationId,
-            kind: 'UNINSTALL', outcome: 'COMPLETED', completedAtMs: Date.now(), finalStoreRevision,
+            schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1',
+            operationId: operation.operationId,
+            kind: 'UNINSTALL',
+            outcome: 'COMPLETED',
+            completedAtMs: Date.now(),
+            finalStoreRevision,
             summaryCode: 'UNINSTALL_DATA_DELETED',
           }),
         },

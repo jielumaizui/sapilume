@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteDataLifecyclePortableExportRepository } from './data-lifecycle-portable-export-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -34,14 +29,16 @@ describe('DataLifecycle portable export snapshot port', () => {
       { targetType: 'USER', targetKey: 'user-1', generation: 1, updatedAtMs: 11 },
       { targetType: 'source', targetKey: 'source-1', generation: 3, updatedAtMs: 10 },
     ]);
-    expect([...subject.deletionTombstones()]).toEqual([{
-      tombstoneId: 'tombstone-1',
-      targetType: 'source',
-      targetKey: 'source-1',
-      generation: 3,
-      sourceGeneration: 2,
-      sourceId: 'source-1',
-      createdAtMs: 12,
-    }]);
+    expect([...subject.deletionTombstones()]).toEqual([
+      {
+        tombstoneId: 'tombstone-1',
+        targetType: 'source',
+        targetKey: 'source-1',
+        generation: 3,
+        sourceGeneration: 2,
+        sourceId: 'source-1',
+        createdAtMs: 12,
+      },
+    ]);
   });
 });

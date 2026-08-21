@@ -1,13 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readSync,
-} from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArtifactPathV1, validateArtifactPathSetV1 } from './fs-target-discipline.js';
 
@@ -48,14 +40,16 @@ export function walkArtifactFilesV1(input: {
         pending.push({ absolute, components });
         continue;
       }
-      if (!metadata.isFile() || metadata.nlink !== 1n || metadata.size > BigInt(maximumFileBytes)) throw input.invalid('artifact inventory contains an unsupported, linked or oversized object');
+      if (!metadata.isFile() || metadata.nlink !== 1n || metadata.size > BigInt(maximumFileBytes))
+        throw input.invalid('artifact inventory contains an unsupported, linked or oversized object');
       const bytes = Number(metadata.size);
       if (!Number.isSafeInteger(bytes)) throw input.invalid('artifact file size is unsafe');
       totalBytes += bytes;
       if (files.length >= maximumFiles || totalBytes > maximumTotalBytes) throw input.invalid('artifact inventory exceeds its aggregate bound');
       const actualMode = Number(metadata.mode & 0o777n);
       const executable = input.executablePaths?.has(parsed.pathComparisonKey) ?? actualMode === 0o700;
-      if (process.platform !== 'win32' && actualMode !== (executable ? 0o700 : 0o600)) throw input.invalid('artifact file does not match SAPILUME_OWNER_ONLY_V1 mode');
+      if (process.platform !== 'win32' && actualMode !== (executable ? 0o700 : 0o600))
+        throw input.invalid('artifact file does not match SAPILUME_OWNER_ONLY_V1 mode');
       const hash = createHash('sha256');
       const fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
@@ -64,7 +58,7 @@ export function walkArtifactFilesV1(input: {
           throw input.invalid('artifact identity changed before hashing');
         }
         const chunk = Buffer.allocUnsafe(1024 * 1024);
-        for (let position = 0; position < bytes;) {
+        for (let position = 0; position < bytes; ) {
           const read = readSync(fd, chunk, 0, Math.min(chunk.length, bytes - position), position);
           if (read <= 0) throw input.invalid('artifact hashing made no progress');
           hash.update(chunk.subarray(0, read));
@@ -77,10 +71,18 @@ export function walkArtifactFilesV1(input: {
       if (after.dev !== metadata.dev || after.ino !== metadata.ino || after.size !== metadata.size || after.mtimeNs !== metadata.mtimeNs) {
         throw input.invalid('artifact identity changed during hashing');
       }
-      files.push({ path, bytes, sha256: hash.digest('hex'), modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644' });
+      files.push({
+        path,
+        bytes,
+        sha256: hash.digest('hex'),
+        modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644',
+      });
     }
   }
-  validateArtifactPathSetV1(files.map(({ path }) => path), input.invalid);
+  validateArtifactPathSetV1(
+    files.map(({ path }) => path),
+    input.invalid,
+  );
   return files.sort((left, right) => {
     const leftKey = parseArtifactPathV1(left.path, input.invalid).pathComparisonKey;
     const rightKey = parseArtifactPathV1(right.path, input.invalid).pathComparisonKey;

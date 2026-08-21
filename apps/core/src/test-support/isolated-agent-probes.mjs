@@ -5,98 +5,110 @@
  */
 export const ISOLATED_AGENT_PROBES = {
   codexProbe: {
-    probeCodex: () => Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
+    probeCodex: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        desktop: { version: null, error: null },
+        ideExtensionDetected: false,
+        ideExtensionError: null,
+        codexInstallationId: null,
+        codexInstallationIdError: null,
+      }),
   },
   codexPluginProbe: {
-    probeCodexPlugin: () => Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
+    probeCodexPlugin: () =>
+      Promise.resolve({
+        marketplaceRegistered: false,
+        marketplaceSource: null,
+        pluginRegistered: false,
+        cachePresent: false,
+        pluginInstalled: false,
+        pluginEnabled: false,
+        installedVersion: null,
+        mcpServerConfigured: false,
+        definitionDigest: null,
+        error: null,
+      }),
   },
   claudeCodeProbe: {
-    probeClaudeCode: () => Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
+    probeClaudeCode: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        installationId: null,
+        installationIdError: null,
+      }),
   },
   claudeCodeHookProbe: {
-    probeClaudeCodeHooks: () => Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
+    probeClaudeCodeHooks: () =>
+      Promise.resolve({
+        configured: false,
+        definitionDigest: null,
+        error: null,
+      }),
   },
   openCodeProbe: {
-    probeOpenCode: () => Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
+    probeOpenCode: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        installationId: null,
+        installationIdError: null,
+      }),
   },
   openCodePluginProbe: {
-    probeOpenCodePlugin: () => Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
+    probeOpenCodePlugin: () =>
+      Promise.resolve({
+        configured: false,
+        definitionDigest: null,
+        error: null,
+      }),
   },
   hermesProbe: {
-    probeHermes: () => Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
+    probeHermes: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        installationId: null,
+        installationIdError: null,
+      }),
   },
   hermesPluginProbe: {
-    probeHermesPlugin: () => Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      damaged: false,
-      error: null,
-    }),
+    probeHermesPlugin: () =>
+      Promise.resolve({
+        configured: false,
+        definitionDigest: null,
+        damaged: false,
+        error: null,
+      }),
   },
   clineProbe: {
-    probeCline: () => Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
+    probeCline: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        installationId: null,
+        installationIdError: null,
+      }),
   },
   clinePluginProbe: {
-    probeClinePlugin: () => Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
+    probeClinePlugin: () =>
+      Promise.resolve({
+        configured: false,
+        definitionDigest: null,
+        error: null,
+      }),
   },
   openClawProbe: {
-    probeOpenClaw: () => Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
+    probeOpenClaw: () =>
+      Promise.resolve({
+        cli: { version: null, error: null },
+        installationId: null,
+        installationIdError: null,
+      }),
   },
   openClawPluginProbe: {
-    probeOpenClawPlugin: () => Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
+    probeOpenClawPlugin: () =>
+      Promise.resolve({
+        configured: false,
+        definitionDigest: null,
+        error: null,
+      }),
   },
 };

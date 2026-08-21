@@ -15,17 +15,17 @@ const agent: ProviderAgentListEntry = providerAgentFixture({
   displayName: 'Codex',
   openGapCount: 1,
   observed: {
-      state: 'DETACHED',
-      reason: null,
-      surfaces: [],
-      integration: {
-        kind: 'codex-plugin',
-        displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
-        configurationName: { zh: 'MCP', en: 'MCP' },
-        installed: true,
-        version: '0.1.0',
-        configured: false,
-      },
+    state: 'DETACHED',
+    reason: null,
+    surfaces: [],
+    integration: {
+      kind: 'codex-plugin',
+      displayName: { zh: 'Sapilume 插件', en: 'Sapilume plugin' },
+      configurationName: { zh: 'MCP', en: 'MCP' },
+      installed: true,
+      version: '0.1.0',
+      configured: false,
+    },
   },
 });
 const session = sessionFixture();
@@ -46,13 +46,8 @@ describe('AgentInspectorContent', () => {
     container.remove();
   });
 
-  const renderInspector = async (
-    inspectedAgent: ProviderAgentListEntry,
-    dataUses: readonly DataUseOverview[] = session.dataUses,
-  ): Promise<void> => {
-    await act(async () => root.render(
-      <AgentInspectorContent agent={inspectedAgent} locale="en" dataUses={dataUses} />,
-    ));
+  const renderInspector = async (inspectedAgent: ProviderAgentListEntry, dataUses: readonly DataUseOverview[] = session.dataUses): Promise<void> => {
+    await act(async () => root.render(<AgentInspectorContent agent={inspectedAgent} locale="en" dataUses={dataUses} />));
   };
 
   it('renders adapter-owned integration and configuration truth', async () => {
@@ -111,21 +106,21 @@ describe('AgentInspectorContent', () => {
       if (overview.useKind !== 'NEW_CONVERSATION_CAPTURE' && overview.useKind !== 'CONTEXT_DELIVERY') {
         return overview;
       }
-      const scope = overview.useKind === 'CONTEXT_DELIVERY'
-        ? exactDataUseScope({ agent: 'registration-codex' })
-        : dataUseScopeAllAny();
+      const scope = overview.useKind === 'CONTEXT_DELIVERY' ? exactDataUseScope({ agent: 'registration-codex' }) : dataUseScopeAllAny();
       return {
         ...overview,
-        grants: [{
-          permissionId: `permission-${overview.useKind}`,
-          useKind: overview.useKind,
-          scope,
-          state: 'granted' as const,
-          generation: 1,
-          retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
-          createdAtMs: 1,
-          updatedAtMs: 1,
-        }],
+        grants: [
+          {
+            permissionId: `permission-${overview.useKind}`,
+            useKind: overview.useKind,
+            scope,
+            state: 'granted' as const,
+            generation: 1,
+            retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          },
+        ],
       };
     });
 

@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import {
-  HISTORY_EVENT_PAGE_MAX_BYTES,
-  type ConversationHistoryEvent,
-} from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { HISTORY_EVENT_PAGE_MAX_BYTES, type ConversationHistoryEvent } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   NormalizedConversationHistoryReader,
   type NormalizedConversationHistorySession,
@@ -15,7 +12,7 @@ export const HERMES_HISTORY_READER_ID = 'hermes-session-export';
 export const HERMES_HISTORY_READER_VERSION = 20_000;
 
 const MAX_EXPORT_MESSAGES = 20_000;
-const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - (8 * 1024);
+const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - 8 * 1024;
 
 export interface HermesHistoryTurn extends NormalizedConversationHistoryTurn {
   readonly role: 'USER' | 'ASSISTANT';
@@ -30,29 +27,23 @@ export interface HermesHistorySnapshot extends NormalizedConversationHistorySnap
 
 export interface HermesHistorySession extends NormalizedConversationHistorySession {}
 
-export interface HermesHistorySource extends NormalizedConversationHistorySource<
-  HermesHistorySession,
-  HermesHistoryTurn,
-  HermesHistorySnapshot
-> {}
+export interface HermesHistorySource extends NormalizedConversationHistorySource<HermesHistorySession, HermesHistoryTurn, HermesHistorySnapshot> {}
 
 function events(turn: HermesHistoryTurn): readonly ConversationHistoryEvent[] {
   if (turn.text === null) return [];
-  return [{
-    nativeTurnId: turn.nativeTurnId,
-    eventKind: turn.role === 'USER' ? 'USER_PROMPT_SUBMITTED' : 'ASSISTANT_STOP_OBSERVED',
-    payload: turn.text,
-    occurredAtMs: turn.occurredAtMs,
-    stopCycle: turn.role === 'ASSISTANT' ? 1 : null,
-  }];
+  return [
+    {
+      nativeTurnId: turn.nativeTurnId,
+      eventKind: turn.role === 'USER' ? 'USER_PROMPT_SUBMITTED' : 'ASSISTANT_STOP_OBSERVED',
+      payload: turn.text,
+      occurredAtMs: turn.occurredAtMs,
+      stopCycle: turn.role === 'ASSISTANT' ? 1 : null,
+    },
+  ];
 }
 
 /** Bounded reader for Hermes' documented public JSONL session export. */
-export class HermesConversationHistoryReader extends NormalizedConversationHistoryReader<
-  HermesHistorySession,
-  HermesHistoryTurn,
-  HermesHistorySnapshot
-> {
+export class HermesConversationHistoryReader extends NormalizedConversationHistoryReader<HermesHistorySession, HermesHistoryTurn, HermesHistorySnapshot> {
   constructor(source: HermesHistorySource) {
     super(source, {
       readerId: HERMES_HISTORY_READER_ID,
@@ -89,7 +80,10 @@ export function hermesExportSessionId(record: HermesExportRecord): string {
   return record.id;
 }
 
-function visibleText(content: string | null | undefined): { readonly text: string | null; readonly missingReason: string | null } {
+function visibleText(content: string | null | undefined): {
+  readonly text: string | null;
+  readonly missingReason: string | null;
+} {
   if (content === undefined || content === null) {
     return { text: null, missingReason: 'HERMES_EXPORT_VISIBLE_TEXT_UNAVAILABLE' };
   }

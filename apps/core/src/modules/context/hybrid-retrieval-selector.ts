@@ -1,13 +1,7 @@
-import type {
-  ContextCandidateSelection,
-  ContextCandidateSelectorPort,
-  LiveRetrievalVectorState,
-} from './context-contract.js';
+import type { ContextCandidateSelection, ContextCandidateSelectorPort, LiveRetrievalVectorState } from './context-contract.js';
 import type { EmbeddingQueryStage } from './embedding-query-stage.js';
 import type { ContextWorkerPool } from './context-worker-pool.js';
-import type {
-  RetrievalWorkerSelectionInput,
-} from './context-worker-pool.js';
+import type { RetrievalWorkerSelectionInput } from './context-worker-pool.js';
 import type { RerankerStage } from './reranker-stage.js';
 
 const QUERY_CHILD_RESERVE_MS = 250;
@@ -26,17 +20,17 @@ type RerankerPort = Pick<RerankerStage, 'rerank'>;
  * Remote query embedding is an optional child stage; all eligibility and both
  * local score lanes execute in the bounded readonly child. */
 export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
-  constructor(private readonly dependencies: {
-    readonly worker: RetrievalWorkerPort;
-    readonly embeddingQuery: EmbeddingQueryPort;
-    readonly reranker: RerankerPort;
-    readonly deadlineNowMs: () => number;
-    readonly wallNowMs: () => number;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly worker: RetrievalWorkerPort;
+      readonly embeddingQuery: EmbeddingQueryPort;
+      readonly reranker: RerankerPort;
+      readonly deadlineNowMs: () => number;
+      readonly wallNowMs: () => number;
+    },
+  ) {}
 
-  async select(
-    input: Parameters<ContextCandidateSelectorPort['select']>[0],
-  ): Promise<ContextCandidateSelection> {
+  async select(input: Parameters<ContextCandidateSelectorPort['select']>[0]): Promise<ContextCandidateSelection> {
     const vector = await this.prepareVector(input.queryText, input.deadlineMs, input.signal);
     const workerInput = {
       consumer: 'CONTEXT',
@@ -50,12 +44,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       vectorState: vector.state,
       vectorQuery: vector.prepared,
     } satisfies RetrievalWorkerSelectionInput;
-    return this.rerank(
-      workerInput,
-      await this.dependencies.worker.select(workerInput),
-      input.queryText,
-      input.signal,
-    );
+    return this.rerank(workerInput, await this.dependencies.worker.select(workerInput), input.queryText, input.signal);
   }
 
   async search(input: {
@@ -78,12 +67,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       vectorState: vector.state,
       vectorQuery: vector.prepared,
     } satisfies RetrievalWorkerSelectionInput;
-    return this.rerank(
-      workerInput,
-      await this.dependencies.worker.select(workerInput),
-      queryText,
-      input.signal,
-    );
+    return this.rerank(workerInput, await this.dependencies.worker.select(workerInput), queryText, input.signal);
   }
 
   close(): Promise<void> {
@@ -116,28 +100,35 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       queryText,
       deadlineMs: workerInput.deadlineMs,
       signal,
-      recheckEligibility: () => workerInput.consumer === 'CONTEXT'
-        ? this.dependencies.worker.recheck({
-          consumer: 'CONTEXT',
-          userId: workerInput.userId,
-          agentRegistrationId: workerInput.agentRegistrationId,
-          contextPermissionGeneration: workerInput.contextPermissionGeneration,
-          selection,
-          recheckedAtMs: this.dependencies.wallNowMs(),
-          deadlineMs: workerInput.deadlineMs,
-        })
-        : this.dependencies.worker.recheck({
-          consumer: 'GLOBAL_SEARCH',
-          userId: workerInput.userId,
-          selection,
-          recheckedAtMs: this.dependencies.wallNowMs(),
-          deadlineMs: workerInput.deadlineMs,
-        }),
+      recheckEligibility: () =>
+        workerInput.consumer === 'CONTEXT'
+          ? this.dependencies.worker.recheck({
+              consumer: 'CONTEXT',
+              userId: workerInput.userId,
+              agentRegistrationId: workerInput.agentRegistrationId,
+              contextPermissionGeneration: workerInput.contextPermissionGeneration,
+              selection,
+              recheckedAtMs: this.dependencies.wallNowMs(),
+              deadlineMs: workerInput.deadlineMs,
+            })
+          : this.dependencies.worker.recheck({
+              consumer: 'GLOBAL_SEARCH',
+              userId: workerInput.userId,
+              selection,
+              recheckedAtMs: this.dependencies.wallNowMs(),
+              deadlineMs: workerInput.deadlineMs,
+            }),
     });
   }
 }
 
 export function extractRetrievalTerms(text: string): string[] {
-  return [...new Set(text.normalize('NFC').toLocaleLowerCase().match(/[\p{L}\p{N}_-]{2,}/gu) ?? [])]
-    .slice(0, MAX_QUERY_TERMS);
+  return [
+    ...new Set(
+      text
+        .normalize('NFC')
+        .toLocaleLowerCase()
+        .match(/[\p{L}\p{N}_-]{2,}/gu) ?? [],
+    ),
+  ].slice(0, MAX_QUERY_TERMS);
 }

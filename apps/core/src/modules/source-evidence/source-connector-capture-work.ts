@@ -1,8 +1,4 @@
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceConnectorInboxRecord } from './source-evidence-contract.js';
 import type { SourceConnectorCapture } from './source-connector-capture.js';
 
@@ -35,10 +31,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   constructor(
     private readonly dependencies: {
       capture: SourceConnectorCapture;
-      drain: (input: {
-        inboxId: string;
-        claimToken: string;
-      }) => 'committed' | 'discarded' | 'failed-corrupt';
+      drain: (input: { inboxId: string; claimToken: string }) => 'committed' | 'discarded' | 'failed-corrupt';
       retryPolicy: SourceConnectorRetryPolicy;
       claimLeaseMs: number;
       terminalReceiptRetentionMs: number;
@@ -59,28 +52,19 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
   }
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    const purged = this.dependencies.capture.purgeTerminal(
-      Math.max(0, nowMs - this.dependencies.terminalReceiptRetentionMs),
-      100,
-    );
+    const purged = this.dependencies.capture.purgeTerminal(Math.max(0, nowMs - this.dependencies.terminalReceiptRetentionMs), 100);
     if (purged > 0) this.dependencies.onTerminalPurge?.();
-    return this.dependencies.capture
-      .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
-      .map((claimed) => ({
-        ownerId: this.participantId,
-        workId: claimed.record.inboxId,
-        claimToken: claimed.claimToken,
-        leaseUntilMs: claimed.leaseUntilMs,
-        deadlineMs: claimed.leaseUntilMs,
-      }));
+    return this.dependencies.capture.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => ({
+      ownerId: this.participantId,
+      workId: claimed.record.inboxId,
+      claimToken: claimed.claimToken,
+      leaseUntilMs: claimed.leaseUntilMs,
+      deadlineMs: claimed.leaseUntilMs,
+    }));
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
-    return this.dependencies.capture.renew(
-      claim.workId,
-      claim.claimToken,
-      leaseUntilMs,
-    );
+    return this.dependencies.capture.renew(claim.workId, claim.claimToken, leaseUntilMs);
   }
 
   async executeClaim(claim: OwnerWorkClaim, _signal: AbortSignal): Promise<void> {
@@ -112,11 +96,7 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
     }
     const attempts = row.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.dependencies.capture.fail(
-        claim.workId,
-        claim.claimToken,
-        failure.errorCode,
-      );
+      this.dependencies.capture.fail(claim.workId, claim.claimToken, failure.errorCode);
       this.dependencies.onTerminalFailure({
         inboxId: claim.workId,
         eventKind: row.eventKind,

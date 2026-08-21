@@ -1,18 +1,8 @@
 import JSZip from 'jszip';
-import {
-  SourceFileImportInvalid,
-  SourceFileImportUnsupported,
-} from '../modules/source-evidence/source-evidence-values.js';
+import { SourceFileImportInvalid, SourceFileImportUnsupported } from '../modules/source-evidence/source-evidence-values.js';
 import type { OfficeParserId } from '../modules/source-evidence/source-import-formats.js';
-import type {
-  OfficeParsePort,
-  SourceParseResult,
-} from '../modules/source-evidence/source-parsers.js';
-import {
-  OfficeParseInvalid,
-  OfficeParseNoTextLayer,
-  parseOfficeBlocks,
-} from '../modules/source-evidence/worker/office-worker-parsers.js';
+import type { OfficeParsePort, SourceParseResult } from '../modules/source-evidence/source-parsers.js';
+import { OfficeParseInvalid, OfficeParseNoTextLayer, parseOfficeBlocks } from '../modules/source-evidence/worker/office-worker-parsers.js';
 import { assembleOfficeCanonical } from '../modules/source-evidence/worker/office-worker-protocol.js';
 
 /**
@@ -28,11 +18,7 @@ export class InProcessOfficeParsePort implements OfficeParsePort {
       const parsed = await parseOfficeBlocks(parserId, originalBytes);
       const assembly = assembleOfficeCanonical(parsed.blocks, parsed.warnings);
       if (assembly.outcome !== 'OK') {
-        throw new OfficeParseInvalid(
-          assembly.outcome === 'EMPTY'
-            ? 'the file contains no importable text'
-            : 'the canonical text exceeds the 64 MiB budget',
-        );
+        throw new OfficeParseInvalid(assembly.outcome === 'EMPTY' ? 'the file contains no importable text' : 'the canonical text exceeds the 64 MiB budget');
       }
       return {
         canonicalBytes: assembly.canonical,
@@ -57,14 +43,16 @@ async function zipBytes(entries: Record<string, string | Uint8Array>): Promise<B
 
 /** Minimal valid DOCX: one w:p per entry, empty paragraphs included on purpose. */
 export async function buildDocx(paragraphs: readonly string[]): Promise<Buffer> {
-  const body = paragraphs
-    .map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`)
-    .join('');
+  const body = paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('');
+  const document = [
+    '<?xml version="1.0"?>',
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>',
+    body,
+    '</w:body></w:document>',
+  ].join('');
   return zipBytes({
-    '[Content_Types].xml':
-      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-    'word/document.xml':
-      `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    'word/document.xml': document,
   });
 }
 
@@ -87,27 +75,19 @@ export async function buildXlsx(sheets: readonly XlsxSheetSpec[]): Promise<Buffe
     }
   }
   const entries: Record<string, string> = {
-    '[Content_Types].xml':
-      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-    'xl/workbook.xml':
-      `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${
-        sheets.map((sheet, index) =>
-          `<sheet name="${sheet.name}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('')
-      }</sheets></workbook>`,
-    'xl/_rels/workbook.xml.rels':
-      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${
-        sheets.map((_, index) =>
-          `<Relationship Id="rId${index + 1}" Type="worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join('')
-      }</Relationships>`,
-    'xl/sharedStrings.xml':
-      `<?xml version="1.0"?><sst>${sharedStrings.map((text) => `<si><t>${text}</t></si>`).join('')}</sst>`,
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets
+      .map((sheet, index) => `<sheet name="${sheet.name}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`)
+      .join('')}</sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets
+      .map((_, index) => `<Relationship Id="rId${index + 1}" Type="worksheet" Target="worksheets/sheet${index + 1}.xml"/>`)
+      .join('')}</Relationships>`,
+    'xl/sharedStrings.xml': `<?xml version="1.0"?><sst>${sharedStrings.map((text) => `<si><t>${text}</t></si>`).join('')}</sst>`,
   };
   for (const [index, sheet] of sheets.entries()) {
-    entries[`xl/worksheets/sheet${index + 1}.xml`] =
-      `<?xml version="1.0"?><worksheet><sheetData>${
-        sheet.cells.map(([reference, text]) =>
-          `<c r="${reference}" t="s"><v>${sharedIndex.get(text)}</v></c>`).join('')
-      }</sheetData></worksheet>`;
+    entries[`xl/worksheets/sheet${index + 1}.xml`] = `<?xml version="1.0"?><worksheet><sheetData>${sheet.cells
+      .map(([reference, text]) => `<c r="${reference}" t="s"><v>${sharedIndex.get(text)}</v></c>`)
+      .join('')}</sheetData></worksheet>`;
   }
   return zipBytes(entries);
 }
@@ -119,25 +99,32 @@ export interface PptxSlideSpec {
 
 /** Minimal valid PPTX: slides in presentation order, one p:sp per shape. */
 export async function buildPptx(slides: readonly PptxSlideSpec[]): Promise<Buffer> {
+  const presentationPrefix = [
+    '<?xml version="1.0"?>',
+    '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"',
+    ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>',
+  ].join('');
   const entries: Record<string, string> = {
-    '[Content_Types].xml':
-      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-    'ppt/presentation.xml':
-      `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst>${
-        slides.map((_, index) => `<p:sldId id="${256 + index}" r:id="rId${index + 1}"/>`).join('')
-      }</p:sldIdLst></p:presentation>`,
-    'ppt/_rels/presentation.xml.rels':
-      `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${
-        slides.map((_, index) =>
-          `<Relationship Id="rId${index + 1}" Type="slide" Target="slides/slide${index + 1}.xml"/>`).join('')
-      }</Relationships>`,
+    '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    'ppt/presentation.xml': `${presentationPrefix}${slides
+      .map((_, index) => `<p:sldId id="${256 + index}" r:id="rId${index + 1}"/>`)
+      .join('')}</p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${slides
+      .map((_, index) => `<Relationship Id="rId${index + 1}" Type="slide" Target="slides/slide${index + 1}.xml"/>`)
+      .join('')}</Relationships>`,
   };
+  const slidePrefix = [
+    '<?xml version="1.0"?>',
+    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"',
+    ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>',
+  ].join('');
   for (const [index, slide] of slides.entries()) {
-    entries[`ppt/slides/slide${index + 1}.xml`] =
-      `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>${
-        slide.shapes.map(([name, text], shapeIndex) =>
-          `<p:sp><p:nvSpPr><p:cNvPr id="${shapeIndex + 2}" name="${name}"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`).join('')
-      }</p:spTree></p:cSld></p:sld>`;
+    entries[`ppt/slides/slide${index + 1}.xml`] = `${slidePrefix}${slide.shapes
+      .map(
+        ([name, text], shapeIndex) =>
+          `<p:sp><p:nvSpPr><p:cNvPr id="${shapeIndex + 2}" name="${name}"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`,
+      )
+      .join('')}</p:spTree></p:cSld></p:sld>`;
   }
   return zipBytes(entries);
 }
@@ -145,10 +132,13 @@ export async function buildPptx(slides: readonly PptxSlideSpec[]): Promise<Buffe
 /** Adds one external relationship to an existing OOXML zip buffer. */
 export async function withExternalRelationship(archive: Buffer, part: string): Promise<Buffer> {
   const zip = await JSZip.loadAsync(archive);
-  zip.file(
-    part,
-    '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdX" Type="image" Target="https://evil.example/track.png" TargetMode="External"/></Relationships>',
-  );
+  const relationship = [
+    '<?xml version="1.0"?>',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+    '<Relationship Id="rIdX" Type="image" Target="https://evil.example/track.png" TargetMode="External"/>',
+    '</Relationships>',
+  ].join('');
+  zip.file(part, relationship);
   return Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
 }
 

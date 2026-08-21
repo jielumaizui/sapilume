@@ -1,15 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  readdirSync,
-  realpathSync,
-} from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,16 +76,41 @@ function listedRegularFiles(root, relativePath = '') {
 }
 
 function receiptBytes(receipt) {
-  const token = `{"arch":${JSON.stringify(receipt.toolchainRootToken.arch)},"canonicalPathSha256":${JSON.stringify(receipt.toolchainRootToken.canonicalPathSha256)},"platform":${JSON.stringify(receipt.toolchainRootToken.platform)},"schema":"TOOLCHAIN_ROOT_TOKEN_V1"}`;
-  return Buffer.from(
-    `{"arch":${JSON.stringify(receipt.arch)},"nodeArtifactName":${JSON.stringify(receipt.nodeArtifactName)},"nodeArtifactSha256":${JSON.stringify(receipt.nodeArtifactSha256)},"nodeExecutableRelative":${JSON.stringify(receipt.nodeExecutableRelative)},"nodeExecutableSha256":${JSON.stringify(receipt.nodeExecutableSha256)},"nodeVersion":${JSON.stringify(receipt.nodeVersion)},"platform":${JSON.stringify(receipt.platform)},"pnpmArtifactBytes":${receipt.pnpmArtifactBytes},"pnpmArtifactIntegrity":${JSON.stringify(receipt.pnpmArtifactIntegrity)},"pnpmArtifactName":${JSON.stringify(receipt.pnpmArtifactName)},"pnpmArtifactSha256":${JSON.stringify(receipt.pnpmArtifactSha256)},"pnpmEntrypointRelative":${JSON.stringify(receipt.pnpmEntrypointRelative)},"pnpmEntrypointSha256":${JSON.stringify(receipt.pnpmEntrypointSha256)},"pnpmInventoryDigest":${JSON.stringify(receipt.pnpmInventoryDigest)},"pnpmVersion":${JSON.stringify(receipt.pnpmVersion)},"runtimeInventoryDigest":${JSON.stringify(receipt.runtimeInventoryDigest)},"schema":"NODE_TOOLCHAIN_RECEIPT_V1","toolchainInventoryDigest":${JSON.stringify(receipt.toolchainInventoryDigest)},"toolchainRootToken":${token}}`,
-    'utf8',
-  );
+  const token = [
+    `{"arch":${JSON.stringify(receipt.toolchainRootToken.arch)}`,
+    `,"canonicalPathSha256":${JSON.stringify(receipt.toolchainRootToken.canonicalPathSha256)}`,
+    `,"platform":${JSON.stringify(receipt.toolchainRootToken.platform)}`,
+    ',"schema":"TOOLCHAIN_ROOT_TOKEN_V1"}',
+  ].join('');
+  const fields = [
+    `{"arch":${JSON.stringify(receipt.arch)}`,
+    `,"nodeArtifactName":${JSON.stringify(receipt.nodeArtifactName)}`,
+    `,"nodeArtifactSha256":${JSON.stringify(receipt.nodeArtifactSha256)}`,
+    `,"nodeExecutableRelative":${JSON.stringify(receipt.nodeExecutableRelative)}`,
+    `,"nodeExecutableSha256":${JSON.stringify(receipt.nodeExecutableSha256)}`,
+    `,"nodeVersion":${JSON.stringify(receipt.nodeVersion)}`,
+    `,"platform":${JSON.stringify(receipt.platform)}`,
+    `,"pnpmArtifactBytes":${receipt.pnpmArtifactBytes}`,
+    `,"pnpmArtifactIntegrity":${JSON.stringify(receipt.pnpmArtifactIntegrity)}`,
+    `,"pnpmArtifactName":${JSON.stringify(receipt.pnpmArtifactName)}`,
+    `,"pnpmArtifactSha256":${JSON.stringify(receipt.pnpmArtifactSha256)}`,
+    `,"pnpmEntrypointRelative":${JSON.stringify(receipt.pnpmEntrypointRelative)}`,
+    `,"pnpmEntrypointSha256":${JSON.stringify(receipt.pnpmEntrypointSha256)}`,
+    `,"pnpmInventoryDigest":${JSON.stringify(receipt.pnpmInventoryDigest)}`,
+    `,"pnpmVersion":${JSON.stringify(receipt.pnpmVersion)}`,
+    `,"runtimeInventoryDigest":${JSON.stringify(receipt.runtimeInventoryDigest)}`,
+    ',"schema":"NODE_TOOLCHAIN_RECEIPT_V1"',
+    `,"toolchainInventoryDigest":${JSON.stringify(receipt.toolchainInventoryDigest)}`,
+    `,"toolchainRootToken":${token}}`,
+  ];
+  return Buffer.from(fields.join(''), 'utf8');
 }
 
 async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
   let networkHits = 0;
-  const sentinel = createServer(() => { networkHits += 1; });
+  const sentinel = createServer(() => {
+    networkHits += 1;
+  });
   await new Promise((resolveListen, rejectListen) => {
     sentinel.once('error', rejectListen);
     sentinel.listen(0, '127.0.0.1', resolveListen);
@@ -122,8 +138,12 @@ async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-      child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+      child.stdout.on('data', (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
       child.once('error', rejectResult);
       child.once('close', (code) => resolveResult({ code, stdout, stderr }));
     });
@@ -148,21 +168,26 @@ async function main() {
   if (rootRelative.startsWith('..')) fail('published Node runtime escaped the repository-local toolchain root');
   const nodeExecutableRelative = runtimeNodeRelativePath(process.platform);
   const runtimeFiles = [fileDescriptor(toolchainRoot, nodeExecutableRelative, 'EXECUTABLE_0755')];
-  const discoveredPnpmFiles = listedRegularFiles(join(toolchainRoot, 'pnpm'))
-    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  const discoveredPnpmFiles = listedRegularFiles(join(toolchainRoot, 'pnpm')).sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
   if (discoveredPnpmFiles.length !== 1087 || !discoveredPnpmFiles.includes('bin/pnpm.cjs') || !discoveredPnpmFiles.includes('dist/pnpm.cjs')) {
     fail('published pnpm inventory does not match the approved bounded file set');
   }
   const pnpmFiles = discoveredPnpmFiles.map((path) => fileDescriptor(toolchainRoot, `pnpm/${path}`, 'REGULAR_0644'));
-  const expectedInventory = toolchainInventoryBytes({ platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles });
+  const expectedInventory = toolchainInventoryBytes({
+    platform: process.platform,
+    arch: process.arch,
+    runtimeFiles,
+    pnpmFiles,
+  });
   const storedInventory = readFileSync(join(toolchainRoot, 'inventory.scj1'));
   if (!storedInventory.equals(expectedInventory)) fail('published toolchain inventory does not match a nofollow rebuild');
   if (pnpmFiles.find((file) => file.path === 'pnpm/bin/pnpm.cjs')?.sha256 !== PNPM_ARTIFACT.entrypointSha256) {
     fail('published pnpm entrypoint hash drifted');
   }
   const rootFiles = listedRegularFiles(toolchainRoot).sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
-  const expectedFiles = ['inventory.scj1', ...runtimeFiles.map((file) => file.path), ...pnpmFiles.map((file) => file.path)]
-    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  const expectedFiles = ['inventory.scj1', ...runtimeFiles.map((file) => file.path), ...pnpmFiles.map((file) => file.path)].sort((left, right) =>
+    Buffer.compare(Buffer.from(left), Buffer.from(right)),
+  );
   if (rootFiles.join('\n') !== expectedFiles.join('\n')) fail('published toolchain contains extra or missing files');
   const runtimeInventoryDigest = sha256Bytes(runtimeInventoryBytes(runtimeFiles));
   const pnpmInventoryDigest = sha256Bytes(pnpmInventoryBytes(pnpmFiles));

@@ -1,10 +1,4 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,10 +27,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         directorySwap.swapped = true;
         renameSync(directorySwap.originalDirectory, directorySwap.replacementDirectory);
         mkdirSync(directorySwap.originalDirectory);
-        writeFileSync(path, `${JSON.stringify({
-          type: 'session_meta',
-          payload: { id: directorySwap.replacementSessionId },
-        })}\n`);
+        writeFileSync(
+          path,
+          `${JSON.stringify({
+            type: 'session_meta',
+            payload: { id: directorySwap.replacementSessionId },
+          })}\n`,
+        );
       }
       return actual.lstat(path, ...(args as []));
     }),
@@ -63,22 +60,24 @@ describe('CodexRolloutHistorySource', () => {
     const archived = join(home, 'archived_sessions');
     mkdirSync(active, { recursive: true });
     mkdirSync(archived, { recursive: true });
-    writeFileSync(join(active, 'opaque-a.jsonl'),
-      `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-active' } })}\n`);
-    writeFileSync(join(archived, 'opaque-b.jsonl'),
-      `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-archived' } })}\n`);
+    writeFileSync(join(active, 'opaque-a.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-active' } })}\n`);
+    writeFileSync(join(archived, 'opaque-b.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-archived' } })}\n`);
 
     const sessions = await new CodexRolloutHistorySource(home).listSessions({
       signal: new AbortController().signal,
       deadlineAtMs: Date.now() + 5_000,
     });
-    expect(sessions.map(({ nativeSessionId, archived: isArchived }) => ({
-      nativeSessionId,
-      archived: isArchived,
-    }))).toEqual(expect.arrayContaining([
-      { nativeSessionId: 'session-active', archived: false },
-      { nativeSessionId: 'session-archived', archived: true },
-    ]));
+    expect(
+      sessions.map(({ nativeSessionId, archived: isArchived }) => ({
+        nativeSessionId,
+        archived: isArchived,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { nativeSessionId: 'session-active', archived: false },
+        { nativeSessionId: 'session-archived', archived: true },
+      ]),
+    );
   });
 
   it('reads the pinned explicit turn identity and original text from one isolated rollout', async () => {
@@ -89,28 +88,35 @@ describe('CodexRolloutHistorySource', () => {
     const records = [
       { timestamp: '2026-08-16T00:00:00.000Z', type: 'session_meta', payload: { id: 'session-1' } },
       { timestamp: '2026-08-16T00:00:01.000Z', type: 'turn_context', payload: { turn_id: 'turn-1' } },
-      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'exact user' }] } },
-      { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'exact assistant' }] } },
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'exact user' }] },
+      },
+      {
+        type: 'response_item',
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'exact assistant' }] },
+      },
     ];
-    writeFileSync(
-      join(sessionDirectory, 'rollout-session-1.jsonl'),
-      `${records.map((record) => JSON.stringify(record)).join('\n')}\n`,
-    );
+    writeFileSync(join(sessionDirectory, 'rollout-session-1.jsonl'), `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
     const source = new CodexRolloutHistorySource(home);
-    await expect(source.read({
-      nativeSessionId: 'session-1',
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).resolves.toEqual({
+    await expect(
+      source.read({
+        nativeSessionId: 'session-1',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).resolves.toEqual({
       nativeSessionId: 'session-1',
       source: 'ROLLOUT_JSONL',
-      turns: [{
-        turnId: 'turn-1',
-        occurredAtMs: Date.parse('2026-08-16T00:00:01.000Z'),
-        userText: 'exact user',
-        assistantText: 'exact assistant',
-        missingReason: null,
-      }],
+      turns: [
+        {
+          turnId: 'turn-1',
+          occurredAtMs: Date.parse('2026-08-16T00:00:01.000Z'),
+          userText: 'exact user',
+          assistantText: 'exact assistant',
+          missingReason: null,
+        },
+      ],
     });
   });
 
@@ -119,16 +125,24 @@ describe('CodexRolloutHistorySource', () => {
     directories.push(home);
     const sessionDirectory = join(home, 'sessions');
     mkdirSync(sessionDirectory, { recursive: true });
-    writeFileSync(join(sessionDirectory, 'rollout-session-1.jsonl'), [
-      JSON.stringify({ type: 'session_meta', payload: { id: 'session-1' } }),
-      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'no turn id' }] } }),
-    ].join('\n'));
+    writeFileSync(
+      join(sessionDirectory, 'rollout-session-1.jsonl'),
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: 'session-1' } }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'no turn id' }] },
+        }),
+      ].join('\n'),
+    );
     const source = new CodexRolloutHistorySource(home);
-    await expect(source.read({
-      nativeSessionId: 'session-1',
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).rejects.toThrow('CODEX_ROLLOUT_TURN_ID_MISSING');
+    await expect(
+      source.read({
+        nativeSessionId: 'session-1',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow('CODEX_ROLLOUT_TURN_ID_MISSING');
   });
 
   it('reads the official archived-session root and marks overwritten message ranges partial', async () => {
@@ -136,26 +150,42 @@ describe('CodexRolloutHistorySource', () => {
     directories.push(home);
     const archive = join(home, 'archived_sessions');
     mkdirSync(archive, { recursive: true });
-    writeFileSync(join(archive, 'rollout-session-2.jsonl'), [
-      JSON.stringify({ type: 'session_meta', payload: { id: 'session-2' } }),
-      JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-2' } }),
-      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'prompt' }] } }),
-      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'draft' }] } }),
-      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'final' }] } }),
-    ].join('\n'));
+    writeFileSync(
+      join(archive, 'rollout-session-2.jsonl'),
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: 'session-2' } }),
+        JSON.stringify({ type: 'turn_context', payload: { turn_id: 'turn-2' } }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'prompt' }] },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'draft' }] },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'final' }] },
+        }),
+      ].join('\n'),
+    );
 
     const source = new CodexRolloutHistorySource(home);
-    await expect(source.read({
-      nativeSessionId: 'session-2',
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).resolves.toMatchObject({
+    await expect(
+      source.read({
+        nativeSessionId: 'session-2',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).resolves.toMatchObject({
       source: 'ROLLOUT_JSONL',
-      turns: [{
-        turnId: 'turn-2',
-        assistantText: 'final',
-        missingReason: 'MULTIPLE_ASSISTANT_MESSAGES_OMITTED',
-      }],
+      turns: [
+        {
+          turnId: 'turn-2',
+          assistantText: 'final',
+          missingReason: 'MULTIPLE_ASSISTANT_MESSAGES_OMITTED',
+        },
+      ],
     });
   });
 
@@ -163,11 +193,13 @@ describe('CodexRolloutHistorySource', () => {
     const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-'));
     directories.push(home);
     const source = new CodexRolloutHistorySource(home);
-    await expect(source.read({
-      nativeSessionId: 'session-1',
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).rejects.toThrow('CODEX_ROLLOUT_NOT_FOUND');
+    await expect(
+      source.read({
+        nativeSessionId: 'session-1',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow('CODEX_ROLLOUT_NOT_FOUND');
   });
 
   it('rejects a rollout root replaced while its enumerated entries are being pinned', async () => {
@@ -177,17 +209,18 @@ describe('CodexRolloutHistorySource', () => {
     const original = join(home, 'sessions-original');
     const file = join(sessions, 'rollout-session.jsonl');
     mkdirSync(sessions, { recursive: true });
-    writeFileSync(file,
-      `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-original' } })}\n`);
+    writeFileSync(file, `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-original' } })}\n`);
     directorySwap.entryPath = file;
     directorySwap.originalDirectory = sessions;
     directorySwap.replacementDirectory = original;
     directorySwap.replacementSessionId = 'session-replacement';
 
-    await expect(new CodexRolloutHistorySource(home).listSessions({
-      signal: new AbortController().signal,
-      deadlineAtMs: Date.now() + 5_000,
-    })).rejects.toThrow('CODEX_ROLLOUT_DIRECTORY_CHANGED');
+    await expect(
+      new CodexRolloutHistorySource(home).listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow('CODEX_ROLLOUT_DIRECTORY_CHANGED');
     expect(directorySwap.swapped).toBe(true);
   });
 });

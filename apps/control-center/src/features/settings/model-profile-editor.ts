@@ -32,10 +32,7 @@ const EMPTY_DRAFT: ModelProfileDraft = {
 };
 
 /** Atomically derives every editable, non-secret fact from one server profile. */
-export function modelProfileEditor(
-  profile: ModelProfileView | null,
-  role: ModelRole = 'LLM',
-): ModelProfileEditor {
+export function modelProfileEditor(profile: ModelProfileView | null, role: ModelRole = 'LLM'): ModelProfileEditor {
   return {
     profile,
     dirty: false,
@@ -45,18 +42,10 @@ export function modelProfileEditor(
         : {
             endpointUrl: profile.endpointUrl,
             modelId: profile.modelId,
-            inputBudgetTokens: profile.limits.kind === 'LLM'
-              ? String(profile.limits.inputBudgetTokens)
-              : EMPTY_DRAFT.inputBudgetTokens,
-            outputBudgetTokens: profile.limits.kind === 'LLM'
-              ? String(profile.limits.outputBudgetTokens)
-              : EMPTY_DRAFT.outputBudgetTokens,
-            dimension: profile.limits.kind === 'EMBEDDING'
-              ? String(profile.limits.dimension)
-              : EMPTY_DRAFT.dimension,
-            candidateLimit: profile.limits.kind === 'RERANKER'
-              ? String(profile.limits.candidateLimit)
-              : EMPTY_DRAFT.candidateLimit,
+            inputBudgetTokens: profile.limits.kind === 'LLM' ? String(profile.limits.inputBudgetTokens) : EMPTY_DRAFT.inputBudgetTokens,
+            outputBudgetTokens: profile.limits.kind === 'LLM' ? String(profile.limits.outputBudgetTokens) : EMPTY_DRAFT.outputBudgetTokens,
+            dimension: profile.limits.kind === 'EMBEDDING' ? String(profile.limits.dimension) : EMPTY_DRAFT.dimension,
+            candidateLimit: profile.limits.kind === 'RERANKER' ? String(profile.limits.candidateLimit) : EMPTY_DRAFT.candidateLimit,
             timeoutMs: String(profile.limits.timeoutMs),
             credentialAction: 'keep',
             secret: '',
@@ -70,19 +59,11 @@ export function modelProfileEditor(
  * generation or reports the existing CAS conflict instead of silently
  * overwriting a newer server profile.
  */
-export function refreshModelProfileEditor(
-  editor: ModelProfileEditor,
-  profile: ModelProfileView | null,
-  role: ModelRole = 'LLM',
-): ModelProfileEditor {
+export function refreshModelProfileEditor(editor: ModelProfileEditor, profile: ModelProfileView | null, role: ModelRole = 'LLM'): ModelProfileEditor {
   return editor.dirty ? editor : modelProfileEditor(profile, role);
 }
 
-export function editModelProfileDraft<K extends keyof ModelProfileDraft>(
-  editor: ModelProfileEditor,
-  key: K,
-  value: ModelProfileDraft[K],
-): ModelProfileEditor {
+export function editModelProfileDraft<K extends keyof ModelProfileDraft>(editor: ModelProfileEditor, key: K, value: ModelProfileDraft[K]): ModelProfileEditor {
   return {
     ...editor,
     dirty: true,

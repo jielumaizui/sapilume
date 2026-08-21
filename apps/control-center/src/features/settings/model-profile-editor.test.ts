@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
-import {
-  editModelProfileDraft,
-  modelProfileEditor,
-  refreshModelProfileEditor,
-} from './model-profile-editor';
+import { editModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 
-function profile(
-  state: ModelProfileView['state'],
-  generation: number = 4,
-): ModelProfileView {
+function profile(state: ModelProfileView['state'], generation: number = 4): ModelProfileView {
   return {
     profileId: 'llm-primary',
     role: 'LLM',
@@ -41,26 +34,23 @@ function profile(
 }
 
 describe('model profile editor', () => {
-  it.each(['candidate', 'verified', 'active'] as const)(
-    'hydrates every editable field from a %s profile without exposing the secret',
-    (state) => {
-      const editor = modelProfileEditor(profile(state));
+  it.each(['candidate', 'verified', 'active'] as const)('hydrates every editable field from a %s profile without exposing the secret', (state) => {
+    const editor = modelProfileEditor(profile(state));
 
-      expect(editor.profile?.state).toBe(state);
-      expect(editor.draft).toEqual({
-        endpointUrl: 'https://models.example.com/v1/chat/completions',
-        modelId: 'qwen3-production',
-        inputBudgetTokens: '8192',
-        outputBudgetTokens: '1536',
-        dimension: '1536',
-        candidateLimit: '50',
-        timeoutMs: '45000',
-        credentialAction: 'keep',
-        secret: '',
-      });
-      expect(editor.dirty).toBe(false);
-    },
-  );
+    expect(editor.profile?.state).toBe(state);
+    expect(editor.draft).toEqual({
+      endpointUrl: 'https://models.example.com/v1/chat/completions',
+      modelId: 'qwen3-production',
+      inputBudgetTokens: '8192',
+      outputBudgetTokens: '1536',
+      dimension: '1536',
+      candidateLimit: '50',
+      timeoutMs: '45000',
+      credentialAction: 'keep',
+      secret: '',
+    });
+    expect(editor.dirty).toBe(false);
+  });
 
   it('uses explicit defaults only when no profile exists', () => {
     expect(modelProfileEditor(null)).toEqual({
@@ -81,12 +71,15 @@ describe('model profile editor', () => {
   });
 
   it('hydrates the Reranker candidate limit from its role-specific profile', () => {
-    const reranker = modelProfileEditor({
-      ...profile('active'),
-      profileId: 'reranker-primary',
-      role: 'RERANKER',
-      limits: { kind: 'RERANKER', candidateLimit: 32, timeoutMs: 12_000 },
-    }, 'RERANKER');
+    const reranker = modelProfileEditor(
+      {
+        ...profile('active'),
+        profileId: 'reranker-primary',
+        role: 'RERANKER',
+        limits: { kind: 'RERANKER', candidateLimit: 32, timeoutMs: 12_000 },
+      },
+      'RERANKER',
+    );
 
     expect(reranker.draft.candidateLimit).toBe('32');
     expect(reranker.draft.timeoutMs).toBe('12000');
@@ -106,11 +99,7 @@ describe('model profile editor', () => {
   });
 
   it('keeps a dirty draft and its CAS generation across a conflicting prop refresh', () => {
-    const dirty = editModelProfileDraft(
-      modelProfileEditor(profile('candidate', 4)),
-      'timeoutMs',
-      '55000',
-    );
+    const dirty = editModelProfileDraft(modelProfileEditor(profile('candidate', 4)), 'timeoutMs', '55000');
     const refreshed = refreshModelProfileEditor(dirty, profile('verified', 5));
 
     expect(refreshed).toBe(dirty);

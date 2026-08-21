@@ -1,22 +1,6 @@
-export type RouteId =
-  | 'garden'
-  | 'sources'
-  | 'workshop'
-  | 'hive'
-  | 'agents'
-  | 'dataPrivacy'
-  | 'settings'
-  | 'system';
+export type RouteId = 'garden' | 'sources' | 'workshop' | 'hive' | 'agents' | 'dataPrivacy' | 'settings' | 'system';
 
-export type RoutePath =
-  | '/'
-  | '/sources'
-  | '/workshop'
-  | '/hive'
-  | '/agents'
-  | '/data-privacy'
-  | '/settings'
-  | '/system';
+export type RoutePath = '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system';
 
 const ROUTE_PATHS: Readonly<Record<RouteId, RoutePath>> = {
   garden: '/',

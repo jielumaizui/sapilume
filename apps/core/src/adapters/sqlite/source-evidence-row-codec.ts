@@ -190,9 +190,7 @@ export function sourceFromRow(row: SourceRow | undefined): SourceRecord | null {
   return parsed.data;
 }
 
-export function sourceOrganizationFromRow(
-  row: SourceOrganizationRow | undefined,
-): SourceOrganizationRecord | null {
+export function sourceOrganizationFromRow(row: SourceOrganizationRow | undefined): SourceOrganizationRecord | null {
   if (row === undefined) return null;
   const parsed = SourceOrganizationRecordSchema.safeParse({
     sourceId: row.source_id,
@@ -267,16 +265,20 @@ export function evidenceFromRow(row: EvidenceRow | undefined): EvidenceRecord | 
 }
 
 export function requireSpanRow(row: SpanRow | undefined): EvidenceSpanRecord {
-  const parsed = EvidenceSpanRecordSchema.safeParse(row === undefined ? null : {
-    evidenceSpanId: row.evidence_span_id,
-    evidenceId: row.evidence_id,
-    startUtf8Byte: row.start_utf8_byte,
-    endUtf8Byte: row.end_utf8_byte,
-    quoteSha256: row.quote_sha256,
-    lineStart: row.line_start,
-    lineEnd: row.line_end,
-    createdAtMs: row.created_at_ms,
-  });
+  const parsed = EvidenceSpanRecordSchema.safeParse(
+    row === undefined
+      ? null
+      : {
+          evidenceSpanId: row.evidence_span_id,
+          evidenceId: row.evidence_id,
+          startUtf8Byte: row.start_utf8_byte,
+          endUtf8Byte: row.end_utf8_byte,
+          quoteSha256: row.quote_sha256,
+          lineStart: row.line_start,
+          lineEnd: row.line_end,
+          createdAtMs: row.created_at_ms,
+        },
+  );
   if (!parsed.success) throw new SourceEvidenceStateCorrupt();
   return parsed.data;
 }
@@ -330,17 +332,15 @@ export function importReceiptFromRow(row: ImportRow | undefined): FileImportRece
   return parsed.data;
 }
 
-export function connectorInboxFromRow(
-  row: ConnectorInboxRow | undefined,
-): SourceConnectorInboxRecord | null {
+export function connectorInboxFromRow(row: ConnectorInboxRow | undefined): SourceConnectorInboxRecord | null {
   if (row === undefined) return null;
   const eventKind = row.event_kind;
   const status = row.status;
   const terminal = ['committed', 'discarded', 'failed'].includes(status);
   if (
-    (eventKind !== 'USER_PROMPT_SUBMITTED' && eventKind !== 'ASSISTANT_STOP_OBSERVED')
-    || !['accepted', 'running', 'retry_wait', 'committed', 'discarded', 'failed'].includes(status)
-    || (row.payload === null) !== terminal
+    (eventKind !== 'USER_PROMPT_SUBMITTED' && eventKind !== 'ASSISTANT_STOP_OBSERVED') ||
+    !['accepted', 'running', 'retry_wait', 'committed', 'discarded', 'failed'].includes(status) ||
+    (row.payload === null) !== terminal
   ) {
     throw new SourceEvidenceStateCorrupt();
   }
@@ -361,9 +361,7 @@ export function connectorInboxFromRow(
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
     nativeCursor: row.native_cursor,
-    continuityGap: row.continuity_gap_code === null
-      ? null
-      : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
+    continuityGap: row.continuity_gap_code === null ? null : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,
     payload: row.payload?.toString('utf8') ?? null,
     cwdHint: row.cwd_hint,
@@ -381,9 +379,7 @@ export function connectorInboxFromRow(
   };
 }
 
-export function connectorTurnFromRow(
-  row: ConnectorTurnRow | undefined,
-): SourceConnectorTurnRecord | null {
+export function connectorTurnFromRow(row: ConnectorTurnRow | undefined): SourceConnectorTurnRecord | null {
   if (row === undefined) return null;
   const eventKind = row.event_kind;
   if (eventKind !== 'USER_PROMPT_SUBMITTED' && eventKind !== 'ASSISTANT_STOP_OBSERVED') {
@@ -404,9 +400,7 @@ export function connectorTurnFromRow(
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
     nativeCursor: row.native_cursor,
-    continuityGap: row.continuity_gap_code === null
-      ? null
-      : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
+    continuityGap: row.continuity_gap_code === null ? null : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,
     cwdHint: row.cwd_hint,
     occurredAtMs: row.occurred_at_ms,

@@ -44,10 +44,7 @@ export class LocalAgentGateway {
     this.dependencies.agentRuntime.purgeAllCoordination();
   }
 
-  syncCatalog(options: {
-    initialDeploymentSync: boolean;
-    onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined;
-  }): Promise<void> {
+  syncCatalog(options: { initialDeploymentSync: boolean; onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined }): Promise<void> {
     return this.catalog.syncCatalog(options);
   }
 
@@ -67,30 +64,17 @@ export class LocalAgentGateway {
     return this.dependencies.providers.connectorFor(agentType);
   }
 
-  drainInboxEvent(
-    inboxId: string,
-  ):
-    | 'committed'
-    | 'discarded'
-    | 'not-found'
-    | 'already-terminal'
-    | 'failed-corrupt'
-    | 'deferred-order' {
+  drainInboxEvent(inboxId: string): 'committed' | 'discarded' | 'not-found' | 'already-terminal' | 'failed-corrupt' | 'deferred-order' {
     return this.drainer.drainInboxEvent(inboxId);
   }
 
-  drainClaimedInboxEvent(input: {
-    inboxId: string;
-    claimToken: string;
-  }): 'committed' | 'discarded' | 'failed-corrupt' {
+  drainClaimedInboxEvent(input: { inboxId: string; claimToken: string }): 'committed' | 'discarded' | 'failed-corrupt' {
     return this.drainer.drainClaimedInboxEvent(input);
   }
 
   async rebindAgent(agentRegistrationId: string, onCommit?: () => void): Promise<void> {
     const connection = this.dependencies.userControl.getAgentConnection(agentRegistrationId);
-    const provider = connection === null
-      ? null
-      : this.dependencies.providers.resolve(connection.agentType)?.provider ?? null;
+    const provider = connection === null ? null : (this.dependencies.providers.resolve(connection.agentType)?.provider ?? null);
     if (provider === null) throw new LocalAgentGatewayNotSynced();
     await provider.rebindAgent(agentRegistrationId, onCommit);
     this.retireAgentSession(agentRegistrationId);

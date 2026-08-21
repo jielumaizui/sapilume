@@ -2,7 +2,18 @@
   "targets": [
     {
       "target_name": "secure_files",
-      "sources": ["native/secure_files.cc"],
+      "sources": [
+        "native/secure_files.cc",
+        "native/secure_files_posix_base.cc",
+        "native/secure_files_posix_owner.cc",
+        "native/secure_files_windows_security.cc",
+        "native/secure_files_windows_owner.cc",
+        "native/secure_files_windows_owner_entries.cc",
+        "native/secure_files_windows_basic.cc",
+        "native/secure_files_windows_desktop.cc",
+        "native/secure_files_windows_credentials.cc",
+        "native/secure_files_windows_task_commands.cc"
+      ],
       "defines": ["NAPI_VERSION=8"],
       "cflags_cc": ["-std=c++20"],
       "xcode_settings": {

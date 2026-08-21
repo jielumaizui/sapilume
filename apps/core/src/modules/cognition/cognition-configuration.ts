@@ -1,7 +1,4 @@
-import {
-  ConfigurationValueInvalid,
-  type ConfigurationStore,
-} from '../../application/configuration-store.js';
+import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
 
 // ---------------------------------------------------------------------------
 // CognitionConfiguration: the F1-05 typed keys plus the F1-07 rebase bound
@@ -24,9 +21,7 @@ const COGNITION_CONFIGURATION_KEYS = {
 } as const;
 
 export type CognitionConfigurationKey = keyof typeof COGNITION_CONFIGURATION_KEYS;
-export const COGNITION_CONFIGURATION_KEY_LIST = Object.keys(
-  COGNITION_CONFIGURATION_KEYS,
-) as readonly CognitionConfigurationKey[];
+export const COGNITION_CONFIGURATION_KEY_LIST = Object.keys(COGNITION_CONFIGURATION_KEYS) as readonly CognitionConfigurationKey[];
 
 export function cognitionConfigurationKeyBounds(key: CognitionConfigurationKey): {
   defaultValue: number;
@@ -100,15 +95,8 @@ export class CognitionConfiguration {
   /** Owner typed command: validates the hard range and persists with a CAS. */
   configure(key: CognitionConfigurationKey, value: number, expectedRevision: number): number {
     const bounds = COGNITION_CONFIGURATION_KEYS[key];
-    if (
-      !Number.isInteger(value) ||
-      value < bounds.hardMinimum ||
-      value > bounds.hardMaximum
-    ) {
-      throw new ConfigurationValueInvalid(
-        key,
-        `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`,
-      );
+    if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
+      throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
     }
     return this.requireStore().saveValue({
       key,
@@ -124,11 +112,7 @@ export class CognitionConfiguration {
   }
 
   /** Content-free rejected receipt for a failed attempt. */
-  recordRejected(
-    key: CognitionConfigurationKey,
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
+  recordRejected(key: CognitionConfigurationKey, expectedRevision: number, reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT'): void {
     this.requireStore().recordRejectedRevision({
       key,
       expectedRevision,

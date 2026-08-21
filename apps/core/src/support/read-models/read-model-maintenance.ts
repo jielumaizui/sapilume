@@ -1,21 +1,22 @@
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../durable-work/owner-work-contract.js';
 import type { DeletionRetryPolicy } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../durable-work/owner-work-contract.js';
+import type { NeedsAttention } from '../needs-attention.js';
+import type { CognitionHiveReadModel } from './cognition-hive-read-model.js';
+import type { CognitionMocReadModel } from './cognition-moc-read-model.js';
+import type { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
+import type { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import type { ReadModelBatchClaim } from './read-model-contract.js';
-import { CognitionHiveReadModel } from './cognition-hive-read-model.js';
-import { CognitionMocReadModel } from './cognition-moc-read-model.js';
-import { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
-import { GardenSummaryReadModel } from './garden-summary-read-model.js';
-import { ReadModelStore, ReadModelStoreCorrupt } from './read-model-store.js';
-import { SourceLibraryReadModel } from './source-library-read-model.js';
-import { NeedsAttention } from '../needs-attention.js';
+import { type ReadModelStore, ReadModelStoreCorrupt } from './read-model-store.js';
+import type { SourceLibraryReadModel } from './source-library-read-model.js';
 
 // Each projection has a different set-based apply cost. Production-shaped
-// profiling keeps every synchronous transaction below 50 ms while minimizing
-// total catch-up time; one store and one claim state machine still own all.
+// profiling includes the writer's FULL-durability WAL checkpoint cost and
+// keeps every synchronous transaction below 50 ms while minimizing total
+// catch-up time; one store and one claim state machine still own all.
 export const READ_MODEL_RECEIPT_BATCH_LIMITS = {
-  sources: 192,
+  sources: 128,
   workshop: 128,
-  hive: 960,
+  hive: 1_000,
   garden: 960,
 } as const;
 const WORK_ID_PREFIX = 'read-model-batch:';
@@ -53,11 +54,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     if (limit < 1) return [];
-    const batch = this.dependencies.store.claimDue(
-      nowMs,
-      READ_MODEL_RECEIPT_BATCH_LIMITS,
-      this.dependencies.claimLeaseMs,
-    );
+    const batch = this.dependencies.store.claimDue(nowMs, READ_MODEL_RECEIPT_BATCH_LIMITS, this.dependencies.claimLeaseMs);
     if (batch === null) return [];
     const claim: ReadModelOwnerWorkClaim = {
       ownerId: this.participantId,
@@ -143,10 +140,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   }
 
   recoverExpiredClaims(nowMs: number): number {
-    return this.dependencies.store.recoverExpiredClaims(
-      nowMs,
-      this.dependencies.retryPolicy.maxAttempts,
-    );
+    return this.dependencies.store.recoverExpiredClaims(nowMs, this.dependencies.retryPolicy.maxAttempts);
   }
 
   private heldBatch(claim: OwnerWorkClaim) {
@@ -159,10 +153,7 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
   }
 
   private validateIdentity(claim: OwnerWorkClaim): void {
-    if (
-      claim.ownerId !== this.participantId ||
-      claim.workId !== `${WORK_ID_PREFIX}${claim.claimToken}`
-    ) {
+    if (claim.ownerId !== this.participantId || claim.workId !== `${WORK_ID_PREFIX}${claim.claimToken}`) {
       throw new ReadModelWorkInvariantViolation(claim.workId);
     }
   }

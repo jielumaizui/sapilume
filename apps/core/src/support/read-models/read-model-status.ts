@@ -21,10 +21,10 @@ export class ReadModelStatusReader {
 
   all(): Readonly<Record<ReadModelSpace, ReadModelStatus>> {
     const generations = this.ownerGenerations();
-    return Object.fromEntries(READ_MODEL_SPACES.map((space) => [
-      space,
-      { ...this.projectionStatus(space), ...generations },
-    ])) as Record<ReadModelSpace, ReadModelStatus>;
+    return Object.fromEntries(READ_MODEL_SPACES.map((space) => [space, { ...this.projectionStatus(space), ...generations }])) as Record<
+      ReadModelSpace,
+      ReadModelStatus
+    >;
   }
 
   private projectionStatus(space: ReadModelSpace): ReadModelProjectionStatus {
@@ -34,8 +34,7 @@ export class ReadModelStatusReader {
     const readiness = worstReadiness(own.readiness, sources.readiness);
     return {
       ...own,
-      displayCacheGeneration:
-        own.displayCacheGeneration + sources.displayCacheGeneration,
+      displayCacheGeneration: own.displayCacheGeneration + sources.displayCacheGeneration,
       readiness,
       backlogCount: own.backlogCount + sources.backlogCount,
       lastErrorCode: readiness === own.readiness ? own.lastErrorCode : sources.lastErrorCode,
@@ -50,9 +49,6 @@ const READINESS_SEVERITY: Readonly<Record<ReadModelReadiness, number>> = {
   FAILED: 3,
 };
 
-function worstReadiness(
-  left: ReadModelReadiness,
-  right: ReadModelReadiness,
-): ReadModelReadiness {
+function worstReadiness(left: ReadModelReadiness, right: ReadModelReadiness): ReadModelReadiness {
   return READINESS_SEVERITY[left] >= READINESS_SEVERITY[right] ? left : right;
 }

@@ -7,12 +7,7 @@ describe('core liveness payload', () => {
   it('accepts only the exact Sapilume liveness document', () => {
     expect(isCoreLivenessPayload({ status: 'ok', runtimeId: 'runtime-1' }, 'runtime-1')).toBe(true);
     expect(isCoreLivenessPayload({ status: 'ok', runtimeId: 'other' }, 'runtime-1')).toBe(false);
-    expect(
-      isCoreLivenessPayload(
-        { status: 'ok', runtimeId: 'runtime-1', service: 'someone-else' },
-        'runtime-1',
-      ),
-    ).toBe(false);
+    expect(isCoreLivenessPayload({ status: 'ok', runtimeId: 'runtime-1', service: 'someone-else' }, 'runtime-1')).toBe(false);
     expect(isCoreLivenessPayload({ status: 'healthy' }, 'runtime-1')).toBe(false);
     expect(isCoreLivenessPayload('ok', 'runtime-1')).toBe(false);
   });
@@ -25,14 +20,10 @@ describe('core liveness payload', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const port = (server.address() as AddressInfo).port;
-      await expect(
-        verifyCoreLiveness({ port, runtimeId: 'runtime-1', timeoutMs: 1_000 }),
-      ).rejects.toThrow('response exceeded 16384 bytes');
+      await expect(verifyCoreLiveness({ port, runtimeId: 'runtime-1', timeoutMs: 1_000 })).rejects.toThrow('response exceeded 16384 bytes');
     } finally {
       server.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });
 });

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FakePlatformAdapter,
-  InMemorySecureCredentialStore,
-} from './platform-adapter.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform-adapter.js';
 
 describe('SecureCredentialStore seam', () => {
   it('provides create-only credential semantics through the Fake Platform', async () => {
@@ -11,9 +8,7 @@ describe('SecureCredentialStore seam', () => {
     expect(await platform.credentials.read('service', 'account')).toBeNull();
     await platform.credentials.create('service', 'account', 'secret');
     expect(await platform.credentials.read('service', 'account')).toBe('secret');
-    await expect(platform.credentials.create('service', 'account', 'replacement')).rejects.toThrow(
-      'SECURE_CREDENTIAL_ALREADY_EXISTS',
-    );
+    await expect(platform.credentials.create('service', 'account', 'replacement')).rejects.toThrow('SECURE_CREDENTIAL_ALREADY_EXISTS');
     await platform.credentials.delete('service', 'account');
     expect(await platform.credentials.read('service', 'account')).toBeNull();
   });

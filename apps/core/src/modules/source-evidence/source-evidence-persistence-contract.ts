@@ -70,16 +70,9 @@ export interface SourceHistoryRepository {
   }): void;
   restartHistoryStreamDiscovery(historyStreamId: string, nowMs: number): void;
   listHistoryRanges(historyStreamId: string): ConversationHistoryRangeRecord[];
-  findHistoryRangesByNativeKeys(input: {
-    historyStreamId: string;
-    nativeRangeKeys: readonly string[];
-  }): ConversationHistoryRangeRecord[];
+  findHistoryRangesByNativeKeys(input: { historyStreamId: string; nativeRangeKeys: readonly string[] }): ConversationHistoryRangeRecord[];
   nextHistoryRangeSequence(historyStreamId: string): number;
-  listHistoryRangesPage(input: {
-    historyStreamId: string;
-    afterRangeSeq: number | null;
-    limit: number;
-  }): ConversationHistoryRangeRecord[];
+  listHistoryRangesPage(input: { historyStreamId: string; afterRangeSeq: number | null; limit: number }): ConversationHistoryRangeRecord[];
   countHistoryRanges(historyStreamId: string): number;
   /** Terminally failed import operations, oldest first; the failure projection reads these. */
   listFailedHistoryImportOperations(): HistoryImportOperationRecord[];
@@ -94,12 +87,7 @@ export interface SourceHistoryRepository {
   }): boolean;
   countHistoryRangesNotObserved(historyStreamId: string, discoveryGeneration: number): number;
   /** Binds importable ranges to one operation (and releases the COMPRESSED gate); CAS count. */
-  bindHistoryRangesToOperation(input: {
-    operationId: string;
-    historyRangeIds: readonly string[];
-    releaseConfirmationGate: boolean;
-    nowMs: number;
-  }): number;
+  bindHistoryRangesToOperation(input: { operationId: string; historyRangeIds: readonly string[]; releaseConfirmationGate: boolean; nowMs: number }): number;
   completeHistoryRange(historyRangeId: string, importedEventCount: number, nowMs: number): void;
   /**
    * Releases this operation's unimported ranges back to their pre-binding
@@ -182,29 +170,14 @@ export interface ExactQuoteCandidate {
 }
 
 export interface SourceExactQuoteIndexRepository {
-  recordWork(input: {
-    evidenceId: string;
-    sourceRevisionId: string;
-    createdAtMs: number;
-  }): void;
+  recordWork(input: { evidenceId: string; sourceRevisionId: string; createdAtMs: number }): void;
   readiness(): ExactQuoteIndexReadiness;
   claimDue(nowMs: number, limit: number, leaseMs: number): ExactQuoteIndexClaim[];
   findClaimed(receiptId: string): ExactQuoteIndexClaim | null;
   renewClaim(receiptId: string, claimToken: string, leaseUntilMs: number): boolean;
   readContent(claim: ExactQuoteIndexClaim): Buffer | null;
-  indexSmallDueBatch(input: {
-    anchor: ExactQuoteIndexClaim;
-    nowMs: number;
-    receiptLimit: number;
-    payloadByteLimit: number;
-    contentByteLimit: number;
-  }): boolean;
-  appendChunk(
-    claim: ExactQuoteIndexClaim,
-    chunk: string,
-    nextUtf8ByteOffset: number,
-    finalChunk: boolean,
-  ): boolean;
+  indexSmallDueBatch(input: { anchor: ExactQuoteIndexClaim; nowMs: number; receiptLimit: number; payloadByteLimit: number; contentByteLimit: number }): boolean;
+  appendChunk(claim: ExactQuoteIndexClaim, chunk: string, nextUtf8ByteOffset: number, finalChunk: boolean): boolean;
   completeClaim(claim: ExactQuoteIndexClaim): void;
   retryClaim(claim: ExactQuoteIndexClaim, errorCode: string, dueAtMs: number): void;
   failClaim(claim: ExactQuoteIndexClaim, errorCode: string): void;
@@ -221,18 +194,10 @@ export interface SourceDirectoryRepository {
   countDirectoryEntries(bindingId: string): number;
   countDirectoryActiveSources(bindingId: string): number;
   insertDirectoryBinding(record: DirectoryBindingRecord): void;
-  updateDirectoryBindingState(
-    bindingId: string,
-    state: DirectoryBindingRecord['state'],
-    nowMs: number,
-  ): void;
+  updateDirectoryBindingState(bindingId: string, state: DirectoryBindingRecord['state'], nowMs: number): void;
   bumpDirectoryScanGeneration(bindingId: string, scanGeneration: number, nowMs: number): boolean;
   listDirectoryEntries(bindingId: string): DirectoryEntryRecord[];
-  listDirectoryEntriesPage(input: {
-    bindingId: string;
-    afterRelativePath: string | null;
-    limit: number;
-  }): DirectoryEntryRecord[];
+  listDirectoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryEntryRecord[];
   upsertDirectoryEntry(entry: DirectoryEntryRecord): void;
   deleteDirectoryEntry(bindingId: string, relativePath: string): void;
   insertDirectoryScanOperation(operation: DirectoryScanOperationRecord): void;
@@ -268,11 +233,7 @@ export interface SourceDirectoryRepository {
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
-  findSourceByStableOrigin(input: {
-    userId: string;
-    sourceKind: SourceKind;
-    stableOriginKey: Buffer;
-  }): SourceRecord | null;
+  findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   insertSource(input: {
     userId: string;
@@ -296,11 +257,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   }): SourceOrganizationRecord | null;
   findSourceFolder(folderId: string): SourceFolderRecord | null;
   listSourceFolders(): SourceFolderRecord[];
-  insertSourceFolder(input: {
-    parentFolderId: string | null;
-    displayName: string;
-    createdAtMs: number;
-  }): SourceFolderRecord;
+  insertSourceFolder(input: { parentFolderId: string | null; displayName: string; createdAtMs: number }): SourceFolderRecord;
   updateSourceFolder(input: {
     folderId: string;
     parentFolderId: string | null;
@@ -308,12 +265,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     expectedFolderRevision: number;
     updatedAtMs: number;
   }): SourceFolderRecord | null;
-  deleteSourceFolder(input: {
-    folderId: string;
-    expectedFolderRevision: number;
-    parentFolderId: string | null;
-    updatedAtMs: number;
-  }): boolean;
+  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number; parentFolderId: string | null; updatedAtMs: number }): boolean;
 
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
@@ -325,23 +277,10 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   claimDueConnectorInbox(nowMs: number, limit: number, leaseMs: number): SourceConnectorInboxClaim[];
   claimConnectorInbox(inboxId: string, leaseMs: number): SourceConnectorInboxClaim | null;
   renewConnectorInboxClaim(inboxId: string, claimToken: string, leaseUntilMs: number): boolean;
-  releaseConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    restoreStatus: 'accepted' | 'retry_wait',
-  ): void;
-  completeConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    sourceRevisionId: string,
-  ): void;
+  releaseConnectorInboxClaim(inboxId: string, claimToken: string, restoreStatus: 'accepted' | 'retry_wait'): void;
+  completeConnectorInboxClaim(inboxId: string, claimToken: string, sourceRevisionId: string): void;
   discardConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void;
-  retryConnectorInboxClaim(
-    inboxId: string,
-    claimToken: string,
-    dueAtMs: number,
-    errorCode: string,
-  ): void;
+  retryConnectorInboxClaim(inboxId: string, claimToken: string, dueAtMs: number, errorCode: string): void;
   failConnectorInboxClaim(inboxId: string, claimToken: string, errorCode: string): void;
   recoverExpiredConnectorInboxClaims(nowMs: number): number;
   purgeTerminalConnectorInbox(beforeMs: number, limit: number): number;
@@ -393,29 +332,22 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     createdAtMs: number;
   }): EvidenceRecord;
   findEvidenceByRevision(sourceRevisionId: string): EvidenceRecord | null;
-  insertEvidenceSpans(inputs: readonly {
-    evidenceId: string;
-    startUtf8Byte: number;
-    endUtf8Byte: number;
-    quoteSha256: string;
-    lineStart: number | null;
-    lineEnd: number | null;
-    createdAtMs: number;
-  }[]): EvidenceSpanRecord[];
+  insertEvidenceSpans(
+    inputs: readonly {
+      evidenceId: string;
+      startUtf8Byte: number;
+      endUtf8Byte: number;
+      quoteSha256: string;
+      lineStart: number | null;
+      lineEnd: number | null;
+      createdAtMs: number;
+    }[],
+  ): EvidenceSpanRecord[];
   findSpansByEvidence(evidenceId: string): EvidenceSpanRecord[];
-  findSpanJoinAt(input: {
-    evidenceId: string;
-    startUtf8Byte: number;
-    endUtf8Byte: number;
-    quoteSha256: string;
-  }): EvidenceSpanJoin | null;
+  findSpanJoinAt(input: { evidenceId: string; startUtf8Byte: number; endUtf8Byte: number; quoteSha256: string }): EvidenceSpanJoin | null;
   findSpanJoinsByIds(evidenceSpanIds: readonly string[]): EvidenceSpanJoin[];
   findSpanJoinsByRevisionIds(sourceRevisionIds: readonly string[]): EvidenceSpanJoin[];
-  findSpanJoinsForSource(input: {
-    sourceId: string;
-    after: SourceSpanCursor | null;
-    limit: number;
-  }): EvidenceSpanJoin[];
+  findSpanJoinsForSource(input: { sourceId: string; after: SourceSpanCursor | null; limit: number }): EvidenceSpanJoin[];
   countSpansForSource(sourceId: string): number;
   findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null;
   findImportByRequestId(importRequestId: string): FileImportReceipt | null;
@@ -436,12 +368,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     createdAtMs: number;
   }): FileImportReceipt;
   bindImportDistillationOperation(importRequestId: string, operationId: string): boolean;
-  bindImportDistillationTerminalResult(
-    importRequestId: string,
-    operationId: string,
-    terminalResult: string,
-    completedAtMs: number,
-  ): boolean;
+  bindImportDistillationTerminalResult(importRequestId: string, operationId: string, terminalResult: string, completedAtMs: number): boolean;
   insertSourceRepresentation(input: {
     sourceRevisionId: string;
     parserId: string;
@@ -454,11 +381,13 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     createdAtMs: number;
   }): void;
   findSourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null;
-  insertSpanNativeLocators(inputs: readonly {
-    evidenceSpanId: string;
-    locatorJson: string;
-    createdAtMs: number;
-  }[]): void;
+  insertSpanNativeLocators(
+    inputs: readonly {
+      evidenceSpanId: string;
+      locatorJson: string;
+      createdAtMs: number;
+    }[],
+  ): void;
   findSpanNativeLocator(evidenceSpanId: string): string | null;
   /**
    * The synchronous Source owner mutation watermark (P2-01E export cut):

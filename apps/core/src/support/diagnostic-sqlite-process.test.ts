@@ -15,32 +15,47 @@ import { canonicalJsonScj1 } from './canonical-json.js';
 import { runDiagnosticSqliteChild } from './diagnostic-runner.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('compiled diagnostic SQLite process isolation', () => {
   it('executes the real fixed child under Node permissions and returns one bound SCJ1 response', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-diagnostic-process-'));
     roots.push(root);
-    const dataRootCreated = join(root, 'data'); const temporary = join(root, 'temp');
-    mkdirSync(dataRootCreated); mkdirSync(temporary);
+    const dataRootCreated = join(root, 'data');
+    const temporary = join(root, 'temp');
+    mkdirSync(dataRootCreated);
+    mkdirSync(temporary);
     const dataRoot = realpathSync.native(dataRootCreated);
     const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
     runMigrations(db, defaultMigrationsDir);
-    const installationId = randomUUID(); const activePairBindingId = randomBytes(32).toString('hex');
+    const installationId = randomUUID();
+    const activePairBindingId = randomBytes(32).toString('hex');
     const installations = new SqliteInstallationRepository(db);
     installations.create(43123, installationId, 1);
-    installations.bindActivePair({ installationId, controlCenterPort: 43123,
-      dataGenerationId: randomUUID(), activePairBindingId });
+    installations.bindActivePair({
+      installationId,
+      controlCenterPort: 43123,
+      dataGenerationId: randomUUID(),
+      activePairBindingId,
+    });
     db.close();
     const response = await runDiagnosticSqliteChild({
       request: {
-        schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1', challenge: randomBytes(32).toString('base64url'),
-        checkId: 'FOREIGN_KEY_CHECK', dataRoot,
+        schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
+        challenge: randomBytes(32).toString('base64url'),
+        checkId: 'FOREIGN_KEY_CHECK',
+        dataRoot,
         dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
-        databaseRelative: 'sapilume.db', activePairBindingId, storeRevision: 1,
-        activePairRevision: 1, ownerWatermark: 0, maxRows: 100,
+        databaseRelative: 'sapilume.db',
+        activePairBindingId,
+        storeRevision: 1,
+        activePairRevision: 1,
+        ownerWatermark: 0,
+        maxRows: 100,
       },
-      nodePath: join(repoRootDir, 'apps', 'core', 'dist', 'stable-runtime', process.platform === 'win32' ? 'node.exe' : 'bin/node'),
+      nodePath: process.execPath,
       childEntrypoint: join(repoRootDir, 'apps', 'core', 'dist', 'development-executable', 'core', 'diagnostic-sqlite-child.mjs'),
       executableRoot: join(repoRootDir, 'apps', 'core', 'dist', 'development-executable'),
       isolatedTempRoot: temporary,
@@ -52,19 +67,33 @@ describe('compiled diagnostic SQLite process isolation', () => {
   it('kills and confirms the same child at every fixed real-child hang window', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-diagnostic-native-hang-'));
     roots.push(root);
-    const created = join(root, 'data'); const temporary = join(root, 'temp');
-    mkdirSync(created); mkdirSync(temporary);
+    const created = join(root, 'data');
+    const temporary = join(root, 'temp');
+    mkdirSync(created);
+    mkdirSync(temporary);
     const dataRoot = realpathSync.native(created);
     const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
-    runMigrations(db, defaultMigrationsDir); db.close();
+    runMigrations(db, defaultMigrationsDir);
+    db.close();
     const childEntrypoint = join(repoRootDir, 'apps', 'core', 'src', 'test-support', 'diagnostic-sqlite-hang-child.mjs');
-    const request = Buffer.from(canonicalJsonScj1({
-      schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1', challenge: randomBytes(32).toString('base64url'),
-      checkId: 'TEST_NATIVE_HANG', dataRoot,
-      dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
-      databaseRelative: 'sapilume.db', activePairBindingId: 'test-binding', storeRevision: 1,
-      activePairRevision: 1, ownerWatermark: 0, maxRows: 1,
-    }, (detail) => new Error(detail)));
+    const request = Buffer.from(
+      canonicalJsonScj1(
+        {
+          schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
+          challenge: randomBytes(32).toString('base64url'),
+          checkId: 'TEST_NATIVE_HANG',
+          dataRoot,
+          dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
+          databaseRelative: 'sapilume.db',
+          activePairBindingId: 'test-binding',
+          storeRevision: 1,
+          activePairRevision: 1,
+          ownerWatermark: 0,
+          maxRows: 1,
+        },
+        (detail) => new Error(detail),
+      ),
+    );
     const server = createServer((_incoming, response) => response.end('alive'));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -73,7 +102,9 @@ describe('compiled diagnostic SQLite process isolation', () => {
     try {
       for (const point of ['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT']) {
         let timerAdvanced = false;
-        const timer = setTimeout(() => { timerAdvanced = true; }, 10);
+        const timer = setTimeout(() => {
+          timerAdvanced = true;
+        }, 10);
         const httpResponse = new Promise<string>((resolve, reject) => {
           setTimeout(() => {
             const outgoing = httpRequest({ host: '127.0.0.1', port: address.port }, (incoming) => {
@@ -85,18 +116,41 @@ describe('compiled diagnostic SQLite process isolation', () => {
             outgoing.end();
           }, 10);
         });
-        const [result, response] = await Promise.all([runBoundedChildProcess({
-          command: process.execPath,
-          arguments: ['--permission', '--allow-addons', '--disable-warning=SecurityWarning',
-            `--allow-fs-read=${repoRootDir}`, `--allow-fs-read=${dataRoot}`,
-            `--allow-fs-read=${temporary}`, `--allow-fs-write=${temporary}`, childEntrypoint],
-          cwd: repoRootDir,
-          environment: { SAPILUME_DIAGNOSTIC_TEST_HANG_POINT: point,
-            HOME: temporary, USERPROFILE: temporary, TMP: temporary, TEMP: temporary,
-            PATH: '', LANG: 'C', LC_ALL: 'C', TZ: 'UTC', NODE_PATH: '', NODE_OPTIONS: '' },
-          stdin: request, deadlineMs: 100, stdoutLimitBytes: 256 * 1024,
-          stderrLimitBytes: 64 * 1024, terminationConfirmationMs: 2_000,
-        }), httpResponse]);
+        const [result, response] = await Promise.all([
+          runBoundedChildProcess({
+            command: process.execPath,
+            arguments: [
+              '--permission',
+              '--allow-addons',
+              '--disable-warning=SecurityWarning',
+              `--allow-fs-read=${repoRootDir}`,
+              `--allow-fs-read=${dataRoot}`,
+              `--allow-fs-read=${temporary}`,
+              `--allow-fs-write=${temporary}`,
+              childEntrypoint,
+            ],
+            cwd: repoRootDir,
+            environment: {
+              SAPILUME_DIAGNOSTIC_TEST_HANG_POINT: point,
+              HOME: temporary,
+              USERPROFILE: temporary,
+              TMP: temporary,
+              TEMP: temporary,
+              PATH: '',
+              LANG: 'C',
+              LC_ALL: 'C',
+              TZ: 'UTC',
+              NODE_PATH: '',
+              NODE_OPTIONS: '',
+            },
+            stdin: request,
+            deadlineMs: 100,
+            stdoutLimitBytes: 256 * 1024,
+            stderrLimitBytes: 64 * 1024,
+            terminationConfirmationMs: 2_000,
+          }),
+          httpResponse,
+        ]);
         clearTimeout(timer);
         expect(result, point).toMatchObject({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
         expect(timerAdvanced, point).toBe(true);

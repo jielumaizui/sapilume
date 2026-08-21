@@ -4,19 +4,18 @@ import { UserControlStateSchema } from '../../../modules/user-control/user-contr
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
 import { DiagnosticsSummaryFactsSchema as DiagnosticsSummarySchema } from '../../../support/diagnostics-summary-facts.js';
-import {
-  COGNITION_QUALITY_FINDING_KINDS,
-  COGNITION_QUALITY_OBJECT_KINDS,
-} from '../../../modules/cognition/cognition-quality-contract.js';
+import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
 
-const CognitionQualityIssueTargetSchema = z.object({
-  kind: z.literal('COGNITION_QUALITY_FINDING'),
-  findingVersion: z.number().int().min(1),
-  findingKind: z.enum(COGNITION_QUALITY_FINDING_KINDS),
-  objectKind: z.enum(COGNITION_QUALITY_OBJECT_KINDS),
-  objectId: z.string().min(1),
-  cognitionIds: z.array(z.string().min(1)).max(8),
-}).strict();
+const CognitionQualityIssueTargetSchema = z
+  .object({
+    kind: z.literal('COGNITION_QUALITY_FINDING'),
+    findingVersion: z.number().int().min(1),
+    findingKind: z.enum(COGNITION_QUALITY_FINDING_KINDS),
+    objectKind: z.enum(COGNITION_QUALITY_OBJECT_KINDS),
+    objectId: z.string().min(1),
+    cognitionIds: z.array(z.string().min(1)).max(8),
+  })
+  .strict();
 
 export const NeedsAttentionIssueSchema = z
   .object({
@@ -40,12 +39,14 @@ export const NeedsAttentionPageSchema = z
   .strict();
 export type NeedsAttentionPage = z.infer<typeof NeedsAttentionPageSchema>;
 
-export const ReadModelDescriptorsSchema = z.object({
-  sources: ReadModelMetaSchema,
-  workshop: ReadModelMetaSchema,
-  hive: ReadModelMetaSchema,
-  garden: ReadModelMetaSchema,
-}).strict();
+export const ReadModelDescriptorsSchema = z
+  .object({
+    sources: ReadModelMetaSchema,
+    workshop: ReadModelMetaSchema,
+    hive: ReadModelMetaSchema,
+    garden: ReadModelMetaSchema,
+  })
+  .strict();
 
 export const ControlCenterSessionSchema = z
   .object({
@@ -72,9 +73,7 @@ export const WEB_SESSION_HEADER = 'x-sapilume-web-session';
 export const ControlCenterSessionBootstrapSchema = ControlCenterSessionSchema.extend({
   sessionToken: z.string().min(32),
 }).strict();
-export type ControlCenterSessionBootstrap = z.infer<
-  typeof ControlCenterSessionBootstrapSchema
->;
+export type ControlCenterSessionBootstrap = z.infer<typeof ControlCenterSessionBootstrapSchema>;
 
 export const AgentsCommandResponseSchema = z
   .object({
@@ -85,12 +84,8 @@ export const AgentsCommandResponseSchema = z
   .strict();
 export type AgentsCommandResponse = z.infer<typeof AgentsCommandResponseSchema>;
 
-export const ControlCenterOpenTicketResponseSchema = z
-  .object({ openUrl: z.url() })
-  .strict();
-export type ControlCenterOpenTicketResponse = z.infer<
-  typeof ControlCenterOpenTicketResponseSchema
->;
+export const ControlCenterOpenTicketResponseSchema = z.object({ openUrl: z.url() }).strict();
+export type ControlCenterOpenTicketResponse = z.infer<typeof ControlCenterOpenTicketResponseSchema>;
 
 /** Browser-facing backup/restore commands and previews (F0-10). */
 export const BackupInventoryPreviewSchema = z
@@ -115,9 +110,7 @@ export const BackupPreviewSchema = z
   .strict();
 export type BackupPreview = z.infer<typeof BackupPreviewSchema>;
 
-export const BackupCreateCommandSchema = z
-  .object({ destinationPath: z.string().min(1).optional() })
-  .strict();
+export const BackupCreateCommandSchema = z.object({ destinationPath: z.string().min(1).optional() }).strict();
 export type BackupCreateCommand = z.infer<typeof BackupCreateCommandSchema>;
 
 export const BackupCreateResponseSchema = z
@@ -132,21 +125,21 @@ export type BackupCreateResponse = z.infer<typeof BackupCreateResponseSchema>;
 
 export const BackupOperationProgressSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('IDLE') }).strict(),
-  z.object({
-    state: z.literal('RUNNING'),
-    operation: z.enum(['CREATE', 'RESTORE']),
-    phase: z.enum(['PREFLIGHT', 'SNAPSHOT', 'ENCRYPT', 'DECRYPT', 'VALIDATE', 'PUBLISH']),
-    processedBytes: z.number().int().nonnegative(),
-    totalBytes: z.number().int().positive().nullable(),
-    startedAtMs: z.number().int().positive(),
-    updatedAtMs: z.number().int().positive(),
-  }).strict(),
+  z
+    .object({
+      state: z.literal('RUNNING'),
+      operation: z.enum(['CREATE', 'RESTORE']),
+      phase: z.enum(['PREFLIGHT', 'SNAPSHOT', 'ENCRYPT', 'DECRYPT', 'VALIDATE', 'PUBLISH']),
+      processedBytes: z.number().int().nonnegative(),
+      totalBytes: z.number().int().positive().nullable(),
+      startedAtMs: z.number().int().positive(),
+      updatedAtMs: z.number().int().positive(),
+    })
+    .strict(),
 ]);
 export type BackupOperationProgress = z.infer<typeof BackupOperationProgressSchema>;
 
-export const BackupRestoreCommandSchema = z
-  .object({ path: z.string().min(1) })
-  .strict();
+export const BackupRestoreCommandSchema = z.object({ path: z.string().min(1) }).strict();
 export type BackupRestoreCommand = z.infer<typeof BackupRestoreCommandSchema>;
 
 export const BackupRestoreResponseSchema = z

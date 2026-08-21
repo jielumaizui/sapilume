@@ -1,54 +1,47 @@
 import { createHash } from 'node:crypto';
 import { CognitionWorkInvariantViolation } from './cognition-contract.js';
-import type {
-  CognitionModelCallInsert,
-  CognitionRepository,
-} from './cognition-persistence-contract.js';
+import type { CognitionModelCallInsert, CognitionRepository } from './cognition-persistence-contract.js';
 
-type ModelCallOutcome = Pick<
-  CognitionModelCallInsert,
-  'status' | 'errorCode' | 'httpAttempts' | 'repairUsed'
->;
+type ModelCallOutcome = Pick<CognitionModelCallInsert, 'status' | 'errorCode' | 'httpAttempts' | 'repairUsed'>;
 
 /** Retry after an apply crash reuses the persisted success; it never re-egresses. */
-export function resumeSuccessfulModelOutput(
-  repository: CognitionRepository,
-  operationId: string,
-  claimToken: string,
-): boolean {
+export function resumeSuccessfulModelOutput(repository: CognitionRepository, operationId: string, claimToken: string): boolean {
   if (repository.successfulModelOutput(operationId) === null) return false;
-  if (!repository.transitionOperation(operationId, claimToken, {
-    state: 'applying', nextRunAtMs: null, lastErrorCode: null,
-  })) throw new CognitionWorkInvariantViolation(operationId);
+  if (
+    !repository.transitionOperation(operationId, claimToken, {
+      state: 'applying',
+      nextRunAtMs: null,
+      lastErrorCode: null,
+    })
+  )
+    throw new CognitionWorkInvariantViolation(operationId);
   return true;
 }
 
-export function cognitionModelCallRecord(input: {
-  readonly modelCallId: string;
-  readonly operationId: string;
-  readonly roundNo: number;
-  readonly latencyMs: number;
-  readonly profileId: string;
-  readonly profileGeneration: number;
-  readonly callKind?: CognitionModelCallInsert['callKind'];
-  readonly outcome: ModelCallOutcome;
-  readonly createdAtMs: number;
-}, output: Partial<Pick<
-  CognitionModelCallInsert,
-  'windowContentResult' | 'windowBoundaryReview' | 'consolidationJudgment'
->> = {
-  windowContentResult: null,
-  windowBoundaryReview: null,
-  consolidationJudgment: null,
-}): CognitionModelCallInsert {
+export function cognitionModelCallRecord(
+  input: {
+    readonly modelCallId: string;
+    readonly operationId: string;
+    readonly roundNo: number;
+    readonly latencyMs: number;
+    readonly profileId: string;
+    readonly profileGeneration: number;
+    readonly callKind?: CognitionModelCallInsert['callKind'];
+    readonly outcome: ModelCallOutcome;
+    readonly createdAtMs: number;
+  },
+  output: Partial<Pick<CognitionModelCallInsert, 'windowContentResult' | 'windowBoundaryReview' | 'consolidationJudgment'>> = {
+    windowContentResult: null,
+    windowBoundaryReview: null,
+    consolidationJudgment: null,
+  },
+): CognitionModelCallInsert {
   return {
     modelCallId: input.modelCallId,
     operationId: input.operationId,
     roundNo: input.roundNo,
     latencyMs: input.latencyMs,
-    modelProfileFingerprint: createHash('sha256')
-      .update(`${input.profileId}\u0000${input.profileGeneration}`, 'utf8')
-      .digest('hex'),
+    modelProfileFingerprint: createHash('sha256').update(`${input.profileId}\u0000${input.profileGeneration}`, 'utf8').digest('hex'),
     ...input.outcome,
     callKind: input.callKind ?? 'INTERPRETATION',
     inputTokenCount: null,

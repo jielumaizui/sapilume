@@ -15,7 +15,9 @@ import { installationLifecycleStoreV3Codec } from './installation-lifecycle-stor
 import type { InstallationLifecyclePayloadV3 } from './installation-lifecycle-contract.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('package upgrade lifecycle store contract', () => {
   it('rejects package rewrites, phase regression and premature package-state publication at the sole CAS owner', async () => {
@@ -35,45 +37,60 @@ describe('package upgrade lifecycle store contract', () => {
     const packageOperation = operation;
 
     const reject = (label: string, update: (current: InstallationLifecyclePayloadV3) => InstallationLifecyclePayloadV3): void => {
-      expect(() => scenario.store.compareAndSwapV3(
-        baseline.launcherControl.storeRevision,
-        scenario.baton,
-        (current) => update({
-          ...current,
-          launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
-        }),
-      ), label).toThrow();
+      expect(
+        () =>
+          scenario.store.compareAndSwapV3(baseline.launcherControl.storeRevision, scenario.baton, (current) =>
+            update({
+              ...current,
+              launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
+            }),
+          ),
+        label,
+      ).toThrow();
       expect(scenario.store.readV3()).toEqual(baseline);
     };
 
     reject('immutable package identity', (current) => ({
       ...current,
-      coordinatorPayload: { ...current.coordinatorPayload, currentOperation: {
-        ...packageOperation,
-        phasePayload: {
-          ...packageOperation.phasePayload,
-          packageIdentity: { ...packageOperation.phasePayload.packageIdentity, packageId: 'rewritten-package' },
+      coordinatorPayload: {
+        ...current.coordinatorPayload,
+        currentOperation: {
+          ...packageOperation,
+          phasePayload: {
+            ...packageOperation.phasePayload,
+            packageIdentity: { ...packageOperation.phasePayload.packageIdentity, packageId: 'rewritten-package' },
+          },
         },
-      } },
+      },
     }));
     reject('immutable candidate receipt', (current) => ({
       ...current,
-      coordinatorPayload: { ...current.coordinatorPayload, currentOperation: {
-        ...packageOperation,
-        phasePayload: {
-          ...packageOperation.phasePayload,
-          candidateReceipts: {
-            ...packageOperation.phasePayload.candidateReceipts,
-            migrate: { ...packageOperation.phasePayload.candidateReceipts.migrate!, challenge: randomBytes(32).toString('base64url') },
+      coordinatorPayload: {
+        ...current.coordinatorPayload,
+        currentOperation: {
+          ...packageOperation,
+          phasePayload: {
+            ...packageOperation.phasePayload,
+            candidateReceipts: {
+              ...packageOperation.phasePayload.candidateReceipts,
+              migrate: {
+                ...packageOperation.phasePayload.candidateReceipts.migrate!,
+                challenge: randomBytes(32).toString('base64url'),
+              },
+            },
           },
         },
-      } },
+      },
     }));
     reject('phase regression', (current) => ({
       ...current,
-      coordinatorPayload: { ...current.coordinatorPayload, currentOperation: {
-        ...packageOperation, phasePayload: { ...packageOperation.phasePayload, phase: 'QUARANTINE_READY' },
-      } },
+      coordinatorPayload: {
+        ...current.coordinatorPayload,
+        currentOperation: {
+          ...packageOperation,
+          phasePayload: { ...packageOperation.phasePayload, phase: 'QUARANTINE_READY' },
+        },
+      },
     }));
     reject('premature active package state', (current) => {
       const identity = packageOperation.phasePayload.packageIdentity;
@@ -82,11 +99,17 @@ describe('package upgrade lifecycle store contract', () => {
         coordinatorPayload: {
           ...current.coordinatorPayload,
           activePackageIdentity: identity,
-          packageHighwaters: [{
-            channel: identity.channel, packageId: identity.packageId, packageDigest: identity.packageDigest,
-            buildIdentity: identity.buildIdentity, buildSequence: identity.buildSequence,
-            platform: identity.platform, arch: identity.arch,
-          }],
+          packageHighwaters: [
+            {
+              channel: identity.channel,
+              packageId: identity.packageId,
+              packageDigest: identity.packageDigest,
+              buildIdentity: identity.buildIdentity,
+              buildSequence: identity.buildSequence,
+              platform: identity.platform,
+              arch: identity.arch,
+            },
+          ],
           trustHighwater: packageOperation.phasePayload.trustIdentity,
         },
       };
@@ -106,13 +129,16 @@ describe('package upgrade lifecycle store contract', () => {
     scenario.liveDatabase.close();
     const frozen = scenario.store.readV3();
     const operation = frozen?.coordinatorPayload.currentOperation;
-    if (frozen === null || operation?.kind !== 'PACKAGE_UPGRADE'
-      || operation.phasePayload.backupReceipt === null
-      || operation.phasePayload.candidateReceipts.migrate === null
-      || operation.phasePayload.candidateReceipts.attest === null) throw new Error('complete prepared receipts are absent');
+    if (
+      frozen === null ||
+      operation?.kind !== 'PACKAGE_UPGRADE' ||
+      operation.phasePayload.backupReceipt === null ||
+      operation.phasePayload.candidateReceipts.migrate === null ||
+      operation.phasePayload.candidateReceipts.attest === null
+    )
+      throw new Error('complete prepared receipts are absent');
 
-    expect(Buffer.byteLength(canonicalJsonScj1(operation.phasePayload.backupReceipt), 'utf8'))
-      .toBeLessThanOrEqual(PACKAGE_UPGRADE_MAX_BACKUP_RECEIPT_BYTES);
+    expect(Buffer.byteLength(canonicalJsonScj1(operation.phasePayload.backupReceipt), 'utf8')).toBeLessThanOrEqual(PACKAGE_UPGRADE_MAX_BACKUP_RECEIPT_BYTES);
 
     const expand = (length: number) => {
       const value = 'x'.repeat(length);
@@ -126,26 +152,29 @@ describe('package upgrade lifecycle store contract', () => {
       });
       return {
         ...frozen,
-        coordinatorPayload: { ...frozen.coordinatorPayload, currentOperation: {
-          ...operation,
-          phasePayload: {
-            ...operation.phasePayload,
-            candidateReceipts: {
-              migrate: receipt(operation.phasePayload.candidateReceipts.migrate!),
-              attest: receipt(operation.phasePayload.candidateReceipts.attest!),
+        coordinatorPayload: {
+          ...frozen.coordinatorPayload,
+          currentOperation: {
+            ...operation,
+            phasePayload: {
+              ...operation.phasePayload,
+              candidateReceipts: {
+                migrate: receipt(operation.phasePayload.candidateReceipts.migrate!),
+                attest: receipt(operation.phasePayload.candidateReceipts.attest!),
+              },
             },
           },
-        } },
+        },
       };
     };
 
     const nearMaximum = expand(4_096);
-    const receiptBytes = Object.values(nearMaximum.coordinatorPayload.currentOperation!.phasePayload.candidateReceipts)
-      .map((receipt) => Buffer.byteLength(canonicalJsonScj1(receipt), 'utf8'));
+    const receiptBytes = Object.values(nearMaximum.coordinatorPayload.currentOperation!.phasePayload.candidateReceipts).map((receipt) =>
+      Buffer.byteLength(canonicalJsonScj1(receipt), 'utf8'),
+    );
     expect(Math.max(...receiptBytes)).toBeLessThanOrEqual(PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPT_BYTES);
     expect(receiptBytes.reduce((sum, bytes) => sum + bytes, 0)).toBeLessThanOrEqual(PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPTS_BYTES);
-    expect(Buffer.byteLength(canonicalJsonScj1(nearMaximum.coordinatorPayload.currentOperation), 'utf8'))
-      .toBeLessThanOrEqual(128 * 1024);
+    expect(Buffer.byteLength(canonicalJsonScj1(nearMaximum.coordinatorPayload.currentOperation), 'utf8')).toBeLessThanOrEqual(128 * 1024);
     expect(() => installationLifecycleStoreV3Codec.encode(nearMaximum)).not.toThrow();
     scenario.baton.release();
   }, 15_000);

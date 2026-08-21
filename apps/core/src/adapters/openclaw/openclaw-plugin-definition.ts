@@ -15,8 +15,12 @@ export interface OpenClawPluginExpectation {
   readonly installationId: string;
 }
 
-function quoted(value: string): string { return JSON.stringify(value); }
-function json(value: unknown): string { return `${JSON.stringify(value, null, 2)}\n`; }
+function quoted(value: string): string {
+  return JSON.stringify(value);
+}
+function json(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
 
 /** One linked public package: no copied bridge runtime and no second plugin owner. */
 export function openClawPluginEntrySource(expectation: OpenClawPluginExpectation): string {
@@ -24,7 +28,13 @@ export function openClawPluginEntrySource(expectation: OpenClawPluginExpectation
     SAPILUME_OPENCLAW_PLUGIN_HEADER,
     'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";',
     `import { createSapilumeOpenClawPlugin } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
-    `export default definePluginEntry(createSapilumeOpenClawPlugin({ bridgeEnvironment: { dataDir: ${quoted(expectation.dataDir)}, installationIdPath: ${quoted(expectation.installationIdPath)} } }));`,
+    [
+      'export default definePluginEntry(createSapilumeOpenClawPlugin({ bridgeEnvironment: { dataDir: ',
+      quoted(expectation.dataDir),
+      ', installationIdPath: ',
+      quoted(expectation.installationIdPath),
+      ' } }));',
+    ].join(''),
     '',
   ].join('\n');
 }
@@ -53,10 +63,12 @@ export function openClawPluginManifestSource(): string {
 }
 
 export function isOpenClawPluginExpectationAbsolute(expectation: OpenClawPluginExpectation): boolean {
-  return isAbsolute(expectation.bridgePluginPath)
-    && isAbsolute(expectation.dataDir)
-    && isAbsolute(expectation.installationIdPath)
-    && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId);
+  return (
+    isAbsolute(expectation.bridgePluginPath) &&
+    isAbsolute(expectation.dataDir) &&
+    isAbsolute(expectation.installationIdPath) &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId)
+  );
 }
 
 export function openClawInstallationIdForDataDir(dataDir: string): string {
@@ -65,5 +77,7 @@ export function openClawInstallationIdForDataDir(dataDir: string): string {
 }
 
 export function openClawPluginDefinitionDigest(expectation: OpenClawPluginExpectation): string {
-  return `sha256:${createHash('sha256').update(`${openClawPluginEntrySource(expectation)}\0${openClawPluginPackageSource()}\0${openClawPluginManifestSource()}`, 'utf8').digest('hex')}`;
+  return `sha256:${createHash('sha256')
+    .update(`${openClawPluginEntrySource(expectation)}\0${openClawPluginPackageSource()}\0${openClawPluginManifestSource()}`, 'utf8')
+    .digest('hex')}`;
 }

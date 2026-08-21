@@ -9,11 +9,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { SqliteModelProfileRepository } from '../../adapters/sqlite/model-profile-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import {
-  CognitionVectorQueryCapacityExceeded,
-  CognitionVectorStoreCorrupt,
-  SqliteCognitionVectorStore,
-} from '../../adapters/sqlite/cognition-vector-store.js';
+import { CognitionVectorQueryCapacityExceeded, CognitionVectorStoreCorrupt, SqliteCognitionVectorStore } from '../../adapters/sqlite/cognition-vector-store.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { UserControl } from '../user-control/user-control.js';
@@ -26,12 +22,7 @@ import { OpenAiCompatibleEmbeddingAdapter } from '../../adapters/remote-model/op
 import type { ModelTransport } from '../../adapters/remote-model/openai-compatible-transport.js';
 import { CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
 import type { CognitionLexicalProjection } from '../cognition/cognition-contract.js';
-import {
-  CognitionVectorGeneration,
-  VectorGenerationStale,
-  type CognitionVectorSource,
-  type EmbeddingAdapterFactory,
-} from './cognition-vector-generation.js';
+import { CognitionVectorGeneration, VectorGenerationStale, type CognitionVectorSource, type EmbeddingAdapterFactory } from './cognition-vector-generation.js';
 
 function digest(...values: string[]): string {
   return createHash('sha256').update(values.join('\0')).digest('hex');
@@ -60,7 +51,9 @@ class FakeVectorSource implements CognitionVectorSource {
       .sort((left, right) => left.revisionId.localeCompare(right.revisionId));
   }
 
-  revisionIdsWithEvidenceInSource() { return []; }
+  revisionIdsWithEvidenceInSource() {
+    return [];
+  }
 }
 
 describe('CognitionVectorGeneration', () => {
@@ -78,31 +71,40 @@ describe('CognitionVectorGeneration', () => {
     runMigrations(db, defaultMigrationsDir);
     source = new FakeVectorSource();
     source.projections.set('revision-a', {
-      revisionId: 'revision-a', cognitionId: 'cognition-a', statement: 'alpha',
-      type: 'WorldClaim', applicability: {
-        summary: 'test', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [],
+      revisionId: 'revision-a',
+      cognitionId: 'cognition-a',
+      statement: 'alpha',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'test',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
       },
       temporalValidity: { kind: 'STANDING' },
     });
     source.projections.set('revision-b', {
-      revisionId: 'revision-b', cognitionId: 'cognition-b', statement: 'beta',
-      type: 'WorldClaim', applicability: {
-        summary: 'test', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [],
+      revisionId: 'revision-b',
+      cognitionId: 'cognition-b',
+      statement: 'beta',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'test',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
       },
       temporalValidity: { kind: 'STANDING' },
     });
-    userControl = new UserControl(
-      new SqliteUserControlRepository(db),
-      new SqliteModelProfileRepository(db),
-    );
-    dataLifecycle = new DataLifecycle(
-      new SqliteDataLifecycleRepository(db, new ReadModelStore(db)),
-    );
+    userControl = new UserControl(new SqliteUserControlRepository(db), new SqliteModelProfileRepository(db));
+    dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const credentials = new InMemorySecureCredentialStore();
     embeddingAdapterFactory = () => ({
-      embed: async (input: string) => input.includes('alpha')
-        ? new Float32Array([1, 0])
-        : new Float32Array([0, 1]),
+      embed: async (input: string) => (input.includes('alpha') ? new Float32Array([1, 0]) : new Float32Array([0, 1])),
     });
     const profiles = new ModelProfileService({
       userControl,
@@ -111,9 +113,13 @@ describe('CognitionVectorGeneration', () => {
       credentialServiceFor: () => 'test.embedding',
       credentialAccountFor: (_role, profileId, versionId) => `${profileId}-${versionId}`,
       distillationReserves: () => ({ systemReserveTokens: 1, outputReserveTokens: 1 }),
-      cognitionAdapterFactory: () => { throw new Error('not used'); },
+      cognitionAdapterFactory: () => {
+        throw new Error('not used');
+      },
       embeddingAdapterFactory,
-      rerankerAdapterFactory: () => { throw new Error('not used'); },
+      rerankerAdapterFactory: () => {
+        throw new Error('not used');
+      },
     });
     const candidate = await profiles.saveModelProfile({
       role: 'EMBEDDING',
@@ -124,7 +130,8 @@ describe('CognitionVectorGeneration', () => {
     });
     const verified = await profiles.smokeModelProfile({ role: 'EMBEDDING', profileId: candidate.profileId });
     const active = await profiles.activateModelProfile({
-      role: 'EMBEDDING', profileId: verified.profileId,
+      role: 'EMBEDDING',
+      profileId: verified.profileId,
       expectedGeneration: verified.generation,
     });
     const userId = userControl.getState().userId;
@@ -173,11 +180,12 @@ describe('CognitionVectorGeneration', () => {
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
       scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: userControl.listCognitionModelProfiles()[0]!.profileId,
-        profileGeneration: 1, modelRole: 'EMBEDDING', modelPurpose: 'EMBEDDING_QUERY',
-        destinationFingerprint: modelDestinationFingerprint(
-          userControl.listCognitionModelProfiles()[0]!.destination,
-        ),
+        processingLocation: 'REMOTE',
+        provider: userControl.listCognitionModelProfiles()[0]!.profileId,
+        profileGeneration: 1,
+        modelRole: 'EMBEDDING',
+        modelPurpose: 'EMBEDDING_QUERY',
+        destinationFingerprint: modelDestinationFingerprint(userControl.listCognitionModelProfiles()[0]!.destination),
       }),
     });
     await completeRebuild();
@@ -194,29 +202,32 @@ describe('CognitionVectorGeneration', () => {
   it('scores only the exact revision relation supplied by the Context owner', async () => {
     await completeRebuild();
     const active = generation.status().active!;
-    expect(new SqliteCognitionVectorStore(db).query({
-      generationId: active.generationId,
-      eligibleRevisionIds: ['revision-b'],
-      queryVector: Float32Array.from([1, 0]),
-      limit: 10,
-    })).toEqual([{
-      revisionId: 'revision-b',
-      cognitionId: 'cognition-b',
-      score: 0,
-    }]);
+    expect(
+      new SqliteCognitionVectorStore(db).query({
+        generationId: active.generationId,
+        eligibleRevisionIds: ['revision-b'],
+        queryVector: Float32Array.from([1, 0]),
+        limit: 10,
+      }),
+    ).toEqual([
+      {
+        revisionId: 'revision-b',
+        cognitionId: 'cognition-b',
+        score: 0,
+      },
+    ]);
   });
 
   it('reports the exact eligible-set byte bound as capacity, not owner corruption', () => {
-    const eligibleRevisionIds = Array.from(
-      { length: 70_000 },
-      (_, index) => String(index).padEnd(256, 'x'),
-    );
-    expect(() => new SqliteCognitionVectorStore(db).query({
-      generationId: 'not-read-after-capacity-check',
-      eligibleRevisionIds,
-      queryVector: Float32Array.from([1, 0]),
-      limit: 10,
-    })).toThrow(CognitionVectorQueryCapacityExceeded);
+    const eligibleRevisionIds = Array.from({ length: 70_000 }, (_, index) => String(index).padEnd(256, 'x'));
+    expect(() =>
+      new SqliteCognitionVectorStore(db).query({
+        generationId: 'not-read-after-capacity-check',
+        eligibleRevisionIds,
+        queryVector: Float32Array.from([1, 0]),
+        limit: 10,
+      }),
+    ).toThrow(CognitionVectorQueryCapacityExceeded);
   });
 
   it('keeps the old active generation when a new build drifts before egress', async () => {
@@ -225,13 +236,13 @@ describe('CognitionVectorGeneration', () => {
     generation.requestRebuild(2_000);
     const [claim] = generation.claimDue(2_000, 1);
     source.watermark += 1;
-    await expect(generation.executeClaim(claim!, new AbortController().signal))
-      .rejects.toBeInstanceOf(VectorGenerationStale);
+    await expect(generation.executeClaim(claim!, new AbortController().signal)).rejects.toBeInstanceOf(VectorGenerationStale);
     generation.failClaim(claim!, { errorCode: 'VECTOR_GENERATION_STALE' });
     expect(generation.status().active?.generationId).toBe(oldId);
     expect(generation.status().building).toBeNull();
     expect(generation.status().failed).toMatchObject({
-      status: 'FAILED', lastErrorCode: 'VECTOR_GENERATION_STALE',
+      status: 'FAILED',
+      lastErrorCode: 'VECTOR_GENERATION_STALE',
     });
   });
 
@@ -241,13 +252,8 @@ describe('CognitionVectorGeneration', () => {
     await completeRebuild();
     const nextId = generation.status().active!.generationId;
     expect(nextId).not.toBe(oldId);
-    expect(db.get(
-      `SELECT status FROM app_cognition_vector_generations WHERE generation_id = ?`,
-      oldId,
-    )).toBeUndefined();
-    expect(db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM app_cognition_vector_generations`,
-    )?.count).toBe(1);
+    expect(db.get(`SELECT status FROM app_cognition_vector_generations WHERE generation_id = ?`, oldId)).toBeUndefined();
+    expect(db.get<{ count: number }>(`SELECT count(*) AS count FROM app_cognition_vector_generations`)?.count).toBe(1);
   });
 
   it('bounds terminal generations to the latest failure and clears it on success', async () => {
@@ -260,25 +266,20 @@ describe('CognitionVectorGeneration', () => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       generation.requestRebuild(2_000 + attempt);
       const [claim] = generation.claimDue(2_000 + attempt, 1);
-      await expect(generation.executeClaim(claim!, new AbortController().signal))
-        .rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' });
+      await expect(generation.executeClaim(claim!, new AbortController().signal)).rejects.toMatchObject({
+        code: 'MODEL_OUTPUT_INVALID',
+      });
       generation.failClaim(claim!, { errorCode: 'MODEL_OUTPUT_INVALID' });
     }
-    expect(db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM app_cognition_vector_generations WHERE status = 'FAILED'`,
-    )?.count).toBe(1);
+    expect(db.get<{ count: number }>(`SELECT count(*) AS count FROM app_cognition_vector_generations WHERE status = 'FAILED'`)?.count).toBe(1);
     expect(generation.status().failed?.lastErrorCode).toBe('MODEL_OUTPUT_INVALID');
 
     embeddingAdapterFactory = () => ({
-      embed: async (input: string) => input.includes('alpha')
-        ? new Float32Array([1, 0])
-        : new Float32Array([0, 1]),
+      embed: async (input: string) => (input.includes('alpha') ? new Float32Array([1, 0]) : new Float32Array([0, 1])),
     });
     await completeRebuild();
     expect(generation.status().failed).toBeNull();
-    expect(db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM app_cognition_vector_generations`,
-    )?.count).toBe(1);
+    expect(db.get<{ count: number }>(`SELECT count(*) AS count FROM app_cognition_vector_generations`)?.count).toBe(1);
   });
 
   it('composes the real remote adapter with the non-empty owner path', async () => {
@@ -287,15 +288,19 @@ describe('CognitionVectorGeneration', () => {
       const body = JSON.parse(init.body) as { input: string[]; model: string };
       requests.push(body);
       const first = body.input[0] ?? '';
-      return new Response(JSON.stringify({
-        model: body.model,
-        data: [{ index: 0, embedding: first.includes('alpha') ? [3, 4] : [4, 3] }],
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(
+        JSON.stringify({
+          model: body.model,
+          data: [{ index: 0, embedding: first.includes('alpha') ? [3, 4] : [4, 3] }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
     };
-    embeddingAdapterFactory = (input) => new OpenAiCompatibleEmbeddingAdapter({
-      ...input,
-      transport,
-    });
+    embeddingAdapterFactory = (input) =>
+      new OpenAiCompatibleEmbeddingAdapter({
+        ...input,
+        transport,
+      });
 
     await completeRebuild();
     expect(requests).toEqual([
@@ -326,15 +331,15 @@ describe('CognitionVectorGeneration', () => {
 
   it('makes grant revocation immediately invalidate local vector eligibility', async () => {
     await completeRebuild();
-    const grant = dataLifecycle.listUseOverviews()
-      .find((overview) => overview.useKind === 'MODEL_PROCESSING')!.grants[0]!;
+    const grant = dataLifecycle.listUseOverviews().find((overview) => overview.useKind === 'MODEL_PROCESSING')!.grants[0]!;
     dataLifecycle.revokeGrant(grant.permissionId);
     expect(generation.status().readiness).toBe('STALE');
   });
 
   it('does not disguise vector-store corruption as ordinary staleness', () => {
-    vi.spyOn(SqliteCognitionVectorStore.prototype, 'activeGeneration')
-      .mockImplementationOnce(() => { throw new CognitionVectorStoreCorrupt(); });
+    vi.spyOn(SqliteCognitionVectorStore.prototype, 'activeGeneration').mockImplementationOnce(() => {
+      throw new CognitionVectorStoreCorrupt();
+    });
     expect(() => generation.status()).toThrow(CognitionVectorStoreCorrupt);
   });
 });

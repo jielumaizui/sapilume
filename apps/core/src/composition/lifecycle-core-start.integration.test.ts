@@ -37,8 +37,12 @@ describe('lifecycle-owned Core startup', () => {
     mkdirSync(join(originalPair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
     mkdirSync(join(originalPair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(originalPair.dataDir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(originalPair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', { mode: 0o600 });
-    writeFileSync(join(originalPair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs'), 'export {};\n', { mode: 0o600 });
+    writeFileSync(join(originalPair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', {
+      mode: 0o600,
+    });
+    writeFileSync(join(originalPair.executableRoot, 'core', 'diagnostic-sqlite-child.mjs'), 'export {};\n', {
+      mode: 0o600,
+    });
     const pair = {
       ...originalPair,
       executableRootIdentity: rootIdentityV1(originalPair.executableRoot, Error, 'darwin'),
@@ -79,8 +83,7 @@ describe('lifecycle-owned Core startup', () => {
     lifecycleStore.create(payload, baton);
     lifecycleStore.migrateV2ToV3(0, baton);
     const credentials = new InMemorySecureCredentialStore();
-    await Promise.all(credentialRefs.map(({ service, account }) =>
-      credentials.create(service, account, 'isolated-lifecycle-bootstrap-secret-0001')));
+    await Promise.all(credentialRefs.map(({ service, account }) => credentials.create(service, account, 'isolated-lifecycle-bootstrap-secret-0001')));
     const platform = new FakePlatformAdapter(pair.dataDir, credentials);
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,

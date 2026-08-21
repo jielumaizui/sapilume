@@ -30,10 +30,13 @@ describe('installation lifecycle layout', () => {
 
   it('uses native Windows topology without borrowing POSIX separators', () => {
     const installationRoot = String.raw`C:\Users\test\AppData\Local\Sapilume`;
-    const layout = resolveWindowsInstallLayout({
-      USERPROFILE: String.raw`C:\Users\test`,
-      LOCALAPPDATA: String.raw`C:\Users\test\AppData\Local`,
-    }, installationRoot);
+    const layout = resolveWindowsInstallLayout(
+      {
+        USERPROFILE: String.raw`C:\Users\test`,
+        LOCALAPPDATA: String.raw`C:\Users\test\AppData\Local`,
+      },
+      installationRoot,
+    );
 
     expect(layout.lifecycleStorePath).toBe(String.raw`C:\Users\test\AppData\Local\Sapilume\control\installation-lifecycle.json`);
     expect(layout.stableRuntimeEntrypointPath).toMatch(/\\control\\runtime\\node-24\.19\.0-win32-(?:x64|arm64)\\node\.exe$/u);
@@ -46,12 +49,7 @@ describe('installation lifecycle layout', () => {
     resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'darwin');
     const after = stableCoreServiceDescriptor(layout);
     expect(after).toEqual(before);
-    expect(before.programArguments).toEqual([
-      layout.stableRuntimeEntrypointPath,
-      layout.stableLauncherPath,
-      '--installation-root',
-      layout.installationRoot,
-    ]);
+    expect(before.programArguments).toEqual([layout.stableRuntimeEntrypointPath, layout.stableLauncherPath, '--installation-root', layout.installationRoot]);
     expect(JSON.stringify(before)).not.toContain('/generations/');
   });
 });

@@ -6,23 +6,11 @@ import {
   createPortableSnapshotIdentity,
   portableContentPinDigest,
 } from '../../modules/data-lifecycle/portable-archive-cut.js';
-import {
-  portableDirectoryIdentityScj1,
-  portableFileIdentityScj1,
-  portableTargetPathToken,
-} from '../../modules/data-lifecycle/portable-archive-facts.js';
+import { portableDirectoryIdentityScj1, portableFileIdentityScj1, portableTargetPathToken } from '../../modules/data-lifecycle/portable-archive-facts.js';
 import type { PortableContentPin } from '../../modules/data-lifecycle/portable-archive-operation-contract.js';
 import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
-import {
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
-import {
-  discardRestoredPortableArchiveOperations,
-  SqlitePortableArchiveOperationRepository,
-} from './portable-archive-operation-repository.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
+import { discardRestoredPortableArchiveOperations, SqlitePortableArchiveOperationRepository } from './portable-archive-operation-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -41,7 +29,11 @@ function repository() {
 
 function snapshotIdentity(): Buffer {
   return createPortableSnapshotIdentity({
-    dev: '1', ino: '2', mtimeNs: '3', sha256: digest, bytes: 7,
+    dev: '1',
+    ino: '2',
+    mtimeNs: '3',
+    sha256: digest,
+    bytes: 7,
   });
 }
 
@@ -69,15 +61,18 @@ function publishedFile() {
   };
 }
 
-function stageCut(subject: SqlitePortableArchiveOperationRepository, input: {
-  readonly pins?: readonly PortableContentPin[];
-  readonly totalItems: number;
-  readonly totalBytes: number;
-  readonly nowMs: number;
-  readonly pinDigest?: string;
-  readonly snapshotSha256?: string;
-  readonly snapshotBytes?: number;
-}): boolean {
+function stageCut(
+  subject: SqlitePortableArchiveOperationRepository,
+  input: {
+    readonly pins?: readonly PortableContentPin[];
+    readonly totalItems: number;
+    readonly totalBytes: number;
+    readonly nowMs: number;
+    readonly pinDigest?: string;
+    readonly snapshotSha256?: string;
+    readonly snapshotBytes?: number;
+  },
+): boolean {
   const pins = input.pins ?? [];
   const descriptor = createPortableArchiveCutDescriptor({
     operationId,
@@ -99,15 +94,18 @@ function stageCut(subject: SqlitePortableArchiveOperationRepository, input: {
   });
 }
 
-function markCutReady(subject: SqlitePortableArchiveOperationRepository, input: {
-  readonly pins?: readonly PortableContentPin[];
-  readonly totalItems: number;
-  readonly totalBytes: number;
-  readonly nowMs: number;
-  readonly pinDigest?: string;
-  readonly snapshotSha256?: string;
-  readonly snapshotBytes?: number;
-}): boolean {
+function markCutReady(
+  subject: SqlitePortableArchiveOperationRepository,
+  input: {
+    readonly pins?: readonly PortableContentPin[];
+    readonly totalItems: number;
+    readonly totalBytes: number;
+    readonly nowMs: number;
+    readonly pinDigest?: string;
+    readonly snapshotSha256?: string;
+    readonly snapshotBytes?: number;
+  },
+): boolean {
   return stageCut(subject, input) && subject.markCutReady(operationId, input.nowMs);
 }
 
@@ -116,8 +114,7 @@ describe('portable archive operation repository', () => {
     const subject = repository();
     expect(() => subject.assertInstallationLifecycleHandoffReady()).not.toThrow();
     subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 1, expiresAtMs: 2 });
-    expect(() => subject.assertInstallationLifecycleHandoffReady())
-      .toThrow('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_BLOCKED');
+    expect(() => subject.assertInstallationLifecycleHandoffReady()).toThrow('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_BLOCKED');
   });
 
   it('keeps the portable operation state machine and pin inventory in the DataLifecycle owner', () => {
@@ -134,8 +131,7 @@ describe('portable archive operation repository', () => {
     expect(subject.beginPreparingCut(operationId, operationId, 12)).toBe(false);
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
     expect(subject.insertPins(operationId, defaultPins)).toBe(1);
-    expect(() => subject.insertPins(operationId, defaultPins))
-      .toThrow(DataLifecycleStateCorrupt);
+    expect(() => subject.insertPins(operationId, defaultPins)).toThrow(DataLifecycleStateCorrupt);
     expect(markCutReady(subject, { pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
     expect(subject.beginEncrypting(operationId, 14)).toBe(true);
     expect(subject.complete(operationId, 15)).toBe(false);
@@ -150,8 +146,7 @@ describe('portable archive operation repository', () => {
     const subject = repository();
     subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 10, expiresAtMs: 20 });
 
-    expect(subject.insertPins(operationId, defaultPins))
-      .toBe(0);
+    expect(subject.insertPins(operationId, defaultPins)).toBe(0);
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 11)).toBe(false);
     expect(markCutReady(subject, { totalItems: 0, totalBytes: 0, nowMs: 11 })).toBe(false);
   });
@@ -163,12 +158,24 @@ describe('portable archive operation repository', () => {
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
     expect(subject.insertPins(operationId, defaultPins)).toBe(1);
 
-    expect(markCutReady(subject, {
-      pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13, pinDigest: 'b'.repeat(64),
-    })).toBe(false);
-    expect(markCutReady(subject, {
-      pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13, snapshotSha256: 'b'.repeat(64),
-    })).toBe(false);
+    expect(
+      markCutReady(subject, {
+        pins: defaultPins,
+        totalItems: 1,
+        totalBytes: 7,
+        nowMs: 13,
+        pinDigest: 'b'.repeat(64),
+      }),
+    ).toBe(false);
+    expect(
+      markCutReady(subject, {
+        pins: defaultPins,
+        totalItems: 1,
+        totalBytes: 7,
+        nowMs: 13,
+        snapshotSha256: 'b'.repeat(64),
+      }),
+    ).toBe(false);
     expect(subject.find(operationId)).toMatchObject({ state: 'PREPARING_CUT' });
     expect(markCutReady(subject, { pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
   });
@@ -180,20 +187,22 @@ describe('portable archive operation repository', () => {
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
     expect(subject.insertPins(operationId, defaultPins)).toBe(1);
     expect(stageCut(subject, { pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
-    expect(subject.insertPins(operationId, [{ contentId: 'content-2', contentSha256: digest, expectedBytes: 1, pinGeneration: 1 }]))
-      .toBe(0);
+    expect(subject.insertPins(operationId, [{ contentId: 'content-2', contentSha256: digest, expectedBytes: 1, pinGeneration: 1 }])).toBe(0);
     expect(subject.markCutReady(operationId, 14)).toBe(true);
     expect(subject.find(operationId)).toMatchObject({ state: 'CUT_READY', totalItems: 1, totalBytes: 7 });
   });
 
   it('validates the complete pin denominator across multiple persisted batches', () => {
     const subject = repository();
-    const pins = Array.from({ length: 1_001 }, (_, index): PortableContentPin => ({
-      contentId: `content-${String(index).padStart(4, '0')}`,
-      contentSha256: digest,
-      expectedBytes: index + 1,
-      pinGeneration: 1,
-    }));
+    const pins = Array.from(
+      { length: 1_001 },
+      (_, index): PortableContentPin => ({
+        contentId: `content-${String(index).padStart(4, '0')}`,
+        contentSha256: digest,
+        expectedBytes: index + 1,
+        pinGeneration: 1,
+      }),
+    );
     const totalBytes = pins.reduce((total, pin) => total + pin.expectedBytes, 0);
 
     subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 10, expiresAtMs: 20 });
@@ -201,12 +210,14 @@ describe('portable archive operation repository', () => {
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
     expect(subject.insertPins(operationId, pins.slice(0, 1_000))).toBe(1_000);
     expect(subject.insertPins(operationId, pins.slice(1_000))).toBe(1);
-    expect(markCutReady(subject, {
-      pins,
-      totalItems: pins.length,
-      totalBytes,
-      nowMs: 13,
-    })).toBe(true);
+    expect(
+      markCutReady(subject, {
+        pins,
+        totalItems: pins.length,
+        totalBytes,
+        nowMs: 13,
+      }),
+    ).toBe(true);
   });
 
   it('persists publication intent before publication and only completes after verified cleanup', () => {
@@ -216,13 +227,15 @@ describe('portable archive operation repository', () => {
     expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
     expect(markCutReady(subject, { totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
     expect(subject.beginEncrypting(operationId, 14)).toBe(true);
-    expect(subject.updateProgress({
-      operationId,
-      state: 'ENCRYPTING',
-      completedItems: 1,
-      completedBytes: 7,
-      nowMs: 15,
-    })).toBe(true);
+    expect(
+      subject.updateProgress({
+        operationId,
+        state: 'ENCRYPTING',
+        completedItems: 1,
+        completedBytes: 7,
+        nowMs: 15,
+      }),
+    ).toBe(true);
     expect(subject.recordTargetBinding(operationId, targetBinding(), 15)).toBe(true);
     expect(subject.beginVerifying(operationId, 16)).toBe(true);
     expect(subject.recordPublishIntent(operationId, publishIntent(), 17)).toBe(true);
@@ -291,12 +304,14 @@ describe('portable archive operation repository', () => {
     expect(subject.fail('recovery-a', 'PORTABLE_EXPORT_INTERRUPTED', 10)).toBe(true);
     expect(subject.markResourcesReleased('recovery-a', 10)).toBe(true);
 
-    expect(subject.listRecoveryCandidates({
-      nowMs: 10,
-      beforeUpdatedAtMs: 10,
-      limit: 1,
-      after: { updatedAtMs: first[0]!.updatedAtMs, operationId: first[0]!.operationId },
-    })).toMatchObject([{ operationId: 'recovery-b', updatedAtMs: 2 }]);
+    expect(
+      subject.listRecoveryCandidates({
+        nowMs: 10,
+        beforeUpdatedAtMs: 10,
+        limit: 1,
+        after: { updatedAtMs: first[0]!.updatedAtMs, operationId: first[0]!.operationId },
+      }),
+    ).toMatchObject([{ operationId: 'recovery-b', updatedAtMs: 2 }]);
   });
 
   it('keeps transition timestamps monotonic when the wall clock moves backwards', () => {
@@ -319,9 +334,7 @@ describe('portable archive operation repository', () => {
     expect(subject.insertPins(operationId, defaultPins)).toBe(1);
     expect(markCutReady(subject, { pins: defaultPins, totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
 
-    expect(subject.listDatabaseReplacementCandidates({ limit: 128 })).toMatchObject([
-      { operationId, state: 'CUT_READY' },
-    ]);
+    expect(subject.listDatabaseReplacementCandidates({ limit: 128 })).toMatchObject([{ operationId, state: 'CUT_READY' }]);
     discardRestoredPortableArchiveOperations(database);
     expect(subject.find(operationId)).toBeNull();
     expect(database.get('SELECT 1 FROM dl_portable_content_pins')).toBeUndefined();

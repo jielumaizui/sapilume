@@ -18,10 +18,7 @@ import {
 
 const passphrase = 'portable archive passphrase';
 const vectorScript = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../scripts/generate-p2-portable-vectors.mjs');
-const vectorFixture = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../../../../scripts/fixtures/p2-portable-sappa01-reference-vector.json',
-);
+const vectorFixture = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../scripts/fixtures/p2-portable-sappa01-reference-vector.json');
 const run = promisify(execFile);
 
 interface ReferenceVector {
@@ -44,8 +41,7 @@ interface ReferenceVector {
 let loadedVector: Promise<ReferenceVector> | undefined;
 
 function referenceVector(): Promise<ReferenceVector> {
-  loadedVector ??= readFile(vectorFixture, 'utf8')
-    .then((fixture) => JSON.parse(fixture) as ReferenceVector);
+  loadedVector ??= readFile(vectorFixture, 'utf8').then((fixture) => JSON.parse(fixture) as ReferenceVector);
   return loadedVector;
 }
 
@@ -55,7 +51,9 @@ async function verifyReferenceGenerator(vector: ReferenceVector): Promise<void> 
 }
 
 async function independentlyVerify(archive: Buffer): Promise<{ readonly archiveSha256: string; readonly verified: true }> {
-  const { stdout } = await run(process.execPath, [vectorScript, '--verify-base64', archive.toString('base64')], { encoding: 'utf8' });
+  const { stdout } = await run(process.execPath, [vectorScript, '--verify-base64', archive.toString('base64')], {
+    encoding: 'utf8',
+  });
   return JSON.parse(stdout) as { readonly archiveSha256: string; readonly verified: true };
 }
 
@@ -83,9 +81,9 @@ function physicalSegments(vector: ReferenceVector): { readonly prefix: Buffer; r
   const prefixBytes = 8 + 4 + publicHeader.length;
   return {
     prefix: archive.subarray(0, prefixBytes),
-    frames: vector.frames.map((frame) => Buffer.concat([
-      Buffer.from(frame.headerHex, 'hex'), Buffer.from(frame.ciphertextHex, 'hex'), Buffer.from(frame.tagHex, 'hex'),
-    ])),
+    frames: vector.frames.map((frame) =>
+      Buffer.concat([Buffer.from(frame.headerHex, 'hex'), Buffer.from(frame.ciphertextHex, 'hex'), Buffer.from(frame.tagHex, 'hex')]),
+    ),
   };
 }
 
@@ -120,7 +118,9 @@ describe('portable encrypted-frame primitive', () => {
       salt: Buffer.alloc(32, 0x11),
       archiveId: Buffer.alloc(16, 0x22),
       frames: frames(),
-      write: async (bytes) => { chunks.push(Buffer.from(bytes)); },
+      write: async (bytes) => {
+        chunks.push(Buffer.from(bytes));
+      },
     });
     const archive = Buffer.concat(chunks);
     expect(archive.toString('hex')).toBe(vector.archiveHex);
@@ -141,7 +141,9 @@ describe('portable encrypted-frame primitive', () => {
         physicalFrames.push({
           ...frame,
           frame: { ...frame.frame, plaintext: Buffer.from(frame.frame.plaintext) },
-          header: Buffer.from(frame.header), ciphertext: Buffer.from(frame.ciphertext), tag: Buffer.from(frame.tag),
+          header: Buffer.from(frame.header),
+          ciphertext: Buffer.from(frame.ciphertext),
+          tag: Buffer.from(frame.tag),
         });
       },
     });
@@ -150,15 +152,33 @@ describe('portable encrypted-frame primitive', () => {
     expect(reopened.frameCount).toBe(vector.frames.length);
     expect(reopened.bytesRead).toBe(archive.length);
     expect(reopenedFrames.map((frame) => Buffer.from(frame.plaintext).toString('utf8'))).toEqual([
-      '{"owner":0}', '{"owner":1}', '{"owner":2}', '{"owner":3}',
-      'owner-data-0', 'owner-data-1', 'owner-data-2', 'owner-data-3', 'content-0', 'content-1',
-      '{"entries":[]}', '{"root":true}', '{"eof":true}',
+      '{"owner":0}',
+      '{"owner":1}',
+      '{"owner":2}',
+      '{"owner":3}',
+      'owner-data-0',
+      'owner-data-1',
+      'owner-data-2',
+      'owner-data-3',
+      'content-0',
+      'content-1',
+      '{"entries":[]}',
+      '{"root":true}',
+      '{"eof":true}',
     ]);
-    expect(physicalFrames.map((frame) => ({
-      headerHex: frame.header.toString('hex'), ciphertextHex: frame.ciphertext.toString('hex'), tagHex: frame.tag.toString('hex'),
-    }))).toEqual(vector.frames.map((frame) => ({
-      headerHex: frame.headerHex, ciphertextHex: frame.ciphertextHex, tagHex: frame.tagHex,
-    })));
+    expect(
+      physicalFrames.map((frame) => ({
+        headerHex: frame.header.toString('hex'),
+        ciphertextHex: frame.ciphertext.toString('hex'),
+        tagHex: frame.tag.toString('hex'),
+      })),
+    ).toEqual(
+      vector.frames.map((frame) => ({
+        headerHex: frame.headerHex,
+        ciphertextHex: frame.ciphertextHex,
+        tagHex: frame.tagHex,
+      })),
+    );
     expect(await independentlyVerify(archive)).toEqual({ archiveSha256: vector.archiveSha256, verified: true });
   });
 
@@ -172,49 +192,69 @@ describe('portable encrypted-frame primitive', () => {
       salt: Buffer.alloc(32, 0x33),
       archiveId: Buffer.alloc(16, 0x44),
       frames: frames(),
-      write: async (bytes) => { secondParts.push(Buffer.from(bytes)); },
+      write: async (bytes) => {
+        secondParts.push(Buffer.from(bytes));
+      },
     });
     const secondArchive = Buffer.concat(secondParts);
     const secondPrefixBytes = 8 + 4 + Buffer.from(vector.publicHeaderHex, 'hex').length;
     const splicedFirstFrame = secondArchive.subarray(secondPrefixBytes, secondPrefixBytes + segments.frames[0]!.length);
-    await expect(readPortableArchiveFrames({ chunks: fragmented(archive), passphrase: 'different valid passphrase', onFrame: async () => {} }))
-      .rejects.toBeInstanceOf(PortableArchiveFormatError);
+    await expect(
+      readPortableArchiveFrames({
+        chunks: fragmented(archive),
+        passphrase: 'different valid passphrase',
+        onFrame: async () => {},
+      }),
+    ).rejects.toBeInstanceOf(PortableArchiveFormatError);
     for (const candidate of [
       archive.subarray(0, archive.length - 1),
       Buffer.concat([archive, Buffer.from([0])]),
       Buffer.concat([segments.prefix, segments.frames[1]!, segments.frames[0]!, ...segments.frames.slice(2)]),
       Buffer.concat([segments.prefix, splicedFirstFrame, ...segments.frames.slice(1)]),
-      (() => { const mutated = Buffer.from(archive); mutated[mutated.length - 17] = (mutated[mutated.length - 17] ?? 0) ^ 0x01; return mutated; })(),
+      (() => {
+        const mutated = Buffer.from(archive);
+        mutated[mutated.length - 17] = (mutated[mutated.length - 17] ?? 0) ^ 0x01;
+        return mutated;
+      })(),
     ]) {
-      await expect(readPortableArchiveFrames({ chunks: fragmented(candidate), passphrase, onFrame: async () => {} }))
-        .rejects.toBeInstanceOf(PortableArchiveFormatError);
+      await expect(readPortableArchiveFrames({ chunks: fragmented(candidate), passphrase, onFrame: async () => {} })).rejects.toBeInstanceOf(
+        PortableArchiveFormatError,
+      );
     }
   });
 
   it('does not write a public prefix when semantic preflight rejects the archive plan', async () => {
     const writes: Buffer[] = [];
-    await expect(writePortableArchiveFrames({
-      passphrase,
-      frames: () => { throw new Error('semantic preflight rejected'); },
-      write: async (bytes) => { writes.push(Buffer.from(bytes)); },
-    })).rejects.toThrow('semantic preflight rejected');
+    await expect(
+      writePortableArchiveFrames({
+        passphrase,
+        frames: () => {
+          throw new Error('semantic preflight rejected');
+        },
+        write: async (bytes) => {
+          writes.push(Buffer.from(bytes));
+        },
+      }),
+    ).rejects.toThrow('semantic preflight rejected');
     expect(writes).toEqual([]);
   });
 
   it('yields between frames so an application cancellation can interrupt the stream', async () => {
     const controller = new AbortController();
     let cancellationScheduled = false;
-    await expect(writePortableArchiveFrames({
-      passphrase,
-      frames: frames(),
-      signal: controller.signal,
-      write: async () => {},
-      afterFrame: async () => {
-        if (cancellationScheduled) return;
-        cancellationScheduled = true;
-        setImmediate(() => controller.abort());
-      },
-    })).rejects.toBeInstanceOf(PortableArchiveFormatError);
+    await expect(
+      writePortableArchiveFrames({
+        passphrase,
+        frames: frames(),
+        signal: controller.signal,
+        write: async () => {},
+        afterFrame: async () => {
+          if (cancellationScheduled) return;
+          cancellationScheduled = true;
+          setImmediate(() => controller.abort());
+        },
+      }),
+    ).rejects.toBeInstanceOf(PortableArchiveFormatError);
     expect(cancellationScheduled).toBe(true);
   });
 });

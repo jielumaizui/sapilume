@@ -28,23 +28,25 @@ export interface CognitionRevisionHeadRow {
   current_revision_id: string;
 }
 
-const RevisionHeadSchema = z.object({
-  revisionId: z.string().min(1),
-  cognitionId: z.string().min(1),
-  revisionNo: z.number().int().min(1),
-  statement: z.string().min(1),
-  type: CognitionTypeSchema,
-  applicability: ApplicabilityProfileSchema,
-  allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
-  temporalValidity: TemporalValiditySchema,
-  uncertainty: z.number().min(0).max(1),
-  assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
-  createdByOperationId: z.string().min(1).nullable(),
-  revisionCreatedAtMs: z.number().int().nonnegative(),
-  lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
-  isCurrentHead: z.boolean(),
-  deleted: z.literal(false),
-}).strict();
+const RevisionHeadSchema = z
+  .object({
+    revisionId: z.string().min(1),
+    cognitionId: z.string().min(1),
+    revisionNo: z.number().int().min(1),
+    statement: z.string().min(1),
+    type: CognitionTypeSchema,
+    applicability: ApplicabilityProfileSchema,
+    allowedInfluence: z.array(AllowedInfluenceSchema).min(1),
+    temporalValidity: TemporalValiditySchema,
+    uncertainty: z.number().min(0).max(1),
+    assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
+    createdByOperationId: z.string().min(1).nullable(),
+    revisionCreatedAtMs: z.number().int().nonnegative(),
+    lifecycle: z.enum(['ACTIVE', 'WITHDRAWN']),
+    isCurrentHead: z.boolean(),
+    deleted: z.literal(false),
+  })
+  .strict();
 
 export function decodeCognitionRevisionHead(row: CognitionRevisionHeadRow): CognitionRevisionHeadRecord {
   const parsed = RevisionHeadSchema.safeParse({
@@ -55,11 +57,7 @@ export function decodeCognitionRevisionHead(row: CognitionRevisionHeadRow): Cogn
     type: row.cognition_type,
     applicability: JSON.parse(row.applicability_json),
     allowedInfluence: JSON.parse(row.allowed_influence_json),
-    temporalValidity: temporalValidityFromRow(
-      row.temporal_validity,
-      row.effective_from_ms,
-      row.expires_at_ms,
-    ),
+    temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
     uncertainty: row.uncertainty,
     assertion: row.assertion_status,
     createdByOperationId: row.created_by_operation_id,

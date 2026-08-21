@@ -7,9 +7,7 @@ import {
   AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
   agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
-import {
-  HERMES_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/hermes-connector-extension-contract';
+import { HERMES_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/hermes-connector-extension-contract';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
@@ -27,19 +25,48 @@ const HERMES_CONNECTOR_IDENTITY = {
 } as const;
 const MAX_IDENTIFIER_BYTES = AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH;
 
-const identifier = z.string().min(1).max(MAX_IDENTIFIER_BYTES).refine(
-  (value) => !value.startsWith('-') && Buffer.byteLength(value, 'utf8') <= MAX_IDENTIFIER_BYTES,
-  'native identifier is invalid',
-);
-const shared = z.object({
-  data_dir: z.string().min(1).max(16 * 1024),
-  installation_id_path: z.string().min(1).max(16 * 1024),
-}).strict();
+const identifier = z
+  .string()
+  .min(1)
+  .max(MAX_IDENTIFIER_BYTES)
+  .refine((value) => !value.startsWith('-') && Buffer.byteLength(value, 'utf8') <= MAX_IDENTIFIER_BYTES, 'native identifier is invalid');
+const shared = z
+  .object({
+    data_dir: z
+      .string()
+      .min(1)
+      .max(16 * 1024),
+    installation_id_path: z
+      .string()
+      .min(1)
+      .max(16 * 1024),
+  })
+  .strict();
 const requestSchema = z.discriminatedUnion('action', [
   shared.extend({ action: z.literal('session-start'), native_session_id: identifier }),
-  shared.extend({ action: z.literal('session-end'), native_session_id: identifier, reason: z.string().min(1).max(256) }),
-  shared.extend({ action: z.literal('user-turn'), native_session_id: identifier, native_turn_id: identifier, payload: z.string().min(1).refine((value) => Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, 'payload exceeds the connector byte budget') }),
-  shared.extend({ action: z.literal('assistant-turn'), native_session_id: identifier, native_turn_id: identifier, payload: z.string().min(1).refine((value) => Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, 'payload exceeds the connector byte budget') }),
+  shared.extend({
+    action: z.literal('session-end'),
+    native_session_id: identifier,
+    reason: z.string().min(1).max(256),
+  }),
+  shared.extend({
+    action: z.literal('user-turn'),
+    native_session_id: identifier,
+    native_turn_id: identifier,
+    payload: z
+      .string()
+      .min(1)
+      .refine((value) => Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, 'payload exceeds the connector byte budget'),
+  }),
+  shared.extend({
+    action: z.literal('assistant-turn'),
+    native_session_id: identifier,
+    native_turn_id: identifier,
+    payload: z
+      .string()
+      .min(1)
+      .refine((value) => Buffer.byteLength(value, 'utf8') <= AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, 'payload exceeds the connector byte budget'),
+  }),
   shared.extend({ action: z.literal('gap'), native_session_id: identifier, error_code: z.string().min(1).max(256) }),
 ]);
 type HermesBridgeRequest = z.infer<typeof requestSchema>;
@@ -74,17 +101,11 @@ async function withCore<T>(request: HermesBridgeRequest, operation: () => Promis
   return withDesktopCoreAvailability({ dataDir: request.data_dir }, operation);
 }
 
-async function secret(
-  handshake: { readonly bindingKeychainAccount: string | null },
-  environment: HermesBridgeEnvironment,
-): Promise<string> {
+async function secret(handshake: { readonly bindingKeychainAccount: string | null }, environment: HermesBridgeEnvironment): Promise<string> {
   if (handshake.bindingKeychainAccount === null) {
     throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret account is missing');
   }
-  const value = await (environment.credentialReader ?? defaultCredentialReader())(
-    AGENT_BINDING_CREDENTIAL_SERVICE,
-    handshake.bindingKeychainAccount,
-  );
+  const value = await (environment.credentialReader ?? defaultCredentialReader())(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
   if (value === null) throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret is missing from the secure store');
   return value;
 }
@@ -92,7 +113,11 @@ async function secret(
 async function connectedClient(
   request: HermesBridgeRequest,
   environment: HermesBridgeEnvironment,
-): Promise<{ readonly client: AgentConnectorCoreClient; readonly connectorInstallationId: string; readonly bindingSecret: string } | null> {
+): Promise<{
+  readonly client: AgentConnectorCoreClient;
+  readonly connectorInstallationId: string;
+  readonly bindingSecret: string;
+} | null> {
   const connectorInstallationId = installationId(request.installation_id_path);
   const client = await AgentConnectorCoreClient.connect({
     dataDir: request.data_dir,
@@ -145,43 +170,54 @@ async function handleUserTurn(
   return withCore(request, async () => {
     const connected = await connectedClient(request, environment);
     if (connected === null) return { context_text: null };
-    const decision = await connected.client.preflight({
-      ...HERMES_CONNECTOR_IDENTITY,
-      connectorInstallationId: connected.connectorInstallationId,
-      nativeSessionId: request.native_session_id,
-      nativeTurnId: request.native_turn_id,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      cwdHint: null,
-    }, connected.bindingSecret);
-    let contextText: string | null = null;
-    if (decision.contextEligible) {
-      contextText = (await connected.client.deliverContext({
-        ...HERMES_CONNECTOR_IDENTITY,
-        connectorInstallationId: connected.connectorInstallationId,
-        nativeSessionId: request.native_session_id,
-        nativeTurnId: request.native_turn_id,
-        taskText: request.payload,
-        cwdHint: null,
-      }, connected.bindingSecret)).contextText;
-    }
-    if (decision.captureEligible) {
-      const acceptance = await connected.client.event({
-        schemaVersion: 2,
+    const decision = await connected.client.preflight(
+      {
         ...HERMES_CONNECTOR_IDENTITY,
         connectorInstallationId: connected.connectorInstallationId,
         nativeSessionId: request.native_session_id,
         nativeTurnId: request.native_turn_id,
         eventKind: 'USER_PROMPT_SUBMITTED',
-        role: 'USER',
-        finality: null,
-        bridgeRequestId: environment.bridgeRequestId(),
-        cursor: null,
-        gap: null,
         cwdHint: null,
-        payload: request.payload,
-        occurredAtMs: null,
-        capturedAtMs: Date.now(),
-      }, connected.bindingSecret);
+      },
+      connected.bindingSecret,
+    );
+    let contextText: string | null = null;
+    if (decision.contextEligible) {
+      contextText = (
+        await connected.client.deliverContext(
+          {
+            ...HERMES_CONNECTOR_IDENTITY,
+            connectorInstallationId: connected.connectorInstallationId,
+            nativeSessionId: request.native_session_id,
+            nativeTurnId: request.native_turn_id,
+            taskText: request.payload,
+            cwdHint: null,
+          },
+          connected.bindingSecret,
+        )
+      ).contextText;
+    }
+    if (decision.captureEligible) {
+      const acceptance = await connected.client.event(
+        {
+          schemaVersion: 2,
+          ...HERMES_CONNECTOR_IDENTITY,
+          connectorInstallationId: connected.connectorInstallationId,
+          nativeSessionId: request.native_session_id,
+          nativeTurnId: request.native_turn_id,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: environment.bridgeRequestId(),
+          cursor: null,
+          gap: null,
+          cwdHint: null,
+          payload: request.payload,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        connected.bindingSecret,
+      );
       if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
         recordGap(request.data_dir, 'USER_PROMPT_SUBMITTED', acceptance.outcome);
       }
@@ -190,39 +226,42 @@ async function handleUserTurn(
   });
 }
 
-async function handleAssistantTurn(
-  request: Extract<HermesBridgeRequest, { action: 'assistant-turn' }>,
-  environment: HermesBridgeEnvironment,
-): Promise<void> {
+async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { action: 'assistant-turn' }>, environment: HermesBridgeEnvironment): Promise<void> {
   await withCore(request, async () => {
     const connected = await connectedClient(request, environment);
     if (connected === null) return;
-    const decision = await connected.client.preflight({
-      ...HERMES_CONNECTOR_IDENTITY,
-      connectorInstallationId: connected.connectorInstallationId,
-      nativeSessionId: request.native_session_id,
-      nativeTurnId: request.native_turn_id,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      cwdHint: null,
-    }, connected.bindingSecret);
+    const decision = await connected.client.preflight(
+      {
+        ...HERMES_CONNECTOR_IDENTITY,
+        connectorInstallationId: connected.connectorInstallationId,
+        nativeSessionId: request.native_session_id,
+        nativeTurnId: request.native_turn_id,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        cwdHint: null,
+      },
+      connected.bindingSecret,
+    );
     if (!decision.captureEligible) return;
-    const acceptance = await connected.client.event({
-      schemaVersion: 2,
-      ...HERMES_CONNECTOR_IDENTITY,
-      connectorInstallationId: connected.connectorInstallationId,
-      nativeSessionId: request.native_session_id,
-      nativeTurnId: request.native_turn_id,
-      eventKind: 'ASSISTANT_STOP_OBSERVED',
-      role: 'ASSISTANT',
-      finality: 'TERMINAL',
-      bridgeRequestId: environment.bridgeRequestId(),
-      cursor: null,
-      gap: null,
-      cwdHint: null,
-      payload: request.payload,
-      occurredAtMs: null,
-      capturedAtMs: Date.now(),
-    }, connected.bindingSecret);
+    const acceptance = await connected.client.event(
+      {
+        schemaVersion: 2,
+        ...HERMES_CONNECTOR_IDENTITY,
+        connectorInstallationId: connected.connectorInstallationId,
+        nativeSessionId: request.native_session_id,
+        nativeTurnId: request.native_turn_id,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        role: 'ASSISTANT',
+        finality: 'TERMINAL',
+        bridgeRequestId: environment.bridgeRequestId(),
+        cursor: null,
+        gap: null,
+        cwdHint: null,
+        payload: request.payload,
+        occurredAtMs: null,
+        capturedAtMs: Date.now(),
+      },
+      connected.bindingSecret,
+    );
     if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
       recordGap(request.data_dir, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome);
     }

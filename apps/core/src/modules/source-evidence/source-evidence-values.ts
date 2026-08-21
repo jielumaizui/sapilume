@@ -204,11 +204,10 @@ export function paragraphBoundaries(canonical: Buffer): ParagraphBoundary[] {
       lineBreaks = 0;
     }
   };
-  for (let searchFrom = 0; searchFrom < canonical.length;) {
+  for (let searchFrom = 0; searchFrom < canonical.length; ) {
     const newline = canonical.indexOf(0x0a, searchFrom);
     if (newline < 0) break;
-    const crlf = canonical[newline - 1] === 0x0d && canonical[newline + 1] === 0x0d &&
-      canonical[newline + 2] === 0x0a;
+    const crlf = canonical[newline - 1] === 0x0d && canonical[newline + 1] === 0x0d && canonical[newline + 2] === 0x0a;
     const lf = canonical[newline + 1] === 0x0a;
     if (crlf || lf) {
       const separatorStart = crlf ? newline - 1 : newline;

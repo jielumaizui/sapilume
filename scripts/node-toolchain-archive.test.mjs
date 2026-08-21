@@ -5,12 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import {
-  extractNodeSelection,
-  extractTarSelection,
-  tarEntries,
-  validatedNodeArchive,
-} from './node-toolchain-archive.mjs';
+import { extractNodeSelection, extractTarSelection, tarEntries, validatedNodeArchive } from './node-toolchain-archive.mjs';
 
 function fail(detail) {
   throw new Error(detail);
@@ -71,11 +66,10 @@ test('inspects and extracts a bounded offline tar selection', () => {
     assert.equal(created.status, 0, created.stderr);
 
     const entries = tarEntries(archive, 'z', fail);
-    assert.deepEqual(entries.map((entry) => entry.name), [
-      'package/',
-      'package/bin/',
-      'package/bin/pnpm.cjs',
-    ]);
+    assert.deepEqual(
+      entries.map((entry) => entry.name),
+      ['package/', 'package/bin/', 'package/bin/pnpm.cjs'],
+    );
     extractTarSelection(archive, 'z', ['package/bin/pnpm.cjs'], destination, fail);
     assert.equal(readFileSync(join(destination, 'package', 'bin', 'pnpm.cjs'), 'utf8'), 'offline fixture');
   } finally {
@@ -89,17 +83,25 @@ test('validates and extracts only the Windows node executable from a no-link ZIP
     const archivePath = join(root, 'node-v24.19.0-win-x64.zip');
     const destination = join(root, 'destination');
     const archiveRoot = 'node-v24.19.0-win-x64';
-    writeFileSync(archivePath, zipFixture([
-      { name: `${archiveRoot}/` },
-      { name: `${archiveRoot}/node.exe`, content: 'windows node fixture' },
-      { name: `${archiveRoot}/README.md`, content: 'not published' },
-    ]), { mode: 0o600 });
+    writeFileSync(
+      archivePath,
+      zipFixture([
+        { name: `${archiveRoot}/` },
+        { name: `${archiveRoot}/node.exe`, content: 'windows node fixture' },
+        { name: `${archiveRoot}/README.md`, content: 'not published' },
+      ]),
+      { mode: 0o600 },
+    );
     mkdirSync(destination, { mode: 0o700 });
 
-    const validated = validatedNodeArchive(archivePath, {
-      name: 'node-v24.19.0-win-x64.zip',
-      sha256: 'a'.repeat(64),
-    }, fail);
+    const validated = validatedNodeArchive(
+      archivePath,
+      {
+        name: 'node-v24.19.0-win-x64.zip',
+        sha256: 'a'.repeat(64),
+      },
+      fail,
+    );
     assert.equal(validated.archiveType, 'zip');
     extractNodeSelection(archivePath, validated, [`${archiveRoot}/node.exe`], destination, fail);
     assert.equal(readFileSync(join(destination, archiveRoot, 'node.exe'), 'utf8'), 'windows node fixture');
@@ -117,15 +119,21 @@ test('rejects a Windows ZIP entry marked as a Unix symbolic link', () => {
   try {
     const archivePath = join(root, 'node-v24.19.0-win-x64.zip');
     const archiveRoot = 'node-v24.19.0-win-x64';
-    writeFileSync(archivePath, zipFixture([
-      { name: `${archiveRoot}/` },
-      { name: `${archiveRoot}/node.exe`, content: '../foreign-node', externalAttributes: 0xa1ff0000 },
-    ]), { mode: 0o600 });
+    writeFileSync(
+      archivePath,
+      zipFixture([{ name: `${archiveRoot}/` }, { name: `${archiveRoot}/node.exe`, content: '../foreign-node', externalAttributes: 0xa1ff0000 }]),
+      { mode: 0o600 },
+    );
     assert.throws(
-      () => validatedNodeArchive(archivePath, {
-        name: 'node-v24.19.0-win-x64.zip',
-        sha256: 'a'.repeat(64),
-      }, fail),
+      () =>
+        validatedNodeArchive(
+          archivePath,
+          {
+            name: 'node-v24.19.0-win-x64.zip',
+            sha256: 'a'.repeat(64),
+          },
+          fail,
+        ),
       /non-regular or link entry/u,
     );
   } finally {

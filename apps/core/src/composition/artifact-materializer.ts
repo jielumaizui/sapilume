@@ -1,15 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, statfsSync, writeSync,
-} from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, statfsSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { assertWindowsOwnerOnlyPath, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import {
-  walkArtifactFilesV1,
-  type ArtifactFileV1,
-} from './artifact-tree.js';
+import { walkArtifactFilesV1, type ArtifactFileV1 } from './artifact-tree.js';
 import {
   directoryIdentity,
   ownerOnlyDirectoryIdentity,
@@ -59,23 +54,36 @@ function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: Directo
     const sourceBefore = lstatSync(source.sourcePath, { bigint: true });
     const sourceOpened = fstatSync(sourceFd, { bigint: true });
     const ranged = source.sourceOffset !== undefined || source.sourceContainerBytes !== undefined;
-    if (ranged && (source.sourceOffset === undefined || source.sourceContainerBytes === undefined
-      || !Number.isSafeInteger(source.sourceOffset) || source.sourceOffset < 0
-      || !Number.isSafeInteger(source.sourceContainerBytes) || source.sourceContainerBytes < 0
-      || source.sourceOffset + source.bytes > source.sourceContainerBytes)) throw invalid(`source range is invalid for ${source.path}`);
+    if (
+      ranged &&
+      (source.sourceOffset === undefined ||
+        source.sourceContainerBytes === undefined ||
+        !Number.isSafeInteger(source.sourceOffset) ||
+        source.sourceOffset < 0 ||
+        !Number.isSafeInteger(source.sourceContainerBytes) ||
+        source.sourceContainerBytes < 0 ||
+        source.sourceOffset + source.bytes > source.sourceContainerBytes)
+    )
+      throw invalid(`source range is invalid for ${source.path}`);
     const expectedSourceBytes = source.sourceContainerBytes ?? source.bytes;
     const sourceOffset = source.sourceOffset ?? 0;
-    if (!sourceBefore.isFile() || sourceBefore.isSymbolicLink() || sourceBefore.nlink !== 1n
-      || sourceBefore.dev !== sourceOpened.dev || sourceBefore.ino !== sourceOpened.ino || sourceBefore.size !== BigInt(expectedSourceBytes)) {
+    if (
+      !sourceBefore.isFile() ||
+      sourceBefore.isSymbolicLink() ||
+      sourceBefore.nlink !== 1n ||
+      sourceBefore.dev !== sourceOpened.dev ||
+      sourceBefore.ino !== sourceOpened.ino ||
+      sourceBefore.size !== BigInt(expectedSourceBytes)
+    ) {
       throw invalid(`source identity is invalid for ${source.path}`);
     }
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(1024 * 1024);
-    for (let position = 0; position < source.bytes;) {
+    for (let position = 0; position < source.bytes; ) {
       const read = readSync(sourceFd, chunk, 0, Math.min(chunk.length, source.bytes - position), sourceOffset + position);
       if (read <= 0) throw invalid(`source read stalled for ${source.path}`);
       hash.update(chunk.subarray(0, read));
-      for (let offset = 0; offset < read;) {
+      for (let offset = 0; offset < read; ) {
         const written = writeSync(targetFd, chunk, offset, read - offset);
         if (written <= 0) throw invalid(`target write stalled for ${source.path}`);
         offset += written;
@@ -97,10 +105,7 @@ function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: Directo
 }
 
 /** Identity-pinned cleanup shared by immutable artifact publishers. */
-export function removeOwnedArtifactTree(
-  staging: DirectoryIdentity,
-  parent: DirectoryIdentity,
-): void {
+export function removeOwnedArtifactTree(staging: DirectoryIdentity, parent: DirectoryIdentity): void {
   if (secureNativeFiles.ownerOnlyLeafIsAbsent(staging.path, BigInt(parent.dev), BigInt(parent.ino))) return;
 
   const removeTree = (expected: DirectoryIdentity, expectedParent: DirectoryIdentity): void => {
@@ -150,7 +155,11 @@ export function materializeArtifactRoot(input: {
   readonly parentRoot: string;
   readonly destinationLeaf: string;
   readonly files: readonly ArtifactMaterializerFile[];
-  readonly inventorySchema: 'SAPILUME_RUNTIME_INVENTORY_V1' | 'SAPILUME_EXECUTABLE_GENERATION_V1' | 'EXTERNAL_ASSET_INVENTORY_V1' | 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1';
+  readonly inventorySchema:
+    | 'SAPILUME_RUNTIME_INVENTORY_V1'
+    | 'SAPILUME_EXECUTABLE_GENERATION_V1'
+    | 'EXTERNAL_ASSET_INVENTORY_V1'
+    | 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1';
   readonly inventoryFields: Readonly<Record<string, unknown>>;
   readonly platform?: 'darwin' | 'win32' | undefined;
   readonly maximumTotalBytes?: number | undefined;
@@ -163,16 +172,22 @@ export function materializeArtifactRoot(input: {
   if ((input.files.length < 1 && input.allowEmpty !== true) || input.files.length > 100_000) throw invalid('artifact file denominator is empty or oversized');
   const destination = parseArtifactPathV1(input.destinationLeaf, invalid);
   if (destination.components.length !== 1) throw invalid('artifact destination must be one canonical leaf');
-  const paths = validateArtifactPathSetV1(input.files.map(({ path }) => path), invalid);
-  const expected = [...input.files].sort((left, right) => {
-    const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
-    const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
-    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-  }).map(({ sourcePath: _sourcePath, sourceOffset: _sourceOffset, sourceContainerBytes: _sourceContainerBytes, ...file }) => file);
+  const paths = validateArtifactPathSetV1(
+    input.files.map(({ path }) => path),
+    invalid,
+  );
+  const expected = [...input.files]
+    .sort((left, right) => {
+      const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
+      const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    })
+    .map(({ sourcePath: _sourcePath, sourceOffset: _sourceOffset, sourceContainerBytes: _sourceContainerBytes, ...file }) => file);
   if (paths.length !== expected.length) throw invalid('artifact path denominator changed');
   const totalBytes = expected.reduce((sum, file) => {
     const next = sum + file.bytes;
-    if (!Number.isSafeInteger(next) || next > (input.maximumTotalBytes ?? 4 * 1024 ** 3)) throw invalid('artifact source denominator exceeds its aggregate byte bound');
+    if (!Number.isSafeInteger(next) || next > (input.maximumTotalBytes ?? 4 * 1024 ** 3))
+      throw invalid('artifact source denominator exceeds its aggregate byte bound');
     return next;
   }, 0);
   secureNativeFiles.ensureOwnerOnlyDirectory(input.parentRoot);
@@ -185,9 +200,14 @@ export function materializeArtifactRoot(input: {
   if (!secureNativeFiles.ownerOnlyLeafIsAbsent(destinationPath, BigInt(parent.dev), BigInt(parent.ino))) {
     if (input.acceptExisting !== true) throw invalid('artifact destination already exists');
     const existing = ownerOnlyDirectoryIdentity(destinationPath, invalid);
-    const executablePaths = new Set(expected.filter(({ modeClass }) => modeClass === 'EXECUTABLE_0755').map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey));
+    const executablePaths = new Set(
+      expected.filter(({ modeClass }) => modeClass === 'EXECUTABLE_0755').map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey),
+    );
     const actual = walkArtifactFilesV1({
-      root: existing.path, invalid, executablePaths, maximumTotalBytes: input.maximumTotalBytes,
+      root: existing.path,
+      invalid,
+      executablePaths,
+      maximumTotalBytes: input.maximumTotalBytes,
     });
     if (!sameFiles(actual, expected)) throw invalid('existing artifact inventory differs from the authenticated denominator');
     input.validateStaging?.(existing.path, actual);
@@ -196,7 +216,9 @@ export function materializeArtifactRoot(input: {
       root: existing.path,
       rootIdentity: rootIdentityV1(existing.path, invalid, input.platform),
       files: actual,
-      inventoryDigest: createHash('sha256').update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8')).digest('hex'),
+      inventoryDigest: createHash('sha256')
+        .update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8'))
+        .digest('hex'),
     };
   }
   const stagingLeaf = input.stagingLeaf ?? `staging-${randomUUID()}`;
@@ -210,7 +232,9 @@ export function materializeArtifactRoot(input: {
   try {
     input.prepareStaging?.(staging.path);
     for (const file of input.files) copyVerifiedFile(file, staging);
-    const executablePaths = new Set(expected.filter(({ modeClass }) => modeClass === 'EXECUTABLE_0755').map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey));
+    const executablePaths = new Set(
+      expected.filter(({ modeClass }) => modeClass === 'EXECUTABLE_0755').map(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey),
+    );
     const inventoryBounds = { maximumTotalBytes: input.maximumTotalBytes };
     const stagedFiles = walkArtifactFilesV1({ root: staging.path, invalid, executablePaths, ...inventoryBounds });
     if (!sameFiles(stagedFiles, expected)) throw invalid('staging inventory differs from the authenticated denominator');
@@ -219,10 +243,17 @@ export function materializeArtifactRoot(input: {
     if (!sameFiles(attestedFiles, expected)) throw invalid('staging inventory changed during attestation');
     const publishedRoot = publishOwnerOnlyDirectory({ staging, destinationPath, parent, invalid });
     published = true;
-    const publishedFiles = walkArtifactFilesV1({ root: publishedRoot.path, invalid, executablePaths, ...inventoryBounds });
+    const publishedFiles = walkArtifactFilesV1({
+      root: publishedRoot.path,
+      invalid,
+      executablePaths,
+      ...inventoryBounds,
+    });
     if (!sameFiles(publishedFiles, expected)) throw invalid('published inventory differs from staging');
     const inventory = { schema: input.inventorySchema, ...input.inventoryFields, files: publishedFiles };
-    const inventoryDigest = createHash('sha256').update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8')).digest('hex');
+    const inventoryDigest = createHash('sha256')
+      .update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8'))
+      .digest('hex');
     return {
       root: publishedRoot.path,
       rootIdentity: rootIdentityV1(publishedRoot.path, invalid, input.platform),

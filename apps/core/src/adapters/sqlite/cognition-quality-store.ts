@@ -16,40 +16,20 @@ import {
   findingFromRow,
   findingIdentity,
   nextQualityStage,
+  FINDING_INSERT_BATCH_SIZE,
   QUALITY_EVALUATION_BATCH_SIZE,
+  QUALITY_EVALUATION_INTERVAL_MS,
   QUALITY_EVALUATION_STAGES,
+  STALE_OPEN_TAIL_AFTER_MS,
   type DesiredFinding,
   type DesiredFindingBatch,
   type FindingRow,
+  type QualityEvaluationStateRow,
   type QualityEvaluationStage,
+  type RevisionHealthRow,
 } from './cognition-quality-store-model.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
-
-export { CognitionQualityStateCorrupt } from './cognition-quality-store-model.js';
-
-const QUALITY_EVALUATION_INTERVAL_MS = 60_000;
-const STALE_OPEN_TAIL_AFTER_MS = 24 * 60 * 60 * 1_000;
-const FINDING_INSERT_BATCH_SIZE = 1_000;
-
-interface RevisionHealthRow {
-  cognition_id: string;
-  cognitive_revision_id: string;
-  created_at_ms: number;
-  drift_count: number;
-  degraded_count: number;
-}
-
-interface QualityEvaluationStateRow {
-  last_evaluated_at_ms: number | null;
-  sweep_token: string | null;
-  sweep_stage: QualityEvaluationStage;
-  scan_after_key: string | null;
-  sweep_cognition_watermark: number | null;
-  sweep_source_watermark: number | null;
-  last_cognition_watermark: number | null;
-  last_source_watermark: number | null;
-}
 
 /** SQLite adapter for the one versioned Cognition quality owner. */
 export class SqliteCognitionQualityStore implements CognitionQualityRepository {
@@ -88,22 +68,26 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
       leaseUntilMs,
       nowMs,
     );
-    return row === undefined ? null : {
-      ownerId: 'cognition-quality',
-      workId: 'cognition-quality-evaluation',
-      claimToken,
-      leaseUntilMs,
-      deadlineMs: leaseUntilMs,
-    };
+    return row === undefined
+      ? null
+      : {
+          ownerId: 'cognition-quality',
+          workId: 'cognition-quality-evaluation',
+          claimToken,
+          leaseUntilMs,
+          deadlineMs: leaseUntilMs,
+        };
   }
 
   renew(claimToken: string, leaseUntilMs: number): boolean {
-    return this.db.run(
-      `UPDATE cg_quality_evaluation_state SET lease_until_ms = ?
+    return (
+      this.db.run(
+        `UPDATE cg_quality_evaluation_state SET lease_until_ms = ?
        WHERE state_id = 1 AND status = 'PROCESSING' AND claim_token = ?`,
-      leaseUntilMs,
-      claimToken,
-    ).changes === 1;
+        leaseUntilMs,
+        claimToken,
+      ).changes === 1
+    );
   }
 
   reconcile(claimToken: string, nowMs: number): readonly CognitionQualityFinding[] {
@@ -136,9 +120,9 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
       if (stage === 'IDLE') {
         const watermarks = this.ownerWatermarks();
         if (
-          state.last_evaluated_at_ms !== null
-          && state.last_cognition_watermark === watermarks.cognition
-          && state.last_source_watermark === watermarks.source
+          state.last_evaluated_at_ms !== null &&
+          state.last_cognition_watermark === watermarks.cognition &&
+          state.last_source_watermark === watermarks.source
         ) {
           this.releaseClaim({
             claimToken,
@@ -220,15 +204,17 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
   }
 
   fail(claimToken: string, failedAtMs: number, errorCode: string): boolean {
-    return this.db.run(
-      `UPDATE cg_quality_evaluation_state
+    return (
+      this.db.run(
+        `UPDATE cg_quality_evaluation_state
        SET status = 'PENDING', due_at_ms = ?, claim_token = NULL, lease_until_ms = NULL,
            last_error_code = ?
        WHERE state_id = 1 AND status = 'PROCESSING' AND claim_token = ?`,
-      failedAtMs + QUALITY_EVALUATION_INTERVAL_MS,
-      errorCode.slice(0, 256),
-      claimToken,
-    ).changes === 1;
+        failedAtMs + QUALITY_EVALUATION_INTERVAL_MS,
+        errorCode.slice(0, 256),
+        claimToken,
+      ).changes === 1
+    );
   }
 
   inspectCognition(cognitionId: string, findingLimit: number): CognitionQualitySummary {
@@ -241,16 +227,18 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
        FROM cg_quality_cognition_summary WHERE cognition_id = ?`,
       cognitionId,
     );
-    const findings = this.db.all<FindingRow>(
-      `SELECT finding.*
+    const findings = this.db
+      .all<FindingRow>(
+        `SELECT finding.*
        FROM cg_quality_current_finding_cognitions AS member
        JOIN cg_quality_finding_versions AS finding
          USING (finding_key, finding_version)
        WHERE member.cognition_id = ? AND member.status = 'OPEN'
        ORDER BY finding.active_from_ms, finding.finding_key LIMIT ?`,
-      cognitionId,
-      findingLimit,
-    ).map(findingFromRow);
+        cognitionId,
+        findingLimit,
+      )
+      .map(findingFromRow);
     return {
       findings,
       openFindingCount: summary?.open_finding_count ?? 0,
@@ -259,36 +247,32 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
     };
   }
 
-  private desiredFindingBatch(
-    stage: Exclude<QualityEvaluationStage, 'IDLE' | 'RESOLVE'>,
-    afterKey: string | null,
-  ): DesiredFindingBatch {
+  private desiredFindingBatch(stage: Exclude<QualityEvaluationStage, 'IDLE' | 'RESOLVE'>, afterKey: string | null): DesiredFindingBatch {
     const cursor = afterKey ?? '';
     const limit = QUALITY_EVALUATION_BATCH_SIZE + 1;
     if (stage === 'COVERAGE_GAP' || stage === 'STALE_OPEN_TAIL') {
-      const rows = this.coverage.unresolvedSegments(
-        stage === 'COVERAGE_GAP' ? 'HOLE' : 'OPEN_TAIL',
-        cursor,
-        limit,
-      );
+      const rows = this.coverage.unresolvedSegments(stage === 'COVERAGE_GAP' ? 'HOLE' : 'OPEN_TAIL', cursor, limit);
       const selected = rows.slice(0, QUALITY_EVALUATION_BATCH_SIZE);
-      const cognitionIds = this.cognitionIdsByOperation(selected.flatMap((row) =>
-        row.operation_id === null ? [] : [row.operation_id]));
-      return findingBatch(rows, (row) => row.segment_id, (row) => [{
-        kind: stage,
-        objectKind: 'COVERAGE_SEGMENT',
-        objectId: row.segment_id,
-        cognitionIds: row.operation_id === null ? [] : cognitionIds.get(row.operation_id) ?? [],
-        activeFromMs: stage === 'COVERAGE_GAP'
-          ? row.created_at_ms
-          : row.created_at_ms + STALE_OPEN_TAIL_AFTER_MS,
-        detail: {
-          subjectKey: row.subject_key,
-          startSeq: row.start_seq,
-          endSeq: row.end_seq,
-          gapCode: row.gap_code,
-        },
-      }]);
+      const cognitionIds = this.cognitionIdsByOperation(selected.flatMap((row) => (row.operation_id === null ? [] : [row.operation_id])));
+      return findingBatch(
+        rows,
+        (row) => row.segment_id,
+        (row) => [
+          {
+            kind: stage,
+            objectKind: 'COVERAGE_SEGMENT',
+            objectId: row.segment_id,
+            cognitionIds: row.operation_id === null ? [] : (cognitionIds.get(row.operation_id) ?? []),
+            activeFromMs: stage === 'COVERAGE_GAP' ? row.created_at_ms : row.created_at_ms + STALE_OPEN_TAIL_AFTER_MS,
+            detail: {
+              subjectKey: row.subject_key,
+              startSeq: row.start_seq,
+              endSeq: row.end_seq,
+              gapCode: row.gap_code,
+            },
+          },
+        ],
+      );
     }
     if (stage === 'UNRESOLVED_CONFLICT') {
       const rows = this.db.all<{
@@ -316,14 +300,20 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
         cursor,
         limit,
       );
-      return findingBatch(rows, (row) => row.relation_id, (row) => [{
-        kind: 'UNRESOLVED_CONFLICT',
-        objectKind: 'RELATION',
-        objectId: row.relation_id,
-        cognitionIds: [row.source_cognition_id, row.target_cognition_id],
-        activeFromMs: row.created_at_ms,
-        detail: { relationType: 'CONTRADICTS' },
-      }]);
+      return findingBatch(
+        rows,
+        (row) => row.relation_id,
+        (row) => [
+          {
+            kind: 'UNRESOLVED_CONFLICT',
+            objectKind: 'RELATION',
+            objectId: row.relation_id,
+            cognitionIds: [row.source_cognition_id, row.target_cognition_id],
+            activeFromMs: row.created_at_ms,
+            detail: { relationType: 'CONTRADICTS' },
+          },
+        ],
+      );
     }
     if (stage === 'REVISION_HEALTH') {
       const rows = this.db.all<RevisionHealthRow>(
@@ -358,24 +348,36 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
         cursor,
         limit,
       );
-      return findingBatch(rows, (row) => row.cognition_id, (row) => [
-        ...(row.drift_count > 0 ? [{
-          kind: 'SOURCE_REVISION_DRIFT' as const,
-          objectKind: 'COGNITION_REVISION' as const,
-          objectId: row.cognitive_revision_id,
-          cognitionIds: [row.cognition_id],
-          activeFromMs: row.created_at_ms,
-          detail: { staleBasisCount: row.drift_count },
-        }] : []),
-        ...(row.degraded_count > 0 ? [{
-          kind: 'EVIDENCE_DEGRADATION' as const,
-          objectKind: 'COGNITION_REVISION' as const,
-          objectId: row.cognitive_revision_id,
-          cognitionIds: [row.cognition_id],
-          activeFromMs: row.created_at_ms,
-          detail: { unavailableBasisCount: row.degraded_count },
-        }] : []),
-      ]);
+      return findingBatch(
+        rows,
+        (row) => row.cognition_id,
+        (row) => [
+          ...(row.drift_count > 0
+            ? [
+                {
+                  kind: 'SOURCE_REVISION_DRIFT' as const,
+                  objectKind: 'COGNITION_REVISION' as const,
+                  objectId: row.cognitive_revision_id,
+                  cognitionIds: [row.cognition_id],
+                  activeFromMs: row.created_at_ms,
+                  detail: { staleBasisCount: row.drift_count },
+                },
+              ]
+            : []),
+          ...(row.degraded_count > 0
+            ? [
+                {
+                  kind: 'EVIDENCE_DEGRADATION' as const,
+                  objectKind: 'COGNITION_REVISION' as const,
+                  objectId: row.cognitive_revision_id,
+                  cognitionIds: [row.cognition_id],
+                  activeFromMs: row.created_at_ms,
+                  detail: { unavailableBasisCount: row.degraded_count },
+                },
+              ]
+            : []),
+        ],
+      );
     }
     if (stage === 'TEMPORAL_REVIEW') {
       const rows = this.db.all<{
@@ -395,14 +397,20 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
         cursor,
         limit,
       );
-      return findingBatch(rows, (row) => row.cognition_id, (row) => [{
-        kind: 'TEMPORAL_REVIEW',
-        objectKind: 'COGNITION_REVISION',
-        objectId: row.cognitive_revision_id,
-        cognitionIds: [row.cognition_id],
-        activeFromMs: row.expires_at_ms,
-        detail: { expiresAtMs: row.expires_at_ms },
-      }]);
+      return findingBatch(
+        rows,
+        (row) => row.cognition_id,
+        (row) => [
+          {
+            kind: 'TEMPORAL_REVIEW',
+            objectKind: 'COGNITION_REVISION',
+            objectId: row.cognitive_revision_id,
+            cognitionIds: [row.cognition_id],
+            activeFromMs: row.expires_at_ms,
+            detail: { expiresAtMs: row.expires_at_ms },
+          },
+        ],
+      );
     }
     const rows = this.db.all<{
       operation_id: string;
@@ -429,20 +437,25 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
       cursor,
       limit,
     );
-    const cognitionIds = this.cognitionIdsByOperation(rows.slice(0, QUALITY_EVALUATION_BATCH_SIZE)
-      .map((row) => row.operation_id));
-    return findingBatch(rows, (row) => row.operation_id, (row) => [{
-      kind: 'CONSOLIDATION_FAILURE',
-      objectKind: 'COGNITION_OPERATION',
-      objectId: row.operation_id,
-      cognitionIds: cognitionIds.get(row.operation_id) ?? [],
-      activeFromMs: row.terminal_at_ms,
-      detail: {
-        state: row.state,
-        failureCode: row.failure_code,
-        lastErrorCode: row.last_error_code,
-      },
-    }]);
+    const cognitionIds = this.cognitionIdsByOperation(rows.slice(0, QUALITY_EVALUATION_BATCH_SIZE).map((row) => row.operation_id));
+    return findingBatch(
+      rows,
+      (row) => row.operation_id,
+      (row) => [
+        {
+          kind: 'CONSOLIDATION_FAILURE',
+          objectKind: 'COGNITION_OPERATION',
+          objectId: row.operation_id,
+          cognitionIds: cognitionIds.get(row.operation_id) ?? [],
+          activeFromMs: row.terminal_at_ms,
+          detail: {
+            state: row.state,
+            failureCode: row.failure_code,
+            lastErrorCode: row.last_error_code,
+          },
+        },
+      ],
+    );
   }
 
   private cognitionIdsByOperation(operationIds: readonly string[]): Map<string, readonly string[]> {
@@ -493,12 +506,14 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
       input.sweepToken,
       QUALITY_EVALUATION_BATCH_SIZE,
     );
-    const inserted = rows.map((row) => findingFromRow({
-      ...row,
-      finding_version: row.finding_version + 1,
-      status: 'RESOLVED',
-      evaluated_at_ms: input.nowMs,
-    }));
+    const inserted = rows.map((row) =>
+      findingFromRow({
+        ...row,
+        finding_version: row.finding_version + 1,
+        status: 'RESOLVED',
+        evaluated_at_ms: input.nowMs,
+      }),
+    );
     this.insertFindings(inserted);
     this.recordProjectionChanges(inserted, input.nowMs);
     if (rows.length === QUALITY_EVALUATION_BATCH_SIZE) {
@@ -517,10 +532,7 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
 
     const watermarks = this.ownerWatermarks();
     this.db.run('DELETE FROM cg_quality_evaluation_seen');
-    if (
-      watermarks.cognition !== input.cognitionWatermark ||
-      watermarks.source !== input.sourceWatermark
-    ) {
+    if (watermarks.cognition !== input.cognitionWatermark || watermarks.source !== input.sourceWatermark) {
       this.releaseClaim({
         claimToken: input.claimToken,
         dueAtMs: input.nowMs,
@@ -548,20 +560,18 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
     return inserted;
   }
 
-  private openFinding(
-    condition: DesiredFinding,
-    previous: FindingRow | undefined,
-    nowMs: number,
-  ): CognitionQualityFinding | null {
+  private openFinding(condition: DesiredFinding, previous: FindingRow | undefined, nowMs: number): CognitionQualityFinding | null {
     const cognitionIds = [...new Set(condition.cognitionIds)].sort();
-    const conditionDigest = digest(canonicalJson({
-      kind: condition.kind,
-      objectKind: condition.objectKind,
-      objectId: condition.objectId,
-      cognitionIds,
-      activeFromMs: condition.activeFromMs,
-      detail: condition.detail,
-    }));
+    const conditionDigest = digest(
+      canonicalJson({
+        kind: condition.kind,
+        objectKind: condition.objectKind,
+        objectId: condition.objectId,
+        cognitionIds,
+        activeFromMs: condition.activeFromMs,
+        detail: condition.detail,
+      }),
+    );
     if (previous?.status === 'OPEN' && previous.condition_digest === conditionDigest) return null;
     return {
       findingKey: findingIdentity(condition),
@@ -592,20 +602,21 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
 
   private markSeen(findingKeys: readonly string[], sweepToken: string): void {
     if (findingKeys.length === 0) return;
-    if (this.db.run(
-      `INSERT INTO cg_quality_evaluation_seen (finding_key, sweep_token)
+    if (
+      this.db.run(
+        `INSERT INTO cg_quality_evaluation_seen (finding_key, sweep_token)
        SELECT CAST(value AS TEXT), ? FROM json_each(?)
        WHERE 1
        ON CONFLICT(finding_key) DO UPDATE SET sweep_token=excluded.sweep_token`,
-      sweepToken,
-      JSON.stringify(findingKeys),
-    ).changes !== findingKeys.length) throw new CognitionQualityStateCorrupt();
+        sweepToken,
+        JSON.stringify(findingKeys),
+      ).changes !== findingKeys.length
+    )
+      throw new CognitionQualityStateCorrupt();
   }
 
   private ownerWatermarks(): { cognition: number; source: number } {
-    const cognition = this.db.get<{ watermark: number }>(
-      'SELECT watermark FROM cg_owner_state WHERE owner_id=1',
-    )?.watermark;
+    const cognition = this.db.get<{ watermark: number }>('SELECT watermark FROM cg_owner_state WHERE owner_id=1')?.watermark;
     const source = this.db.get<{ latest_written_owner_watermark: number }>(
       `SELECT latest_written_owner_watermark FROM app_projection_watermarks
        WHERE projection_kind='SOURCES'`,
@@ -626,25 +637,28 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
     lastCognitionWatermark?: number;
     lastSourceWatermark?: number;
   }): void {
-    if (this.db.run(
-      `UPDATE cg_quality_evaluation_state
+    if (
+      this.db.run(
+        `UPDATE cg_quality_evaluation_state
        SET status='PENDING', due_at_ms=?, claim_token=NULL, lease_until_ms=NULL,
            last_evaluated_at_ms=?, last_error_code=NULL, sweep_token=?, sweep_stage=?,
            scan_after_key=?, sweep_cognition_watermark=?, sweep_source_watermark=?,
            last_cognition_watermark=COALESCE(?, last_cognition_watermark),
            last_source_watermark=COALESCE(?, last_source_watermark)
        WHERE state_id=1 AND status='PROCESSING' AND claim_token=?`,
-      input.dueAtMs,
-      input.lastEvaluatedAtMs,
-      input.sweepToken,
-      input.stage,
-      input.afterKey,
-      input.cognitionWatermark,
-      input.sourceWatermark,
-      input.lastCognitionWatermark ?? null,
-      input.lastSourceWatermark ?? null,
-      input.claimToken,
-    ).changes !== 1) throw new CognitionQualityStateCorrupt();
+        input.dueAtMs,
+        input.lastEvaluatedAtMs,
+        input.sweepToken,
+        input.stage,
+        input.afterKey,
+        input.cognitionWatermark,
+        input.sourceWatermark,
+        input.lastCognitionWatermark ?? null,
+        input.lastSourceWatermark ?? null,
+        input.claimToken,
+      ).changes !== 1
+    )
+      throw new CognitionQualityStateCorrupt();
   }
 
   private insertFindings(findings: readonly CognitionQualityFinding[]): void {
@@ -677,35 +691,40 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
           cognitionId,
         })),
       );
-      if (memberships.length > 0 && this.db.run(
-        `INSERT INTO cg_quality_finding_cognitions (
+      if (
+        memberships.length > 0 &&
+        this.db.run(
+          `INSERT INTO cg_quality_finding_cognitions (
            finding_key, finding_version, cognition_id
          )
          SELECT value ->> '$.findingKey', CAST(value ->> '$.version' AS INTEGER),
                 value ->> '$.cognitionId'
          FROM json_each(?)`,
-        JSON.stringify(memberships),
-      ).changes !== memberships.length) throw new CognitionQualityStateCorrupt();
+          JSON.stringify(memberships),
+        ).changes !== memberships.length
+      )
+        throw new CognitionQualityStateCorrupt();
       this.currentIndex.advance(findings.slice(offset, offset + FINDING_INSERT_BATCH_SIZE));
     }
   }
 
-  private recordProjectionChanges(
-    inserted: readonly CognitionQualityFinding[],
-    nowMs: number,
-  ): void {
-    this.readModels.recordOwnerChanges(inserted.map((finding) => ({
-      space: 'workshop' as const,
-      ownerKind: 'QUALITY_FINDING',
-      ownerObjectId: qualityFindingOwnerObjectId(finding),
-      dueAtMs: nowMs,
-      createdAtMs: nowMs,
-      summaryDelta: 0,
-    })));
+  private recordProjectionChanges(inserted: readonly CognitionQualityFinding[], nowMs: number): void {
+    this.readModels.recordOwnerChanges(
+      inserted.map((finding) => ({
+        space: 'workshop' as const,
+        ownerKind: 'QUALITY_FINDING',
+        ownerObjectId: qualityFindingOwnerObjectId(finding),
+        dueAtMs: nowMs,
+        createdAtMs: nowMs,
+        summaryDelta: 0,
+      })),
+    );
     const cognitionIds = new Set(inserted.flatMap((finding) => finding.cognitionIds));
     const cognitionIdList = [...cognitionIds];
-    const alreadyPending = new Set(this.db.all<{ owner_object_id: string }>(
-      `WITH selected(owner_object_id) AS MATERIALIZED (
+    const alreadyPending = new Set(
+      this.db
+        .all<{ owner_object_id: string }>(
+          `WITH selected(owner_object_id) AS MATERIALIZED (
          SELECT CAST(value AS TEXT) FROM json_each(?)
        )
        SELECT receipt.owner_object_id FROM selected
@@ -713,20 +732,24 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
          ON receipt.projection_kind='HIVE' AND receipt.owner_kind='COGNITION'
         AND receipt.owner_object_id=selected.owner_object_id
        WHERE receipt.status IN ('pending', 'scheduled') AND receipt.due_at_ms <= ?`,
-      JSON.stringify(cognitionIdList),
-      nowMs,
-    ).map((row) => row.owner_object_id));
-    this.readModels.recordOwnerChanges(cognitionIdList
-      .filter((cognitionId) => !alreadyPending.has(cognitionId))
-      .sort()
-      .map((cognitionId) => ({
-        space: 'hive' as const,
-        ownerKind: 'COGNITION',
-        ownerObjectId: cognitionId,
-        dueAtMs: nowMs,
-        createdAtMs: nowMs,
-        summaryDelta: 0,
-      })));
+          JSON.stringify(cognitionIdList),
+          nowMs,
+        )
+        .map((row) => row.owner_object_id),
+    );
+    this.readModels.recordOwnerChanges(
+      cognitionIdList
+        .filter((cognitionId) => !alreadyPending.has(cognitionId))
+        .sort()
+        .map((cognitionId) => ({
+          space: 'hive' as const,
+          ownerKind: 'COGNITION',
+          ownerObjectId: cognitionId,
+          dueAtMs: nowMs,
+          createdAtMs: nowMs,
+          summaryDelta: 0,
+        })),
+    );
     const scheduled = new Map<string, { cognitionId: string; dueAtMs: number }>();
     for (const finding of inserted) {
       if (finding.status !== 'OPEN' || finding.activeFromMs <= nowMs) continue;
@@ -739,8 +762,10 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
     }
     const scheduledRows = [...scheduled.values()];
     if (scheduledRows.length === 0) return;
-    const existingScheduled = new Set(this.db.all<{ owner_object_id: string; due_at_ms: number }>(
-      `WITH selected AS MATERIALIZED (
+    const existingScheduled = new Set(
+      this.db
+        .all<{ owner_object_id: string; due_at_ms: number }>(
+          `WITH selected AS MATERIALIZED (
          SELECT value ->> '$.cognitionId' AS cognition_id,
                 CAST(value ->> '$.dueAtMs' AS INTEGER) AS due_at_ms
          FROM json_each(?)
@@ -752,19 +777,22 @@ export class SqliteCognitionQualityStore implements CognitionQualityRepository {
         AND receipt.owner_object_id=selected.cognition_id
         AND receipt.due_at_ms=selected.due_at_ms
        WHERE receipt.status IN ('pending', 'scheduled')`,
-      JSON.stringify(scheduledRows),
-    ).map((row) => `${row.owner_object_id}\0${row.due_at_ms}`));
-    this.readModels.recordOwnerChanges(scheduledRows
-      .filter((row) => !existingScheduled.has(`${row.cognitionId}\0${row.dueAtMs}`))
-      .sort((left, right) => left.dueAtMs - right.dueAtMs
-        || left.cognitionId.localeCompare(right.cognitionId))
-      .map((row) => ({
-        space: 'hive' as const,
-        ownerKind: 'COGNITION',
-        ownerObjectId: row.cognitionId,
-        dueAtMs: row.dueAtMs,
-        createdAtMs: nowMs,
-        summaryDelta: 0,
-      })));
+          JSON.stringify(scheduledRows),
+        )
+        .map((row) => `${row.owner_object_id}\0${row.due_at_ms}`),
+    );
+    this.readModels.recordOwnerChanges(
+      scheduledRows
+        .filter((row) => !existingScheduled.has(`${row.cognitionId}\0${row.dueAtMs}`))
+        .sort((left, right) => left.dueAtMs - right.dueAtMs || left.cognitionId.localeCompare(right.cognitionId))
+        .map((row) => ({
+          space: 'hive' as const,
+          ownerKind: 'COGNITION',
+          ownerObjectId: row.cognitionId,
+          dueAtMs: row.dueAtMs,
+          createdAtMs: nowMs,
+          summaryDelta: 0,
+        })),
+    );
   }
 }

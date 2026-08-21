@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type {
-  PortableRestoreOperationStore,
-  PortableRestoreOperationView,
-} from '../modules/data-lifecycle/portable-restore-operation-contract.js';
+import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
   parseCurrentInstallationLifecyclePayload,
@@ -12,15 +9,8 @@ import {
   type CurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
-import {
-  InstallationLifecycleStore,
-  InstallationLifecycleStoreInvalid,
-} from './installation-lifecycle-store.js';
-import {
-  attestLifecycleOperationArtifact,
-  publishLifecycleOperationArtifact,
-  removeLifecycleOperationArtifact,
-} from './lifecycle-operation-artifact.js';
+import { type InstallationLifecycleStore, InstallationLifecycleStoreInvalid } from './installation-lifecycle-store.js';
+import { attestLifecycleOperationArtifact, publishLifecycleOperationArtifact, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import { attestPortableStagingReceipt } from './portable-staging-attestation.js';
 
 type StagingReceipt = ReturnType<typeof PortableStagingValidationReceiptSchema.parse>;
@@ -28,7 +18,9 @@ type StagingReceipt = ReturnType<typeof PortableStagingValidationReceiptSchema.p
 const invalid = (detail: string): Error => new Error(`PORTABLE_RESTORE_ACTIVATION_INVALID: ${detail}`);
 
 function digest(value: unknown): string {
-  return createHash('sha256').update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8')).digest('hex');
+  return createHash('sha256')
+    .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'))
+    .digest('hex');
 }
 
 function pairRef(pair: ActivePair): { readonly pairId: string; readonly pairSha256: string } {
@@ -36,9 +28,17 @@ function pairRef(pair: ActivePair): { readonly pairId: string; readonly pairSha2
 }
 
 export function portableRestoreHandoffDigest(input: {
-  readonly operation: Pick<PortableRestoreOperationView,
-  'operationId' | 'userId' | 'archiveFileIdentity' | 'targetEmptyStateDigest'
-  | 'expectedStoreRevision' | 'expectedActivePairRevision' | 'targetRestoreEpoch' | 'nextRestoreEpoch'>;
+  readonly operation: Pick<
+    PortableRestoreOperationView,
+    | 'operationId'
+    | 'userId'
+    | 'archiveFileIdentity'
+    | 'targetEmptyStateDigest'
+    | 'expectedStoreRevision'
+    | 'expectedActivePairRevision'
+    | 'targetRestoreEpoch'
+    | 'nextRestoreEpoch'
+  >;
   readonly previousPair: ActivePair;
   readonly targetPair: ActivePair;
   readonly stagingValidationReceipt: StagingReceipt;
@@ -97,11 +97,14 @@ export class PortableRestoreActivationCoordinator {
       });
     }
     if (accepted !== null) {
-      if (accepted.kind !== 'PORTABLE_RESTORE_ACTIVATION' || accepted.operationId !== operation.operationId
-        || accepted.phasePayload.handoffDigest !== operation.handoffDigest
-        || current.launcherControl.operationControl?.operationId !== operation.operationId
-        || current.launcherControl.operationControl.kindToken !== 'PORTABLE_RESTORE_ACTIVATION'
-        || current.launcherControl.operationControl.status !== 'RUNNING') {
+      if (
+        accepted.kind !== 'PORTABLE_RESTORE_ACTIVATION' ||
+        accepted.operationId !== operation.operationId ||
+        accepted.phasePayload.handoffDigest !== operation.handoffDigest ||
+        current.launcherControl.operationControl?.operationId !== operation.operationId ||
+        current.launcherControl.operationControl.kindToken !== 'PORTABLE_RESTORE_ACTIVATION' ||
+        current.launcherControl.operationControl.status !== 'RUNNING'
+      ) {
         throw invalid('another lifecycle operation owns the store');
       }
       attestLifecycleOperationArtifact({
@@ -110,7 +113,10 @@ export class PortableRestoreActivationCoordinator {
         kind: accepted.kind,
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
       });
-      return Object.freeze({ store: current, oldDatabaseMarkedHandedOff: this.markOldDatabaseHandedOff(operation, input.nowMs) });
+      return Object.freeze({
+        store: current,
+        oldDatabaseMarkedHandedOff: this.markOldDatabaseHandedOff(operation, input.nowMs),
+      });
     }
     if (operation.state === 'HANDED_OFF') {
       throw invalid('old DB is inert but the lifecycle owner has no matching operation or terminal receipt');
@@ -144,23 +150,28 @@ export class PortableRestoreActivationCoordinator {
         operationId: operation.operationId,
         kind: 'PORTABLE_RESTORE_ACTIVATION',
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
-        entries: [{
-          path: 'facts.scj1',
-          contentSchema: 'PORTABLE_RESTORE_FACTS_V2',
-          content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8'),
-        }],
+        entries: [
+          {
+            path: 'facts.scj1',
+            contentSchema: 'PORTABLE_RESTORE_FACTS_V2',
+            content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8'),
+          },
+        ],
         platform: previousPair.platform,
       });
       attestPortableStagingReceipt(input.targetPair, receipt);
       const baseStoreRevision = current.launcherControl.storeRevision;
       current = this.store.compareAndSwap(baseStoreRevision, input.baton, (value) => {
         const live = value.launcherControl;
-        if (value.coordinatorPayload.currentOperation !== null || live.operationControl !== null
-          || live.applicationBarrier.mode !== 'CLOSED'
-          || live.applicationBarrier.reason !== this.barrierReason(operation.operationId)
-          || live.installationState.mode !== 'ACTIVE'
-          || digest(live.installationState.activePair) !== digest(previousPair)
-          || live.activePairRevision !== operation.expectedActivePairRevision) {
+        if (
+          value.coordinatorPayload.currentOperation !== null ||
+          live.operationControl !== null ||
+          live.applicationBarrier.mode !== 'CLOSED' ||
+          live.applicationBarrier.reason !== this.barrierReason(operation.operationId) ||
+          live.installationState.mode !== 'ACTIVE' ||
+          digest(live.installationState.activePair) !== digest(previousPair) ||
+          live.activePairRevision !== operation.expectedActivePairRevision
+        ) {
           throw invalid('lifecycle facts changed before PREPARED CAS');
         }
         return parseCurrentInstallationLifecyclePayload({
@@ -210,7 +221,10 @@ export class PortableRestoreActivationCoordinator {
       }
       throw error;
     }
-    return Object.freeze({ store: current, oldDatabaseMarkedHandedOff: this.markOldDatabaseHandedOff(operation, input.nowMs) });
+    return Object.freeze({
+      store: current,
+      oldDatabaseMarkedHandedOff: this.markOldDatabaseHandedOff(operation, input.nowMs),
+    });
   }
 
   private rollbackUnacceptedPreparation(
@@ -221,21 +235,23 @@ export class PortableRestoreActivationCoordinator {
   ): void {
     const current = this.store.read();
     if (current === null) throw invalid('lifecycle store disappeared during prepare rollback');
-    if (current.coordinatorPayload.currentOperation !== null
-      || current.coordinatorPayload.terminalReceipts.some(({ operationId }) => operationId === operation.operationId)) {
+    if (
+      current.coordinatorPayload.currentOperation !== null ||
+      current.coordinatorPayload.terminalReceipts.some(({ operationId }) => operationId === operation.operationId)
+    ) {
       return;
     }
     const barrier = current.launcherControl.applicationBarrier;
     const reason = this.barrierReason(operation.operationId);
-    if (artifact !== null) removeLifecycleOperationArtifact({
-      descriptor: artifact,
-      operationId: operation.operationId,
-      kind: 'PORTABLE_RESTORE_ACTIVATION',
-      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
-    });
+    if (artifact !== null)
+      removeLifecycleOperationArtifact({
+        descriptor: artifact,
+        operationId: operation.operationId,
+        kind: 'PORTABLE_RESTORE_ACTIVATION',
+        operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+      });
     if (barrier.mode === 'OPEN') return;
-    if (!['DRAINING', 'CLOSED'].includes(barrier.mode) || barrier.reason !== reason
-      || current.launcherControl.operationControl !== null) {
+    if (!['DRAINING', 'CLOSED'].includes(barrier.mode) || barrier.reason !== reason || current.launcherControl.operationControl !== null) {
       throw invalid('prepare rollback cannot prove ownership of the application barrier');
     }
     this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => ({
@@ -255,17 +271,18 @@ export class PortableRestoreActivationCoordinator {
 
   private requireOperation(operationId: string): PortableRestoreOperationView {
     const operation = this.operations.find(operationId);
-    if (operation === null || !['HANDOFF_PREPARED', 'HANDED_OFF'].includes(operation.state)
-      || operation.handoffDigest === null || operation.stagingDataGenerationId === null) {
+    if (
+      operation === null ||
+      !['HANDOFF_PREPARED', 'HANDED_OFF'].includes(operation.state) ||
+      operation.handoffDigest === null ||
+      operation.stagingDataGenerationId === null
+    ) {
       throw invalid('old DB operation is not handoff prepared');
     }
     return operation;
   }
 
-  private readOrMigrate(
-    operation: PortableRestoreOperationView,
-    baton: InstallationLifecycleLockBaton,
-  ): CurrentInstallationLifecyclePayload {
+  private readOrMigrate(operation: PortableRestoreOperationView, baton: InstallationLifecycleLockBaton): CurrentInstallationLifecyclePayload {
     try {
       const current = this.store.read();
       if (current === null) throw invalid('lifecycle store is absent');
@@ -289,9 +306,12 @@ export class PortableRestoreActivationCoordinator {
     let current = initial;
     const reason = this.barrierReason(operation.operationId);
     if (current.launcherControl.applicationBarrier.mode === 'OPEN') {
-      if (![operation.expectedStoreRevision, operation.expectedStoreRevision + 1].includes(current.launcherControl.storeRevision)
-        || current.launcherControl.activePairRevision !== operation.expectedActivePairRevision
-        || current.launcherControl.operationControl !== null || current.coordinatorPayload.currentOperation !== null) {
+      if (
+        ![operation.expectedStoreRevision, operation.expectedStoreRevision + 1].includes(current.launcherControl.storeRevision) ||
+        current.launcherControl.activePairRevision !== operation.expectedActivePairRevision ||
+        current.launcherControl.operationControl !== null ||
+        current.coordinatorPayload.currentOperation !== null
+      ) {
         throw invalid('previewed lifecycle revision drifted before barrier close');
       }
       current = this.store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => ({
@@ -300,14 +320,15 @@ export class PortableRestoreActivationCoordinator {
           ...value.launcherControl,
           storeRevision: value.launcherControl.storeRevision + 1,
           applicationBarrier: {
-            mode: 'DRAINING', revision: value.launcherControl.applicationBarrier.revision + 1,
-            reason, sinceMs: input.nowMs,
+            mode: 'DRAINING',
+            revision: value.launcherControl.applicationBarrier.revision + 1,
+            reason,
+            sinceMs: input.nowMs,
           },
         },
       }));
     }
-    if (current.launcherControl.applicationBarrier.reason !== reason
-      || !['DRAINING', 'CLOSED'].includes(current.launcherControl.applicationBarrier.mode)) {
+    if (current.launcherControl.applicationBarrier.reason !== reason || !['DRAINING', 'CLOSED'].includes(current.launcherControl.applicationBarrier.mode)) {
       throw invalid('restore does not own the application barrier');
     }
     if (current.launcherControl.applicationBarrier.mode === 'DRAINING') {
@@ -316,16 +337,18 @@ export class PortableRestoreActivationCoordinator {
         throw invalid('empty target digest drifted while draining');
       }
       current = this.store.compareAndSwap(current.launcherControl.storeRevision, input.baton, (value) => {
-        if (value.launcherControl.applicationBarrier.mode !== 'DRAINING'
-          || value.launcherControl.applicationBarrier.reason !== reason) throw invalid('draining barrier changed');
+        if (value.launcherControl.applicationBarrier.mode !== 'DRAINING' || value.launcherControl.applicationBarrier.reason !== reason)
+          throw invalid('draining barrier changed');
         return {
           ...value,
           launcherControl: {
             ...value.launcherControl,
             storeRevision: value.launcherControl.storeRevision + 1,
             applicationBarrier: {
-              mode: 'CLOSED', revision: value.launcherControl.applicationBarrier.revision + 1,
-              reason, sinceMs: input.nowMs,
+              mode: 'CLOSED',
+              revision: value.launcherControl.applicationBarrier.revision + 1,
+              reason,
+              sinceMs: input.nowMs,
             },
           },
         };
@@ -344,11 +367,13 @@ export class PortableRestoreActivationCoordinator {
     targetPair: ActivePair,
     receipt: StagingReceipt,
   ): void {
-    if (current.launcherControl.activePairRevision !== operation.expectedActivePairRevision
-      || previousPair.restoreEpoch !== operation.targetRestoreEpoch
-      || targetPair.restoreEpoch !== operation.nextRestoreEpoch
-      || operation.stagingDataGenerationId !== targetPair.dataGenerationId
-      || receipt.dataGenerationId !== targetPair.dataGenerationId) {
+    if (
+      current.launcherControl.activePairRevision !== operation.expectedActivePairRevision ||
+      previousPair.restoreEpoch !== operation.targetRestoreEpoch ||
+      targetPair.restoreEpoch !== operation.nextRestoreEpoch ||
+      operation.stagingDataGenerationId !== targetPair.dataGenerationId ||
+      receipt.dataGenerationId !== targetPair.dataGenerationId
+    ) {
       throw invalid('restore epochs, revisions or staging generation are inconsistent');
     }
   }

@@ -25,19 +25,17 @@ function harness() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
-  const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)),
-    dataLifecycle,
-  );
+  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)), dataLifecycle);
   let enqueueCount = 0;
   let distillationTerminalResult: string | null = null;
   const ingestion = new SourceIngestion(sourceEvidence, {
     transact: <T>(operation: () => T) => database.transaction(operation),
-    grantFileImportUse: ({ userId, operationId }) => dataLifecycle.grantUse({
-      useKind: 'NEW_FILE_IMPORT',
-      userId,
-      scope: exactDataUseScope({ operation: operationId }),
-    }),
+    grantFileImportUse: ({ userId, operationId }) =>
+      dataLifecycle.grantUse({
+        useKind: 'NEW_FILE_IMPORT',
+        userId,
+        scope: exactDataUseScope({ operation: operationId }),
+      }),
     enqueueDistillation: ({ sourceRevisionId }) => {
       enqueueCount += 1;
       const operationId = `distillation-${enqueueCount}`;
@@ -67,7 +65,9 @@ function harness() {
     database,
     ingestion,
     enqueueCount: () => enqueueCount,
-    setDistillationTerminalResult: (value: string | null) => { distillationTerminalResult = value; },
+    setDistillationTerminalResult: (value: string | null) => {
+      distillationTerminalResult = value;
+    },
   };
 }
 
@@ -97,10 +97,12 @@ describe('global SourceIngestion composition', () => {
     const canonical = Buffer.from(canonicalText, 'utf8');
     const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), canonical]);
 
-    const result = await ingestion.importManualFile(command({
-      fileName: 'C:\\untrusted\\nested\\evidence.md',
-      bytes: original,
-    }));
+    const result = await ingestion.importManualFile(
+      command({
+        fileName: 'C:\\untrusted\\nested\\evidence.md',
+        bytes: original,
+      }),
+    );
 
     expect(result).toMatchObject({
       outcome: 'COMMITTED',
@@ -108,23 +110,26 @@ describe('global SourceIngestion composition', () => {
       canonicalByteLength: canonical.byteLength,
       transformCode: 'UTF8_BOM_STRIPPED',
     });
-    expect(database.get<{ display_name: string }>(
-      'SELECT display_name FROM se_source_organizations WHERE source_id = ?',
-      result.sourceId,
-    )?.display_name).toBe('evidence.md');
-    expect(database.get<{ payload: Buffer }>(
-      `SELECT content.payload
+    expect(database.get<{ display_name: string }>('SELECT display_name FROM se_source_organizations WHERE source_id = ?', result.sourceId)?.display_name).toBe(
+      'evidence.md',
+    );
+    expect(
+      database.get<{ payload: Buffer }>(
+        `SELECT content.payload
        FROM se_content_objects AS content
        JOIN se_source_revisions AS revision ON revision.content_id = content.content_id
        WHERE revision.source_revision_id = ?`,
-      result.sourceRevisionId,
-    )?.payload).toEqual(canonical);
-    expect(database.get(
-      `SELECT parser_id, parser_version, input_byte_length, input_sha256,
+        result.sourceRevisionId,
+      )?.payload,
+    ).toEqual(canonical);
+    expect(
+      database.get(
+        `SELECT parser_id, parser_version, input_byte_length, input_sha256,
               output_sha256, warnings_json
        FROM se_source_representations WHERE source_revision_id = ?`,
-      result.sourceRevisionId,
-    )).toEqual({
+        result.sourceRevisionId,
+      ),
+    ).toEqual({
       parser_id: 'markdown',
       parser_version: 1,
       input_byte_length: original.byteLength,
@@ -138,17 +143,19 @@ describe('global SourceIngestion composition', () => {
     const secondStart = firstEnd + Buffer.byteLength('\r\n\r\n', 'utf8');
     const secondEnd = secondStart + Buffer.byteLength(parts[1]!, 'utf8');
     const thirdStart = secondEnd + Buffer.byteLength('\n\n', 'utf8');
-    expect(database.all<{
-      start_utf8_byte: number;
-      end_utf8_byte: number;
-      quote_sha256: string;
-      line_start: number;
-      line_end: number;
-    }>(
-      `SELECT start_utf8_byte, end_utf8_byte, quote_sha256, line_start, line_end
+    expect(
+      database.all<{
+        start_utf8_byte: number;
+        end_utf8_byte: number;
+        quote_sha256: string;
+        line_start: number;
+        line_end: number;
+      }>(
+        `SELECT start_utf8_byte, end_utf8_byte, quote_sha256, line_start, line_end
        FROM se_evidence_spans WHERE evidence_id = ? ORDER BY start_utf8_byte`,
-      result.evidenceId,
-    )).toEqual([
+        result.evidenceId,
+      ),
+    ).toEqual([
       {
         start_utf8_byte: 0,
         end_utf8_byte: firstEnd,
@@ -176,25 +183,36 @@ describe('global SourceIngestion composition', () => {
   it('rejects invalid files before committing Source, receipt, or authorization state', async () => {
     const { database, ingestion } = harness();
     const cases: Array<{ input: ImportManualFileCommand; code: string }> = [
-      { input: command({ importRequestId: 'bad-utf8', bytes: Buffer.from([0xff]) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      {
+        input: command({ importRequestId: 'bad-utf8', bytes: Buffer.from([0xff]) }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
       { input: command({ importRequestId: 'empty', bytes: Buffer.alloc(0) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
-      { input: command({ importRequestId: 'bom-only', bytes: Buffer.from([0xef, 0xbb, 0xbf]) }), code: 'SOURCE_FILE_IMPORT_INVALID' },
-      { input: command({ importRequestId: 'large', bytes: Buffer.from('xx'), maxSizeBytes: 1 }), code: 'FILE_TOO_LARGE' },
-      { input: command({ importRequestId: 'extension', fileName: 'image.png', declaredContentType: 'image/png' }), code: 'SOURCE_FILE_IMPORT_INVALID' },
-      { input: command({ importRequestId: 'mime', declaredContentType: 'image/png' }), code: 'SOURCE_FILE_IMPORT_INVALID' },
-      { input: command({ importRequestId: 'name-bytes', fileName: `${'界'.repeat(170)}.md` }), code: 'SOURCE_FILE_IMPORT_INVALID' },
+      {
+        input: command({ importRequestId: 'bom-only', bytes: Buffer.from([0xef, 0xbb, 0xbf]) }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
+      {
+        input: command({ importRequestId: 'large', bytes: Buffer.from('xx'), maxSizeBytes: 1 }),
+        code: 'FILE_TOO_LARGE',
+      },
+      {
+        input: command({ importRequestId: 'extension', fileName: 'image.png', declaredContentType: 'image/png' }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
+      {
+        input: command({ importRequestId: 'mime', declaredContentType: 'image/png' }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
+      {
+        input: command({ importRequestId: 'name-bytes', fileName: `${'界'.repeat(170)}.md` }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
     ];
     for (const testCase of cases) {
-      await expect(ingestion.importManualFile(testCase.input)).rejects.toThrowError(
-        expect.objectContaining({ code: testCase.code }),
-      );
+      await expect(ingestion.importManualFile(testCase.input)).rejects.toThrowError(expect.objectContaining({ code: testCase.code }));
     }
-    for (const table of [
-      'se_sources',
-      'se_import_receipts',
-      'se_source_representations',
-      'dl_data_use_grants',
-    ] as const) {
+    for (const table of ['se_sources', 'se_import_receipts', 'se_source_representations', 'dl_data_use_grants'] as const) {
       expect(database.get<{ count: number }>(`SELECT count(*) AS count FROM ${table}`)?.count).toBe(0);
     }
   });
@@ -209,12 +227,13 @@ describe('global SourceIngestion composition', () => {
 
     // A changed upload name does not redefine request identity or silently
     // mutate SourceOrganization; rename is a separate SourceEvidence command.
-    await expect(ingestion.importManualFile(command({ fileName: '/other/location/renamed.md' })))
-      .resolves.toMatchObject({ outcome: 'REPLAYED', sourceId: first.sourceId });
-    expect(database.get<{ display_name: string }>(
-      'SELECT display_name FROM se_source_organizations WHERE source_id = ?',
-      first.sourceId,
-    )?.display_name).toBe('notes.md');
+    await expect(ingestion.importManualFile(command({ fileName: '/other/location/renamed.md' }))).resolves.toMatchObject({
+      outcome: 'REPLAYED',
+      sourceId: first.sourceId,
+    });
+    expect(database.get<{ display_name: string }>('SELECT display_name FROM se_source_organizations WHERE source_id = ?', first.sourceId)?.display_name).toBe(
+      'notes.md',
+    );
 
     await expect(ingestion.importManualFile(command())).resolves.toMatchObject({
       outcome: 'REPLAYED',
@@ -241,29 +260,23 @@ describe('global SourceIngestion composition', () => {
       distillationOperationId: 'distillation-1',
     });
     expect(enqueueCount()).toBe(1);
-    expect(database.get<{ terminal_result: string }>(
-      'SELECT terminal_result FROM se_import_receipts WHERE import_request_id = ?',
-      input.importRequestId,
-    )?.terminal_result).toBe('completed');
+    expect(
+      database.get<{ terminal_result: string }>('SELECT terminal_result FROM se_import_receipts WHERE import_request_id = ?', input.importRequestId)
+        ?.terminal_result,
+    ).toBe('completed');
   });
 
   it('serializes concurrent replay at the owner transaction without a second grant or MODEL work item', async () => {
     const { database, ingestion, enqueueCount } = harness();
     const input = command({ mode: 'IMPORT_AND_DISTILL' });
 
-    const results = await Promise.all([
-      ingestion.importManualFile(input),
-      ingestion.importManualFile(input),
-    ]);
+    const results = await Promise.all([ingestion.importManualFile(input), ingestion.importManualFile(input)]);
 
     expect(results.map(({ outcome }) => outcome).sort()).toEqual(['COMMITTED', 'REPLAYED']);
     expect(new Set(results.map(({ sourceId }) => sourceId)).size).toBe(1);
-    expect(new Set(results.map(({ distillationOperationId }) => distillationOperationId)))
-      .toEqual(new Set(['distillation-1']));
+    expect(new Set(results.map(({ distillationOperationId }) => distillationOperationId))).toEqual(new Set(['distillation-1']));
     expect(enqueueCount()).toBe(1);
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_import_receipts')?.count)
-      .toBe(1);
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_data_use_grants')?.count)
-      .toBe(1);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_import_receipts')?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_data_use_grants')?.count).toBe(1);
   });
 });

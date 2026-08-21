@@ -25,10 +25,13 @@ afterEach(() => {
 describe('ClaudeCodeHookInstaller', () => {
   it('installs one exact Hook per official event, preserves unrelated settings, and keeps identity stable on repair', async () => {
     const claudeDir = directory();
-    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
-      permissions: { allow: ['Bash(git status)'] },
-      hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'user-hook' }] }] },
-    }));
+    writeFileSync(
+      join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        permissions: { allow: ['Bash(git status)'] },
+        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'user-hook' }] }] },
+      }),
+    );
     const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
 
     const firstIdentity = await installer.installOrRepair();
@@ -49,14 +52,14 @@ describe('ClaudeCodeHookInstaller', () => {
   it('repairs duplicate and drifted owned entries rather than retaining compatibility residue', async () => {
     const claudeDir = directory();
     const command = `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`;
-    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
-      hooks: {
-        SessionStart: [
-          { hooks: [{ type: 'command', command, timeout: 20 }] },
-          { hooks: [{ type: 'command', command, timeout: 10 }] },
-        ],
-      },
-    }));
+    writeFileSync(
+      join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [{ hooks: [{ type: 'command', command, timeout: 20 }] }, { hooks: [{ type: 'command', command, timeout: 10 }] }],
+        },
+      }),
+    );
     const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
 
     await installer.installOrRepair();
@@ -67,7 +70,9 @@ describe('ClaudeCodeHookInstaller', () => {
     expect(settings.hooks['SessionStart']).toHaveLength(1);
     expect(settings.hooks['UserPromptSubmit']).toHaveLength(1);
     expect(settings.hooks['SessionEnd']).toHaveLength(1);
-    await expect(new FileClaudeCodeHookProbe(claudeDir, expectation).probeClaudeCodeHooks()).resolves.toMatchObject({ configured: true });
+    await expect(new FileClaudeCodeHookProbe(claudeDir, expectation).probeClaudeCodeHooks()).resolves.toMatchObject({
+      configured: true,
+    });
   });
 
   it('uninstalls only owned Hook entries and identity, then proves there is no residue', async () => {
@@ -92,25 +97,34 @@ describe('ClaudeCodeHookInstaller', () => {
     const claudeDir = directory();
     const command = `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`;
     const settingsPath = join(claudeDir, 'settings.json');
-    writeFileSync(settingsPath, JSON.stringify({
-      hooks: {
-        SessionStart: [{
-          matcher: 'startup',
-          hooks: [
-            { type: 'command', command },
-            { type: 'command', command: 'user-hook', timeout: 30 },
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            {
+              matcher: 'startup',
+              hooks: [
+                { type: 'command', command },
+                { type: 'command', command: 'user-hook', timeout: 30 },
+              ],
+            },
           ],
-        }],
-      },
-    }));
+        },
+      }),
+    );
     const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
 
     await installer.installOrRepair();
-    const repaired = JSON.parse(readFileSync(settingsPath, 'utf8')) as { hooks: Record<string, Array<{ hooks: unknown[] }>> };
+    const repaired = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+      hooks: Record<string, Array<{ hooks: unknown[] }>>;
+    };
     expect(repaired.hooks['SessionStart']?.[0]?.hooks).toEqual([{ type: 'command', command: 'user-hook', timeout: 30 }]);
 
     installer.uninstall();
-    const uninstalled = JSON.parse(readFileSync(settingsPath, 'utf8')) as { hooks: Record<string, Array<{ hooks: unknown[] }>> };
+    const uninstalled = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+      hooks: Record<string, Array<{ hooks: unknown[] }>>;
+    };
     expect(uninstalled.hooks['SessionStart']?.[0]?.hooks).toEqual([{ type: 'command', command: 'user-hook', timeout: 30 }]);
   });
 
@@ -154,16 +168,21 @@ describe('ClaudeCodeHookInstaller', () => {
     const settingsPath = join(claudeDir, 'settings.json');
     const command = `"${expectation.nodePath}" "${expectation.bridgeMainPath}" --hook`;
     writeFileSync(identityPath, 'user-owned-identity\n');
-    writeFileSync(settingsPath, JSON.stringify({
-      hooks: { SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10 }] }] },
-    }));
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        hooks: { SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10 }] }] },
+      }),
+    );
     const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
 
     await expect(installer.installOrRepair()).rejects.toBeInstanceOf(ClaudeCodeHookInstallFailed);
     expect(readFileSync(identityPath, 'utf8')).toBe('user-owned-identity\n');
     expect(() => installer.uninstall()).toThrow(ClaudeCodeHookInstallFailed);
     expect(readFileSync(identityPath, 'utf8')).toBe('user-owned-identity\n');
-    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toMatchObject({ hooks: { SessionStart: [{ hooks: [{ command }] }] } });
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toMatchObject({
+      hooks: { SessionStart: [{ hooks: [{ command }] }] },
+    });
   });
 
   it('does not rewrite a profile that has neither an owned hook nor identity', () => {

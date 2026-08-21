@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ClaudeCodePayloadInvalid,
-  deferClaudeCodeUserPrompt,
-  parseClaudeCodeHookMetadata,
-} from './claude-code-codec.js';
+import { ClaudeCodePayloadInvalid, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
 
 describe('Claude Code Hook codec', () => {
   it('keeps UserPromptSubmit content opaque until the deferred read boundary', () => {
@@ -27,15 +23,33 @@ describe('Claude Code Hook codec', () => {
   });
 
   it('accepts only known Hook event shapes while allowing upstream additive fields', () => {
-    expect(parseClaudeCodeHookMetadata(JSON.stringify({
-      hook_event_name: 'SessionStart', session_id: 'session-1', source: 'startup', future: true,
-    }))).toEqual({ kind: 'SESSION_STARTED', sessionId: 'session-1', source: 'startup' });
-    expect(parseClaudeCodeHookMetadata(JSON.stringify({
-      hook_event_name: 'SessionEnd', session_id: 'session-1', future: true,
-    }))).toEqual({ kind: 'SESSION_ENDED', sessionId: 'session-1', reason: 'claude_code_session_end' });
-    expect(() => parseClaudeCodeHookMetadata(JSON.stringify({
-      hook_event_name: 'PreToolUse', session_id: 'session-1',
-    }))).toThrow(ClaudeCodePayloadInvalid);
+    expect(
+      parseClaudeCodeHookMetadata(
+        JSON.stringify({
+          hook_event_name: 'SessionStart',
+          session_id: 'session-1',
+          source: 'startup',
+          future: true,
+        }),
+      ),
+    ).toEqual({ kind: 'SESSION_STARTED', sessionId: 'session-1', source: 'startup' });
+    expect(
+      parseClaudeCodeHookMetadata(
+        JSON.stringify({
+          hook_event_name: 'SessionEnd',
+          session_id: 'session-1',
+          future: true,
+        }),
+      ),
+    ).toEqual({ kind: 'SESSION_ENDED', sessionId: 'session-1', reason: 'claude_code_session_end' });
+    expect(() =>
+      parseClaudeCodeHookMetadata(
+        JSON.stringify({
+          hook_event_name: 'PreToolUse',
+          session_id: 'session-1',
+        }),
+      ),
+    ).toThrow(ClaudeCodePayloadInvalid);
   });
 
   it('refuses to extract content from an invalid UserPromptSubmit payload', () => {

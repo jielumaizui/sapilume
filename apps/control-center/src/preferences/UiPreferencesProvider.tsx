@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   UI_PREFERENCES_STORAGE_KEY,
   parseUiPreferences,
@@ -41,9 +33,7 @@ function storedPreferences(): UiPreferences {
 }
 
 function mediaMatches(query: string): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(query).matches
-    : false;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false;
 }
 
 function useMediaPreference(query: string): boolean {
@@ -64,9 +54,7 @@ function useMediaPreference(query: string): boolean {
 }
 
 function pageVisibility(): 'visible' | 'hidden' {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden'
-    ? 'visible'
-    : 'hidden';
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden' ? 'visible' : 'hidden';
 }
 
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
@@ -75,17 +63,11 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const systemPrefersMoon = useMediaPreference('(prefers-color-scheme: dark)');
   const systemRequiresReducedMotion = useMediaPreference('(prefers-reduced-motion: reduce)');
   const resolvedTheme = resolveTheme(preferences.themePreference, systemPrefersMoon);
-  const resolvedMotion = resolveMotion(
-    preferences.reduceMotion,
-    systemRequiresReducedMotion,
-  );
+  const resolvedMotion = resolveMotion(preferences.reduceMotion, systemRequiresReducedMotion);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        UI_PREFERENCES_STORAGE_KEY,
-        serializeUiPreferences(preferences),
-      );
+      window.localStorage.setItem(UI_PREFERENCES_STORAGE_KEY, serializeUiPreferences(preferences));
     } catch {
       // UI preferences remain usable for this page when browser storage is unavailable.
     }
@@ -124,14 +106,7 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
       setReduceMotion,
       setTextScale,
     }),
-    [
-      preferences,
-      resolvedMotion,
-      resolvedTheme,
-      setReduceMotion,
-      setTextScale,
-      setThemePreference,
-    ],
+    [preferences, resolvedMotion, resolvedTheme, setReduceMotion, setTextScale, setThemePreference],
   );
 
   return <UiPreferencesContext.Provider value={value}>{children}</UiPreferencesContext.Provider>;

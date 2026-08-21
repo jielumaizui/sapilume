@@ -4,14 +4,8 @@ import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  type AgentConnectorStatusResponse,
-} from '@sapilume/contracts/agent-connector-contract';
-import {
-  type CodexCognitionCommandResponse,
-  type CodexCognitionCommandStatusResponse,
-} from '@sapilume/contracts/codex-connector-extension-contract';
+import { AGENT_BINDING_CREDENTIAL_SERVICE, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
+import type { CodexCognitionCommandResponse, CodexCognitionCommandStatusResponse } from '@sapilume/contracts/codex-connector-extension-contract';
 import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
   COGNITION_COMMAND_TARGET_REFS_MAX,
@@ -36,19 +30,11 @@ export const CognitionCommandToolInputSchema = z
   .object({
     operation: CognitionCommandKindSchema,
     commandText: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS),
-    evidenceRefs: z
-      .array(z.string().min(1))
-      .min(1)
-      .max(COGNITION_COMMAND_TARGET_REFS_MAX)
-      .optional(),
+    evidenceRefs: z.array(z.string().min(1)).min(1).max(COGNITION_COMMAND_TARGET_REFS_MAX).optional(),
     exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).optional(),
     cognitionId: z.string().min(1).optional(),
     cwdHint: z.string().min(1).optional(),
-    idempotencyKey: z
-      .string()
-      .min(1)
-      .max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS)
-      .optional(),
+    idempotencyKey: z.string().min(1).max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS).optional(),
   })
   .strict()
   .superRefine((command, context) =>
@@ -66,12 +52,8 @@ export type CognitionCommandToolInput = z.infer<typeof CognitionCommandToolInput
 
 export interface ConnectorMcpHandlers {
   readonly connectorStatus: () => Promise<AgentConnectorStatusResponse>;
-  readonly cognitionCommand: (
-    input: CognitionCommandToolInput,
-  ) => Promise<CodexCognitionCommandResponse>;
-  readonly cognitionCommandStatus: (
-    operationId: string,
-  ) => Promise<CodexCognitionCommandStatusResponse>;
+  readonly cognitionCommand: (input: CognitionCommandToolInput) => Promise<CodexCognitionCommandResponse>;
+  readonly cognitionCommandStatus: (operationId: string) => Promise<CodexCognitionCommandStatusResponse>;
 }
 
 function toolErrorPayload(error: unknown): {
@@ -81,20 +63,14 @@ function toolErrorPayload(error: unknown): {
   const code = error instanceof CoreClientError ? error.code : 'CORE_UNREACHABLE';
   const message = error instanceof Error ? error.message : String(error);
   return {
-    content: [
-      { type: 'text' as const, text: JSON.stringify({ error: { code, message } }, null, 2) },
-    ],
+    content: [{ type: 'text' as const, text: JSON.stringify({ error: { code, message } }, null, 2) }],
     isError: true,
   };
 }
 
-function cognitionResponseText(
-  response: CodexCognitionCommandResponse | CodexCognitionCommandStatusResponse,
-): string {
+function cognitionResponseText(response: CodexCognitionCommandResponse | CodexCognitionCommandStatusResponse): string {
   const receipt = JSON.stringify(response, null, 2);
-  return response.detailCode === 'TARGET_QUOTE_TOO_SHORT'
-    ? `${receipt}\n\nProvide an exact quote containing at least 3 Unicode scalar values.`
-    : receipt;
+  return response.detailCode === 'TARGET_QUOTE_TOO_SHORT' ? `${receipt}\n\nProvide an exact quote containing at least 3 Unicode scalar values.` : receipt;
 }
 
 /**
@@ -109,8 +85,10 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
   server.registerTool(
     'connector_status',
     {
-      description:
-        'Show the Sapilume Codex connector state: registration, connection state, plugin/Hook/MCP capability, reason code and the preferred repair action. Contains no conversation content.',
+      description: [
+        'Show the Sapilume Codex connector state: registration, connection state, plugin/Hook/MCP capability,',
+        'reason code and the preferred repair action. Contains no conversation content.',
+      ].join(' '),
       inputSchema: {},
     },
     async () => {
@@ -128,8 +106,11 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
   server.registerTool(
     'cognition_command',
     {
-      description:
-        'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote. Correct or forget an existing cognition with cognitionId. Never guess a session or source. The result is an honest final receipt or a processing operation id to poll.',
+      description: [
+        'Ask Sapilume to remember or distill specific content with evidenceRefs or one unique exactQuote.',
+        'Correct or forget an existing cognition with cognitionId. Never guess a session or source.',
+        'The result is an honest final receipt or a processing operation id to poll.',
+      ].join(' '),
       inputSchema: CognitionCommandToolInputSchema,
     },
     async (input) => {
@@ -155,8 +136,7 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
   server.registerTool(
     'cognition_command_status',
     {
-      description:
-        'Read the honest status of one cognition operation submitted with cognition_command: still processing, or its final result.',
+      description: 'Read the honest status of one cognition operation submitted with cognition_command: still processing, or its final result.',
       inputSchema: {
         operationId: z.string().min(1),
       },
@@ -189,10 +169,8 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
   const codexHome = environment?.codexHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex');
   const credentialReader = environment?.credentialReader ?? defaultCredentialReader();
 
-  const connectAgentClient = (): Promise<AgentConnectorCoreClient> =>
-    AgentConnectorCoreClient.connect({ dataDir, credentialReader });
-  const connectExtensionClient = (): Promise<CodexExtensionClient> =>
-    CodexExtensionClient.connect({ dataDir, credentialReader });
+  const connectAgentClient = (): Promise<AgentConnectorCoreClient> => AgentConnectorCoreClient.connect({ dataDir, credentialReader });
+  const connectExtensionClient = (): Promise<CodexExtensionClient> => CodexExtensionClient.connect({ dataDir, credentialReader });
 
   /**
    * Reads the Binding secret from the deterministic Keychain account of this
@@ -201,10 +179,7 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
    * closed and points at repair.
    */
   const readBindingSecret = async (): Promise<string> => {
-    const account = installationAgentBindingCredentialAccountV2(
-      readConnectorRuntimeDescriptor(dataDir).installationId,
-      'codex',
-    );
+    const account = installationAgentBindingCredentialAccountV2(readConnectorRuntimeDescriptor(dataDir).installationId, 'codex');
     const secret = await credentialReader(AGENT_BINDING_CREDENTIAL_SERVICE, account);
     if (secret === null) {
       throw new CoreClientError(
@@ -218,10 +193,7 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
   const requireCodexInstallationId = (): string => {
     const codexInstallationId = readCodexInstallationId(codexHome);
     if (codexInstallationId === null) {
-      throw new CoreClientError(
-        'CODEX_INSTALLATION_IDENTITY_MISSING',
-        'codex installation identity is unavailable',
-      );
+      throw new CoreClientError('CODEX_INSTALLATION_IDENTITY_MISSING', 'codex installation identity is unavailable');
     }
     return codexInstallationId;
   };

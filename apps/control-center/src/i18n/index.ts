@@ -16,7 +16,5 @@ export function translate(key: StringKey, locale: Locale): string {
 }
 
 export function detectInitialLocale(): Locale {
-  return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')
-    ? 'zh'
-    : 'en';
+  return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }

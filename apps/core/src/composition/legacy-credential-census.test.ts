@@ -12,11 +12,16 @@ import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from '.
 import { censusLegacyCredentials } from './legacy-credential-census.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 async function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-legacy-census-')); roots.push(root); mkdirSync(root, { recursive: true, mode: 0o700 });
-  const database = openDatabase(join(root, 'sapilume.db'), 5_000); runMigrations(database, defaultMigrationsDir);
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-legacy-census-'));
+  roots.push(root);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const database = openDatabase(join(root, 'sapilume.db'), 5_000);
+  runMigrations(database, defaultMigrationsDir);
   const installationId = randomUUID();
   database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43123, 1)', installationId);
   const account = legacyBootstrapCredentialAccount(root);
@@ -34,24 +39,43 @@ describe('legacy credential census', () => {
   it('closes the strict identity registry over the database and native credential owner', async () => {
     const value = await fixture();
     try {
-      await expect(censusLegacyCredentials({
-        dataDir: value.root, identityPath: join(value.root, 'installation.identity.json'),
-        database: value.database, credentials: value.credentials, hasBackupArchives: false,
-      })).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs: value.refs });
-    } finally { value.database.close(); }
+      await expect(
+        censusLegacyCredentials({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          credentials: value.credentials,
+          hasBackupArchives: false,
+        }),
+      ).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs: value.refs });
+    } finally {
+      value.database.close();
+    }
   });
 
   it('rejects a stale registry entry before any lifecycle state can be written', async () => {
     const value = await fixture();
     try {
-      writeFileSync(join(value.root, 'installation.identity.json'), JSON.stringify({
-        schemaVersion: 1, installationId: value.installationId,
-        credentialAccounts: [...value.refs, { service: 'foreign', account: createHash('sha256').update('x').digest('hex') }],
-      }), { mode: 0o600 });
-      await expect(censusLegacyCredentials({
-        dataDir: value.root, identityPath: join(value.root, 'installation.identity.json'),
-        database: value.database, credentials: value.credentials, hasBackupArchives: false,
-      })).rejects.toThrow('does not exactly close');
-    } finally { value.database.close(); }
+      writeFileSync(
+        join(value.root, 'installation.identity.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          installationId: value.installationId,
+          credentialAccounts: [...value.refs, { service: 'foreign', account: createHash('sha256').update('x').digest('hex') }],
+        }),
+        { mode: 0o600 },
+      );
+      await expect(
+        censusLegacyCredentials({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          credentials: value.credentials,
+          hasBackupArchives: false,
+        }),
+      ).rejects.toThrow('does not exactly close');
+    } finally {
+      value.database.close();
+    }
   });
 });

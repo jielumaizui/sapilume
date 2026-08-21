@@ -1,9 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type {
-  IssuedWebSession,
-  VerifiedWebSession,
-  WebSessions,
-} from '../../composition/web-sessions.js';
+import type { IssuedWebSession, VerifiedWebSession, WebSessions } from '../../composition/web-sessions.js';
 import type { SqliteDatabase } from './database.js';
 
 interface WebSessionRow {
@@ -18,9 +14,7 @@ function sha256(value: string): string {
 }
 
 function csrfToken(sessionId: string, sessionSecret: string): string {
-  return createHmac('sha256', sessionSecret)
-    .update(`sapilume-csrf:${sessionId}`)
-    .digest('base64url');
+  return createHmac('sha256', sessionSecret).update(`sapilume-csrf:${sessionId}`).digest('base64url');
 }
 
 /** SQLite adapter for persistent browser sessions. */
@@ -71,11 +65,7 @@ export class SqliteWebSessionRepository implements WebSessions {
     if (!row || row.expires_at_ms <= Date.now() || row.secret_hash !== sha256(secret)) {
       return null;
     }
-    this.db.run(
-      'UPDATE app_web_sessions SET last_seen_at_ms = ? WHERE session_id = ?',
-      Date.now(),
-      sessionId,
-    );
+    this.db.run('UPDATE app_web_sessions SET last_seen_at_ms = ? WHERE session_id = ?', Date.now(), sessionId);
     const derivedCsrfToken = csrfToken(sessionId, secret);
     if (row.csrf_token_hash !== sha256(derivedCsrfToken)) {
       return null;
@@ -87,10 +77,7 @@ export class SqliteWebSessionRepository implements WebSessions {
     if (typeof csrfToken !== 'string' || csrfToken.length === 0) {
       return false;
     }
-    const row = this.db.get<{ csrf_token_hash: string }>(
-      'SELECT csrf_token_hash FROM app_web_sessions WHERE session_id = ?',
-      session.sessionId,
-    );
+    const row = this.db.get<{ csrf_token_hash: string }>('SELECT csrf_token_hash FROM app_web_sessions WHERE session_id = ?', session.sessionId);
     return row !== undefined && row.csrf_token_hash === sha256(csrfToken);
   }
 

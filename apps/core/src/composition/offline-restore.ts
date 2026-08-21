@@ -1,10 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  checkpointTruncate,
-  databaseReadable,
-  restorableDatabaseLogicalIssue,
-} from '../adapters/sqlite/backup-restore-support.js';
+import { databaseReadable, restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
@@ -45,11 +41,14 @@ export async function restoreOfflineBackup(input: {
   try {
     const lifecycleStore = new InstallationLifecycleStore(input.layout.lifecycleStorePath);
     const lifecycle = lifecycleStore.read();
-    if (lifecycle === null || lifecycle.coordinatorPayload.currentOperation !== null
-      || lifecycle.launcherControl.operationControl !== null
-      || lifecycle.launcherControl.installationState.mode !== 'ACTIVE'
-      || lifecycle.launcherControl.applicationBarrier.mode !== 'OPEN'
-      || lifecycle.launcherControl.operationalHealth !== 'HEALTHY') {
+    if (
+      lifecycle === null ||
+      lifecycle.coordinatorPayload.currentOperation !== null ||
+      lifecycle.launcherControl.operationControl !== null ||
+      lifecycle.launcherControl.installationState.mode !== 'ACTIVE' ||
+      lifecycle.launcherControl.applicationBarrier.mode !== 'OPEN' ||
+      lifecycle.launcherControl.operationalHealth !== 'HEALTHY'
+    ) {
       throw new Error('OFFLINE_RESTORE_REQUIRES_ONE_STABLE_ACTIVE_LIFECYCLE');
     }
     const pair = lifecycle.launcherControl.installationState.activePair;
@@ -73,12 +72,14 @@ export async function restoreOfflineBackup(input: {
         FROM app_installations`);
     const installationId = lifecycle.launcherControl.installationId;
     const controlCenterPort = lifecycle.launcherControl.controlCenterPort;
-    if (currentInstallation !== undefined && (
-      currentInstallation.installation_id !== installationId
-      || currentInstallation.control_center_port !== controlCenterPort
-      || currentInstallation.data_generation_id !== pair.dataGenerationId
-      || currentInstallation.active_pair_binding_id !== pair.activePairBindingId
-    )) throw new Error('OFFLINE_RESTORE_ACTIVE_PAIR_BINDING_MISMATCH');
+    if (
+      currentInstallation !== undefined &&
+      (currentInstallation.installation_id !== installationId ||
+        currentInstallation.control_center_port !== controlCenterPort ||
+        currentInstallation.data_generation_id !== pair.dataGenerationId ||
+        currentInstallation.active_pair_binding_id !== pair.activePairBindingId)
+    )
+      throw new Error('OFFLINE_RESTORE_ACTIVE_PAIR_BINDING_MISMATCH');
 
     staged = await stageRestoredDatabase(
       { dataDir, dbPath, credentials: input.platform.credentials, migrationsDir, sqliteBusyTimeoutMs: busyTimeoutMs },
@@ -101,7 +102,7 @@ export async function restoreOfflineBackup(input: {
     }
     await sealStagedDatabase(staged);
     if (currentDb !== null) {
-      checkpointTruncate(currentDb);
+      currentDb.checkpointWriteAheadLog();
       currentDb.close();
       currentDb = null;
     }
@@ -127,7 +128,7 @@ export async function restoreOfflineBackup(input: {
               ? `restored global backup from ${new Date(staged!.preview.createdAtMs).toISOString()}`
               : `restored global backup with default-deny authorization from ${new Date(staged!.preview.createdAtMs).toISOString()}`,
           );
-          checkpointTruncate(verify);
+          verify.checkpointWriteAheadLog();
         } finally {
           verify.close();
         }

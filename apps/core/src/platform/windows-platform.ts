@@ -2,19 +2,9 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
-import {
-  WindowsCoreService,
-} from '@sapilume/agent-connector-bridge/windows-core-service';
-import {
-  WindowsCredentialManager,
-  type WindowsDesktopNative,
-} from '@sapilume/agent-connector-bridge/windows-desktop';
-import {
-  SecureCredentialAlreadyExists,
-  type CoreLauncher,
-  type InstallLifecyclePlatformAdapter,
-  type SecureCredentialStore,
-} from './platform-adapter.js';
+import { WindowsCoreService } from '@sapilume/agent-connector-bridge/windows-core-service';
+import { WindowsCredentialManager, type WindowsDesktopNative } from '@sapilume/agent-connector-bridge/windows-desktop';
+import { SecureCredentialAlreadyExists, type CoreLauncher, type InstallLifecyclePlatformAdapter, type SecureCredentialStore } from './platform-adapter.js';
 import { resolveWindowsInstallLayout, type InstallLayout } from '../composition/install-layout.js';
 
 const execFileAsync = promisify(execFile);
@@ -51,7 +41,8 @@ export class WindowsPlatformAdapter implements InstallLifecyclePlatformAdapter {
   constructor(
     readonly platform: NodeJS.Platform = process.platform,
     credentialManager: WindowsCredentialManager = new WindowsCredentialManager(undefined, platform),
-    private readonly taskNative?: Pick<WindowsDesktopNative,
+    private readonly taskNative?: Pick<
+      WindowsDesktopNative,
       | 'describeWindowsCoreTask'
       | 'installWindowsCoreTask'
       | 'replaceWindowsCoreTaskIfExact'
@@ -72,17 +63,11 @@ export class WindowsPlatformAdapter implements InstallLifecyclePlatformAdapter {
     await execFileAsync('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true });
   }
 
-  resolveInstallLayout(
-    env: NodeJS.ProcessEnv = process.env,
-    dataDirOverride?: string,
-  ): InstallLayout {
+  resolveInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
     return resolveWindowsInstallLayout(env, dataDirOverride);
   }
 
   createCoreLauncher(layout: InstallLayout): CoreLauncher {
-    return new WindowsCoreService(
-      { definitionRef: layout.coreServiceDefinitionPath, serviceId: layout.coreServiceId },
-      this.taskNative,
-    );
+    return new WindowsCoreService({ definitionRef: layout.coreServiceDefinitionPath, serviceId: layout.coreServiceId }, this.taskNative);
   }
 }

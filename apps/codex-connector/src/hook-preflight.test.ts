@@ -1,11 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,10 +121,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
               captureGeneration: preflightOutcome === 'ELIGIBLE' ? 1 : null,
               contextGeneration: contextEligible ? 1 : null,
               deletionGeneration: 0,
-              userAction:
-                preflightOutcome === 'DATA_USE_DENIED'
-                  ? { zh: '未授权捕获', en: 'Capture not authorized' }
-                  : null,
+              userAction: preflightOutcome === 'DATA_USE_DENIED' ? { zh: '未授权捕获', en: 'Capture not authorized' } : null,
             }),
           );
           return;
@@ -177,10 +168,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       codexHome,
       // Keep kickstart tests off the machine's real LaunchAgent.
       coreServiceDefinitionPath: join(dir, 'no-such-agent.plist'),
-      credentialReader: (service, _account) =>
-        Promise.resolve(
-          service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL,
-        ),
+      credentialReader: (service, _account) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL),
       hostProcessIdentityReader: () => ({
         pid: 300,
         startedAt: 'Wed Aug 6 05:20:00 2026',
@@ -191,10 +179,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
 
   function promptEvent(payload?: string) {
     const fixture = readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8');
-    const raw =
-      payload === undefined
-        ? fixture
-        : JSON.stringify({ ...(JSON.parse(fixture) as object), prompt: payload });
+    const raw = payload === undefined ? fixture : JSON.stringify({ ...(JSON.parse(fixture) as object), prompt: payload });
     const event = parseCodexHookMetadata(raw);
     if (event.kind !== 'USER_PROMPT_SUBMITTED') {
       throw new Error('fixture mismatch');
@@ -203,9 +188,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   }
 
   function stopEvent(payload: string | null) {
-    const fixture = JSON.parse(
-      readFileSync(join(fixturesDir, 'stop.json'), 'utf8'),
-    ) as Record<string, unknown>;
+    const fixture = JSON.parse(readFileSync(join(fixturesDir, 'stop.json'), 'utf8')) as Record<string, unknown>;
     const raw = JSON.stringify({ ...fixture, last_assistant_message: payload });
     const event = parseCodexHookMetadata(raw);
     if (event.kind !== 'ASSISTANT_STOP_OBSERVED') {
@@ -229,10 +212,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     );
 
     expect(reads).toBe(0);
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
   });
 
   it('requires valid content after an eligible preflight', async () => {
@@ -240,14 +220,16 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     const event = promptEvent();
     await expect(
       evaluateUserPrompt(
-        { ...event, readPayload: () => { throw new Error('invalid deferred content'); } },
+        {
+          ...event,
+          readPayload: () => {
+            throw new Error('invalid deferred content');
+          },
+        },
         environment(),
       ),
     ).rejects.toThrow('invalid deferred content');
-    expect(calls.map((call) => call.path)).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-    ]);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
   });
 
   it('asks the boundary with identity and hints only, never the prompt', async () => {
@@ -359,11 +341,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
-    expect(paths).toEqual([
-      '/internal/v2/connector/bootstrap',
-      '/internal/v2/connector/preflight',
-      '/internal/v2/connector/events',
-    ]);
+    expect(paths).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight', '/internal/v2/connector/events']);
     const event = calls[2];
     expect(event?.body).toMatchObject({
       agentType: 'codex',

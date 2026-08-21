@@ -22,10 +22,7 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
     };
     const describe = (element: Element): string => {
-      const explicit =
-        element.getAttribute('aria-label') ??
-        element.getAttribute('aria-labelledby') ??
-        element.getAttribute('id');
+      const explicit = element.getAttribute('aria-label') ?? element.getAttribute('aria-labelledby') ?? element.getAttribute('id');
       const text = element.textContent?.replace(/\s+/g, ' ').trim();
       return (explicit?.trim() || text || element.tagName).slice(0, 120);
     };
@@ -78,18 +75,14 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
     }
 
     const controls = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        'button, input:not([type="hidden"]), select, textarea, a[href], [role="button"]',
-      ),
+      document.querySelectorAll<HTMLElement>('button, input:not([type="hidden"]), select, textarea, a[href], [role="button"]'),
     ).filter(isRendered);
     for (const control of controls) {
-      const associatedLabel = control instanceof HTMLInputElement
-        && (control.type === 'checkbox' || control.type === 'radio')
-        ? control.closest('label') ?? (control.id === '' ? null : document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(control.id)}"]`))
-        : null;
-      const effectiveTarget = associatedLabel !== null && isRendered(associatedLabel)
-        ? associatedLabel
-        : control;
+      const associatedLabel =
+        control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio')
+          ? (control.closest('label') ?? (control.id === '' ? null : document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(control.id)}"]`)))
+          : null;
+      const effectiveTarget = associatedLabel !== null && isRendered(associatedLabel) ? associatedLabel : control;
       const rect = effectiveTarget.getBoundingClientRect();
       if (rect.width + tolerance < 42 || rect.height + tolerance < 42) {
         found.push({
@@ -100,13 +93,8 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
       }
     }
 
-    const textLeaves = Array.from(
-      document.querySelectorAll<HTMLElement>('h1, h2, h3, p, span, small, strong, button, label, dt, dd, code, a'),
-    ).filter(
-      (element) =>
-        isRendered(element) &&
-        element.children.length === 0 &&
-        (element.textContent?.trim().length ?? 0) > 0,
+    const textLeaves = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3, p, span, small, strong, button, label, dt, dd, code, a')).filter(
+      (element) => isRendered(element) && element.children.length === 0 && (element.textContent?.trim().length ?? 0) > 0,
     );
     for (const element of textLeaves) {
       const style = getComputedStyle(element);
@@ -130,11 +118,8 @@ export async function expectLayoutIntegrity(page: Page, label: string): Promise<
         ancestor = ancestor.parentElement;
       }
       const ownHorizontalClip =
-        element.scrollWidth > element.clientWidth + tolerance &&
-        (style.whiteSpace === 'nowrap' || style.overflowX === 'hidden' || style.overflowX === 'clip');
-      const ownVerticalClip =
-        element.scrollHeight > element.clientHeight + tolerance &&
-        (style.overflowY === 'hidden' || style.overflowY === 'clip');
+        element.scrollWidth > element.clientWidth + tolerance && (style.whiteSpace === 'nowrap' || style.overflowX === 'hidden' || style.overflowX === 'clip');
+      const ownVerticalClip = element.scrollHeight > element.clientHeight + tolerance && (style.overflowY === 'hidden' || style.overflowY === 'clip');
       if (clippedByAncestor || ownHorizontalClip || ownVerticalClip) {
         found.push({
           kind: 'text-clipping',
@@ -159,9 +144,7 @@ export async function expectFixedGardenHeroLines(page: Page, label: string): Pro
         const range = document.createRange();
         range.selectNodeContents(line);
         return {
-          fragments: Array.from(range.getClientRects()).filter(
-            (rect) => rect.width > 0 && rect.height > 0,
-          ).length,
+          fragments: Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0).length,
           overflow: line.scrollWidth - line.clientWidth,
           whiteSpace: getComputedStyle(line).whiteSpace,
         };
@@ -176,12 +159,7 @@ export async function expectFixedGardenHeroLines(page: Page, label: string): Pro
   }
 }
 
-async function expectPairMode(
-  first: Locator,
-  second: Locator,
-  stacked: boolean,
-  label: string,
-): Promise<void> {
+async function expectPairMode(first: Locator, second: Locator, stacked: boolean, label: string): Promise<void> {
   const [firstBox, secondBox] = await Promise.all([first.boundingBox(), second.boundingBox()]);
   expect(firstBox, `${label} first box`).not.toBeNull();
   expect(secondBox, `${label} second box`).not.toBeNull();
@@ -191,26 +169,15 @@ async function expectPairMode(
     expect(secondBox.y, `${label} stacked order`).toBeGreaterThan(firstBox.y + 2);
   } else {
     expect(secondBox.x, `${label} column order`).toBeGreaterThan(firstBox.x + 2);
-    const verticalOverlap =
-      Math.min(firstBox.y + firstBox.height, secondBox.y + secondBox.height) -
-      Math.max(firstBox.y, secondBox.y);
+    const verticalOverlap = Math.min(firstBox.y + firstBox.height, secondBox.y + secondBox.height) - Math.max(firstBox.y, secondBox.y);
     expect(verticalOverlap, `${label} column overlap`).toBeGreaterThan(2);
   }
 }
 
-export async function expectResponsiveColumns(
-  page: Page,
-  route: '/' | '/agents' | '/data-privacy' | '/settings' | '/system',
-  stacked: boolean,
-): Promise<void> {
+export async function expectResponsiveColumns(page: Page, route: '/' | '/agents' | '/data-privacy' | '/settings' | '/system', stacked: boolean): Promise<void> {
   if (route === '/') {
     const hero = page.locator('main h1').locator('xpath=ancestor::section[1]');
-    await expectPairMode(
-      hero.locator('h1').locator('..'),
-      hero.locator('[data-garden-hero-metrics]'),
-      stacked,
-      'Garden hero',
-    );
+    await expectPairMode(hero.locator('h1').locator('..'), hero.locator('[data-garden-hero-metrics]'), stacked, 'Garden hero');
     return;
   }
   if (route === '/agents') {
@@ -248,10 +215,7 @@ export async function expectInspectorGeometry(page: Page, label: string): Promis
         .map((animation) => animation.finished),
     );
   });
-  const [box, viewport] = await Promise.all([
-    dialog.boundingBox(),
-    page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })),
-  ]);
+  const [box, viewport] = await Promise.all([dialog.boundingBox(), page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))]);
   expect(box, `${label} Inspector box`).not.toBeNull();
   if (box === null) return;
   expect(box.width, `${label} Inspector max width`).toBeLessThanOrEqual(521);

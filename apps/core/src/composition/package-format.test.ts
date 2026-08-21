@@ -8,7 +8,9 @@ import { sapkgPublicReferencePrivateKey } from '../test-support/sapkg-reference-
 import { readVerifiedSapkg01 } from './package-format.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('SAPKG01 authenticated package reader', () => {
   it('authenticates an independently framed package before returning its manifest', () => {
@@ -74,12 +76,18 @@ describe('SAPKG01 authenticated package reader', () => {
       { path: 'ui/index.html', content: Buffer.from('ui'), modeClass: 'REGULAR_0644' as const },
     ];
     const reordered = writeSapkgTestPackage({ root, files: required, preserveFileOrder: true });
-    expect(() => readVerifiedSapkg01({ packagePath: reordered.packagePath, signerPublicKey: reordered.publicKey }))
-      .toThrow('manifest entries are not strictly sorted');
+    expect(() => readVerifiedSapkg01({ packagePath: reordered.packagePath, signerPublicKey: reordered.publicKey })).toThrow(
+      'manifest entries are not strictly sorted',
+    );
     const sorted = [...required].sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
-    const duplicate = writeSapkgTestPackage({ root, files: [sorted[0]!, sorted[0]!, ...sorted.slice(1)], preserveFileOrder: true });
-    expect(() => readVerifiedSapkg01({ packagePath: duplicate.packagePath, signerPublicKey: duplicate.publicKey }))
-      .toThrow('manifest entries are not strictly sorted');
+    const duplicate = writeSapkgTestPackage({
+      root,
+      files: [sorted[0]!, sorted[0]!, ...sorted.slice(1)],
+      preserveFileOrder: true,
+    });
+    expect(() => readVerifiedSapkg01({ packagePath: duplicate.packagePath, signerPublicKey: duplicate.publicKey })).toThrow(
+      'manifest entries are not strictly sorted',
+    );
   });
 
   it('rejects oversized physical, manifest and u64 entry lengths before allocation', () => {
@@ -87,8 +95,9 @@ describe('SAPKG01 authenticated package reader', () => {
     roots.push(root);
     const oversizedPackage = writeSapkgTestPackage({ root });
     truncateSync(oversizedPackage.packagePath, 4 * 1024 ** 3 + 1);
-    expect(() => readVerifiedSapkg01({ packagePath: oversizedPackage.packagePath, signerPublicKey: oversizedPackage.publicKey }))
-      .toThrow('package is not one bounded direct regular file');
+    expect(() => readVerifiedSapkg01({ packagePath: oversizedPackage.packagePath, signerPublicKey: oversizedPackage.publicKey })).toThrow(
+      'package is not one bounded direct regular file',
+    );
 
     const oversizedManifest = writeSapkgTestPackage({ root });
     let descriptor = openSync(oversizedManifest.packagePath, 'r+');
@@ -96,17 +105,22 @@ describe('SAPKG01 authenticated package reader', () => {
     manifestLength.writeUInt32BE(1024 * 1024 + 1);
     writeSync(descriptor, manifestLength, 0, manifestLength.length, 8);
     closeSync(descriptor);
-    expect(() => readVerifiedSapkg01({ packagePath: oversizedManifest.packagePath, signerPublicKey: oversizedManifest.publicKey }))
-      .toThrow('manifest length is outside its bound');
+    expect(() => readVerifiedSapkg01({ packagePath: oversizedManifest.packagePath, signerPublicKey: oversizedManifest.publicKey })).toThrow(
+      'manifest length is outside its bound',
+    );
 
     const unsafeEntry = writeSapkgTestPackage({ root });
-    const verified = readVerifiedSapkg01({ packagePath: unsafeEntry.packagePath, signerPublicKey: unsafeEntry.publicKey });
+    const verified = readVerifiedSapkg01({
+      packagePath: unsafeEntry.packagePath,
+      signerPublicKey: unsafeEntry.publicKey,
+    });
     descriptor = openSync(unsafeEntry.packagePath, 'r+');
     const unsafeLength = Buffer.alloc(8);
     unsafeLength.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n);
     writeSync(descriptor, unsafeLength, 0, unsafeLength.length, verified.entries[0]!.contentOffset - 8);
     closeSync(descriptor);
-    expect(() => readVerifiedSapkg01({ packagePath: unsafeEntry.packagePath, signerPublicKey: unsafeEntry.publicKey }))
-      .toThrow('entry length is not a safe integer');
+    expect(() => readVerifiedSapkg01({ packagePath: unsafeEntry.packagePath, signerPublicKey: unsafeEntry.publicKey })).toThrow(
+      'entry length is not a safe integer',
+    );
   });
 });

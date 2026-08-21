@@ -1,9 +1,7 @@
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { LifecycleOperationArtifactEntry } from './lifecycle-operation-artifact.js';
 
-export type LifecycleActionOwnerKind =
-  | 'SERVICE' | 'IDENTITY' | 'CREDENTIAL' | 'EXTERNAL_EFFECT'
-  | 'EXTERNAL_ASSET' | 'DATA' | 'EXECUTABLE' | 'MANAGED_OUTPUT';
+export type LifecycleActionOwnerKind = 'SERVICE' | 'IDENTITY' | 'CREDENTIAL' | 'EXTERNAL_EFFECT' | 'EXTERNAL_ASSET' | 'DATA' | 'EXECUTABLE' | 'MANAGED_OUTPUT';
 export type LifecycleActionKind = 'CREATE' | 'REPLACE' | 'DELETE' | 'REGISTER' | 'UNREGISTER';
 
 export interface LifecycleActionState {
@@ -48,13 +46,20 @@ export function buildLifecycleActionPlan(
       if (credential !== (state.contentSchema === 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1')) {
         throw invalid(`action ${ordinal} state schema differs from its owner`);
       }
-      states.push(Object.freeze({
-        path: `action-states/${String(ordinal).padStart(3, '0')}/${stateName}.bin`,
-        contentSchema: state.contentSchema,
-        content: state.content,
-      }));
+      states.push(
+        Object.freeze({
+          path: `action-states/${String(ordinal).padStart(3, '0')}/${stateName}.bin`,
+          contentSchema: state.contentSchema,
+          content: state.content,
+        }),
+      );
     }
-    return Object.freeze({ ordinal, ownerKind: action.ownerKind, actionKind: action.actionKind, objectRef: action.objectRef });
+    return Object.freeze({
+      ordinal,
+      ownerKind: action.ownerKind,
+      actionKind: action.actionKind,
+      objectRef: action.objectRef,
+    });
   });
   const content = Buffer.from(canonicalJsonScj1({ schema: 'LIFECYCLE_ACTION_PLAN_V1', actions: planActions }, invalid), 'utf8');
   return Object.freeze({
@@ -63,20 +68,24 @@ export function buildLifecycleActionPlan(
   });
 }
 
-export function credentialPresenceState(
-  service: string,
-  account: string,
-  presence: 'ABSENT' | 'PRESENT',
-): LifecycleActionState {
+export function credentialPresenceState(service: string, account: string, presence: 'ABSENT' | 'PRESENT'): LifecycleActionState {
   return Object.freeze({
     contentSchema: 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
-    content: Buffer.from(canonicalJsonScj1({
-      schema: 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1', service, account, presence,
-    }, invalid), 'utf8'),
+    content: Buffer.from(
+      canonicalJsonScj1(
+        {
+          schema: 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1',
+          service,
+          account,
+          presence,
+        },
+        invalid,
+      ),
+      'utf8',
+    ),
   });
 }
 
 export function lifecycleStateBytes(content: Uint8Array): LifecycleActionState {
   return Object.freeze({ contentSchema: 'LIFECYCLE_ACTION_STATE_BYTES_V1', content });
 }
-

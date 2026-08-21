@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -6,18 +6,18 @@ import {
   ContextIndexStale,
   ContextSelectionRejected,
   ContextSelectionUnavailable,
-  type PreRerankCandidateSelection,
   type LiveRetrievalVectorState,
+  type PreRerankCandidateSelection,
 } from './context-contract.js';
 import type { PreparedEmbeddingQuery } from './embedding-query-stage.js';
 import {
   CONTEXT_WORKER_IPC_MAX_BYTES,
   CONTEXT_WORKER_POOL_DEFAULT_SIZE,
   CONTEXT_WORKER_POOL_MAX_SIZE,
-  ContextWorkerResponseSchema,
-  ipcBytes,
   type ContextWorkerRequest,
   type ContextWorkerResponse,
+  ContextWorkerResponseSchema,
+  ipcBytes,
 } from './worker/context-worker-protocol.js';
 
 interface PendingRequest {
@@ -83,8 +83,7 @@ export class ContextWorkerPool {
   private restartNotBeforeMs = 0;
 
   constructor(private readonly options: ContextWorkerPoolOptions) {
-    this.entryPath = options.workerEntryPath
-      ?? fileURLToPath(new URL('./worker/context-worker-entry.js', import.meta.url));
+    this.entryPath = options.workerEntryPath ?? fileURLToPath(new URL('./worker/context-worker-entry.js', import.meta.url));
     this.defaultSize = options.defaultSize ?? CONTEXT_WORKER_POOL_DEFAULT_SIZE;
     this.maxSize = options.maxSize ?? CONTEXT_WORKER_POOL_MAX_SIZE;
     this.deadlineNowMs = options.deadlineNowMs ?? (() => performance.now());
@@ -102,7 +101,7 @@ export class ContextWorkerPool {
       this.replenishmentBlocked = false;
       this.consecutiveUnexpectedExits = 0;
     }
-    while (this.slots.size < this.defaultSize) this.spawn();
+    this.replenish();
   }
 
   select(input: RetrievalWorkerSelectionInput): Promise<PreRerankCandidateSelection> {
@@ -111,22 +110,21 @@ export class ContextWorkerPool {
       available = this.availableSlot(input.deadlineMs);
     } catch (error) {
       return Promise.reject(
-        error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded
-          ? error
-          : new ContextSelectionUnavailable(error),
+        error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded ? error : new ContextSelectionUnavailable(error),
       );
     }
     const { slot, remainingMs } = available;
-    const vectorQuery = input.vectorQuery === null ? null : {
-      vectorBase64: Buffer.from(
-        input.vectorQuery.vector.buffer,
-        input.vectorQuery.vector.byteOffset,
-        input.vectorQuery.vector.byteLength,
-      ).toString('base64'),
-      ...input.vectorQuery.admission,
-      queryPermissionId: input.vectorQuery.queryPermissionId,
-      queryPermissionGeneration: input.vectorQuery.queryPermissionGeneration,
-    };
+    const vectorQuery =
+      input.vectorQuery === null
+        ? null
+        : {
+            vectorBase64: Buffer.from(input.vectorQuery.vector.buffer, input.vectorQuery.vector.byteOffset, input.vectorQuery.vector.byteLength).toString(
+              'base64',
+            ),
+            ...input.vectorQuery.admission,
+            queryPermissionId: input.vectorQuery.queryPermissionId,
+            queryPermissionGeneration: input.vectorQuery.queryPermissionGeneration,
+          };
     const common = {
       kind: 'SELECT' as const,
       requestId: randomUUID(),
@@ -138,14 +136,15 @@ export class ContextWorkerPool {
       vectorQuery,
       vectorState: input.vectorState,
     };
-    const request: ContextWorkerRequest = input.consumer === 'CONTEXT'
-      ? {
-          ...common,
-          consumer: 'CONTEXT',
-          agentRegistrationId: input.agentRegistrationId,
-          contextPermissionGeneration: input.contextPermissionGeneration,
-        }
-      : { ...common, consumer: 'GLOBAL_SEARCH' };
+    const request: ContextWorkerRequest =
+      input.consumer === 'CONTEXT'
+        ? {
+            ...common,
+            consumer: 'CONTEXT',
+            agentRegistrationId: input.agentRegistrationId,
+            contextPermissionGeneration: input.contextPermissionGeneration,
+          }
+        : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
       return Promise.reject(new ContextSelectionUnavailable());
     }
@@ -173,9 +172,7 @@ export class ContextWorkerPool {
       available = this.availableSlot(input.deadlineMs);
     } catch (error) {
       return Promise.reject(
-        error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded
-          ? error
-          : new ContextSelectionUnavailable(error),
+        error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded ? error : new ContextSelectionUnavailable(error),
       );
     }
     const { slot, remainingMs } = available;
@@ -190,14 +187,15 @@ export class ContextWorkerPool {
       deletionGeneration: input.selection.retrievalTrace.deletionGeneration,
       candidateRefs: [...input.selection.candidateRefs],
     };
-    const request: ContextWorkerRequest = input.consumer === 'CONTEXT'
-      ? {
-          ...common,
-          consumer: 'CONTEXT',
-          agentRegistrationId: input.agentRegistrationId,
-          contextPermissionGeneration: input.contextPermissionGeneration,
-        }
-      : { ...common, consumer: 'GLOBAL_SEARCH' };
+    const request: ContextWorkerRequest =
+      input.consumer === 'CONTEXT'
+        ? {
+            ...common,
+            consumer: 'CONTEXT',
+            agentRegistrationId: input.agentRegistrationId,
+            contextPermissionGeneration: input.contextPermissionGeneration,
+          }
+        : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
       return Promise.reject(new ContextSelectionUnavailable());
     }
@@ -211,9 +209,14 @@ export class ContextWorkerPool {
   async close(): Promise<void> {
     const slots = [...this.slots];
     this.shutdown();
-    await Promise.all(slots.map((slot) => new Promise<void>((resolve) => {
-      slot.child.once('close', () => resolve());
-    })));
+    await Promise.all(
+      slots.map(
+        (slot) =>
+          new Promise<void>((resolve) => {
+            slot.child.once('close', () => resolve());
+          }),
+      ),
+    );
   }
 
   /** Starts deterministic child retirement synchronously for constructor rollback. */
@@ -268,17 +271,12 @@ export class ContextWorkerPool {
     const remainingMs = deadlineMs - this.deadlineNowMs();
     if (remainingMs <= 0) throw new ContextDeadlineExceeded();
     let slot = [...this.slots].find((candidate) => candidate.pending === null && !candidate.retiring);
-    if (slot === undefined && this.slots.size < this.maxSize) slot = this.spawn();
+    if (slot === undefined && this.activeSlotCount() < this.maxSize) slot = this.spawn();
     if (slot === undefined) throw new ContextSelectionUnavailable();
     return { slot, remainingMs };
   }
 
-  private dispatch<T>(
-    slot: WorkerSlot,
-    request: ContextWorkerRequest,
-    remainingMs: number,
-    decode: (response: ContextWorkerResponse) => T,
-  ): Promise<T> {
+  private dispatch<T>(slot: WorkerSlot, request: ContextWorkerRequest, remainingMs: number, decode: (response: ContextWorkerResponse) => T): Promise<T> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.timeout(slot, request.requestId), remainingMs);
       slot.pending = {
@@ -312,8 +310,7 @@ export class ContextWorkerPool {
       this.fail(slot, new ContextSelectionUnavailable());
       return;
     }
-    if (parsed.data.requestId !== pending.requestId
-      || parsed.data.generation !== pending.generation) return;
+    if (parsed.data.requestId !== pending.requestId || parsed.data.generation !== pending.generation) return;
     clearTimeout(pending.timer);
     slot.pending = null;
     this.consecutiveUnexpectedExits = 0;
@@ -329,6 +326,7 @@ export class ContextWorkerPool {
     slot.retiring = true;
     pending.reject(new ContextDeadlineExceeded());
     this.terminate(slot);
+    this.replenish();
   }
 
   private fail(slot: WorkerSlot, error: ContextSelectionUnavailable): void {
@@ -362,9 +360,20 @@ export class ContextWorkerPool {
         this.restartNotBeforeMs = this.deadlineNowMs() + ContextWorkerPool.RESTART_BACKOFF_MS;
       }
     }
-    if (!this.closing && !this.replenishmentBlocked && this.slots.size < this.defaultSize) {
-      this.spawn();
+    this.replenish();
+  }
+
+  private activeSlotCount(): number {
+    let count = 0;
+    for (const slot of this.slots) {
+      if (!slot.retiring) count += 1;
     }
+    return count;
+  }
+
+  private replenish(): void {
+    if (this.closing || this.replenishmentBlocked) return;
+    while (this.activeSlotCount() < this.defaultSize) this.spawn();
   }
 
   private terminate(slot: WorkerSlot): void {

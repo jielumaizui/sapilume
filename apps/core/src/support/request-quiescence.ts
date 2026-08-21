@@ -18,10 +18,13 @@ export interface ApplicationExclusiveAdmission {
 
 export class ApplicationAdmissionGate {
   private admissionOpen: boolean;
-  private readonly active = new Map<string, {
-    admission: ApplicationAdmission;
-    inheritedExclusive: ApplicationExclusiveAdmission | undefined;
-  }>();
+  private readonly active = new Map<
+    string,
+    {
+      admission: ApplicationAdmission;
+      inheritedExclusive: ApplicationExclusiveAdmission | undefined;
+    }
+  >();
   private readonly pending = new Set<string>();
   private exclusive: {
     ownerId: string;
@@ -39,19 +42,16 @@ export class ApplicationAdmissionGate {
     if (this.admissionOpen) return;
     this.admissionOpen = true;
     const waiters = this.openWaiters.splice(0);
-    waiters.forEach((resolve) => resolve());
+    waiters.forEach((resolve) => {
+      resolve();
+    });
   }
 
   close(): void {
     this.admissionOpen = false;
   }
 
-  async enter(
-    leaseId: string,
-    admission: ApplicationAdmission,
-    signal?: AbortSignal,
-    inheritedExclusive?: ApplicationExclusiveAdmission,
-  ): Promise<void> {
+  async enter(leaseId: string, admission: ApplicationAdmission, signal?: AbortSignal, inheritedExclusive?: ApplicationExclusiveAdmission): Promise<void> {
     if (this.active.has(leaseId) || this.pending.has(leaseId)) {
       throw new Error('application admission lease already exists');
     }
@@ -62,11 +62,8 @@ export class ApplicationAdmissionGate {
         throw new Error('exclusive application admission is not active for this inherited lease');
       }
       while (
-        !this.admissionOpen || (
-          this.exclusive !== null &&
-          this.exclusive.admission !== inheritedExclusive &&
-          this.blocks(this.exclusive.scope, admission)
-        )
+        !this.admissionOpen ||
+        (this.exclusive !== null && this.exclusive.admission !== inheritedExclusive && this.blocks(this.exclusive.scope, admission))
       ) {
         await this.waitUntilOpen(signal);
       }
@@ -80,14 +77,12 @@ export class ApplicationAdmissionGate {
   leave(leaseId: string): void {
     if (!this.active.delete(leaseId)) return;
     const waiters = this.drainWaiters.splice(0);
-    waiters.forEach((resolve) => resolve());
+    waiters.forEach((resolve) => {
+      resolve();
+    });
   }
 
-  async runExclusive<T>(
-    leaseId: string,
-    scope: ApplicationAdmissionScope,
-    operation: (admission: ApplicationExclusiveAdmission) => Promise<T>,
-  ): Promise<T> {
+  async runExclusive<T>(leaseId: string, scope: ApplicationAdmissionScope, operation: (admission: ApplicationExclusiveAdmission) => Promise<T>): Promise<T> {
     if (this.active.get(leaseId)?.admission !== 'MUTATION') {
       throw new Error('exclusive application admission requires a mutation lease');
     }
@@ -107,7 +102,9 @@ export class ApplicationAdmissionGate {
     } finally {
       this.exclusive = null;
       const waiters = this.openWaiters.splice(0);
-      waiters.forEach((resolve) => resolve());
+      waiters.forEach((resolve) => {
+        resolve();
+      });
     }
   }
 
@@ -149,9 +146,11 @@ export class ApplicationAdmissionCancelled extends Error {
   readonly code = 'APPLICATION_ADMISSION_CANCELLED';
 
   constructor(stage: 'before-acquire' | 'while-waiting' | 'signal-after-release' = 'while-waiting') {
-    super(stage === 'signal-after-release'
-      ? 'request admission signal was requested after its lease had released'
-      : `request ended ${stage === 'before-acquire' ? 'before' : 'while waiting to'} acquire an application admission lease`);
+    super(
+      stage === 'signal-after-release'
+        ? 'request admission signal was requested after its lease had released'
+        : `request ended ${stage === 'before-acquire' ? 'before' : 'while waiting to'} acquire an application admission lease`,
+    );
     this.name = 'ApplicationAdmissionCancelled';
   }
 }

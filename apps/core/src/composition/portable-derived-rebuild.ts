@@ -57,11 +57,15 @@ function recordTable(
   let after = '';
   let count = 0;
   while (true) {
-    const rows = database.all<{ id: string; createdAtMs: number }>(`
+    const rows = database.all<{ id: string; createdAtMs: number }>(
+      `
       SELECT ${idColumn} AS id, ${createdAtColumn} AS createdAtMs
       FROM ${table} WHERE ${idColumn} > ?
       ORDER BY ${idColumn} COLLATE BINARY LIMIT ?
-    `, after, RECEIPT_BATCH);
+    `,
+      after,
+      RECEIPT_BATCH,
+    );
     if (rows.length === 0) return count;
     store.recordOwnerChanges(rows.map(mapRow));
     count += rows.length;
@@ -72,8 +76,7 @@ function recordTable(
 function assertCurrent(database: SqliteDatabase, store: ReadModelStore): void {
   for (const space of ['sources', 'workshop', 'hive', 'garden'] as const) {
     const status = store.status(space);
-    if (status.readiness !== 'CURRENT' || status.backlogCount !== 0
-      || status.ownerWatermark !== status.latestWrittenOwnerWatermark) {
+    if (status.readiness !== 'CURRENT' || status.backlogCount !== 0 || status.ownerWatermark !== status.latestWrittenOwnerWatermark) {
       throw new Error('PORTABLE_READ_MODEL_REBUILD_INCOMPLETE');
     }
   }
@@ -94,54 +97,81 @@ export function verifyPortableDerivedState(database: SqliteDatabase): void {
 }
 
 /** Rebuilds only disposable consumers from restored canonical owners; it performs no remote work. */
-export async function rebuildPortableDerivedState(
-  database: SqliteDatabase,
-  rebuiltAtMs: number,
-): Promise<PortableDerivedRebuildReceipt> {
+export async function rebuildPortableDerivedState(database: SqliteDatabase, rebuiltAtMs: number): Promise<PortableDerivedRebuildReceipt> {
   const readModels = new ReadModelStore(database);
   const cognition = new SqliteCognitionRepository(database, readModels);
   const exactQuotes = new SqliteSourceExactQuoteIndexRepository(database);
   const lexical = new SqliteCognitionLexicalStore(database);
   const policy = retryPolicy();
   const sourceRows = recordTable(database, readModels, 'se_sources', 'source_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'sources', ownerKind: 'SOURCE', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 1,
+    space: 'sources',
+    ownerKind: 'SOURCE',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 1,
   }));
   const cognitionRows = recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'hive', ownerKind: 'COGNITION', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 0,
+    space: 'hive',
+    ownerKind: 'COGNITION',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 0,
   }));
   const relationRows = recordTable(database, readModels, 'cg_relations', 'relation_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'hive', ownerKind: 'RELATION', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 0,
+    space: 'hive',
+    ownerKind: 'RELATION',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 0,
   }));
   const topicRows = recordTable(database, readModels, 'cg_topics', 'topic_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'hive', ownerKind: 'MOC_TOPIC', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 0,
+    space: 'hive',
+    ownerKind: 'MOC_TOPIC',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 0,
   }));
   const collectionRows = recordTable(database, readModels, 'cg_collections', 'collection_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'hive', ownerKind: 'MOC_COLLECTION', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 0,
+    space: 'hive',
+    ownerKind: 'MOC_COLLECTION',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 0,
   }));
   recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', ({ id, createdAtMs }) => ({
-    space: 'garden', ownerKind: 'COGNITION', ownerObjectId: id,
-    dueAtMs: rebuiltAtMs, createdAtMs: Math.max(createdAtMs, rebuiltAtMs), summaryDelta: 0,
+    space: 'garden',
+    ownerKind: 'COGNITION',
+    ownerObjectId: id,
+    dueAtMs: rebuiltAtMs,
+    createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
+    summaryDelta: 0,
   }));
 
   let exactQuoteReceipts = 0;
   let afterEvidenceId = '';
   while (true) {
-    const evidenceBatch = database.all<{ evidenceId: string; sourceRevisionId: string; createdAtMs: number }>(`
+    const evidenceBatch = database.all<{ evidenceId: string; sourceRevisionId: string; createdAtMs: number }>(
+      `
       SELECT evidence_id AS evidenceId, source_revision_id AS sourceRevisionId,
              created_at_ms AS createdAtMs
       FROM se_evidence WHERE evidence_id > ?
       ORDER BY evidence_id COLLATE BINARY LIMIT ?
-    `, afterEvidenceId, RECEIPT_BATCH);
+    `,
+      afterEvidenceId,
+      RECEIPT_BATCH,
+    );
     if (evidenceBatch.length === 0) break;
     database.transaction(() => {
-      for (const row of evidenceBatch) exactQuotes.recordWork({
-        ...row, createdAtMs: Math.max(row.createdAtMs, rebuiltAtMs),
-      });
+      for (const row of evidenceBatch)
+        exactQuotes.recordWork({
+          ...row,
+          createdAtMs: Math.max(row.createdAtMs, rebuiltAtMs),
+        });
     });
     exactQuoteReceipts += evidenceBatch.length;
     afterEvidenceId = evidenceBatch.at(-1)!.evidenceId;
@@ -150,14 +180,18 @@ export async function rebuildPortableDerivedState(
   const lexicalReceipts = lexical.rebuildPages(function* () {
     let afterRevisionId = '';
     while (true) {
-      const page = database.all<{ revisionId: string; cognitionId: string }>(`
+      const page = database.all<{ revisionId: string; cognitionId: string }>(
+        `
         SELECT cognition.current_revision_id AS revisionId, cognition.cognition_id AS cognitionId
         FROM cg_cognitions AS cognition
         JOIN cg_revisions AS revision ON revision.cognitive_revision_id = cognition.current_revision_id
         WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
           AND cognition.current_revision_id > ?
         ORDER BY cognition.current_revision_id COLLATE BINARY LIMIT ?
-      `, afterRevisionId, RECEIPT_BATCH);
+      `,
+        afterRevisionId,
+        RECEIPT_BATCH,
+      );
       if (page.length === 0) return;
       yield page;
       afterRevisionId = page.at(-1)!.revisionId;
@@ -165,11 +199,15 @@ export async function rebuildPortableDerivedState(
   }, rebuiltAtMs);
 
   const exactWork = new SourceExactQuoteIndexWork({
-    repository: exactQuotes, retryPolicy: policy, claimLeaseMs: CLAIM_LEASE_MS,
+    repository: exactQuotes,
+    retryPolicy: policy,
+    claimLeaseMs: CLAIM_LEASE_MS,
   });
   const lexicalWork = new CognitionLexicalIndex({
-    store: lexical, projectionSource: () => cognition,
-    retryPolicy: policy, claimLeaseMs: CLAIM_LEASE_MS,
+    store: lexical,
+    projectionSource: () => cognition,
+    retryPolicy: policy,
+    claimLeaseMs: CLAIM_LEASE_MS,
   });
   const readModelWork = new ReadModelMaintenance({
     store: readModels,
@@ -183,7 +221,7 @@ export async function rebuildPortableDerivedState(
     claimLeaseMs: CLAIM_LEASE_MS,
   });
   await drain(exactWork, rebuiltAtMs);
-  await drain(lexicalWork, rebuiltAtMs);
+  await lexicalWork.drainRebuild(rebuiltAtMs, new AbortController().signal);
   await drain(readModelWork, rebuiltAtMs);
   verifyPortableDerivedState(database);
   return Object.freeze({

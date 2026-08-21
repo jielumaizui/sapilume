@@ -41,11 +41,7 @@ export function modelProfileCredentialService(role: 'LLM' | 'EMBEDDING' | 'RERAN
 }
 
 /** Immutable credential version inside one profile namespace. */
-export function modelProfileCredentialAccount(
-  role: 'LLM' | 'EMBEDDING' | 'RERANKER',
-  profileId: string,
-  credentialVersionId: string,
-): string {
+export function modelProfileCredentialAccount(role: 'LLM' | 'EMBEDDING' | 'RERANKER', profileId: string, credentialVersionId: string): string {
   if (profileId.length === 0 || !/^[a-zA-Z0-9-]+$/.test(credentialVersionId)) {
     throw new Error('Sapilume model credential account requires canonical profile and version ids');
   }

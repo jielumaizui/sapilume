@@ -1,7 +1,4 @@
-import type {
-  DataEligibility,
-  DataEligibilityRequest,
-} from '../data-lifecycle/data-lifecycle.js';
+import type { DataEligibility, DataEligibilityRequest } from '../data-lifecycle/data-lifecycle.js';
 import type {
   ConversationStreamWindow,
   EvidenceBundle,
@@ -23,10 +20,7 @@ import type {
   ExplicitCommandResult,
   CognitionTriggerKind,
 } from './cognition-contract.js';
-import type {
-  CognitionConsolidationJudgment,
-  CognitionConsolidationPersistence,
-} from './cognition-consolidation-contract.js';
+import type { CognitionConsolidationJudgment, CognitionConsolidationPersistence } from './cognition-consolidation-contract.js';
 import type {
   ApplicabilityProfile,
   AllowedInfluence,
@@ -37,10 +31,7 @@ import type {
   ProposedCognitionType,
   TemporalValidity,
 } from './cognition-domain-contract.js';
-import type {
-  CognitionMultiHeadMergeInsert,
-  CognitionSuccessorInsert,
-} from './cognition-revision-commit-contract.js';
+import type { CognitionMultiHeadMergeInsert, CognitionSuccessorInsert } from './cognition-revision-commit-contract.js';
 export type {
   CognitionMultiHeadMergeInsert,
   CognitionRevisionEvidenceLinkInsert,
@@ -554,10 +545,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   }): void;
   insertExplicitCommand(record: CognitionExplicitCommandInsert): void;
   getOperation(operationId: string): CognitionOperationRecord | null;
-  findCommandByIdempotency(
-    channel: CognitionChannel,
-    callerIdempotencyKey: string,
-  ): CognitionCommandRecord | null;
+  findCommandByIdempotency(channel: CognitionChannel, callerIdempotencyKey: string): CognitionCommandRecord | null;
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null;
   findActiveCommandByTarget(cognitionId: string): CognitionCommandRecord | null;
   findCommandById(commandId: string): CognitionCommandRecord | null;
@@ -575,17 +563,10 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   /** Restart-only recovery; interpreting becomes retry_pending for a redrive. */
   recoverExpiredClaims(nowMs: number, errorCode: string): number;
   /** CAS on the held claim token; false means the claim is no longer held. */
-  transitionOperation(
-    operationId: string,
-    claimToken: string,
-    transition: CognitionOperationTransition,
-  ): boolean;
+  transitionOperation(operationId: string, claimToken: string, transition: CognitionOperationTransition): boolean;
   /** CAS on "not yet final": the first final answer wins. */
   finalizeCommand(commandId: string, finalization: CognitionCommandFinalization): boolean;
-  finalizeCommandForOperation(
-    operationId: string,
-    finalization: CognitionCommandFinalization,
-  ): boolean;
+  finalizeCommandForOperation(operationId: string, finalization: CognitionCommandFinalization): boolean;
   markCommandNotificationDelivered(commandId: string, deliveredAtMs: number): boolean;
   /** Non-terminal operations with their resolved target refs (delete sweep). */
   listNonTerminalOperationTargets(): Array<{
@@ -597,11 +578,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   insertModelCall(record: CognitionModelCallInsert): void;
   successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null;
   insertInterpretation(record: CognitionInterpretationInsert): void;
-  listInterpretations(
-    operationId: string,
-    limit?: number,
-    cursor?: CognitionInterpretationPageCursor | null,
-  ): CognitionInterpretationRecord[];
+  listInterpretations(operationId: string, limit?: number, cursor?: CognitionInterpretationPageCursor | null): CognitionInterpretationRecord[];
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null;
   insertProposal(record: CognitionProposalInsert): void;
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void;
@@ -653,12 +630,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   };
   contiguousCoveredThroughSeq(subjectKey: string, candidateEndSeq: number): number;
   /** Idempotence probe for open-tail and structural-hole segments. */
-  hasCoverageSegment(
-    subjectKey: string,
-    kind: CoverageSegmentKind,
-    gapCode: string,
-    startSeq: number,
-  ): boolean;
+  hasCoverageSegment(subjectKey: string, kind: CoverageSegmentKind, gapCode: string, startSeq: number): boolean;
   /** A live automatic/file operation of this subject, if one exists. */
   findNonTerminalSubjectOperationId(subjectKey: string): string | null;
   /** Persists the planned window refs and its durable cursor facts. */
@@ -674,15 +646,11 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   /** The current head of one cognition (null when the cognition is unknown). */
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null;
   /** The raw BASIS links of one revision (span + source revision ids). */
-  listRevisionBasisRefs(
-    revisionId: string,
-  ): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
+  listRevisionBasisRefs(revisionId: string): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
   /** All provenance links, preserving BASIS/SUPPORT for F1-10 re-evaluation. */
   listRevisionEvidenceRefs(revisionId: string): readonly CognitionRevisionEvidenceRef[];
   /** Bounded Context reads batch candidate provenance without weakening owner checks. */
-  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (
-    CognitionRevisionEvidenceRef & { readonly revisionId: string }
-  )[];
+  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (CognitionRevisionEvidenceRef & { readonly revisionId: string })[];
   /** Bounded Context reads batch candidate heads before SourceEvidence re-checks them. */
   listRevisionHeads(revisionIds: readonly string[]): readonly CognitionRevisionHeadRecord[];
   /** Current accepted CONTRADICTS edges for bounded Context candidates. */
@@ -692,12 +660,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   /** One all-or-nothing successor with every current parent and secondary head withdrawn. */
   commitMultiHeadMerge(record: CognitionMultiHeadMergeInsert): void;
   /** The current-head CAS: false means the head moved underneath us. */
-  compareAndSwapHead(
-    cognitionId: string,
-    expectedCurrentRevisionId: string,
-    nextCurrentRevisionId: string,
-    nextLifecycle?: 'ACTIVE' | 'WITHDRAWN',
-  ): boolean;
+  compareAndSwapHead(cognitionId: string, expectedCurrentRevisionId: string, nextCurrentRevisionId: string, nextLifecycle?: 'ACTIVE' | 'WITHDRAWN'): boolean;
   /** One admitted revision-bound semantic relation row. */
   insertSemanticRelation(record: CognitionSemanticRelationInsert): void;
   insertRelationCandidate(record: CognitionRelationCandidateInsert): void;
@@ -720,10 +683,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
    * Bounded keyset page of current heads for the human-readable export (P2-01E):
    * full revision fields and raw provenance refs, ordered by revision id.
    */
-  enumerateExportableRevisions(input: {
-    readonly afterRevisionId: string | null;
-    readonly limit: number;
-  }): CognitionExportRevisionPage;
+  enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage;
   /** Cognition revision ids whose BASIS cites any of these Source revisions. */
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** Cognition revision ids whose BASIS or SUPPORT cites any Source revision. */
@@ -762,10 +722,7 @@ export interface CognitionEvidencePort {
 /** The narrow eligibility/barrier read the Cognition owner may use. */
 export interface CognitionEligibilityPort {
   checkEligibility(request: DataEligibilityRequest): DataEligibility;
-  deletionBarrierFor(
-    targetType: string,
-    targetKey: string,
-  ): { generation: number; sourceGeneration: number } | null;
+  deletionBarrierFor(targetType: string, targetKey: string): { generation: number; sourceGeneration: number } | null;
 }
 
 /** The resolved active LLM profile for one interpretation round. */

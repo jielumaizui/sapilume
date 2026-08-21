@@ -8,45 +8,28 @@ function productionFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return productionFiles(path);
-    return (entry.name.endsWith('.ts') || entry.name.endsWith('.cc')) &&
-      !/\.(?:test|integration)\.ts$/u.test(entry.name) ? [path] : [];
+    return (entry.name.endsWith('.ts') || entry.name.endsWith('.cc')) && !/\.(?:test|integration)\.ts$/u.test(entry.name) ? [path] : [];
   });
 }
 
-const platformSources = [
-  ...productionFiles(join(repositoryRoot, 'apps')),
-  ...productionFiles(join(repositoryRoot, 'packages')),
-];
+const platformSources = [...productionFiles(join(repositoryRoot, 'apps')), ...productionFiles(join(repositoryRoot, 'packages'))];
 
 describe('P2-06 platform-service ownership boundary', () => {
   it('runs every platform reliability gate through one published Node toolchain owner', () => {
-    const rootPackage = JSON.parse(
-      readFileSync(join(repositoryRoot, 'package.json'), 'utf8'),
-    ) as { scripts?: Record<string, string> };
+    const rootPackage = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
     const gate = readFileSync(join(repositoryRoot, 'scripts/p2-lifecycle-gate.mjs'), 'utf8');
     const portableGate = readFileSync(join(repositoryRoot, 'scripts/p2-portable-gate.mjs'), 'utf8');
     const restoreGate = readFileSync(join(repositoryRoot, 'scripts/p2-restore-gate.mjs'), 'utf8');
     const runtime = readFileSync(join(repositoryRoot, 'scripts/p2-gate-runtime.mjs'), 'utf8');
 
-    expect(rootPackage.scripts?.['test:p2-lifecycle']).toBe(
-      'node scripts/p2-lifecycle-gate.mjs test',
-    );
-    expect(rootPackage.scripts?.['test:performance:p2-lifecycle']).toBe(
-      'node scripts/p2-lifecycle-gate.mjs performance',
-    );
-    expect(rootPackage.scripts?.['test:p2-restore']).toBe(
-      'node scripts/p2-restore-gate.mjs test',
-    );
-    expect(rootPackage.scripts?.['test:performance:p2-restore']).toBe(
-      'node scripts/p2-restore-gate.mjs performance',
-    );
-    expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain(
-      'pnpm test:performance:p2-platform-reliability',
-    );
-    const platformPerformance = readFileSync(
-      new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url),
-      'utf8',
-    );
+    expect(rootPackage.scripts?.['test:p2-lifecycle']).toBe('node scripts/p2-lifecycle-gate.mjs test');
+    expect(rootPackage.scripts?.['test:performance:p2-lifecycle']).toBe('node scripts/p2-lifecycle-gate.mjs performance');
+    expect(rootPackage.scripts?.['test:p2-restore']).toBe('node scripts/p2-restore-gate.mjs test');
+    expect(rootPackage.scripts?.['test:performance:p2-restore']).toBe('node scripts/p2-restore-gate.mjs performance');
+    expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain('pnpm test:performance:p2-platform-reliability');
+    const platformPerformance = readFileSync(new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url), 'utf8');
     expect(platformPerformance).toContain("'p2-lifecycle-gate.mjs'");
     expect(platformPerformance).toContain("'p2-restore-gate.mjs'");
     for (const owner of [gate, portableGate, restoreGate]) {
@@ -59,26 +42,11 @@ describe('P2-06 platform-service ownership boundary', () => {
 
   it('routes production startup and every bridge through the lifecycle control root', () => {
     const main = readFileSync(join(repositoryRoot, 'apps/core/src/main.ts'), 'utf8');
-    const bridge = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'),
-      'utf8',
-    );
-    const credentials = readFileSync(
-      join(repositoryRoot, 'packages/contracts/src/credential-account.ts'),
-      'utf8',
-    );
-    const effects = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/production-lifecycle-external-effects.ts'),
-      'utf8',
-    );
-    const offlineRestore = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/offline-restore.ts'),
-      'utf8',
-    );
-    const codexMcp = readFileSync(
-      join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'),
-      'utf8',
-    );
+    const bridge = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'), 'utf8');
+    const credentials = readFileSync(join(repositoryRoot, 'packages/contracts/src/credential-account.ts'), 'utf8');
+    const effects = readFileSync(join(repositoryRoot, 'apps/core/src/composition/production-lifecycle-external-effects.ts'), 'utf8');
+    const offlineRestore = readFileSync(join(repositoryRoot, 'apps/core/src/composition/offline-restore.ts'), 'utf8');
+    const codexMcp = readFileSync(join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'), 'utf8');
     const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
 
     expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall']");
@@ -98,27 +66,22 @@ describe('P2-06 platform-service ownership boundary', () => {
   it('keeps macOS launchctl and the default service location in one shared native owner', () => {
     const launchctlOwners = platformSources
       .filter((path) => /execFile\(\s*['"]launchctl['"]/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path));
+      .map((path) => relative(repositoryRoot, path))
+      .sort();
     const locationOwners = platformSources
       .filter((path) => /Library', 'LaunchAgents'/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path));
+      .map((path) => relative(repositoryRoot, path))
+      .sort();
 
-    expect(launchctlOwners).toEqual([
-      'packages/agent-connector-bridge/src/macos-core-service.ts',
-    ]);
-    expect(locationOwners).toEqual([
-      'packages/agent-connector-bridge/src/macos-core-service.ts',
-    ]);
+    expect(launchctlOwners).toEqual(['packages/agent-connector-bridge/src/macos-core-service.ts']);
+    expect(locationOwners).toEqual(['packages/agent-connector-bridge/src/macos-core-service.ts']);
     expect(existsSync(join(repositoryRoot, 'apps/core/src/platform/macos-launcher.ts'))).toBe(false);
   });
 
   it('keeps generic composition and bridge clients on the explicit service port', () => {
     const main = readFileSync(join(repositoryRoot, 'apps/core/src/main.ts'), 'utf8');
     const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
-    const client = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'),
-      'utf8',
-    );
+    const client = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'), 'utf8');
 
     expect(main).toContain('requireInstallLifecyclePlatform');
     expect(main).not.toMatch(/MacosPlatformAdapter|MacosCoreLauncher|ProcessLaunchctlRunner/u);
@@ -129,41 +92,28 @@ describe('P2-06 platform-service ownership boundary', () => {
   });
 
   it('keeps Windows credentials and Task Scheduler inside the shared native owner', () => {
-    const bridgeClient = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'),
-      'utf8',
-    );
-    const windowsPlatform = readFileSync(
-      join(repositoryRoot, 'apps/core/src/platform/windows-platform.ts'),
-      'utf8',
-    );
-    const windowsService = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/src/windows-core-service.ts'),
-      'utf8',
-    );
-    const lifecycle = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/production-installation-lifecycle.ts'),
-      'utf8',
-    );
-    const retainedUninstall = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/installation-lifecycle-retained-uninstall.ts'),
-      'utf8',
-    );
-    const windowsNative = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files.cc'),
-      'utf8',
-    );
-    const windowsNativeOwners = platformSources
+    const bridgeClient = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'), 'utf8');
+    const windowsPlatform = readFileSync(join(repositoryRoot, 'apps/core/src/platform/windows-platform.ts'), 'utf8');
+    const windowsService = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/windows-core-service.ts'), 'utf8');
+    const lifecycle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/production-installation-lifecycle.ts'), 'utf8');
+    const retainedUninstall = readFileSync(join(repositoryRoot, 'apps/core/src/composition/installation-lifecycle-retained-uninstall.ts'), 'utf8');
+    const windowsNative = productionFiles(join(repositoryRoot, 'packages/agent-connector-bridge/native'))
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n');
+    const windowsNativeBoundaryFiles = platformSources
       .filter((path) => /Cred(Read|Write|Delete)W|ITaskService|taskschd\.h/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path));
+      .map((path) => relative(repositoryRoot, path))
+      .sort();
 
     expect(bridgeClient).not.toContain('powershell.exe');
     expect(bridgeClient).not.toContain('WINDOWS_CREDENTIAL_READ_SCRIPT');
     expect(windowsPlatform).not.toMatch(/powershell|schtasks|cmd\.exe/iu);
     expect(windowsService).not.toContain('schtasks');
     expect(windowsService).toContain("createHash('sha256')");
-    expect(windowsNativeOwners).toEqual([
-      'packages/agent-connector-bridge/native/secure_files.cc',
+    expect(windowsNativeBoundaryFiles).toEqual([
+      'packages/agent-connector-bridge/native/secure_files_windows_credentials.cc',
+      'packages/agent-connector-bridge/native/secure_files_windows_desktop.cc',
+      'packages/agent-connector-bridge/native/secure_files_windows_task_commands.cc',
     ]);
     expect(bridgeClient).toContain('withWindowsCoreStart');
     expect(bridgeClient).not.toMatch(/process\.platform === 'win32'\s*\?\s*operation\(\)/u);
@@ -184,27 +134,21 @@ describe('P2-06 platform-service ownership boundary', () => {
   });
 
   it('keeps the exact Windows owner-only DACL inside the shared native owner', () => {
-    const filesystemDiscipline = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/fs-target-discipline.ts'),
-      'utf8',
-    );
-    const portableScratchDiscipline = readFileSync(
-      join(repositoryRoot, 'apps/core/src/composition/portable-scratch-discipline.ts'),
-      'utf8',
-    );
-    const bridgeSafeFiles = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/src/safe-files.ts'),
-      'utf8',
-    );
-    const windowsNative = readFileSync(
-      join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files.cc'),
-      'utf8',
-    );
+    const filesystemDiscipline = readFileSync(join(repositoryRoot, 'apps/core/src/composition/fs-target-discipline.ts'), 'utf8');
+    const portableScratchDiscipline = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-scratch-discipline.ts'), 'utf8');
+    const bridgeSafeFiles = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/safe-files.ts'), 'utf8');
+    const windowsNative = productionFiles(join(repositoryRoot, 'packages/agent-connector-bridge/native'))
+      .map((path) => readFileSync(path, 'utf8'))
+      .join('\n');
     const daclOwners = platformSources
       .filter((path) => /(?:Get|Set)SecurityInfo\(|AddAccessAllowedAceEx\(/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path));
+      .map((path) => relative(repositoryRoot, path))
+      .sort();
 
-    expect(daclOwners).toEqual(['packages/agent-connector-bridge/native/secure_files.cc']);
+    expect(daclOwners).toEqual([
+      'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+      'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    ]);
     expect(bridgeSafeFiles).toContain('sealWindowsOwnerOnlyPath');
     expect(bridgeSafeFiles).toContain('assertWindowsOwnerOnlyPath');
     expect(filesystemDiscipline).toContain("from '@sapilume/agent-connector-bridge/secure-native-files'");

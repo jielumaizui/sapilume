@@ -1,18 +1,6 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  createHmac,
-  hkdfSync,
-  randomBytes,
-  scrypt,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
-import {
-  canonicalJsonScj1,
-  parseCanonicalJsonScj1,
-} from '../support/canonical-json.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { isPortableArchivePassphrase } from '../modules/data-lifecycle/portable-archive-passphrase.js';
 
@@ -35,9 +23,7 @@ const FRAME_KINDS = {
   EOF: 0x06,
 } as const;
 
-const FRAME_KIND_BY_ID = new Map<number, PortableArchiveFrameKind>(
-  Object.entries(FRAME_KINDS).map(([kind, id]) => [id, kind as PortableArchiveFrameKind]),
-);
+const FRAME_KIND_BY_ID = new Map<number, PortableArchiveFrameKind>(Object.entries(FRAME_KINDS).map(([kind, id]) => [id, kind as PortableArchiveFrameKind]));
 
 export type PortableArchiveFrameKind = keyof typeof FRAME_KINDS;
 
@@ -144,11 +130,20 @@ function headerFromBytes(bytes: Buffer): { header: PortablePublicHeader; digest:
   const object = exactObject(decoded, ['aead', 'archiveId', 'format', 'formatVersion', 'hkdf', 'kdf', 'salt']);
   const kdf = exactObject(object.kdf, ['N', 'dkLen', 'maxmem', 'name', 'p', 'r']);
   if (
-    object.format !== 'SAPPA01' || object.formatVersion !== 1 || object.aead !== 'AES-256-GCM' ||
-    object.hkdf !== 'HKDF-SHA256' || kdf.name !== SCRYPT.name || kdf.N !== SCRYPT.N || kdf.r !== SCRYPT.r ||
-    kdf.p !== SCRYPT.p || kdf.dkLen !== SCRYPT.dkLen || kdf.maxmem !== SCRYPT.maxmem ||
-    typeof object.salt !== 'string' || typeof object.archiveId !== 'string'
-  ) invalid();
+    object.format !== 'SAPPA01' ||
+    object.formatVersion !== 1 ||
+    object.aead !== 'AES-256-GCM' ||
+    object.hkdf !== 'HKDF-SHA256' ||
+    kdf.name !== SCRYPT.name ||
+    kdf.N !== SCRYPT.N ||
+    kdf.r !== SCRYPT.r ||
+    kdf.p !== SCRYPT.p ||
+    kdf.dkLen !== SCRYPT.dkLen ||
+    kdf.maxmem !== SCRYPT.maxmem ||
+    typeof object.salt !== 'string' ||
+    typeof object.archiveId !== 'string'
+  )
+    invalid();
   exactBase64url(object.salt, 32);
   exactBase64url(object.archiveId, 16);
   return {
@@ -176,7 +171,10 @@ function createHeader(salt: Buffer, archiveId: Buffer): { header: PortablePublic
     salt: salt.toString('base64url'),
     archiveId: archiveId.toString('base64url'),
   };
-  const bytes = Buffer.from(canonicalJsonScj1(header, () => new PortableArchiveFormatError()), 'utf8');
+  const bytes = Buffer.from(
+    canonicalJsonScj1(header, () => new PortableArchiveFormatError()),
+    'utf8',
+  );
   if (bytes.length > PUBLIC_HEADER_MAX_BYTES) invalid();
   return { header, bytes, digest: createHash('sha256').update(bytes).digest() };
 }
@@ -229,9 +227,7 @@ class ArchiveFrameKeyMaterial {
   ) {}
 
   frameKey(kind: PortableArchiveFrameKind, ownerOrdinal: number): Buffer {
-    const label = isOwnerFrame(kind)
-      ? `sapilume-portable/v1/frame-key/${ownerId(ownerOrdinal)}`
-      : 'sapilume-portable/v1/manifest-key';
+    const label = isOwnerFrame(kind) ? `sapilume-portable/v1/frame-key/${ownerId(ownerOrdinal)}` : 'sapilume-portable/v1/manifest-key';
     return this.keyFor(this.frameKeys, label);
   }
 
@@ -255,12 +251,7 @@ class ArchiveFrameKeyMaterial {
   }
 }
 
-function expectedNonce(
-  nonceKey: Buffer,
-  archiveId: Buffer,
-  domain: string,
-  domainSequence: number,
-): Buffer {
+function expectedNonce(nonceKey: Buffer, archiveId: Buffer, domain: string, domainSequence: number): Buffer {
   assertSafeInteger(domainSequence, Number.MAX_SAFE_INTEGER);
   const domainBytes = Buffer.from(domain, 'utf8');
   if (domainBytes.length > 0xffff) invalid();
@@ -356,14 +347,18 @@ class FrameOrder {
 
 function asFrames(input: AsyncIterable<PortableArchiveFrame> | Iterable<PortableArchiveFrame>): AsyncIterable<PortableArchiveFrame> {
   return Symbol.asyncIterator in input
-    ? input as AsyncIterable<PortableArchiveFrame>
-    : (async function* (): AsyncIterable<PortableArchiveFrame> { yield* input as Iterable<PortableArchiveFrame>; })();
+    ? (input as AsyncIterable<PortableArchiveFrame>)
+    : (async function* (): AsyncIterable<PortableArchiveFrame> {
+        yield* input as Iterable<PortableArchiveFrame>;
+      })();
 }
 
 function asByteChunks(input: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): AsyncIterable<Uint8Array> {
   return Symbol.asyncIterator in input
-    ? input as AsyncIterable<Uint8Array>
-    : (async function* (): AsyncIterable<Uint8Array> { yield* input as Iterable<Uint8Array>; })();
+    ? (input as AsyncIterable<Uint8Array>)
+    : (async function* (): AsyncIterable<Uint8Array> {
+        yield* input as Iterable<Uint8Array>;
+      })();
 }
 
 class ArchiveByteReader {
@@ -382,7 +377,7 @@ class ArchiveByteReader {
     const output = Buffer.allocUnsafe(length);
     let outputOffset = 0;
     while (outputOffset < length) {
-      if (!await this.ensureCurrent()) {
+      if (!(await this.ensureCurrent())) {
         if (permitEnd && outputOffset === 0) return undefined;
         invalid();
       }
@@ -424,7 +419,12 @@ export async function writePortableArchiveFrames(input: {
   readonly frames:
     | AsyncIterable<PortableArchiveFrame>
     | Iterable<PortableArchiveFrame>
-    | ((context: PortableArchiveFrameContext) => AsyncIterable<PortableArchiveFrame> | Iterable<PortableArchiveFrame> | Promise<AsyncIterable<PortableArchiveFrame> | Iterable<PortableArchiveFrame>>);
+    | ((
+        context: PortableArchiveFrameContext,
+      ) =>
+        | AsyncIterable<PortableArchiveFrame>
+        | Iterable<PortableArchiveFrame>
+        | Promise<AsyncIterable<PortableArchiveFrame> | Iterable<PortableArchiveFrame>>);
   readonly write: (bytes: Buffer) => Promise<void>;
   readonly afterFrame?: (frame: PortableArchivePhysicalFrame) => Promise<void>;
   readonly signal?: AbortSignal | undefined;
@@ -452,13 +452,16 @@ export async function writePortableArchiveFrames(input: {
   const originAliasKey = deriveKey(masterKey, created.digest, 'sapilume-portable/v1/origin-alias-key');
   const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, created.digest);
   try {
-    const frames = typeof input.frames === 'function'
-      ? await input.frames(Object.freeze({
-        publicHeader: created.header,
-        publicHeaderDigest: created.digest.toString('hex'),
-        originAliasKey,
-      }))
-      : input.frames;
+    const frames =
+      typeof input.frames === 'function'
+        ? await input.frames(
+            Object.freeze({
+              publicHeader: created.header,
+              publicHeaderDigest: created.digest.toString('hex'),
+              originAliasKey,
+            }),
+          )
+        : input.frames;
     // The semantic writer performs its bounded projection validation while
     // constructing the frame source. Do not leave even a public prefix behind
     // if that admission fails.
@@ -485,7 +488,9 @@ export async function writePortableArchiveFrames(input: {
           plaintextLength: plaintext.length,
           nonce,
         });
-        const cipher = createCipheriv('aes-256-gcm', keyMaterial.frameKey(frame.kind, frame.ownerOrdinal), nonce, { authTagLength: 16 });
+        const cipher = createCipheriv('aes-256-gcm', keyMaterial.frameKey(frame.kind, frame.ownerOrdinal), nonce, {
+          authTagLength: 16,
+        });
         cipher.setAAD(Buffer.concat([header, created.digest]));
         const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
         const tag = cipher.getAuthTag();
@@ -573,10 +578,14 @@ export async function readPortableArchiveFrames(input: {
       const ciphertextLength = header.readUInt32BE(24);
       const nonce = header.subarray(28, 40);
       if (
-        kind === undefined || flags !== 0 || globalSequence !== BigInt(frameCount) ||
-        domainSequence > BigInt(Number.MAX_SAFE_INTEGER) || plaintextLength > FRAME_PLAINTEXT_MAX_BYTES ||
+        kind === undefined ||
+        flags !== 0 ||
+        globalSequence !== BigInt(frameCount) ||
+        domainSequence > BigInt(Number.MAX_SAFE_INTEGER) ||
+        plaintextLength > FRAME_PLAINTEXT_MAX_BYTES ||
         ciphertextLength !== plaintextLength
-      ) invalid();
+      )
+        invalid();
       const domain = frameDomain(kind, ownerOrdinal);
       const expectedDomainSequence = domainSequences.get(domain) ?? 0;
       if (domainSequence !== BigInt(expectedDomainSequence)) invalid();
@@ -587,7 +596,9 @@ export async function readPortableArchiveFrames(input: {
       const tag = (await reader.readExact(16))!;
       let plaintext: Buffer;
       try {
-        const decipher = createDecipheriv('aes-256-gcm', keyMaterial.frameKey(kind, ownerOrdinal), nonce, { authTagLength: 16 });
+        const decipher = createDecipheriv('aes-256-gcm', keyMaterial.frameKey(kind, ownerOrdinal), nonce, {
+          authTagLength: 16,
+        });
         decipher.setAAD(Buffer.concat([header, parsedHeader.digest]));
         decipher.setAuthTag(tag);
         plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);

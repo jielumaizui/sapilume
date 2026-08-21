@@ -103,8 +103,7 @@ function bindingFromRow(row: BindingRow | undefined): DirectoryBindingRecord | n
 function entryFromRow(row: EntryRow): DirectoryEntryRecord {
   if (
     !DIRECTORY_ENTRY_IDENTITY_QUALITIES.includes(row.identity_quality as DirectoryEntryIdentityQuality) ||
-    (row.last_outcome !== null &&
-      !DIRECTORY_RECONCILIATION_OUTCOMES.includes(row.last_outcome as DirectoryReconciliationOutcome))
+    (row.last_outcome !== null && !DIRECTORY_RECONCILIATION_OUTCOMES.includes(row.last_outcome as DirectoryReconciliationOutcome))
   ) {
     throw new SourceEvidenceStateCorrupt();
   }
@@ -157,126 +156,121 @@ function scanFromRow(row: ScanRow | undefined): DirectoryScanOperationRecord | n
 }
 
 /** SQLite directory binding/scan leaf; every statement is confined to se_directory_* tables. */
-export abstract class SqliteSourceDirectoryRepository
-  extends SqliteSourceOrganizationRepository
-  implements SourceDirectoryRepository {
-
+export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrganizationRepository implements SourceDirectoryRepository {
   findDirectoryBinding(bindingId: string): DirectoryBindingRecord | null {
-    return bindingFromRow(this.db.get<BindingRow>(
-      `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings WHERE binding_id = ?`,
-      bindingId,
-    ));
+    return bindingFromRow(this.db.get<BindingRow>(`SELECT ${BINDING_COLUMNS} FROM se_directory_bindings WHERE binding_id = ?`, bindingId));
   }
 
   findDirectoryBindingByRoot(userId: string, rootPath: string): DirectoryBindingRecord | null {
-    return bindingFromRow(this.db.get<BindingRow>(
-      `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings
+    return bindingFromRow(
+      this.db.get<BindingRow>(
+        `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings
        WHERE user_id = ? AND root_path = ? AND state IN ('ACTIVE', 'SUSPENDED')`,
-      userId,
-      rootPath,
-    ));
+        userId,
+        rootPath,
+      ),
+    );
   }
 
   listDirectoryBindings(userId: string): DirectoryBindingRecord[] {
     // Bounded at the wire contract's 500-row page.
-    return this.db.all<BindingRow>(
-      `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings
+    return this.db
+      .all<BindingRow>(
+        `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings
        WHERE user_id = ? ORDER BY created_at_ms, binding_id LIMIT 500`,
-      userId,
-    ).map((row) => {
-      const binding = bindingFromRow(row);
-      if (binding === null) throw new SourceEvidenceStateCorrupt();
-      return binding;
-    });
+        userId,
+      )
+      .map((row) => {
+        const binding = bindingFromRow(row);
+        if (binding === null) throw new SourceEvidenceStateCorrupt();
+        return binding;
+      });
   }
 
   countDirectoryEntries(bindingId: string): number {
-    return this.db.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_directory_entries WHERE binding_id = ?`,
-      bindingId,
-    )?.count ?? 0;
+    return this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_directory_entries WHERE binding_id = ?`, bindingId)?.count ?? 0;
   }
 
   countDirectoryActiveSources(bindingId: string): number {
-    return this.db.get<{ count: number }>(
-      `SELECT COUNT(*) AS count
+    return (
+      this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count
        FROM se_directory_entries AS entry
        JOIN se_sources AS source ON source.source_id = entry.source_id
        WHERE entry.binding_id = ? AND source.lifecycle_state = 'ACTIVE'`,
-      bindingId,
-    )?.count ?? 0;
+        bindingId,
+      )?.count ?? 0
+    );
   }
 
   insertDirectoryBinding(record: DirectoryBindingRecord): void {
-    if (this.db.run(
-      `INSERT INTO se_directory_bindings (
+    if (
+      this.db.run(
+        `INSERT INTO se_directory_bindings (
          binding_id, user_id, root_path, root_dev, root_ino, state,
          scan_generation, created_at_ms, updated_at_ms
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.bindingId,
-      record.userId,
-      record.rootPath,
-      record.rootDev,
-      record.rootIno,
-      record.state,
-      record.scanGeneration,
-      record.createdAtMs,
-      record.updatedAtMs,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        record.bindingId,
+        record.userId,
+        record.rootPath,
+        record.rootDev,
+        record.rootIno,
+        record.state,
+        record.scanGeneration,
+        record.createdAtMs,
+        record.updatedAtMs,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
-  updateDirectoryBindingState(
-    bindingId: string,
-    state: DirectoryBindingRecord['state'],
-    nowMs: number,
-  ): void {
-    if (this.db.run(
-      `UPDATE se_directory_bindings SET state = ?, updated_at_ms = ? WHERE binding_id = ?`,
-      state,
-      nowMs,
-      bindingId,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+  updateDirectoryBindingState(bindingId: string, state: DirectoryBindingRecord['state'], nowMs: number): void {
+    if (this.db.run(`UPDATE se_directory_bindings SET state = ?, updated_at_ms = ? WHERE binding_id = ?`, state, nowMs, bindingId).changes !== 1)
+      throw new SourceEvidenceStateCorrupt();
   }
 
   bumpDirectoryScanGeneration(bindingId: string, scanGeneration: number, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE se_directory_bindings
+    return (
+      this.db.run(
+        `UPDATE se_directory_bindings
        SET scan_generation = ?, updated_at_ms = ?
        WHERE binding_id = ? AND scan_generation = ?`,
-      scanGeneration,
-      nowMs,
-      bindingId,
-      scanGeneration - 1,
-    ).changes === 1;
+        scanGeneration,
+        nowMs,
+        bindingId,
+        scanGeneration - 1,
+      ).changes === 1
+    );
   }
 
   listDirectoryEntries(bindingId: string): DirectoryEntryRecord[] {
-    return this.db.all<EntryRow>(
-      `SELECT ${ENTRY_COLUMNS} FROM se_directory_entries
+    return this.db
+      .all<EntryRow>(
+        `SELECT ${ENTRY_COLUMNS} FROM se_directory_entries
        WHERE binding_id = ? ORDER BY relative_path`,
-      bindingId,
-    ).map(entryFromRow);
+        bindingId,
+      )
+      .map(entryFromRow);
   }
 
-  listDirectoryEntriesPage(input: {
-    bindingId: string;
-    afterRelativePath: string | null;
-    limit: number;
-  }): DirectoryEntryRecord[] {
-    return this.db.all<EntryRow>(
-      `SELECT ${ENTRY_COLUMNS} FROM se_directory_entries
+  listDirectoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryEntryRecord[] {
+    return this.db
+      .all<EntryRow>(
+        `SELECT ${ENTRY_COLUMNS} FROM se_directory_entries
        WHERE binding_id = ? AND (? IS NULL OR relative_path > ?)
        ORDER BY relative_path LIMIT ?`,
-      input.bindingId,
-      input.afterRelativePath,
-      input.afterRelativePath,
-      input.limit,
-    ).map(entryFromRow);
+        input.bindingId,
+        input.afterRelativePath,
+        input.afterRelativePath,
+        input.limit,
+      )
+      .map(entryFromRow);
   }
 
   upsertDirectoryEntry(entry: DirectoryEntryRecord): void {
-    if (this.db.run(
-      `INSERT INTO se_directory_entries (
+    if (
+      this.db.run(
+        `INSERT INTO se_directory_entries (
          binding_id, relative_path, identity_quality, entry_dev, entry_ino,
          byte_length, mtime_ns, content_sha256, source_id, last_outcome,
          last_scan_generation, updated_at_ms
@@ -292,74 +286,76 @@ export abstract class SqliteSourceDirectoryRepository
          last_outcome = excluded.last_outcome,
          last_scan_generation = excluded.last_scan_generation,
          updated_at_ms = excluded.updated_at_ms`,
-      entry.bindingId,
-      entry.relativePath,
-      entry.identityQuality,
-      entry.entryDev,
-      entry.entryIno,
-      entry.byteLength,
-      entry.mtimeNs,
-      entry.contentSha256,
-      entry.sourceId,
-      entry.lastOutcome,
-      entry.lastScanGeneration,
-      entry.updatedAtMs,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        entry.bindingId,
+        entry.relativePath,
+        entry.identityQuality,
+        entry.entryDev,
+        entry.entryIno,
+        entry.byteLength,
+        entry.mtimeNs,
+        entry.contentSha256,
+        entry.sourceId,
+        entry.lastOutcome,
+        entry.lastScanGeneration,
+        entry.updatedAtMs,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   deleteDirectoryEntry(bindingId: string, relativePath: string): void {
-    this.db.run(
-      `DELETE FROM se_directory_entries WHERE binding_id = ? AND relative_path = ?`,
-      bindingId,
-      relativePath,
-    );
+    this.db.run(`DELETE FROM se_directory_entries WHERE binding_id = ? AND relative_path = ?`, bindingId, relativePath);
   }
 
   insertDirectoryScanOperation(operation: DirectoryScanOperationRecord): void {
-    if (this.db.run(
-      `INSERT INTO se_directory_scan_operations (
+    if (
+      this.db.run(
+        `INSERT INTO se_directory_scan_operations (
          operation_id, binding_id, scan_generation, state, claim_token, lease_until_ms,
          attempt_count, next_retry_at_ms, root_dev, root_ino, authorization_generation,
          parser_fingerprint, deadline_at_ms, count_new, count_changed, count_moved,
          count_missing, count_unsupported, count_gap, last_error_code, started_at_ms,
          finished_at_ms, created_at_ms, updated_at_ms
        ) VALUES (?, ?, ?, ?, NULL, NULL, 0, NULL, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL, ?, ?)`,
-      operation.operationId,
-      operation.bindingId,
-      operation.scanGeneration,
-      operation.state,
-      operation.rootDev,
-      operation.rootIno,
-      operation.authorizationGeneration,
-      operation.parserFingerprint,
-      operation.deadlineAtMs,
-      operation.createdAtMs,
-      operation.updatedAtMs,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        operation.operationId,
+        operation.bindingId,
+        operation.scanGeneration,
+        operation.state,
+        operation.rootDev,
+        operation.rootIno,
+        operation.authorizationGeneration,
+        operation.parserFingerprint,
+        operation.deadlineAtMs,
+        operation.createdAtMs,
+        operation.updatedAtMs,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   findActiveDirectoryScan(bindingId: string): DirectoryScanOperationRecord | null {
-    return scanFromRow(this.db.get<ScanRow>(
-      `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
+    return scanFromRow(
+      this.db.get<ScanRow>(
+        `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
        WHERE binding_id = ? AND state IN ('PENDING', 'RUNNING')
        ORDER BY scan_generation DESC LIMIT 1`,
-      bindingId,
-    ));
+        bindingId,
+      ),
+    );
   }
 
   findDirectoryScanOperation(operationId: string): DirectoryScanOperationRecord | null {
-    return scanFromRow(this.db.get<ScanRow>(
-      `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations WHERE operation_id = ?`,
-      operationId,
-    ));
+    return scanFromRow(this.db.get<ScanRow>(`SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations WHERE operation_id = ?`, operationId));
   }
 
   latestDirectoryScanOperation(bindingId: string): DirectoryScanOperationRecord | null {
-    return scanFromRow(this.db.get<ScanRow>(
-      `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
+    return scanFromRow(
+      this.db.get<ScanRow>(
+        `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
        WHERE binding_id = ? ORDER BY scan_generation DESC LIMIT 1`,
-      bindingId,
-    ));
+        bindingId,
+      ),
+    );
   }
 
   claimDueDirectoryScans(nowMs: number, limit: number, leaseMs: number): DirectoryScanClaim[] {
@@ -374,16 +370,19 @@ export abstract class SqliteSourceDirectoryRepository
     for (const row of due) {
       const claimToken = randomUUID();
       const leaseUntilMs = nowMs + leaseMs;
-      if (this.db.run(
-        `UPDATE se_directory_scan_operations
+      if (
+        this.db.run(
+          `UPDATE se_directory_scan_operations
          SET state = 'RUNNING', claim_token = ?, lease_until_ms = ?,
              next_retry_at_ms = NULL, updated_at_ms = ?
          WHERE operation_id = ? AND state = 'PENDING'`,
-        claimToken,
-        leaseUntilMs,
-        nowMs,
-        row.operation_id,
-      ).changes !== 1) continue;
+          claimToken,
+          leaseUntilMs,
+          nowMs,
+          row.operation_id,
+        ).changes !== 1
+      )
+        continue;
       claims.push({
         operationId: row.operation_id,
         claimToken,
@@ -395,35 +394,42 @@ export abstract class SqliteSourceDirectoryRepository
   }
 
   claimedDirectoryScan(claimToken: string): DirectoryScanOperationRecord | null {
-    return scanFromRow(this.db.get<ScanRow>(
-      `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
+    return scanFromRow(
+      this.db.get<ScanRow>(
+        `SELECT ${SCAN_COLUMNS} FROM se_directory_scan_operations
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      claimToken,
-    ));
+        claimToken,
+      ),
+    );
   }
 
   renewDirectoryScanClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE se_directory_scan_operations
+    return (
+      this.db.run(
+        `UPDATE se_directory_scan_operations
        SET lease_until_ms = ?, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      leaseUntilMs,
-      nowMs,
-      claimToken,
-    ).changes === 1;
+        leaseUntilMs,
+        nowMs,
+        claimToken,
+      ).changes === 1
+    );
   }
 
   beginDirectoryScanExecution(operationId: string, nowMs: number): void {
-    if (this.db.run(
-      `UPDATE se_directory_scan_operations
+    if (
+      this.db.run(
+        `UPDATE se_directory_scan_operations
        SET count_new = 0, count_changed = 0, count_moved = 0, count_missing = 0,
            count_unsupported = 0, count_gap = 0, last_error_code = NULL,
            started_at_ms = COALESCE(started_at_ms, ?), updated_at_ms = ?
        WHERE operation_id = ? AND state = 'RUNNING'`,
-      nowMs,
-      nowMs,
-      operationId,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        nowMs,
+        nowMs,
+        operationId,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   completeDirectoryScan(
@@ -435,25 +441,28 @@ export abstract class SqliteSourceDirectoryRepository
       finishedAtMs: number;
     },
   ): void {
-    if (this.db.run(
-      `UPDATE se_directory_scan_operations
+    if (
+      this.db.run(
+        `UPDATE se_directory_scan_operations
        SET state = ?, claim_token = NULL, lease_until_ms = NULL,
            count_new = ?, count_changed = ?, count_moved = ?, count_missing = ?,
            count_unsupported = ?, count_gap = ?, last_error_code = ?,
            finished_at_ms = ?, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      input.state,
-      input.counts.new,
-      input.counts.changed,
-      input.counts.moved,
-      input.counts.missing,
-      input.counts.unsupported,
-      input.counts.gap,
-      input.lastErrorCode,
-      input.finishedAtMs,
-      input.finishedAtMs,
-      claimToken,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        input.state,
+        input.counts.new,
+        input.counts.changed,
+        input.counts.moved,
+        input.counts.missing,
+        input.counts.unsupported,
+        input.counts.gap,
+        input.lastErrorCode,
+        input.finishedAtMs,
+        input.finishedAtMs,
+        claimToken,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   failDirectoryScanClaim(

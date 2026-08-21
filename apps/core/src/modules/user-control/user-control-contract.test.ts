@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  UserControlCommandResponseSchema,
-  UserControlStateSchema,
-} from './user-control-contract.js';
+import { UserControlCommandResponseSchema, UserControlStateSchema } from './user-control-contract.js';
 
 describe('UserControl runtime contract', () => {
   it('rejects a parallel onboarding completion authority', () => {

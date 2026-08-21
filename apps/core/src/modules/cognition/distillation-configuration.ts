@@ -1,7 +1,4 @@
-import {
-  ConfigurationValueInvalid,
-  type ConfigurationStore,
-} from '../../application/configuration-store.js';
+import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
 
 /**
  * The five distillation.* configuration keys (implementation plan §9.5,
@@ -45,12 +42,22 @@ export const DISTILLATION_CONFIGURATION_KEY_LIST = [
   DISTILLATION_MAX_PARALLEL_CHUNKS_KEY,
 ] as const;
 
-export const DISTILLATION_KEY_BOUNDS: Readonly<
-  Record<DistillationConfigurationKey, DistillationKeyBounds>
-> = {
-  [DISTILLATION_TARGET_INPUT_TOKENS_KEY]: { hardMinimum: 512, hardMaximum: AUTO_TARGET_INPUT_CAP_TOKENS, autoValue: null },
-  [DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY]: { hardMinimum: 256, hardMaximum: 4096, autoValue: AUTO_SYSTEM_RESERVE_TOKENS },
-  [DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY]: { hardMinimum: 256, hardMaximum: 8192, autoValue: AUTO_OUTPUT_RESERVE_TOKENS },
+export const DISTILLATION_KEY_BOUNDS: Readonly<Record<DistillationConfigurationKey, DistillationKeyBounds>> = {
+  [DISTILLATION_TARGET_INPUT_TOKENS_KEY]: {
+    hardMinimum: 512,
+    hardMaximum: AUTO_TARGET_INPUT_CAP_TOKENS,
+    autoValue: null,
+  },
+  [DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY]: {
+    hardMinimum: 256,
+    hardMaximum: 4096,
+    autoValue: AUTO_SYSTEM_RESERVE_TOKENS,
+  },
+  [DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY]: {
+    hardMinimum: 256,
+    hardMaximum: 8192,
+    autoValue: AUTO_OUTPUT_RESERVE_TOKENS,
+  },
   [DISTILLATION_OVERLAP_TOKENS_KEY]: { hardMinimum: 0, hardMaximum: 512, autoValue: null },
   // F1 allows exactly one parallel chunk (plan §9.5).
   [DISTILLATION_MAX_PARALLEL_CHUNKS_KEY]: { hardMinimum: 1, hardMaximum: 1, autoValue: 1 },
@@ -62,15 +69,8 @@ export interface ActiveModelBudgets {
   readonly outputBudgetTokens: number;
 }
 
-export function distillationAutoTargetTokens(
-  contextWindowTokens: number,
-  systemReserveTokens: number,
-  outputReserveTokens: number,
-): number {
-  return Math.min(
-    AUTO_TARGET_INPUT_CAP_TOKENS,
-    contextWindowTokens - systemReserveTokens - outputReserveTokens,
-  );
+export function distillationAutoTargetTokens(contextWindowTokens: number, systemReserveTokens: number, outputReserveTokens: number): number {
+  return Math.min(AUTO_TARGET_INPUT_CAP_TOKENS, contextWindowTokens - systemReserveTokens - outputReserveTokens);
 }
 
 export interface DistillationConfigurationView {
@@ -118,10 +118,8 @@ export class DistillationConfiguration {
   /** The effective reserves consumed by window planning and profile activation. */
   effectiveReserves(): { systemReserveTokens: number; outputReserveTokens: number } {
     return {
-      systemReserveTokens: this.view(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY)
-        .effectiveValue as number,
-      outputReserveTokens: this.view(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY)
-        .effectiveValue as number,
+      systemReserveTokens: this.view(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY).effectiveValue as number,
+      outputReserveTokens: this.view(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY).effectiveValue as number,
     };
   }
 
@@ -137,37 +135,20 @@ export class DistillationConfiguration {
   /** Owner typed command: validates range + cross-field rules, persists with a CAS. */
   configure(key: DistillationConfigurationKey, value: number, expectedRevision: number): number {
     const bounds = DISTILLATION_KEY_BOUNDS[key];
-    if (
-      !Number.isInteger(value) ||
-      value < bounds.hardMinimum ||
-      value > bounds.hardMaximum
-    ) {
-      throw new ConfigurationValueInvalid(
-        key,
-        `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`,
-      );
+    if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
+      throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
     }
     const budgets = this.dependencies.activeModelBudgets();
     const reserves = this.effectiveReserves();
     if (key === DISTILLATION_TARGET_INPUT_TOKENS_KEY && budgets !== null) {
-      const capability = distillationAutoTargetTokens(
-        budgets.inputBudgetTokens,
-        reserves.systemReserveTokens,
-        reserves.outputReserveTokens,
-      );
+      const capability = distillationAutoTargetTokens(budgets.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens);
       if (value > capability) {
-        throw new ConfigurationValueInvalid(
-          key,
-          `exceeds the active model capability of ${capability}`,
-        );
+        throw new ConfigurationValueInvalid(key, `exceeds the active model capability of ${capability}`);
       }
     }
     if (key === DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY && budgets !== null) {
       if (value >= budgets.outputBudgetTokens) {
-        throw new ConfigurationValueInvalid(
-          key,
-          `must stay below the active model output cap of ${budgets.outputBudgetTokens}`,
-        );
+        throw new ConfigurationValueInvalid(key, `must stay below the active model output cap of ${budgets.outputBudgetTokens}`);
       }
     }
     if (key === DISTILLATION_OVERLAP_TOKENS_KEY) {
@@ -191,11 +172,7 @@ export class DistillationConfiguration {
   }
 
   /** Content-free rejected receipt for a failed attempt. */
-  recordRejected(
-    key: DistillationConfigurationKey,
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
+  recordRejected(key: DistillationConfigurationKey, expectedRevision: number, reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT'): void {
     this.requireStore().recordRejectedRevision({
       key,
       expectedRevision,
@@ -223,11 +200,7 @@ export class DistillationConfiguration {
         return null;
       }
       const reserves = this.effectiveReserves();
-      return distillationAutoTargetTokens(
-        budgets.inputBudgetTokens,
-        reserves.systemReserveTokens,
-        reserves.outputReserveTokens,
-      );
+      return distillationAutoTargetTokens(budgets.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens);
     }
     // overlap AUTO = min(256, floor(target / 8)); it needs the effective target.
     const target = this.effectiveTargetInputTokens();

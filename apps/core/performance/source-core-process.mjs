@@ -44,10 +44,7 @@ process.on('message', (message) => {
     process.send?.({
       kind: 'lag-result',
       requestId: message.requestId,
-      p99Ms: Math.max(
-        0,
-        eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS,
-      ),
+      p99Ms: Math.max(0, eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS),
     });
     return;
   }

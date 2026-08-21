@@ -1,8 +1,5 @@
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import {
-  agentTypeId,
-  type AgentTypeId,
-} from './user-control-contract.js';
+import { agentTypeId, type AgentTypeId } from './user-control-contract.js';
 import {
   SupportedAgentDescriptorSchema,
   type AgentCapabilityEvidence,
@@ -30,9 +27,7 @@ function evidenceIdentity(evidence: AgentCapabilityEvidence): string {
   ]);
 }
 
-export function createSupportedAgentCatalog(
-  input: readonly unknown[],
-): SupportedAgentCatalog {
+export function createSupportedAgentCatalog(input: readonly unknown[]): SupportedAgentCatalog {
   const descriptors = SupportedAgentDescriptorSchema.array().min(1).readonly().parse(input);
   const byType = new Map<AgentTypeId, SupportedAgentDescriptor>();
   for (const descriptor of descriptors) {
@@ -42,18 +37,14 @@ export function createSupportedAgentCatalog(
     const surfaceIds = new Set<AgentSurfaceId>();
     for (const surfaceDescriptor of descriptor.surfaces) {
       if (surfaceIds.has(surfaceDescriptor.surfaceId)) {
-        throw new Error(
-          `SUPPORTED_AGENT_SURFACE_DUPLICATE: ${descriptor.agentType}/${surfaceDescriptor.surfaceId}`,
-        );
+        throw new Error(`SUPPORTED_AGENT_SURFACE_DUPLICATE: ${descriptor.agentType}/${surfaceDescriptor.surfaceId}`);
       }
       surfaceIds.add(surfaceDescriptor.surfaceId);
       const evidence = new Set<string>();
       for (const capability of surfaceDescriptor.evidence) {
         const identity = evidenceIdentity(capability);
         if (evidence.has(identity)) {
-          throw new Error(
-            `SUPPORTED_AGENT_EVIDENCE_DUPLICATE: ${descriptor.agentType}/${surfaceDescriptor.surfaceId}`,
-          );
+          throw new Error(`SUPPORTED_AGENT_EVIDENCE_DUPLICATE: ${descriptor.agentType}/${surfaceDescriptor.surfaceId}`);
         }
         evidence.add(identity);
       }
@@ -102,11 +93,7 @@ function exactEvidence(
   }));
 }
 
-function surface(
-  surfaceId: AgentSurfaceId,
-  kind: AgentNativeSurface,
-  evidence: readonly AgentCapabilityEvidence[],
-): AgentSurfaceDescriptor {
+function surface(surfaceId: AgentSurfaceId, kind: AgentNativeSurface, evidence: readonly AgentCapabilityEvidence[]): AgentSurfaceDescriptor {
   return { surfaceId, kind, evidence };
 }
 
@@ -121,97 +108,114 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
   {
     agentType: CLAUDE_CODE_AGENT_TYPE,
     displayName: 'Claude Code',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, [
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('tui', 'TUI', [
+        ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('2.1.231', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, ['WINDOWS_REAL_VALIDATION_PENDING'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+      ]),
+    ],
   },
   {
     agentType: CODEX_AGENT_TYPE,
     displayName: 'Codex',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [
-        'HISTORY_VERSION_PINNED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, [
-        'HISTORY_VERSION_PINNED',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('0.147.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', LINUX, [
-        'HISTORY_VERSION_PINNED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('tui', 'TUI', [
+        ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, ['HISTORY_VERSION_PINNED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '0.147.0',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          WINDOWS,
+          ['HISTORY_VERSION_PINNED', 'WINDOWS_REAL_VALIDATION_PENDING'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+        ...exactEvidence('0.147.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', LINUX, ['HISTORY_VERSION_PINNED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+      ]),
+    ],
   },
   {
     agentType: OPENCLAW_AGENT_TYPE,
     displayName: 'OpenClaw',
-    surfaces: [surface('im-gateway', 'IM_GATEWAY', [
-      ...exactEvidence('2026.7.1-2', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], [
-        'USER_NOTICE_MODEL_MEDIATED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('2026.7.1-2', 'IMPLEMENTED_VERIFICATION_PENDING', [
-        MACOS[1]!,
-      ], [
-        'USER_NOTICE_MODEL_MEDIATED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('2026.7.1-2', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
-        'USER_NOTICE_MODEL_MEDIATED',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('im-gateway', 'IM_GATEWAY', [
+        ...exactEvidence(
+          '2026.7.1-2',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          [MACOS[0]!],
+          ['USER_NOTICE_MODEL_MEDIATED'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+        ...exactEvidence(
+          '2026.7.1-2',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          [MACOS[1]!],
+          ['USER_NOTICE_MODEL_MEDIATED'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+        ...exactEvidence(
+          '2026.7.1-2',
+          'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
+          WINDOWS,
+          ['USER_NOTICE_MODEL_MEDIATED', 'WINDOWS_REAL_VALIDATION_PENDING'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+      ]),
+    ],
   },
   {
     agentType: HERMES_AGENT_TYPE,
     displayName: 'Hermes',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('0.20.0', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', WINDOWS, [
-        'WINDOWS_EARLY_BETA',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('tui', 'TUI', [
+        ...exactEvidence('0.20.0', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('0.20.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '0.20.0',
+          'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
+          WINDOWS,
+          ['WINDOWS_EARLY_BETA', 'WINDOWS_REAL_VALIDATION_PENDING'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+      ]),
+    ],
   },
   {
     agentType: OPENCODE_AGENT_TYPE,
     displayName: 'OpenCode',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('1.18.18', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
-        MACOS[1]!,
-        ...LINUX,
-      ], [
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [
-        ...WINDOWS,
-        ...WINDOWS_WSL,
-      ], [
-        'WSL_OPTION_AVAILABLE',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('tui', 'TUI', [
+        ...exactEvidence('1.18.18', 'NATIVE_TUI_CONTEXT_AND_HOST_NOTICE_VERIFIED', [MACOS[0]!], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('1.18.18', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', [MACOS[1]!, ...LINUX], [], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '1.18.18',
+          'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
+          [...WINDOWS, ...WINDOWS_WSL],
+          ['WSL_OPTION_AVAILABLE', 'WINDOWS_REAL_VALIDATION_PENDING'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+      ]),
+    ],
   },
   {
     agentType: CLINE_AGENT_TYPE,
     displayName: 'Cline',
-    surfaces: [surface('tui', 'TUI', [
-      ...exactEvidence('3.0.55', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], [
-        'USER_NOTICE_MODEL_MEDIATED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('3.0.55', 'IMPLEMENTED_VERIFICATION_PENDING', [
-        MACOS[1]!,
-        ...LINUX,
-      ], [
-        'USER_NOTICE_MODEL_MEDIATED',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-      ...exactEvidence('3.0.55', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, [
-        'USER_NOTICE_MODEL_MEDIATED',
-        'WINDOWS_REAL_VALIDATION_PENDING',
-      ], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-    ])],
+    surfaces: [
+      surface('tui', 'TUI', [
+        ...exactEvidence('3.0.55', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence(
+          '3.0.55',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          [MACOS[1]!, ...LINUX],
+          ['USER_NOTICE_MODEL_MEDIATED'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+        ...exactEvidence(
+          '3.0.55',
+          'IMPLEMENTED_VERIFICATION_PENDING',
+          WINDOWS,
+          ['USER_NOTICE_MODEL_MEDIATED', 'WINDOWS_REAL_VALIDATION_PENDING'],
+          String(AGENT_CONNECTOR_CONTRACT_VERSION),
+        ),
+      ]),
+    ],
   },
 ]);

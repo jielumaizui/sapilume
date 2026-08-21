@@ -7,12 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import {
-  expectInspectorGeometry,
-  expectFixedGardenHeroLines,
-  expectLayoutIntegrity,
-  expectResponsiveColumns,
-} from './layout-audit';
+import { expectInspectorGeometry, expectFixedGardenHeroLines, expectLayoutIntegrity, expectResponsiveColumns } from './layout-audit';
 import { routeFetchViaPage } from './browser-fetch';
 import {
   freePort,
@@ -34,10 +29,7 @@ let processOwner: TestProcessResourceOwner;
 const isolatedCodexInstallationId = 'sapilume-control-center-e2e-codex';
 
 /** Creates a vNext Codex producer record through the shared bridge owner. */
-function appendGapMarker(
-  targetDataDir: string,
-  marker: { readonly eventKind: string; readonly errorCode: string },
-): boolean {
+function appendGapMarker(targetDataDir: string, marker: { readonly eventKind: string; readonly errorCode: string }): boolean {
   return appendAgentConnectorGapMarker(targetDataDir, {
     agentType: 'codex',
     source: 'codex-hook-bridge',
@@ -46,21 +38,13 @@ function appendGapMarker(
   });
 }
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
 
 export async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
     processOwner,
-    [
-      commandWorkerScript,
-      'core',
-      installationRoot,
-      credentialSocketPath,
-      ...(explicitPort === undefined ? [] : [String(explicitPort)]),
-    ],
+    [commandWorkerScript, 'core', installationRoot, credentialSocketPath, ...(explicitPort === undefined ? [] : [String(explicitPort)])],
     {
       env: {
         ...process.env,
@@ -96,60 +80,51 @@ export async function openControlCenter(
   page: Page,
   initialPath: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' = '/',
 ): Promise<void> {
-  const child = spawnOwnedE2EProcess(
-    processOwner,
-    [commandWorkerScript, 'open', installationRoot, credentialSocketPath],
-    {
-      env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    },
-  );
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>(
-    (resolveOpen, rejectOpen) => {
-      let adapterUrl: string | null = null;
-      const cleanup = () => {
-        child.off('message', onMessage);
-        child.off('error', onError);
-        child.off('exit', onExit);
-      };
-      const onMessage = (rawMessage: unknown) => {
-        const message = rawMessage as ProcessMessage;
-        if (message.type === 'browser-open') {
-          if (adapterUrl !== null || message.url === undefined) {
-            cleanup();
-            rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-            return;
-          }
-          adapterUrl = message.url;
-        } else if (message.type === 'launcher-done') {
-          if (adapterUrl === null || message.canonicalUrl === undefined) {
-            cleanup();
-            rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-            return;
-          }
+  const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
+    env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
+    let adapterUrl: string | null = null;
+    const cleanup = () => {
+      child.off('message', onMessage);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onMessage = (rawMessage: unknown) => {
+      const message = rawMessage as ProcessMessage;
+      if (message.type === 'browser-open') {
+        if (adapterUrl !== null || message.url === undefined) {
           cleanup();
-          resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-        } else if (message.type === 'fatal') {
-          cleanup();
-          rejectOpen(
-            new Error(
-              `${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`,
-            ),
-          );
+          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
+          return;
         }
-      };
-      const onError = (error: Error) => {
+        adapterUrl = message.url;
+      } else if (message.type === 'launcher-done') {
+        if (adapterUrl === null || message.canonicalUrl === undefined) {
+          cleanup();
+          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
+          return;
+        }
         cleanup();
-        rejectOpen(error);
-      };
-      const onExit = (code: number | null) => {
+        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
+      } else if (message.type === 'fatal') {
         cleanup();
-        rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-      };
-      child.on('message', onMessage);
-      child.once('error', onError);
-      child.once('exit', onExit);
-    });
+        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
+      }
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectOpen(error);
+    };
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
+    };
+    child.on('message', onMessage);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -158,7 +133,10 @@ export async function openControlCenter(
 }
 
 export async function htmlLang(page: Page): Promise<string> {
-  return page.locator('html').getAttribute('lang').then((value) => value ?? '');
+  return page
+    .locator('html')
+    .getAttribute('lang')
+    .then((value) => value ?? '');
 }
 
 /** Stable semantic scope for an installed adapter card, independent of catalog order. */
@@ -170,9 +148,7 @@ export async function expectNoSeriousAccessibilityViolations(page: Page, label: 
   // Axe samples computed contrast at one animation frame. Settle the finite
   // route transition first; motion timing is asserted independently.
   await page.locator('[data-page-stack]').evaluate(async (element) => {
-    await Promise.all(
-      element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
-    );
+    await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
   });
   const result = await new AxeBuilder({ page }).analyze();
   const violations = result.violations
@@ -219,9 +195,7 @@ export async function setInterfaceConfiguration(
   if ((await htmlLang(page)) !== locale) {
     await page.getByRole('button', { name: locale === 'en' ? 'English' : '中文', exact: true }).click();
   }
-  const names = locale === 'en'
-    ? { theme: 'Theme', motion: 'Motion', text: 'Text size' }
-    : { theme: '主题', motion: '动态效果', text: '界面字号' };
+  const names = locale === 'en' ? { theme: 'Theme', motion: 'Motion', text: 'Text size' } : { theme: '主题', motion: '动态效果', text: '界面字号' };
   await page.getByRole('combobox', { name: names.theme, exact: true }).selectOption(theme);
   await page.getByRole('combobox', { name: names.motion, exact: true }).selectOption(motion);
   await page.getByRole('combobox', { name: names.text, exact: true }).selectOption(textScale);
@@ -257,40 +231,47 @@ export async function seedPortableArchiveContent(): Promise<ProcessMessage> {
 }
 
 export async function expectGardenHealthy(page: Page): Promise<void> {
-  await expect(
-    page.getByRole('region', { name: 'System health: Healthy', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'System health: Healthy', exact: true })).toBeVisible();
 }
 
 export const test = base.extend<{ controlCenterLifecycle: void }>({
-  controlCenterLifecycle: [async ({}, use) => {
-    processOwner = new TestProcessResourceOwner();
-    installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
-    credentialSocketPath = join(installationRoot, 'credential.sock');
-    try {
-      credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-      });
-      await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
-      await startCoreInstance(await freePort());
-      await use();
-    } finally {
-      const broker = credentialBroker;
-      credentialBroker = null;
-      await runE2ECleanup('Control Center fixture', [
-        stopCoreInstance,
-        () => shutdownCredentialBroker(broker),
-        () => processOwner.close(),
-        () => rmSync(installationRoot, { recursive: true, force: true }),
-      ]);
-    }
-  }, { auto: true }],
+  controlCenterLifecycle: [
+    async ({}, use) => {
+      processOwner = new TestProcessResourceOwner();
+      installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
+      credentialSocketPath = join(installationRoot, 'credential.sock');
+      try {
+        credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
+          stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        });
+        await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
+        await startCoreInstance(await freePort());
+        await use();
+      } finally {
+        const broker = credentialBroker;
+        credentialBroker = null;
+        await runE2ECleanup('Control Center fixture', [
+          stopCoreInstance,
+          () => shutdownCredentialBroker(broker),
+          () => processOwner.close(),
+          () => rmSync(installationRoot, { recursive: true, force: true }),
+        ]);
+      }
+    },
+    { auto: true },
+  ],
 });
 
 export {
-  appendGapMarker, chromium, createHttpServer, expect,
+  appendGapMarker,
+  chromium,
+  createHttpServer,
+  expect,
   freePort,
-  expectFixedGardenHeroLines, expectInspectorGeometry, expectLayoutIntegrity,
-  expectResponsiveColumns, routeFetchViaPage,
+  expectFixedGardenHeroLines,
+  expectInspectorGeometry,
+  expectLayoutIntegrity,
+  expectResponsiveColumns,
+  routeFetchViaPage,
 };
 export type { Browser, Page } from '@playwright/test';

@@ -1,8 +1,5 @@
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import {
-  TemporalValiditySchema,
-  type TemporalValidity,
-} from '../../modules/cognition/cognition-domain-contract.js';
+import { TemporalValiditySchema, type TemporalValidity } from '../../modules/cognition/cognition-domain-contract.js';
 
 export function temporalColumns(value: TemporalValidity): {
   readonly kind: TemporalValidity['kind'];
@@ -27,11 +24,7 @@ export function temporalColumns(value: TemporalValidity): {
   }
 }
 
-export function temporalValidityFromRow(
-  temporalValidity: string,
-  effectiveFromMs: number | null,
-  expiresAtMs: number | null,
-): TemporalValidity {
+export function temporalValidityFromRow(temporalValidity: string, effectiveFromMs: number | null, expiresAtMs: number | null): TemporalValidity {
   const raw: unknown =
     temporalValidity === 'STANDING'
       ? { kind: temporalValidity }

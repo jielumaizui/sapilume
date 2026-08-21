@@ -1,30 +1,13 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import {
-  parseInspectorDescriptor,
-  removeInspectorDescriptor,
-  writeInspectorDescriptor,
-  type InspectorDescriptor,
-} from './inspector-model';
+import { parseInspectorDescriptor, removeInspectorDescriptor, writeInspectorDescriptor, type InspectorDescriptor } from './inspector-model';
 
 // Shared interaction service: features do not depend on app composition.
 const INSPECTOR_HISTORY_STATE = 'sapilumeInspectorEntry';
 
 interface InspectorContextValue {
   readonly descriptor: InspectorDescriptor | null;
-  openInspector(
-    descriptor: InspectorDescriptor,
-    trigger?: HTMLElement | null,
-    destinationPath?: string,
-  ): void;
+  openInspector(descriptor: InspectorDescriptor, trigger?: HTMLElement | null, destinationPath?: string): void;
   closeInspector(): void;
 }
 
@@ -38,27 +21,15 @@ function searchPath(pathname: string, search: URLSearchParams, hash: string): st
 export function InspectorProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const descriptor = useMemo(
-    () => parseInspectorDescriptor(new URLSearchParams(location.search)),
-    [location.search],
-  );
+  const descriptor = useMemo(() => parseInspectorDescriptor(new URLSearchParams(location.search)), [location.search]);
   const previousDescriptor = useRef<InspectorDescriptor | null>(descriptor);
   const returnFocus = useRef<HTMLElement | null>(null);
 
   const openInspector = useCallback(
-    (
-      nextDescriptor: InspectorDescriptor,
-      trigger?: HTMLElement | null,
-      destinationPath?: string,
-    ) => {
-      returnFocus.current =
-        trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      const search = writeInspectorDescriptor(
-        new URLSearchParams(location.search),
-        nextDescriptor,
-      );
-      const currentState =
-        location.state !== null && typeof location.state === 'object' ? location.state : {};
+    (nextDescriptor: InspectorDescriptor, trigger?: HTMLElement | null, destinationPath?: string) => {
+      returnFocus.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      const search = writeInspectorDescriptor(new URLSearchParams(location.search), nextDescriptor);
+      const currentState = location.state !== null && typeof location.state === 'object' ? location.state : {};
       void navigate(searchPath(destinationPath ?? location.pathname, search, location.hash), {
         // A causal cross-view traversal is real browser history: Back restores
         // the prior Inspector and its underlying space. Same-view replacement
@@ -71,10 +42,7 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
   );
 
   const closeInspector = useCallback(() => {
-    const state =
-      location.state !== null && typeof location.state === 'object'
-        ? (location.state as Record<string, unknown>)
-        : null;
+    const state = location.state !== null && typeof location.state === 'object' ? (location.state as Record<string, unknown>) : null;
     if (state?.[INSPECTOR_HISTORY_STATE] === true) {
       void navigate(-1);
       return;
@@ -97,10 +65,7 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
     previousDescriptor.current = descriptor;
   }, [descriptor]);
 
-  const value = useMemo<InspectorContextValue>(
-    () => ({ descriptor, openInspector, closeInspector }),
-    [closeInspector, descriptor, openInspector],
-  );
+  const value = useMemo<InspectorContextValue>(() => ({ descriptor, openInspector, closeInspector }), [closeInspector, descriptor, openInspector]);
 
   return <InspectorContext.Provider value={value}>{children}</InspectorContext.Provider>;
 }

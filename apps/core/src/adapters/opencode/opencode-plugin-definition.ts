@@ -26,9 +26,11 @@ export function openCodePluginSource(expectation: OpenCodePluginExpectation): st
 }
 
 export function isOpenCodePluginExpectationAbsolute(expectation: OpenCodePluginExpectation): boolean {
-  return isAbsolute(expectation.bridgePluginPath) &&
+  return (
+    isAbsolute(expectation.bridgePluginPath) &&
     isAbsolute(expectation.installationIdPath) &&
-    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId);
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId)
+  );
 }
 
 /** A stable non-secret Agent instance identity, scoped to one Sapilume data directory. */

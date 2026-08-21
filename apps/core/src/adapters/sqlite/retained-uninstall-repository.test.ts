@@ -18,7 +18,16 @@ describe('retained uninstall SQLite owner', () => {
     roots.push(root);
     const database = openDatabase(join(root, 'sapilume.db'), 5_000);
     runMigrations(database, defaultMigrationsDir);
-    const destination = '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/models","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}';
+    const destination = JSON.stringify({
+      scheme: 'https',
+      host: 'models.example.com',
+      port: 443,
+      basePath: '/v1/models',
+      tls: 'required',
+      proxy: 'none',
+      redirect: 'deny',
+      transport: 'https-fetch/1',
+    });
     database.run(
       `INSERT INTO uc_cognition_model_profiles (
          profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
@@ -45,24 +54,35 @@ describe('retained uninstall SQLite owner', () => {
     `);
     const owner = new RetainedUninstallRepository(database);
     const first = owner.prepare('11111111-1111-4111-8111-111111111111', 10);
-    expect(first).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ownerKind: 'MODEL_PROFILE', account: 'model-account' }),
-      expect.objectContaining({ ownerKind: 'AGENT_BINDING', account: 'binding-account' }),
-    ]));
+    expect(first).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ownerKind: 'MODEL_PROFILE', account: 'model-account' }),
+        expect.objectContaining({ ownerKind: 'AGENT_BINDING', account: 'binding-account' }),
+      ]),
+    );
     expect(owner.prepare('11111111-1111-4111-8111-111111111111', 20)).toEqual(first);
     owner.assertPrepared();
-    expect(database.get(`SELECT state, generation, credential_ref, capability_fingerprint
-      FROM uc_cognition_model_profiles`)).toEqual({
-      state: 'candidate', generation: 4, credential_ref: null, capability_fingerprint: null,
+    expect(
+      database.get(`SELECT state, generation, credential_ref, capability_fingerprint
+      FROM uc_cognition_model_profiles`),
+    ).toEqual({
+      state: 'candidate',
+      generation: 4,
+      credential_ref: null,
+      capability_fingerprint: null,
     });
     expect(database.get(`SELECT status, revoked_at_ms FROM uc_local_agent_bindings WHERE binding_id='binding'`)).toEqual({
-      status: 'revoked', revoked_at_ms: 10,
+      status: 'revoked',
+      revoked_at_ms: 10,
     });
     expect(database.get(`SELECT status, revoked_at_ms FROM uc_local_agent_bindings WHERE binding_id='old-binding'`)).toEqual({
-      status: 'revoked', revoked_at_ms: 2,
+      status: 'revoked',
+      revoked_at_ms: 2,
     });
-    expect(database.all(`SELECT owner_kind, account, status FROM uc_credential_cleanup_operations
-      ORDER BY owner_kind`)).toEqual([
+    expect(
+      database.all(`SELECT owner_kind, account, status FROM uc_credential_cleanup_operations
+      ORDER BY owner_kind`),
+    ).toEqual([
       { owner_kind: 'AGENT_BINDING', account: 'binding-account', status: 'PENDING' },
       { owner_kind: 'MODEL_PROFILE', account: 'model-account', status: 'PENDING' },
     ]);

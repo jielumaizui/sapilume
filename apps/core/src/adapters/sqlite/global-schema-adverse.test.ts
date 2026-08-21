@@ -7,10 +7,10 @@ import {
   join,
   readFileSync,
   runMigrations,
-  SchemaFamilyError,
+  type SchemaFamilyError,
   writeFileSync,
   type SqliteDatabase,
-} from './global-schema-test-support.js';
+} from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, databaseAtVersion2, databaseAtVersion3, seedRun, temporaryDirectory } = harness;
@@ -19,17 +19,11 @@ afterEach(harness.cleanup);
 describe('sapilume-global-v1 adverse migrations', () => {
   it('rolls back the entire v2 migration when its final statement fails', () => {
     const v1Directory = temporaryDirectory();
-    copyFileSync(
-      join(defaultMigrationsDir, '0001_global_baseline.sql'),
-      join(v1Directory, '0001_global_baseline.sql'),
-    );
+    copyFileSync(join(defaultMigrationsDir, '0001_global_baseline.sql'), join(v1Directory, '0001_global_baseline.sql'));
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     runMigrations(database, v1Directory);
     const brokenDirectory = temporaryDirectory();
-    copyFileSync(
-      join(defaultMigrationsDir, '0001_global_baseline.sql'),
-      join(brokenDirectory, '0001_global_baseline.sql'),
-    );
+    copyFileSync(join(defaultMigrationsDir, '0001_global_baseline.sql'), join(brokenDirectory, '0001_global_baseline.sql'));
     writeFileSync(
       join(brokenDirectory, '0002_source_contract.sql'),
       `${readFileSync(join(defaultMigrationsDir, '0002_source_contract.sql'), 'utf8')}\nSELECT * FROM missing_fault_table;\n`,
@@ -38,8 +32,7 @@ describe('sapilume-global-v1 adverse migrations', () => {
     expect(() => runMigrations(database, brokenDirectory)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 1 });
     expect(database.all('SELECT version FROM sl_schema_migrations')).toEqual([{ version: 1 }]);
-    expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'"))
-      .toBeUndefined();
+    expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'")).toBeUndefined();
   });
 
   it('backfills one text representation per FILE revision from receipt facts', () => {
@@ -275,9 +268,7 @@ describe('sapilume-global-v1 adverse migrations', () => {
 
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 8 });
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE name = 'se_source_representations'`,
-    )).toBeUndefined();
+    expect(database.get(`SELECT name FROM sqlite_schema WHERE name = 'se_source_representations'`)).toBeUndefined();
   });
 
   it.each([
@@ -312,12 +303,8 @@ describe('sapilume-global-v1 adverse migrations', () => {
 
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 2 });
-    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
-      { version: 1 },
-      { version: 2 },
-    ]);
-    expect(database.get('SELECT COUNT(*) AS count FROM ar_context_delivery_results'))
-      .toEqual({ count: expectedRows });
+    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2 }]);
+    expect(database.get('SELECT COUNT(*) AS count FROM ar_context_delivery_results')).toEqual({ count: expectedRows });
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'cg_topics'")).toBeUndefined();
   });
 
@@ -330,11 +317,7 @@ describe('sapilume-global-v1 adverse migrations', () => {
        VALUES ('timeout-delivery', 'timeout-run', 'TIMEOUT', NULL, 1, 1)`,
     );
     const brokenDirectory = temporaryDirectory();
-    for (const name of [
-      '0001_global_baseline.sql',
-      '0002_source_contract.sql',
-      '0003_cognition_context_contract.sql',
-    ]) {
+    for (const name of ['0001_global_baseline.sql', '0002_source_contract.sql', '0003_cognition_context_contract.sql']) {
       copyFileSync(join(defaultMigrationsDir, name), join(brokenDirectory, name));
     }
     writeFileSync(
@@ -344,13 +327,8 @@ describe('sapilume-global-v1 adverse migrations', () => {
 
     expect(() => runMigrations(database, brokenDirectory)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 2 });
-    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
-      { version: 1 },
-      { version: 2 },
-    ]);
-    expect(database.get(
-      `SELECT outcome FROM ar_context_delivery_results WHERE delivery_id = 'timeout-delivery'`,
-    )).toEqual({ outcome: 'TIMEOUT' });
+    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2 }]);
+    expect(database.get(`SELECT outcome FROM ar_context_delivery_results WHERE delivery_id = 'timeout-delivery'`)).toEqual({ outcome: 'TIMEOUT' });
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'cg_topics'")).toBeUndefined();
   });
 
@@ -384,21 +362,19 @@ describe('sapilume-global-v1 adverse migrations', () => {
 
     expect(() => runMigrations(database, brokenDirectory)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 3 });
-    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
-      { version: 1 }, { version: 2 }, { version: 3 },
-    ]);
-    expect(database.get(
-      `SELECT cognition_id, cognitive_revision_id, axial_q, axial_r
+    expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
+    expect(
+      database.get(
+        `SELECT cognition_id, cognitive_revision_id, axial_q, axial_r
        FROM app_cognition_hive_cells WHERE cognition_id = 'old-cell'`,
-    )).toEqual({ cognition_id: 'old-cell', cognitive_revision_id: 'old-revision', axial_q: 7, axial_r: -3 });
-    expect(database.get(
-      `SELECT receipt_id, status FROM app_projection_work_receipts WHERE receipt_id = 'old-receipt'`,
-    )).toEqual({ receipt_id: 'old-receipt', status: 'done' });
-    expect(database.all<{ name: string }>('PRAGMA table_info(app_cognition_hive_cells)')
-      .some((column) => column.name === 'position_seq')).toBe(false);
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE name = 'dl_owner_generation_watermarks'`,
-    )).toBeUndefined();
+      ),
+    ).toEqual({ cognition_id: 'old-cell', cognitive_revision_id: 'old-revision', axial_q: 7, axial_r: -3 });
+    expect(database.get(`SELECT receipt_id, status FROM app_projection_work_receipts WHERE receipt_id = 'old-receipt'`)).toEqual({
+      receipt_id: 'old-receipt',
+      status: 'done',
+    });
+    expect(database.all<{ name: string }>('PRAGMA table_info(app_cognition_hive_cells)').some((column) => column.name === 'position_seq')).toBe(false);
+    expect(database.get(`SELECT name FROM sqlite_schema WHERE name = 'dl_owner_generation_watermarks'`)).toBeUndefined();
   });
 
   it('refuses a Project family before writing global metadata', () => {
@@ -408,9 +384,7 @@ describe('sapilume-global-v1 adverse migrations', () => {
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrowError(
       expect.objectContaining<Partial<SchemaFamilyError>>({ code: 'TEST_DATA_RESET_REQUIRED' }),
     );
-    expect(
-      database.get("SELECT name FROM sqlite_schema WHERE name = 'sl_schema_metadata'"),
-    ).toBeUndefined();
+    expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'sl_schema_metadata'")).toBeUndefined();
   });
 
   it('refuses unknown, gapped, renamed or tampered ledgers', () => {
@@ -418,18 +392,13 @@ describe('sapilume-global-v1 adverse migrations', () => {
     const database = databaseAt(join(directory, 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
 
-    database.run(
-      'UPDATE sl_schema_migrations SET name = ?, sha256 = ? WHERE version = 1',
-      '0001_renamed.sql',
-      '0'.repeat(64),
-    );
+    database.run('UPDATE sl_schema_migrations SET name = ?, sha256 = ? WHERE version = 1', '0001_renamed.sql', '0'.repeat(64));
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrowError(
       expect.objectContaining<Partial<SchemaFamilyError>>({ code: 'INCOMPATIBLE_SCHEMA_FAMILY' }),
     );
 
     const alternate = temporaryDirectory();
     writeFileSync(join(alternate, '0001_global_baseline.sql'), 'SELECT 1;\n');
-    expect(() => runMigrations(database, alternate)).toThrowError(
-      expect.objectContaining<Partial<SchemaFamilyError>>({ code: 'INCOMPATIBLE_SCHEMA_FAMILY' }),
-    );
-  });});
+    expect(() => runMigrations(database, alternate)).toThrowError(expect.objectContaining<Partial<SchemaFamilyError>>({ code: 'INCOMPATIBLE_SCHEMA_FAMILY' }));
+  });
+});

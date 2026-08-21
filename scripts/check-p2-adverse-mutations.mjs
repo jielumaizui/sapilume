@@ -138,14 +138,14 @@ const inlineMutations = [
     name: 'vector terminal generation cleanup',
     target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
     search: "`DELETE FROM app_cognition_vector_generations WHERE status IN ('FAILED', 'RETIRED')`",
-    replacement: "`DELETE FROM app_cognition_vector_generations WHERE 0`",
+    replacement: '`DELETE FROM app_cognition_vector_generations WHERE 0`',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
   },
   {
     name: 'retained uninstall model credential ownership',
     target: 'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts',
-    search: "...models.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null).map((row) => ({",
-    replacement: '...models.filter((_row) => false).map((row) => ({',
+    search: '.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null)',
+    replacement: '.filter((_row): _row is ModelCredentialRow & { credential_ref: string } => false)',
     suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
   },
   {
@@ -375,8 +375,8 @@ const inlineMutations = [
   {
     name: 'consolidation final current-head fence',
     target: 'apps/core/src/modules/cognition/cognition-consolidation-worker.ts',
-    search: "      head.isCurrentHead && head.lifecycle === 'ACTIVE' && !head.deleted,",
-    replacement: "      true && head.lifecycle === 'ACTIVE' && !head.deleted,",
+    search: "heads.every((head) => head.isCurrentHead && head.lifecycle === 'ACTIVE' && !head.deleted)",
+    replacement: "heads.every((head) => true && head.lifecycle === 'ACTIVE' && !head.deleted)",
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },
   {
@@ -403,8 +403,8 @@ const inlineMutations = [
   {
     name: 'consolidation dynamic deny union',
     target: 'apps/core/src/modules/cognition/cognition-consolidation-worker.ts',
-    search: '      ...this.dependencies.repository.currentConsolidationDeniedAgentIds(cut.inputRevisionIds),',
-    replacement: '      ...[],',
+    search: '...this.dependencies.repository.currentConsolidationDeniedAgentIds(cut.inputRevisionIds)',
+    replacement: '...[]',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },
   {
@@ -455,8 +455,8 @@ const inlineMutations = [
   {
     name: 'overlapping multi-head merge groups',
     target: 'apps/core/src/modules/cognition/cognition-admission-policy.ts',
-    search: '(relation) => claimedMergeParents.has(relation.revisionId),',
-    replacement: '() => false,',
+    search: '(relation) => claimedMergeParents.has(relation.revisionId)',
+    replacement: '() => false',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },
   {
@@ -520,7 +520,7 @@ const inlineMutations = [
     name: 'quality finding resolution from owner truth',
     target: 'apps/core/src/adapters/sqlite/cognition-quality-store.ts',
     search: "WHERE finding.status = 'OPEN' AND finding.finding_key > ? AND NOT EXISTS (",
-    replacement: "WHERE 0 AND finding.finding_key > ? AND NOT EXISTS (",
+    replacement: 'WHERE 0 AND finding.finding_key > ? AND NOT EXISTS (',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
   },
   {
@@ -547,7 +547,7 @@ const inlineMutations = [
   {
     name: 'NeedsAttention HTTP cursor propagation',
     target: 'apps/core/src/adapters/loopback-http/system-routes.ts',
-    search: "parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor },",
+    search: 'parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor }',
     replacement: '{}',
     suite: 'src/adapters/loopback-http/server-security.test.ts',
   },
@@ -638,17 +638,9 @@ const inlineMutations = [
   {
     name: 'MOC late detail invalidation',
     target: 'apps/control-center/src/features/cognition-hive/CognitionMocPanel.tsx',
-    search: `  const loadDetail = async (
-    node: MocNode,
-    nextMembershipCursor: string | null,
-    nextRelationCursor: string | null,
-  ) => {
+    search: `  const loadDetail = async (node: MocNode, nextMembershipCursor: string | null, nextRelationCursor: string | null) => {
     request.current?.abort();`,
-    replacement: `  const loadDetail = async (
-    node: MocNode,
-    nextMembershipCursor: string | null,
-    nextRelationCursor: string | null,
-  ) => {`,
+    replacement: `  const loadDetail = async (node: MocNode, nextMembershipCursor: string | null, nextRelationCursor: string | null) => {`,
     package: '@sapilume/control-center',
     suite: 'src/features/cognition-hive/CognitionMocPanel.test.tsx',
   },

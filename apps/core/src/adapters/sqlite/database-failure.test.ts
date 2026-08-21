@@ -45,9 +45,7 @@ describe('sqlite adapter initialization failure', () => {
   });
 
   it('closes an opened driver when pragma initialization fails', () => {
-    expect(() => openDatabase(join(dir, 'test.db'), 5_000)).toThrow(
-      /pragma initialization failed/,
-    );
+    expect(() => openDatabase(join(dir, 'test.db'), 5_000)).toThrow(/pragma initialization failed/);
     expect(driverSpies.close).toHaveBeenCalledOnce();
   });
 });

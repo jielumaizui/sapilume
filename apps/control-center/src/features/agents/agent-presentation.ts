@@ -1,15 +1,6 @@
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
-import {
-  dataUseGrantCovers,
-  exactDataUseScope,
-  type DataUseKind,
-} from '@sapilume/core/data-lifecycle-contract';
-import type {
-  AgentEvidenceGrade,
-  AgentEvidenceLimitation,
-  AgentListEntry,
-  ProviderAgentListEntry,
-} from '@sapilume/core/agent-connection-contract';
+import { dataUseGrantCovers, exactDataUseScope, type DataUseKind } from '@sapilume/core/data-lifecycle-contract';
+import type { AgentEvidenceGrade, AgentEvidenceLimitation, AgentListEntry, ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import type { StatusTone } from '../../components/StatusBadge';
 
@@ -53,8 +44,14 @@ const LIMITATION_TEXT: Record<AgentEvidenceLimitation, LocalizedText> = {
   WINDOWS_REQUIRES_GIT_BASH: { zh: 'Windows 需要 Git Bash', en: 'Windows requires Git Bash' },
   WINDOWS_CLI_UNSUPPORTED_UPSTREAM: { zh: '上游 CLI 不支持 Windows', en: 'Upstream CLI does not support Windows' },
   UPSTREAM_RUNTIME_BLOCKED: { zh: '上游运行时限制阻断实证', en: 'Upstream runtime blocks verification' },
-  NATIVE_RUNTIME_PACKAGE_UNAVAILABLE: { zh: '原生运行时包当前不可获得', en: 'Native runtime package is currently unavailable' },
-  NATIVE_TURN_IDENTITY_UNAVAILABLE: { zh: '原生界面没有可验证的 turn 身份', en: 'Native surface has no verifiable turn identity' },
+  NATIVE_RUNTIME_PACKAGE_UNAVAILABLE: {
+    zh: '原生运行时包当前不可获得',
+    en: 'Native runtime package is currently unavailable',
+  },
+  NATIVE_TURN_IDENTITY_UNAVAILABLE: {
+    zh: '原生界面没有可验证的 turn 身份',
+    en: 'Native surface has no verifiable turn identity',
+  },
   WSL_OPTION_AVAILABLE: { zh: 'Windows 可使用 WSL 路径', en: 'WSL path is available on Windows' },
   SESSION_LIFECYCLE_PARTIAL: { zh: '部分 session 生命周期仍待闭合', en: 'Some session lifecycle evidence is pending' },
 };
@@ -69,31 +66,18 @@ export interface AgentEvidenceSummary {
   readonly limitations: readonly string[];
 }
 
-function platformText(platform: {
-  os: string;
-  arch: string;
-  environment: string;
-}): string {
+function platformText(platform: { os: string; arch: string; environment: string }): string {
   const environment = platform.environment === 'NATIVE' ? '' : ` ${platform.environment}`;
   return `${platform.os} ${platform.arch}${environment}`;
 }
 
-export function agentEvidenceSummaries(
-  agent: AgentListEntry,
-  locale: Locale,
-): readonly AgentEvidenceSummary[] {
+export function agentEvidenceSummaries(agent: AgentListEntry, locale: Locale): readonly AgentEvidenceSummary[] {
   const groups = new Map<string, AgentEvidenceSummary & { platformValues: string[] }>();
   for (const surface of agent.surfaces) {
     for (const evidence of surface.evidence) {
       const contractVersion = evidence.contractVersion;
       const limitations = evidence.limitations.map((code) => LIMITATION_TEXT[code][locale]);
-      const identity = JSON.stringify([
-        surface.surfaceId,
-        evidence.productVersionRange,
-        contractVersion,
-        evidence.evidenceGrade,
-        evidence.limitations,
-      ]);
+      const identity = JSON.stringify([surface.surfaceId, evidence.productVersionRange, contractVersion, evidence.evidenceGrade, evidence.limitations]);
       const existing = groups.get(identity);
       const platform = platformText(evidence.platform);
       if (existing !== undefined) {
@@ -104,9 +88,7 @@ export function agentEvidenceSummaries(
       groups.set(identity, {
         key: identity,
         surface: `${surface.kind} · ${surface.surfaceId}`,
-        version: minimumInclusive === maximumInclusive
-          ? minimumInclusive
-          : `${minimumInclusive}–${maximumInclusive}`,
+        version: minimumInclusive === maximumInclusive ? minimumInclusive : `${minimumInclusive}–${maximumInclusive}`,
         contractVersion,
         grade: EVIDENCE_TEXT[evidence.evidenceGrade][locale],
         platforms: '',
@@ -122,19 +104,14 @@ export function agentEvidenceSummaries(
 }
 
 export function agentAvailableVersion(agent: ProviderAgentListEntry): string | null {
-  return agent.provider.observed.surfaces.find(
-    (surface) => surface.detected && surface.version !== null,
-  )
-    ?.version ?? null;
+  return agent.provider.observed.surfaces.find((surface) => surface.detected && surface.version !== null)?.version ?? null;
 }
 
 export function agentReason(agent: ProviderAgentListEntry, locale: Locale) {
   return agent.provider.observed.reason?.[locale] ?? null;
 }
 
-export function agentObservedTone(
-  state: ProviderAgentListEntry['provider']['observed']['state'],
-): StatusTone {
+export function agentObservedTone(state: ProviderAgentListEntry['provider']['observed']['state']): StatusTone {
   if (state === 'CONNECTED') return 'healthy';
   if (state === 'CONNECTING') return 'progress';
   if (state === 'INCOMPATIBLE' || state === 'ERROR' || state === 'REBIND_REQUIRED') {
@@ -143,17 +120,13 @@ export function agentObservedTone(
   return 'limited';
 }
 
-function eligible(
-  dataUses: readonly DataUseOverview[],
-  useKind: DataUseKind,
-  agentRegistrationId: string,
-): boolean {
+function eligible(dataUses: readonly DataUseOverview[], useKind: DataUseKind, agentRegistrationId: string): boolean {
   const request = exactDataUseScope({ agent: agentRegistrationId });
-  return dataUses
-    .find((overview) => overview.useKind === useKind)
-    ?.grants.some((grant) =>
-      grant.state === 'granted' && dataUseGrantCovers(useKind, grant.scope, request))
-    ?? false;
+  return (
+    dataUses
+      .find((overview) => overview.useKind === useKind)
+      ?.grants.some((grant) => grant.state === 'granted' && dataUseGrantCovers(useKind, grant.scope, request)) ?? false
+  );
 }
 
 export function agentPermissionSummary(
@@ -167,8 +140,6 @@ export function agentPermissionSummary(
   };
 }
 
-export function agentGapCount(
-  agent: ProviderAgentListEntry,
-): number {
+export function agentGapCount(agent: ProviderAgentListEntry): number {
   return agent.provider.openGapCount;
 }

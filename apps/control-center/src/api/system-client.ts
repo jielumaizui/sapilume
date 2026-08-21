@@ -5,7 +5,7 @@ import {
   NeedsAttentionPageSchema,
   type ControlCenterSession,
 } from '@sapilume/core/control-center/system-contract';
-import { BrowserSessionTransport, browserSessionTransport } from './transport';
+import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
 export class SystemClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -32,12 +32,7 @@ export class SystemClient {
 
   createBackup(destinationPath?: string) {
     return this.transport.enqueueCommand('backup', async () =>
-      BackupCreateResponseSchema.parse(
-        await this.transport.command(
-          '/api/v1/backup/create',
-          destinationPath === undefined ? {} : { destinationPath },
-        ),
-      ),
+      BackupCreateResponseSchema.parse(await this.transport.command('/api/v1/backup/create', destinationPath === undefined ? {} : { destinationPath })),
     );
   }
 
@@ -54,12 +49,7 @@ export class SystemClient {
   }
 
   backupProgress(signal?: AbortSignal) {
-    return this.transport.read(
-      BackupOperationProgressSchema,
-      '/api/v1/backup/status',
-      undefined,
-      signal,
-    );
+    return this.transport.read(BackupOperationProgressSchema, '/api/v1/backup/status', undefined, signal);
   }
 
   consumeRestoreCompleted(): 'none' | 'verified' {
@@ -67,24 +57,14 @@ export class SystemClient {
   }
 
   needsAttention(cursor?: string, signal?: AbortSignal) {
-    return this.transport.read(
-      NeedsAttentionPageSchema,
-      '/api/v1/needs-attention',
-      cursor === undefined ? undefined : { cursor },
-      signal,
-    );
+    return this.transport.read(NeedsAttentionPageSchema, '/api/v1/needs-attention', cursor === undefined ? undefined : { cursor }, signal);
   }
 
   async dismissNeedsAttention(issueId: string): Promise<void> {
-    await this.transport.enqueueCommand(`needs-attention:${issueId}`, () =>
-      this.transport.command('/api/v1/needs-attention/dismiss', { issueId }),
-    );
+    await this.transport.enqueueCommand(`needs-attention:${issueId}`, () => this.transport.command('/api/v1/needs-attention/dismiss', { issueId }));
   }
 
-  private clearSessionLoad(inFlight: {
-    generation: number;
-    request: Promise<ControlCenterSession>;
-  }): void {
+  private clearSessionLoad(inFlight: { generation: number; request: Promise<ControlCenterSession> }): void {
     if (this.sessionLoadInFlight === inFlight) this.sessionLoadInFlight = null;
   }
 }

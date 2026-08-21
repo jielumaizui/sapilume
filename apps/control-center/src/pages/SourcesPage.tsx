@@ -1,9 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  SourceLibraryResponseSchema,
-  type SourceFolder,
-  type SourceLibraryResponse,
-} from '@sapilume/core/control-center/sources-contract';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SourceLibraryResponseSchema, type SourceFolder, type SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { sourcesClient } from '../api/sources-client';
 import { commandErrorText } from '../api/command-error';
@@ -16,12 +12,7 @@ import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import {
-  cacheResponse,
-  purgeSessionCacheSpace,
-  readCachedResponse,
-  sessionCacheRevision,
-} from '../display-cache/read-model-cache';
+import { cacheResponse, purgeSessionCacheSpace, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
 import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
 import { globalReadState } from '../display-cache/global-read-state';
@@ -49,21 +40,21 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'sources');
   const convergenceRevision = useReadModelConvergenceRevision(data?.readModel.readiness ?? null);
-  const queryKey = [
-    kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all',
-    receivedAfter || 'start', receivedBefore || 'end',
-  ].join(':');
+  const queryKey = [kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all', receivedAfter || 'start', receivedBefore || 'end'].join(':');
   const resetKey = `${cacheRevision}:${queryKey}`;
   const lastResetKey = useRef<string | null>(null);
-  const sourceQuery = (cursor?: string) => ({
-    cursor,
-    sourceKind: kind || undefined,
-    coverageState: coverage || undefined,
-    folderId: folderId || undefined,
-    originAgentId: originAgentId || undefined,
-    receivedAfterMs: receivedAfter === '' ? undefined : Date.parse(receivedAfter),
-    receivedBeforeMs: receivedBefore === '' ? undefined : Date.parse(receivedBefore),
-  });
+  const sourceQuery = useCallback(
+    (cursor?: string) => ({
+      cursor,
+      sourceKind: kind || undefined,
+      coverageState: coverage || undefined,
+      folderId: folderId || undefined,
+      originAgentId: originAgentId || undefined,
+      receivedAfterMs: receivedAfter === '' ? undefined : Date.parse(receivedAfter),
+      receivedBeforeMs: receivedBefore === '' ? undefined : Date.parse(receivedBefore),
+    }),
+    [coverage, folderId, kind, originAgentId, receivedAfter, receivedBefore],
+  );
   const invalidateSourcesCache = async () => {
     if (session === null) return;
     try {
@@ -75,28 +66,30 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     await refresh().catch(() => undefined);
   };
 
-  const loadInitial = async (signal?: AbortSignal) => {
-    const epoch = requestEpoch.current;
-    setBusy(true);
-    setQueryError(null);
-    try {
-      if (session !== null) {
-        const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey)
-          .catch(() => null);
-        if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+  const loadInitial = useCallback(
+    async (signal?: AbortSignal) => {
+      const epoch = requestEpoch.current;
+      setBusy(true);
+      setQueryError(null);
+      try {
+        if (session !== null) {
+          const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey).catch(() => null);
+          if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+        }
+        const next = await sourcesClient.sources(sourceQuery(), signal);
+        if (epoch !== requestEpoch.current) return;
+        if (session !== null) {
+          void cacheResponse(session, 'sources', queryKey, next).catch(() => undefined);
+        }
+        setData(next);
+      } catch (failure) {
+        if (!signal?.aborted && epoch === requestEpoch.current) setQueryError(failure);
+      } finally {
+        if (epoch === requestEpoch.current) setBusy(false);
       }
-      const next = await sourcesClient.sources(sourceQuery(), signal);
-      if (epoch !== requestEpoch.current) return;
-      if (session !== null) {
-        void cacheResponse(session, 'sources', queryKey, next).catch(() => undefined);
-      }
-      setData(next);
-    } catch (failure) {
-      if (!signal?.aborted && epoch === requestEpoch.current) setQueryError(failure);
-    } finally {
-      if (epoch === requestEpoch.current) setBusy(false);
-    }
-  };
+    },
+    [queryKey, session, sourceQuery],
+  );
   const loadToIndex = async (targetIndex: number): Promise<boolean> => {
     const epoch = requestEpoch.current;
     if (data === null || targetIndex < data.rows.length) return true;
@@ -123,6 +116,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   };
 
   useEffect(() => {
+    void convergenceRevision;
     requestEpoch.current += 1;
     if (lastResetKey.current !== resetKey) {
       lastResetKey.current = resetKey;
@@ -131,10 +125,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [resetKey, convergenceRevision]);
+  }, [convergenceRevision, loadInitial, resetKey]);
   useEffect(() => {
     const controller = new AbortController();
-    void sourcesClient.sourceFolders(controller.signal)
+    void sourcesClient
+      .sourceFolders(controller.signal)
       .then((response) => setFolders(response.folders))
       .catch((failure) => !controller.signal.aborted && setQueryError(failure));
     return () => controller.abort();
@@ -160,9 +155,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     const paths = new Map<string, string>();
     for (const { folder } of folderOptions) {
       const parentPath = folder.parentFolderId === null ? null : paths.get(folder.parentFolderId);
-      paths.set(folder.folderId, parentPath === undefined || parentPath === null
-        ? folder.displayName
-        : `${parentPath} / ${folder.displayName}`);
+      paths.set(folder.folderId, parentPath === undefined || parentPath === null ? folder.displayName : `${parentPath} / ${folder.displayName}`);
     }
     return paths;
   }, [folderOptions]);
@@ -196,7 +189,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
       });
       setFolders((current) => [...current, created]);
       setNewFolderName('');
-    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+    } catch (failure) {
+      setCommandError(failure);
+    } finally {
+      setBusy(false);
+    }
   };
   const updateFolder = async () => {
     if (selectedFolder === undefined || editFolderName.trim().length === 0) return;
@@ -209,9 +206,13 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         displayName: editFolderName.trim(),
         expectedFolderRevision: selectedFolder.folderRevision,
       });
-      setFolders((current) => current.map((folder) => folder.folderId === updated.folderId ? updated : folder));
+      setFolders((current) => current.map((folder) => (folder.folderId === updated.folderId ? updated : folder)));
       await invalidateSourcesCache();
-    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+    } catch (failure) {
+      setCommandError(failure);
+    } finally {
+      setBusy(false);
+    }
   };
   const deleteFolder = async () => {
     if (selectedFolder === undefined) return;
@@ -223,32 +224,38 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         expectedFolderRevision: selectedFolder.folderRevision,
       });
       const parentFolderId = selectedFolder.parentFolderId;
-      setFolders((current) => current
-        .filter((folder) => folder.folderId !== selectedFolder.folderId)
-        .map((folder) => folder.parentFolderId === selectedFolder.folderId
-          ? { ...folder, parentFolderId }
-          : folder));
-      setData((current) => current === null ? null : {
-        ...current,
-        rows: current.rows.map((row) => row.folderId === selectedFolder.folderId
-          ? { ...row, folderId: parentFolderId }
-          : row),
-      });
+      setFolders((current) =>
+        current
+          .filter((folder) => folder.folderId !== selectedFolder.folderId)
+          .map((folder) => (folder.parentFolderId === selectedFolder.folderId ? { ...folder, parentFolderId } : folder)),
+      );
+      setData((current) =>
+        current === null
+          ? null
+          : {
+              ...current,
+              rows: current.rows.map((row) => (row.folderId === selectedFolder.folderId ? { ...row, folderId: parentFolderId } : row)),
+            },
+      );
       await invalidateSourcesCache();
       selectFolder(parentFolderId ?? '');
-    } catch (failure) { setCommandError(failure); } finally { setBusy(false); }
+    } catch (failure) {
+      setCommandError(failure);
+    } finally {
+      setBusy(false);
+    }
   };
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readState = globalReadState({ data, queryError, rowCount: rows.length });
   const readModel = data?.readModel ?? null;
-  const rowsVisible = readState.kind === 'ready-data'
-    || readState.kind === 'updating'
-    || readState.kind === 'degraded';
+  const rowsVisible = readState.kind === 'ready-data' || readState.kind === 'updating' || readState.kind === 'degraded';
   if (session === null) return null;
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={t('sourcesDescription', locale)} />
-      {readModel === null ? null : <SpaceDeliveryBanner kind="sources" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />}
+      {readModel === null ? null : (
+        <SpaceDeliveryBanner kind="sources" locale={locale} visibleCount={rows.length} readiness={readModel.readiness} backlogCount={readModel.backlogCount} />
+      )}
       <section
         className={space.layout}
         aria-label={title}
@@ -257,7 +264,8 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
       >
         <aside className={space.rail}>
           <div className={space.filters}>
-            <label><span className={space.muted}>{t('sourcesTitle', locale)}</span>
+            <label>
+              <span className={space.muted}>{t('sourcesTitle', locale)}</span>
               <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
                 <option value="">{t('sourcesTitle', locale)}</option>
                 <option value="AGENT_CONVERSATION">{t('sourceConversation', locale)}</option>
@@ -266,7 +274,8 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                 <option value="USER_COMMAND">User command</option>
               </select>
             </label>
-            <label><span className={space.muted}>{t('sourceCoverageFilter', locale)}</span>
+            <label>
+              <span className={space.muted}>{t('sourceCoverageFilter', locale)}</span>
               <select value={coverage} onChange={(event) => setCoverage(event.target.value as typeof coverage)}>
                 <option value="">{t('sourceCoverageAll', locale)}</option>
                 <option value="WAITING">{t('sourceWaiting', locale)}</option>
@@ -274,50 +283,58 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                 <option value="FAILED">{t('sourceFailed', locale)}</option>
               </select>
             </label>
-            <label><span className={space.muted}>{locale === 'zh' ? '文件夹' : 'Folder'}</span>
+            <label>
+              <span className={space.muted}>{locale === 'zh' ? '文件夹' : 'Folder'}</span>
               <select value={folderId} onChange={(event) => selectFolder(event.target.value)}>
                 <option value="">{locale === 'zh' ? '全部来源' : 'All Sources'}</option>
                 {folderOptions.map(({ folder, depth }) => (
                   <option key={folder.folderId} value={folder.folderId}>
-                    {'— '.repeat(depth)}{folder.displayName}
+                    {'— '.repeat(depth)}
+                    {folder.displayName}
                   </option>
                 ))}
               </select>
             </label>
-            <label><span className={space.muted}>Agent</span>
+            <label>
+              <span className={space.muted}>Agent</span>
               <select value={originAgentId} onChange={(event) => setOriginAgentId(event.target.value)}>
                 <option value="">{locale === 'zh' ? '全部 Agent' : 'All Agents'}</option>
                 {session.agents.filter(hasAgentProvider).map((agent) => (
-                  <option
-                    key={agent.provider.agentRegistrationId}
-                    value={agent.provider.agentRegistrationId}
-                  >{agent.displayName}</option>
+                  <option key={agent.provider.agentRegistrationId} value={agent.provider.agentRegistrationId}>
+                    {agent.displayName}
+                  </option>
                 ))}
               </select>
             </label>
-            <label><span className={space.muted}>{locale === 'zh' ? '接收时间起点' : 'Received after'}</span>
+            <label>
+              <span className={space.muted}>{locale === 'zh' ? '接收时间起点' : 'Received after'}</span>
               <input type="datetime-local" value={receivedAfter} onChange={(event) => setReceivedAfter(event.target.value)} />
             </label>
-            <label><span className={space.muted}>{locale === 'zh' ? '接收时间终点' : 'Received before'}</span>
+            <label>
+              <span className={space.muted}>{locale === 'zh' ? '接收时间终点' : 'Received before'}</span>
               <input type="datetime-local" value={receivedBefore} onChange={(event) => setReceivedBefore(event.target.value)} />
             </label>
-            <label><span className={space.muted}>{locale === 'zh' ? '新文件夹名称' : 'New folder name'}</span>
+            <label>
+              <span className={space.muted}>{locale === 'zh' ? '新文件夹名称' : 'New folder name'}</span>
               <input value={newFolderName} maxLength={512} onChange={(event) => setNewFolderName(event.target.value)} />
             </label>
             <button type="button" disabled={busy || newFolderName.trim().length === 0} onClick={() => void createFolder()}>
-              {locale === 'zh' ? (folderId ? '新建子文件夹' : '新建文件夹') : (folderId ? 'New child' : 'New folder')}
+              {locale === 'zh' ? (folderId ? '新建子文件夹' : '新建文件夹') : folderId ? 'New child' : 'New folder'}
             </button>
             {selectedFolder === undefined ? null : (
               <>
-                <label><span className={space.muted}>{locale === 'zh' ? '名称' : 'Name'}</span>
+                <label>
+                  <span className={space.muted}>{locale === 'zh' ? '名称' : 'Name'}</span>
                   <input value={editFolderName} maxLength={512} onChange={(event) => setEditFolderName(event.target.value)} />
                 </label>
-                <label><span className={space.muted}>{locale === 'zh' ? '上级文件夹' : 'Parent folder'}</span>
+                <label>
+                  <span className={space.muted}>{locale === 'zh' ? '上级文件夹' : 'Parent folder'}</span>
                   <select value={folderParentId} onChange={(event) => setFolderParentId(event.target.value)}>
                     <option value="">{locale === 'zh' ? '顶层' : 'Top level'}</option>
                     {validParentFolders.map(({ folder, depth }) => (
                       <option key={folder.folderId} value={folder.folderId}>
-                        {'— '.repeat(depth)}{folder.displayName}
+                        {'— '.repeat(depth)}
+                        {folder.displayName}
                       </option>
                     ))}
                   </select>
@@ -333,7 +350,9 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           </div>
         </aside>
         <div className={space.stage}>
-          {readState.kind === 'failed' ? <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p> : null}
+          {readState.kind === 'failed' ? (
+            <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
+          ) : null}
           {commandError !== null ? <p role="alert">{commandErrorText(commandError, locale)}</p> : null}
           {cacheError !== null ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p> : null}
           {data?.exactQuoteReadiness === 'UPDATING' ? (
@@ -344,33 +363,43 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           ) : null}
           {readState.kind === 'loading' ? <p role="status">{t('cognitionLoading', locale)}</p> : null}
           {readState.kind === 'ready-empty' ? <p>{t('cognitionEmptySources', locale)}</p> : null}
-          {rowsVisible ? <VirtualWindow
-            items={rows}
-            rowHeight={92}
-            viewportHeight={520}
-            ariaLabel={locale === 'zh' ? '来源列表' : 'Sources list'}
-            totalCount={data?.totalCount ?? rows.length}
-            loadToIndex={loadToIndex}
-            itemKey={(row) => row.sourceId}
-            renderRow={(row, _index, focus) => (
-              <button {...focus} type="button" className={space.rowButton} onClick={(event) => openInspector({ kind: 'source', id: row.sourceId }, event.currentTarget)}>
-                <strong>{row.displayName ?? row.sourceKind}</strong>
-                <span className={space.rowMeta}>{new Date(row.receivedAtMs).toLocaleString(locale)} · {row.latestRevisionKind}</span>
-                <span className={space.rowMeta}>{(row.folderId === null ? null : folderPaths.get(row.folderId)) ?? (locale === 'zh' ? '未归档' : 'Unfiled')} · {row.lifecycleState} · {row.coverageState} · {row.evidenceSpanCount} spans</span>
-              </button>
-            )}
-          /> : null}
+          {rowsVisible ? (
+            <VirtualWindow
+              items={rows}
+              rowHeight={92}
+              viewportHeight={520}
+              ariaLabel={locale === 'zh' ? '来源列表' : 'Sources list'}
+              totalCount={data?.totalCount ?? rows.length}
+              loadToIndex={loadToIndex}
+              itemKey={(row) => row.sourceId}
+              renderRow={(row, _index, focus) => (
+                <button
+                  {...focus}
+                  type="button"
+                  className={space.rowButton}
+                  onClick={(event) => openInspector({ kind: 'source', id: row.sourceId }, event.currentTarget)}
+                >
+                  <strong>{row.displayName ?? row.sourceKind}</strong>
+                  <span className={space.rowMeta}>
+                    {new Date(row.receivedAtMs).toLocaleString(locale)} · {row.latestRevisionKind}
+                  </span>
+                  <span className={space.rowMeta}>
+                    {(row.folderId === null ? null : folderPaths.get(row.folderId)) ?? (locale === 'zh' ? '未归档' : 'Unfiled')} · {row.lifecycleState} ·{' '}
+                    {row.coverageState} · {row.evidenceSpanCount} spans
+                  </span>
+                </button>
+              )}
+            />
+          ) : null}
           {busy ? <p className={space.muted}>{t('cognitionLoading', locale)}</p> : null}
         </div>
       </section>
       <ConversationHistoryPanel
         locale={locale}
-        agents={session.agents
-          .filter(hasAgentProvider)
-          .map((agent) => ({
-            agentRegistrationId: agent.provider.agentRegistrationId,
-            displayName: agent.displayName,
-          }))}
+        agents={session.agents.filter(hasAgentProvider).map((agent) => ({
+          agentRegistrationId: agent.provider.agentRegistrationId,
+          displayName: agent.displayName,
+        }))}
       />
       <DirectorySyncPanel locale={locale} />
     </div>

@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  BACKUP_FORMAT_VERSION,
-  BACKUP_KEY_ACCOUNT,
-  BACKUP_MAGIC,
-  BACKUP_PAYLOAD_KIND,
-  BACKUP_SCHEMA_FAMILY,
-} from './backup-archive.js';
+import { BACKUP_FORMAT_VERSION, BACKUP_KEY_ACCOUNT, BACKUP_MAGIC, BACKUP_PAYLOAD_KIND, BACKUP_SCHEMA_FAMILY } from './backup-archive.js';
 
 describe('global backup wire identity', () => {
   it('has one exact SAPBK02 global runtime family and versioned key slot', () => {

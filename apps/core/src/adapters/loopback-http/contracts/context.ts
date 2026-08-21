@@ -28,26 +28,29 @@ const ContextReasonCodeViewSchema = z.enum([
   'QUERY_TRUNCATED',
 ]);
 
-export const ContextEvidenceSpanResponseSchema = z.object({
-  evidenceSpanId: z.string().min(1),
-  sourceRevisionId: z.string().min(1),
-  sourceId: z.string().min(1),
-  revisionSeq: z.number().int().positive(),
-  fragmentOrdinal: z.number().int().nonnegative(),
-  role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']),
-  linkRole: z.enum(['BASIS', 'COMMENT', 'CONTEXT', 'RELATION']),
-  linkOrdinal: z.number().int().nonnegative(),
-  startUtf8Byte: z.number().int().nonnegative(),
-  endUtf8Byte: z.number().int().positive(),
-  quoteSha256: z.string().regex(/^[0-9a-f]{64}$/u),
-  lineStart: z.number().int().positive().nullable(),
-  lineEnd: z.number().int().positive().nullable(),
-}).strict().refine((span) => span.endUtf8Byte > span.startUtf8Byte &&
-  (span.lineStart === null ? span.lineEnd === null : span.lineEnd !== null && span.lineEnd >= span.lineStart));
+export const ContextEvidenceSpanResponseSchema = z
+  .object({
+    evidenceSpanId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    sourceId: z.string().min(1),
+    revisionSeq: z.number().int().positive(),
+    fragmentOrdinal: z.number().int().nonnegative(),
+    role: z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']),
+    linkRole: z.enum(['BASIS', 'COMMENT', 'CONTEXT', 'RELATION']),
+    linkOrdinal: z.number().int().nonnegative(),
+    startUtf8Byte: z.number().int().nonnegative(),
+    endUtf8Byte: z.number().int().positive(),
+    quoteSha256: z.string().regex(/^[0-9a-f]{64}$/u),
+    lineStart: z.number().int().positive().nullable(),
+    lineEnd: z.number().int().positive().nullable(),
+  })
+  .strict()
+  .refine(
+    (span) =>
+      span.endUtf8Byte > span.startUtf8Byte && (span.lineStart === null ? span.lineEnd === null : span.lineEnd !== null && span.lineEnd >= span.lineStart),
+  );
 
-export const PackagedContextEvidenceSpansResponseSchema = z.array(ContextEvidenceSpanResponseSchema)
-  .min(1)
-  .max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX);
+export const PackagedContextEvidenceSpansResponseSchema = z.array(ContextEvidenceSpanResponseSchema).min(1).max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX);
 
 export const EvidenceAnswerResponseSchema = EvidenceAnswerSchema;
 
@@ -74,59 +77,66 @@ const ContextPackItemResponseSchema = z.discriminatedUnion('evidenceState', [
   }).strict(),
 ]);
 
-export const ContextPackExplanationResponseSchema = z.object({
-  packId: z.string().min(1),
-  packIdentity: z.string().min(1),
-  runId: z.string().min(1),
-  nativeTurnId: z.string().min(1),
-  evaluatedAtMs: z.number().int().nonnegative(),
-  status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
-  truncated: z.boolean(),
-  retrievalTrace: RetrievalTraceResponseSchema,
-  evidenceAnswer: z.union([
-    EvidenceAnswerResponseSchema,
-    z.object({ kind: z.literal('UNAVAILABLE_HISTORICAL') }).strict(),
-  ]),
-  decisions: z.array(z.object({
-    cognitionId: z.string().min(1).nullable(),
-    cognitiveRevisionId: z.string().min(1).nullable(),
-    outcome: z.enum(['INCLUDED', 'EXCLUDED']),
-    reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
-    item: ContextPackItemResponseSchema.nullable(),
-  }).strict()).max(100),
-}).strict().superRefine((explanation, context) => {
-  if (
-    explanation.evidenceAnswer.kind !== 'EVIDENCE_LIST_ONLY' &&
-    explanation.evidenceAnswer.kind !== 'UNAVAILABLE_HISTORICAL' &&
-    explanation.evidenceAnswer.retrievalMode !== evidenceAnswerRetrievalMode(explanation.retrievalTrace)
-  ) {
-    context.addIssue({
-      code: 'custom', path: ['evidenceAnswer', 'retrievalMode'],
-      message: 'answer retrieval mode does not match the frozen trace',
-    });
-  }
-  if (explanation.evidenceAnswer.kind !== 'ANSWER') return;
-  const evidenceSpanIds = new Set(explanation.decisions.flatMap(({ item }) =>
-    item?.evidenceState === 'PACKAGED'
-      ? item.evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId)
-      : []));
-  for (const [claimIndex, claim] of explanation.evidenceAnswer.claims.entries()) {
-    for (const [citationIndex, evidenceSpanId] of claim.evidenceSpanIds.entries()) {
-      if (!evidenceSpanIds.has(evidenceSpanId)) context.addIssue({
+export const ContextPackExplanationResponseSchema = z
+  .object({
+    packId: z.string().min(1),
+    packIdentity: z.string().min(1),
+    runId: z.string().min(1),
+    nativeTurnId: z.string().min(1),
+    evaluatedAtMs: z.number().int().nonnegative(),
+    status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
+    truncated: z.boolean(),
+    retrievalTrace: RetrievalTraceResponseSchema,
+    evidenceAnswer: z.union([EvidenceAnswerResponseSchema, z.object({ kind: z.literal('UNAVAILABLE_HISTORICAL') }).strict()]),
+    decisions: z
+      .array(
+        z
+          .object({
+            cognitionId: z.string().min(1).nullable(),
+            cognitiveRevisionId: z.string().min(1).nullable(),
+            outcome: z.enum(['INCLUDED', 'EXCLUDED']),
+            reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
+            item: ContextPackItemResponseSchema.nullable(),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict()
+  .superRefine((explanation, context) => {
+    if (
+      explanation.evidenceAnswer.kind !== 'EVIDENCE_LIST_ONLY' &&
+      explanation.evidenceAnswer.kind !== 'UNAVAILABLE_HISTORICAL' &&
+      explanation.evidenceAnswer.retrievalMode !== evidenceAnswerRetrievalMode(explanation.retrievalTrace)
+    ) {
+      context.addIssue({
         code: 'custom',
-        path: ['evidenceAnswer', 'claims', claimIndex, 'evidenceSpanIds', citationIndex],
-        message: 'answer citation is absent from the frozen Context evidence',
+        path: ['evidenceAnswer', 'retrievalMode'],
+        message: 'answer retrieval mode does not match the frozen trace',
       });
     }
-  }
-});
+    if (explanation.evidenceAnswer.kind !== 'ANSWER') return;
+    const evidenceSpanIds = new Set(
+      explanation.decisions.flatMap(({ item }) => (item?.evidenceState === 'PACKAGED' ? item.evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId) : [])),
+    );
+    for (const [claimIndex, claim] of explanation.evidenceAnswer.claims.entries()) {
+      for (const [citationIndex, evidenceSpanId] of claim.evidenceSpanIds.entries()) {
+        if (!evidenceSpanIds.has(evidenceSpanId))
+          context.addIssue({
+            code: 'custom',
+            path: ['evidenceAnswer', 'claims', claimIndex, 'evidenceSpanIds', citationIndex],
+            message: 'answer citation is absent from the frozen Context evidence',
+          });
+      }
+    }
+  });
 export type ContextPackExplanationResponse = z.infer<typeof ContextPackExplanationResponseSchema>;
 
 export const EvidenceAnswerQualificationStatusResponseSchema = EvidenceQaQualificationStatusSchema;
-export type EvidenceAnswerQualificationStatusResponse = z.infer<
-  typeof EvidenceAnswerQualificationStatusResponseSchema
->;
+export type EvidenceAnswerQualificationStatusResponse = z.infer<typeof EvidenceAnswerQualificationStatusResponseSchema>;
 
-export const EvidenceAnswerQualificationCommandSchema = z.object({
-  modelIdentityKind: EvidenceAnswerModelIdentityKindSchema,
-}).strict();
+export const EvidenceAnswerQualificationCommandSchema = z
+  .object({
+    modelIdentityKind: EvidenceAnswerModelIdentityKindSchema,
+  })
+  .strict();

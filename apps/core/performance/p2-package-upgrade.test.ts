@@ -26,7 +26,9 @@ import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from '../sr
 import { attestStableCoreActivation } from '../src/composition/lifecycle-activation.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 const invalid = (detail: string): Error => new Error(detail);
 
 class BarrierTimingStore extends InstallationLifecycleStore {
@@ -43,20 +45,51 @@ class BarrierTimingStore extends InstallationLifecycleStore {
 }
 
 class PerformanceService implements CoreServiceController {
-  readonly serviceKind = process.platform === 'win32' ? 'windows-task' as const : 'macos-launch-agent' as const;
+  readonly serviceKind = process.platform === 'win32' ? ('windows-task' as const) : ('macos-launch-agent' as const);
   readonly serviceId = 'com.sapilume.package-upgrade-test';
   readonly definitionPath: string;
-  constructor(root: string) { this.definitionPath = join(root, 'control', 'package-service'); }
-  renderDefinition(): string { return 'stable-package-service'; }
-  readInstalledDefinition(): string { return 'stable-package-service'; }
-  install(): Promise<void> { return Promise.resolve(); } kickstart(): Promise<void> { return Promise.resolve(); }
-  unload(): Promise<void> { return Promise.resolve(); } removeDefinition(): void {}
-  uninstall(): Promise<void> { return Promise.resolve(); } isLoaded(): Promise<boolean> { return Promise.resolve(true); }
-  loadedPid(): Promise<number> { return Promise.resolve(process.pid); } ownsRuntime(): Promise<boolean> { return Promise.resolve(true); }
-  uninstallRecoveryAction(): string { return 'test'; }
+  constructor(root: string) {
+    this.definitionPath = join(root, 'control', 'package-service');
+  }
+  renderDefinition(): string {
+    return 'stable-package-service';
+  }
+  readInstalledDefinition(): string {
+    return 'stable-package-service';
+  }
+  install(): Promise<void> {
+    return Promise.resolve();
+  }
+  kickstart(): Promise<void> {
+    return Promise.resolve();
+  }
+  unload(): Promise<void> {
+    return Promise.resolve();
+  }
+  removeDefinition(): void {}
+  uninstall(): Promise<void> {
+    return Promise.resolve();
+  }
+  isLoaded(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  loadedPid(): Promise<number> {
+    return Promise.resolve(process.pid);
+  }
+  ownsRuntime(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  uninstallRecoveryAction(): string {
+    return 'test';
+  }
 }
 
-const serviceDescriptor: CoreServiceDescriptor = { programArguments: [], environment: {}, stdoutPath: '', stderrPath: '' };
+const serviceDescriptor: CoreServiceDescriptor = {
+  programArguments: [],
+  environment: {},
+  stdoutPath: '',
+  stderrPath: '',
+};
 
 describe('P2-06F package upgrade performance', () => {
   it('keeps a 1000-entry authenticated package and real candidate migration bounded', async () => {
@@ -74,14 +107,26 @@ describe('P2-06F package upgrade performance', () => {
     const files = [...productionFiles, ...filler];
     expect(files).toHaveLength(1_000);
     const contract = developmentExecutableContract({
-      platform: process.platform, arch: process.arch,
-      files: files.map(({ path, content, modeClass }) => ({ path, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), modeClass })),
+      platform: process.platform,
+      arch: process.arch,
+      files: files.map(({ path, content, modeClass }) => ({
+        path,
+        bytes: content.length,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        modeClass,
+      })),
     });
     const packageRoot = join(installation, 'package');
     mkdirSync(packageRoot, { mode: 0o700 });
     const built = writeSapkgTestPackage({
-      root: packageRoot, files,
-      manifest: { platform: process.platform, arch: process.arch, buildIdentity: contract.buildIdentity, uiRootRelative: 'control-center' },
+      root: packageRoot,
+      files,
+      manifest: {
+        platform: process.platform,
+        arch: process.arch,
+        buildIdentity: contract.buildIdentity,
+        uiRootRelative: 'control-center',
+      },
     });
     const rssBefore = process.memoryUsage().rss;
     const verifyStarted = performance.now();
@@ -90,8 +135,10 @@ describe('P2-06F package upgrade performance', () => {
     const executableGenerationId = randomUUID();
     const materializeStarted = performance.now();
     const executable = materializeVerifiedSapkg01({
-      packagePath: built.packagePath, verifiedPackage: verified,
-      executableGenerationsRoot: join(installation, 'generations', 'executable'), executableGenerationId,
+      packagePath: built.packagePath,
+      verifiedPackage: verified,
+      executableGenerationsRoot: join(installation, 'generations', 'executable'),
+      executableGenerationId,
     });
     const packageMaterializeMs = performance.now() - materializeStarted;
     const dataGenerationId = randomUUID();
@@ -100,42 +147,85 @@ describe('P2-06F package upgrade performance', () => {
     const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
     runMigrations(database, defaultMigrationsDir);
     const activePairBindingId = randomBytes(32).toString('hex');
-    database.run(`INSERT INTO app_installations
+    database.run(
+      `INSERT INTO app_installations
       (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
-      VALUES (?, ?, ?, ?, ?)`, randomUUID(), 43119, 1, randomUUID(), activePairBindingId);
+      VALUES (?, ?, ?, ?, ?)`,
+      randomUUID(),
+      43119,
+      1,
+      randomUUID(),
+      activePairBindingId,
+    );
     database.disableWriteAheadLog();
     database.close();
     const pair = ActivePairSchema.parse({
-      pairId: randomUUID(), executableGenerationId, dataGenerationId, activePairBindingId,
-      executableRoot: executable.root, executableRootIdentity: executable.rootIdentity,
-      dataDir, dataDirIdentity: rootIdentityV1(dataDir, invalid, process.platform),
+      pairId: randomUUID(),
+      executableGenerationId,
+      dataGenerationId,
+      activePairBindingId,
+      executableRoot: executable.root,
+      executableRootIdentity: executable.rootIdentity,
+      dataDir,
+      dataDirIdentity: rootIdentityV1(dataDir, invalid, process.platform),
       entrypointRelative: built.manifest.entrypointRelative,
       entrypointDigest: built.manifest.entries.find(({ path }) => path === built.manifest.entrypointRelative)!.sha256,
-      uiRootRelative: built.manifest.uiRootRelative, executableInventoryDigest: executable.inventoryDigest,
-      buildIdentity: built.manifest.buildIdentity, provenance: 'TEST_SIGNED_ISOLATED', platform: process.platform, arch: process.arch,
-      schemaFamily: built.manifest.databaseSchema.family, schemaVersion: built.manifest.databaseSchema.output, restoreEpoch: 0,
+      uiRootRelative: built.manifest.uiRootRelative,
+      executableInventoryDigest: executable.inventoryDigest,
+      buildIdentity: built.manifest.buildIdentity,
+      provenance: 'TEST_SIGNED_ISOLATED',
+      platform: process.platform,
+      arch: process.arch,
+      schemaFamily: built.manifest.databaseSchema.family,
+      schemaVersion: built.manifest.databaseSchema.output,
+      restoreEpoch: 0,
     });
     const isolatedTempRoot = join(installation, 'candidate-temp');
     mkdirSync(isolatedTempRoot, { mode: 0o700 });
-    const stableRuntimeNodePath = join(repoRoot, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`, 'runtime', process.platform === 'win32' ? 'node.exe' : 'bin/node');
+    const stableRuntimeNodePath = join(
+      repoRoot,
+      '.sapilume-toolchains',
+      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
+      'runtime',
+      process.platform === 'win32' ? 'node.exe' : 'bin/node',
+    );
     const operationId = randomUUID();
-    const migrationPlanDigest = createHash('sha256').update(Buffer.from(canonicalJsonScj1(built.manifest.migrationPlan), 'utf8')).digest('hex');
+    const migrationPlanDigest = createHash('sha256')
+      .update(Buffer.from(canonicalJsonScj1(built.manifest.migrationPlan), 'utf8'))
+      .digest('hex');
     const candidateEntry = built.manifest.entries.find(({ path }) => path === built.manifest.candidateAttestationEntrypointRelative)!;
     const common = {
-      stableRuntimeNodePath, isolatedTempRoot, operationId, pair, packageDigest: verified.packageDigest, migrationPlanDigest,
+      stableRuntimeNodePath,
+      isolatedTempRoot,
+      operationId,
+      pair,
+      packageDigest: verified.packageDigest,
+      migrationPlanDigest,
       candidateAttestationEntrypointRelative: built.manifest.candidateAttestationEntrypointRelative,
       candidateAttestationEntrypointDigest: candidateEntry.sha256,
     };
     const migrateStarted = performance.now();
-    await runPackageCandidateAttestation({ ...common, phase: 'MIGRATE', challenge: randomBytes(32).toString('base64url') });
+    await runPackageCandidateAttestation({
+      ...common,
+      phase: 'MIGRATE',
+      challenge: randomBytes(32).toString('base64url'),
+    });
     const candidateMigrationMs = performance.now() - migrateStarted;
     const attestStarted = performance.now();
-    await runPackageCandidateAttestation({ ...common, phase: 'ATTEST', challenge: randomBytes(32).toString('base64url') });
+    await runPackageCandidateAttestation({
+      ...common,
+      phase: 'ATTEST',
+      challenge: randomBytes(32).toString('base64url'),
+    });
     const candidateAttestationMs = performance.now() - attestStarted;
     const receipt = {
-      schema: 'P2_06F_PACKAGE_PERFORMANCE_V1', corpus: files.length,
-      packageBytes: verified.packageBytes, packageVerifyMs, packageMaterializeMs,
-      candidateMigrationMs, candidateAttestationMs,
+      schema: 'P2_06F_PACKAGE_PERFORMANCE_V1',
+      corpus: files.length,
+      packageBytes: verified.packageBytes,
+      packageVerifyMs,
+      packageMaterializeMs,
+      candidateMigrationMs,
+      candidateAttestationMs,
       candidatePreparationMs: packageMaterializeMs + candidateMigrationMs + candidateAttestationMs,
       rssDeltaBytes: Math.max(0, process.memoryUsage().rss - rssBefore),
     };
@@ -175,14 +265,29 @@ describe('P2-06F package upgrade performance', () => {
     scenario.liveDatabase.close();
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET'] as const) {
-      stable = writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-        control: stable.launcherControl, transition, nowMs: Date.now(),
-      }), scenario.baton);
+      stable = writeStableLauncherStoreFile(
+        scenario.store.path,
+        stable.launcherControl.storeRevision,
+        applyStableLauncherTransition({
+          control: stable.launcherControl,
+          transition,
+          nowMs: Date.now(),
+        }),
+        scenario.baton,
+      );
     }
     const attemptId = randomUUID();
-    writeStableLauncherStoreFile(scenario.store.path, stable.launcherControl.storeRevision, applyStableLauncherTransition({
-      control: stable.launcherControl, transition: 'WRITE_TARGET_INTENT', nowMs: Date.now(), attemptId,
-    }), scenario.baton);
+    writeStableLauncherStoreFile(
+      scenario.store.path,
+      stable.launcherControl.storeRevision,
+      applyStableLauncherTransition({
+        control: stable.launcherControl,
+        transition: 'WRITE_TARGET_INTENT',
+        nowMs: Date.now(),
+        attemptId,
+      }),
+      scenario.baton,
+    );
     await attestStableCoreActivation({
       storePath: scenario.store.path,
       generationsRoot: join(scenario.installationRoot, 'generations'),

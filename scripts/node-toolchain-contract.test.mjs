@@ -19,10 +19,7 @@ test('freezes the sole C pre-wire runtime and its darwin-arm64 source artifact',
     sha256: '3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94',
     url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.xz',
   });
-  assert.equal(
-    toolchainDirectoryName('darwin', 'arm64'),
-    'node-v24.19.0-pnpm-10.30.3-darwin-arm64',
-  );
+  assert.equal(toolchainDirectoryName('darwin', 'arm64'), 'node-v24.19.0-pnpm-10.30.3-darwin-arm64');
 });
 
 test('rejects an unplanned platform or architecture instead of falling back to PATH', () => {
@@ -33,10 +30,7 @@ test('rejects an unplanned platform or architecture instead of falling back to P
 test('maps the only supported platform runtime layouts without a shared fallback', () => {
   assert.equal(runtimeNodeRelativePath('darwin'), 'runtime/bin/node');
   assert.equal(runtimeNodeRelativePath('win32'), 'runtime/node.exe');
-  assert.equal(
-    nodeArtifactFor('win32', 'arm64').url,
-    'https://nodejs.org/dist/v24.19.0/node-v24.19.0-win-arm64.zip',
-  );
+  assert.equal(nodeArtifactFor('win32', 'arm64').url, 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-win-arm64.zip');
   assert.equal(PNPM_ARTIFACT.url, 'https://registry.npmjs.org/pnpm/-/pnpm-10.30.3.tgz');
   assert.throws(() => runtimeNodeRelativePath('linux'), /unsupported Node toolchain platform/u);
 });
@@ -48,9 +42,15 @@ test('writes the toolchain inventory in its one fixed SCJ1 field order', () => {
     runtimeFiles: [{ path: 'runtime/bin/node', bytes: 1, modeClass: 'EXECUTABLE_0755', sha256: 'a'.repeat(64) }],
     pnpmFiles: [{ path: 'pnpm/bin/pnpm.cjs', bytes: 2, modeClass: 'REGULAR_0644', sha256: 'b'.repeat(64) }],
   });
+  const expected = JSON.stringify({
+    arch: 'arm64',
+    nodeVersion: '24.19.0',
+    platform: 'darwin',
+    pnpmFiles: [{ bytes: 2, modeClass: 'REGULAR_0644', path: 'pnpm/bin/pnpm.cjs', sha256: 'b'.repeat(64) }],
+    pnpmVersion: '10.30.3',
+    runtimeFiles: [{ bytes: 1, modeClass: 'EXECUTABLE_0755', path: 'runtime/bin/node', sha256: 'a'.repeat(64) }],
+    schema: 'NODE_TOOLCHAIN_INVENTORY_V1',
+  });
 
-  assert.equal(
-    bytes.toString('utf8'),
-    `{"arch":"arm64","nodeVersion":"24.19.0","platform":"darwin","pnpmFiles":[{"bytes":2,"modeClass":"REGULAR_0644","path":"pnpm/bin/pnpm.cjs","sha256":"${'b'.repeat(64)}"}],"pnpmVersion":"10.30.3","runtimeFiles":[{"bytes":1,"modeClass":"EXECUTABLE_0755","path":"runtime/bin/node","sha256":"${'a'.repeat(64)}"}],"schema":"NODE_TOOLCHAIN_INVENTORY_V1"}`,
-  );
+  assert.equal(bytes.toString('utf8'), expected);
 });

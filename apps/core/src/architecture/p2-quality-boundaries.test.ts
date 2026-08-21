@@ -29,9 +29,7 @@ describe('P2-03E cognition milestone boundaries', () => {
     const hive = read('apps/core/src/support/read-models/cognition-hive-read-model.ts');
     const workshop = read('apps/core/src/support/read-models/cognition-workshop-read-model.ts');
     const moc = read('apps/core/src/support/read-models/cognition-moc-read-model.ts');
-    const organizationContract = read(
-      'apps/core/src/modules/cognition/cognition-organization-contract.ts',
-    );
+    const organizationContract = read('apps/core/src/modules/cognition/cognition-organization-contract.ts');
     const organizationStore = read('apps/core/src/adapters/sqlite/cognition-organization-store.ts');
     const qualityStore = read('apps/core/src/adapters/sqlite/cognition-quality-store.ts');
     const qualityModel = read('apps/core/src/adapters/sqlite/cognition-quality-store-model.ts');
@@ -41,17 +39,14 @@ describe('P2-03E cognition milestone boundaries', () => {
     expect(support).toContain('pageOpen(input:');
     expect(support).toContain('LIMIT ?`');
     expect(server).toContain('needsAttention: options.needsAttention.pageOpen()');
-    expect(userControl.match(/needsAttention: options\.needsAttention\.pageOpen\(\)/gu))
-      .toHaveLength(2);
+    expect(userControl.match(/needsAttention: options\.needsAttention\.pageOpen\(\)/gu)).toHaveLength(2);
     expect(routes).toContain("app.get('/api/v1/needs-attention'");
     expect(readModelStore).toContain("for (const space of ['hive', 'garden'] as const)");
     expect(readModelStore).toContain("!['garden', 'hive'].includes(input.space)");
-    expect(hive).toContain(
-      'LEFT JOIN cg_quality_cognition_summary AS quality\n         ON quality.cognition_id = cognition.cognition_id',
-    );
+    expect(hive).toContain('LEFT JOIN cg_quality_cognition_summary AS quality\n         ON quality.cognition_id = cognition.cognition_id');
     expect(hive).not.toContain('CROSS JOIN cg_quality_finding_versions AS finding');
-    expect(hive).toContain("import { cognitionFreshness }");
-    expect(hive).toContain('freshnessStatus: cognitionFreshness({');
+    expect(hive).toContain('import { cognitionFreshness }');
+    expect(hive).toMatch(/freshnessStatus:\s*cognitionFreshness\(\s*\{/u);
     expect(hive).not.toContain('WHEN finding.active_from_ms');
     expect(workshop).toContain("selected.value ->> '$.findingVersion'");
     expect(workshop).toContain('ON CONFLICT(finding_key, finding_version) DO NOTHING');
@@ -61,13 +56,9 @@ describe('P2-03E cognition milestone boundaries', () => {
     expect(qualityModel).not.toContain('function canonicalJson');
     expect(receiptBinding).toContain('CREATE UNIQUE INDEX cg_model_calls_operation_round');
     expect(receiptBinding).toContain('cg_interpretations_model_receipt_binding_insert');
-    expect(migration).toContain(
-      'ON app_needs_attention (state, updated_at_ms DESC, issue_id DESC)',
-    );
+    expect(migration).toContain('ON app_needs_attention (state, updated_at_ms DESC, issue_id DESC)');
     expect(migration).toContain('CREATE TABLE app_needs_attention_generation');
-    expect(migration).toContain(
-      "CHECK (status <> 'scheduled' OR projection_kind IN ('HIVE', 'GARDEN'))",
-    );
+    expect(migration).toContain("CHECK (status <> 'scheduled' OR projection_kind IN ('HIVE', 'GARDEN'))");
     expect(migration).not.toContain('app_projection_work_hive_cognition_unclaimed');
     expect(migration).not.toContain('app_projection_work_owner_pending');
     expect(migration).toContain('CREATE TABLE cg_quality_finding_heads');
@@ -82,7 +73,6 @@ describe('P2-03E cognition milestone boundaries', () => {
     expect(organizationContract).not.toContain('recordMoc');
     expect(organizationStore).toContain('private scheduleMocTopicProjection(');
     expect(organizationStore).toContain('private scheduleMocCollectionProjections(');
-    expect(productionSources().filter((path) => readFileSync(path, 'utf8').includes('.listOpen(')))
-      .toEqual([]);
+    expect(productionSources().filter((path) => readFileSync(path, 'utf8').includes('.listOpen('))).toEqual([]);
   });
 });

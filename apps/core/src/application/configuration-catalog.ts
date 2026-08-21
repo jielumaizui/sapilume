@@ -5,11 +5,7 @@ import {
   FILE_MAX_SIZE_MIB_MIN,
 } from '../modules/source-evidence/source-evidence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import {
-  ConfigurationRevisionConflict,
-  ConfigurationValueInvalid,
-  type ConfigurationRevisionRecord,
-} from './configuration-store.js';
+import { ConfigurationRevisionConflict, ConfigurationValueInvalid, type ConfigurationRevisionRecord } from './configuration-store.js';
 import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
 import {
   COGNITION_CONFIGURATION_KEY_LIST,
@@ -84,11 +80,7 @@ export interface ConfigurationRevisionView {
   readonly appliedRevision: number;
   readonly applyMode: string;
   readonly result: 'applied' | 'rejected';
-  readonly reasonCode:
-    | 'APPLIED'
-    | 'VALUE_INVALID'
-    | 'REVISION_CONFLICT'
-    | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
+  readonly reasonCode: 'APPLIED' | 'VALUE_INVALID' | 'REVISION_CONFLICT' | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
   readonly createdAtMs: number;
 }
 
@@ -112,11 +104,7 @@ interface RegisteredKey {
   readonly hardMaximum: number;
 }
 
-function cognitionKeyEntry(
-  key: CognitionConfigurationKey,
-  unit: string,
-  owner: RegisteredKey['owner'] = 'cognition',
-): RegisteredKey {
+function cognitionKeyEntry(key: CognitionConfigurationKey, unit: string, owner: RegisteredKey['owner'] = 'cognition'): RegisteredKey {
   const bounds = cognitionConfigurationKeyBounds(key);
   return {
     key,
@@ -295,18 +283,10 @@ export class ConfigurationCatalog {
     for (const change of input.changes) {
       const registered = this.registered(change.key);
       if (!Number.isInteger(change.value)) {
-        throw this.rejectInvalid(
-          registered,
-          change.expectedRevision,
-          'value must be an integer',
-        );
+        throw this.rejectInvalid(registered, change.expectedRevision, 'value must be an integer');
       }
       if (change.value < registered.hardMinimum || change.value > registered.hardMaximum) {
-        throw this.rejectInvalid(
-          registered,
-          change.expectedRevision,
-          `integer ${registered.hardMinimum}-${registered.hardMaximum} required`,
-        );
+        throw this.rejectInvalid(registered, change.expectedRevision, `integer ${registered.hardMinimum}-${registered.hardMaximum} required`);
       }
     }
     // The batch commits through the owners in one transaction: a failure
@@ -319,19 +299,10 @@ export class ConfigurationCatalog {
         }
       });
     } catch (error) {
-      if (
-        error instanceof ConfigurationRevisionConflict ||
-        error instanceof ConfigurationValueInvalid
-      ) {
+      if (error instanceof ConfigurationRevisionConflict || error instanceof ConfigurationValueInvalid) {
         const failed = input.changes.find((change) => change.key === error.key);
         if (failed !== undefined) {
-          this.recordRejected(
-            failed.key,
-            failed.expectedRevision,
-            error instanceof ConfigurationRevisionConflict
-              ? 'REVISION_CONFLICT'
-              : 'VALUE_INVALID',
-          );
+          this.recordRejected(failed.key, failed.expectedRevision, error instanceof ConfigurationRevisionConflict ? 'REVISION_CONFLICT' : 'VALUE_INVALID');
         }
       }
       throw error;
@@ -371,10 +342,7 @@ export class ConfigurationCatalog {
       revisionId: revision.revisionId,
       key: revision.key,
       value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
-      previousValue:
-        revision.previousValueJson === null
-          ? null
-          : (JSON.parse(revision.previousValueJson) as number | null),
+      previousValue: revision.previousValueJson === null ? null : (JSON.parse(revision.previousValueJson) as number | null),
       expectedRevision: revision.expectedRevision,
       appliedRevision: revision.appliedRevision,
       applyMode: revision.applyMode,
@@ -463,11 +431,7 @@ export class ConfigurationCatalog {
     throw new ConfigurationKeyUnknown(key);
   }
 
-  private recordRejected(
-    key: string,
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
+  private recordRejected(key: string, expectedRevision: number, reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT'): void {
     if (key === FILE_MAX_SIZE_MIB_KEY) {
       this.sourceEvidence.recordRejectedFileMaxSizeRevision(expectedRevision, reasonCode);
       return;
@@ -487,11 +451,7 @@ export class ConfigurationCatalog {
     throw new ConfigurationKeyUnknown(key);
   }
 
-  private rejectInvalid(
-    registered: RegisteredKey,
-    expectedRevision: number,
-    detail: string,
-  ): ConfigurationValueInvalid {
+  private rejectInvalid(registered: RegisteredKey, expectedRevision: number, detail: string): ConfigurationValueInvalid {
     this.recordRejected(registered.key, expectedRevision, 'VALUE_INVALID');
     return new ConfigurationValueInvalid(registered.key, detail);
   }

@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  ControlCenterRuntimeFiles,
-  ControlCenterRuntimeInvalid,
-} from './control-center-runtime.js';
+import { ControlCenterRuntimeFiles, ControlCenterRuntimeInvalid } from './control-center-runtime.js';
 
 const tempDirs: string[] = [];
 
@@ -33,10 +30,6 @@ describe('ControlCenterRuntimeFiles', () => {
     const files = new ControlCenterRuntimeFiles(dir);
 
     expect(() => files.ensureInstallationIdentity('installation-test')).toThrow();
-    expect(
-      readdirSync(dir).filter((name) =>
-        name.startsWith('installation.identity.json.') && name.endsWith('.tmp'),
-      ),
-    ).toEqual([]);
+    expect(readdirSync(dir).filter((name) => name.startsWith('installation.identity.json.') && name.endsWith('.tmp'))).toEqual([]);
   });
 });

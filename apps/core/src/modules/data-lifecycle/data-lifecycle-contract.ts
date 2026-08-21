@@ -24,15 +24,10 @@ export type DataUseRetentionPolicy = z.infer<typeof DataUseRetentionPolicySchema
  * One grant-scope dimension. ANY is a named choice the caller makes explicitly;
  * it is never inferred from a null or omitted value.
  */
-export type DataUseScopeDimension<V> =
-  | { readonly mode: 'ANY' }
-  | { readonly mode: 'EXACT'; readonly value: V };
+export type DataUseScopeDimension<V> = { readonly mode: 'ANY' } | { readonly mode: 'EXACT'; readonly value: V };
 
 function dataUseDimensionSchema<Value extends z.ZodTypeAny>(value: Value) {
-  return z.union([
-    z.object({ mode: z.literal('ANY') }).strict(),
-    z.object({ mode: z.literal('EXACT'), value }).strict(),
-  ]);
+  return z.union([z.object({ mode: z.literal('ANY') }).strict(), z.object({ mode: z.literal('EXACT'), value }).strict()]);
 }
 
 export const DATA_USE_DIMENSION_ANY = { mode: 'ANY' } as const;
@@ -49,9 +44,7 @@ export const DataUseScopeSchema = z
     binding: dataUseDimensionSchema(z.string().min(1)),
     modelRole: dataUseDimensionSchema(z.string().min(1)),
     modelPurpose: dataUseDimensionSchema(z.string().min(1)),
-    destinationFingerprint: dataUseDimensionSchema(
-      z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    ),
+    destinationFingerprint: dataUseDimensionSchema(z.string().regex(/^sha256:[0-9a-f]{64}$/)),
   })
   .strict();
 export type DataUseScope = z.infer<typeof DataUseScopeSchema>;
@@ -88,28 +81,17 @@ export function exactDataUseScope(input: {
     agent: input.agent === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.agent },
     source: input.source === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.source },
     operation: input.operation === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.operation },
-    processingLocation: input.processingLocation === undefined
-      ? DATA_USE_DIMENSION_ANY
-      : { mode: 'EXACT', value: input.processingLocation },
+    processingLocation: input.processingLocation === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.processingLocation },
     provider: input.provider === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.provider },
-    profileGeneration: input.profileGeneration === undefined
-      ? DATA_USE_DIMENSION_ANY
-      : { mode: 'EXACT', value: input.profileGeneration },
+    profileGeneration: input.profileGeneration === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.profileGeneration },
     binding: input.binding === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.binding },
     modelRole: input.modelRole === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.modelRole },
-    modelPurpose: input.modelPurpose === undefined
-      ? DATA_USE_DIMENSION_ANY
-      : { mode: 'EXACT', value: input.modelPurpose },
-    destinationFingerprint: input.destinationFingerprint === undefined
-      ? DATA_USE_DIMENSION_ANY
-      : { mode: 'EXACT', value: input.destinationFingerprint },
+    modelPurpose: input.modelPurpose === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.modelPurpose },
+    destinationFingerprint: input.destinationFingerprint === undefined ? DATA_USE_DIMENSION_ANY : { mode: 'EXACT', value: input.destinationFingerprint },
   };
 }
 
-function dimensionCovers<V>(
-  grant: DataUseScopeDimension<V>,
-  request: DataUseScopeDimension<V>,
-): boolean {
+function dimensionCovers<V>(grant: DataUseScopeDimension<V>, request: DataUseScopeDimension<V>): boolean {
   return grant.mode === 'ANY' || (request.mode === 'EXACT' && grant.value === request.value);
 }
 
@@ -118,16 +100,10 @@ function dimensionCovers<V>(
  * the request's EXACT value. CONTEXT_DELIVERY never inherits a wildcard Agent:
  * both sides must name the same receiving Agent registration.
  */
-export function dataUseGrantCovers(
-  useKind: DataUseKind,
-  grantScope: DataUseScope,
-  requestScope: DataUseScope,
-): boolean {
+export function dataUseGrantCovers(useKind: DataUseKind, grantScope: DataUseScope, requestScope: DataUseScope): boolean {
   if (
     useKind === 'CONTEXT_DELIVERY' &&
-    (grantScope.agent.mode !== 'EXACT' ||
-      requestScope.agent.mode !== 'EXACT' ||
-      grantScope.agent.value !== requestScope.agent.value)
+    (grantScope.agent.mode !== 'EXACT' || requestScope.agent.mode !== 'EXACT' || grantScope.agent.value !== requestScope.agent.value)
   ) {
     return false;
   }
@@ -212,9 +188,7 @@ export const GrantDataUseCommandSchema = z
     }
     if (
       command.useKind === 'CONVERSATION_HISTORY_READ' &&
-      (command.scope.agent.mode !== 'EXACT' ||
-        Object.entries(command.scope).some(([key, value]) =>
-          key !== 'agent' && value.mode !== 'ANY'))
+      (command.scope.agent.mode !== 'EXACT' || Object.entries(command.scope).some(([key, value]) => key !== 'agent' && value.mode !== 'ANY'))
     ) {
       context.addIssue({
         code: 'custom',
@@ -222,12 +196,13 @@ export const GrantDataUseCommandSchema = z
         message: 'conversation history read requires exactly one Agent and no implicit secondary scope',
       });
     }
-    const exactRemoteModel = command.scope.processingLocation.mode === 'EXACT'
-      && command.scope.provider.mode === 'EXACT'
-      && command.scope.profileGeneration.mode === 'EXACT'
-      && command.scope.modelRole.mode === 'EXACT'
-      && command.scope.modelPurpose.mode === 'EXACT'
-      && command.scope.destinationFingerprint.mode === 'EXACT';
+    const exactRemoteModel =
+      command.scope.processingLocation.mode === 'EXACT' &&
+      command.scope.provider.mode === 'EXACT' &&
+      command.scope.profileGeneration.mode === 'EXACT' &&
+      command.scope.modelRole.mode === 'EXACT' &&
+      command.scope.modelPurpose.mode === 'EXACT' &&
+      command.scope.destinationFingerprint.mode === 'EXACT';
     if (command.useKind === 'MODEL_PROCESSING' && !exactRemoteModel) {
       context.addIssue({
         code: 'custom',
@@ -236,10 +211,8 @@ export const GrantDataUseCommandSchema = z
       });
     }
     if (
-      command.useKind !== 'MODEL_PROCESSING'
-      && (command.scope.modelRole.mode === 'EXACT'
-        || command.scope.modelPurpose.mode === 'EXACT'
-        || command.scope.destinationFingerprint.mode === 'EXACT')
+      command.useKind !== 'MODEL_PROCESSING' &&
+      (command.scope.modelRole.mode === 'EXACT' || command.scope.modelPurpose.mode === 'EXACT' || command.scope.destinationFingerprint.mode === 'EXACT')
     ) {
       context.addIssue({
         code: 'custom',
@@ -252,16 +225,8 @@ export type GrantDataUseCommand = z.input<typeof GrantDataUseCommandSchema>;
 export type ParsedGrantDataUseCommand = z.output<typeof GrantDataUseCommandSchema>;
 
 /** One stable identity for one grant scope; generations remain separate facts. */
-export function dataUseScopeTargetKey(input: {
-  useKind: DataUseKind;
-  userId: string;
-  scope: DataUseScope;
-}): string {
-  return JSON.stringify([
-    input.useKind,
-    input.userId,
-    canonicalDataUseScopeJson(input.scope),
-  ]);
+export function dataUseScopeTargetKey(input: { useKind: DataUseKind; userId: string; scope: DataUseScope }): string {
+  return JSON.stringify([input.useKind, input.userId, canonicalDataUseScopeJson(input.scope)]);
 }
 
 /** A logical Source ID is also its permanent late-replay deletion barrier key. */

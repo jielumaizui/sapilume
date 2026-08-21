@@ -1,13 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface VirtualItemFocusProps {
   readonly tabIndex: 0 | -1;
@@ -15,22 +6,24 @@ export interface VirtualItemFocusProps {
   readonly 'data-virtual-index': number;
 }
 
-export function virtualNavigationIndex(
-  key: string,
-  current: number,
-  itemCount: number,
-  pageSize: number,
-): number | null {
+export function virtualNavigationIndex(key: string, current: number, itemCount: number, pageSize: number): number | null {
   if (itemCount === 0) return null;
   const last = itemCount - 1;
   switch (key) {
-    case 'ArrowDown': return Math.min(last, current + 1);
-    case 'ArrowUp': return Math.max(0, current - 1);
-    case 'PageDown': return Math.min(last, current + pageSize);
-    case 'PageUp': return Math.max(0, current - pageSize);
-    case 'Home': return 0;
-    case 'End': return last;
-    default: return null;
+    case 'ArrowDown':
+      return Math.min(last, current + 1);
+    case 'ArrowUp':
+      return Math.max(0, current - 1);
+    case 'PageDown':
+      return Math.min(last, current + pageSize);
+    case 'PageUp':
+      return Math.max(0, current - pageSize);
+    case 'Home':
+      return 0;
+    case 'End':
+      return last;
+    default:
+      return null;
   }
 }
 
@@ -68,25 +61,23 @@ export function VirtualWindow<T>({
     return { start, end };
   }, [items.length, overscan, rowHeight, scrollTop, viewportHeight]);
   const style = { height: items.length * rowHeight, position: 'relative' } as const;
-  const focusIndex = (index: number) => {
-    focusRequested.current = true;
-    setFocusedIndex(index);
-    const viewport = viewportRef.current;
-    if (viewport === null) return;
-    const top = index * rowHeight;
-    const bottom = top + rowHeight;
-    if (top < viewport.scrollTop) viewport.scrollTop = top;
-    else if (bottom > viewport.scrollTop + viewportHeight) {
-      viewport.scrollTop = bottom - viewportHeight;
-    }
-  };
+  const focusIndex = useCallback(
+    (index: number) => {
+      focusRequested.current = true;
+      setFocusedIndex(index);
+      const viewport = viewportRef.current;
+      if (viewport === null) return;
+      const top = index * rowHeight;
+      const bottom = top + rowHeight;
+      if (top < viewport.scrollTop) viewport.scrollTop = top;
+      else if (bottom > viewport.scrollTop + viewportHeight) {
+        viewport.scrollTop = bottom - viewportHeight;
+      }
+    },
+    [rowHeight, viewportHeight],
+  );
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = virtualNavigationIndex(
-      event.key,
-      focusedIndex,
-      totalCount,
-      Math.max(1, Math.floor(viewportHeight / rowHeight)),
-    );
+    const next = virtualNavigationIndex(event.key, focusedIndex, totalCount, Math.max(1, Math.floor(viewportHeight / rowHeight)));
     if (next === null) return;
     event.preventDefault();
     if (next < items.length) {
@@ -108,18 +99,19 @@ export function VirtualWindow<T>({
       return;
     }
     if (!focusRequested.current) return;
+    if (index < window.start || index >= window.end) return;
     globalThis.requestAnimationFrame?.(() => {
       const row = viewportRef.current?.querySelector<HTMLElement>(`[data-virtual-index="${index}"]`);
       if (row === undefined || row === null) return;
       row.focus();
       focusRequested.current = false;
     });
-  }, [focusedIndex, items.length, scrollTop]);
+  }, [focusedIndex, items.length, window.end, window.start]);
   useEffect(() => {
     if (pending === null || pending.index >= items.length) return;
     if (pending.focus) focusIndex(pending.index);
     setPending(null);
-  }, [items.length, pending]);
+  }, [focusIndex, items.length, pending]);
   return (
     <div
       ref={viewportRef}
@@ -130,8 +122,7 @@ export function VirtualWindow<T>({
       onScroll={(event) => {
         const nextScrollTop = event.currentTarget.scrollTop;
         setScrollTop(nextScrollTop);
-        const nearLoadedEnd = nextScrollTop + viewportHeight
-          >= Math.max(0, items.length * rowHeight - overscan * rowHeight);
+        const nearLoadedEnd = nextScrollTop + viewportHeight >= Math.max(0, items.length * rowHeight - overscan * rowHeight);
         if (!nearLoadedEnd || items.length >= totalCount || loadToIndex === undefined || pending !== null) return;
         setPending({ index: items.length, focus: false });
         void loadToIndex(items.length).then((loaded) => {
@@ -151,14 +142,7 @@ export function VirtualWindow<T>({
             height: rowHeight,
           };
           return (
-            <div
-              id={`${id}-row-${index}`}
-              key={itemKey(item, index)}
-              role="listitem"
-              aria-posinset={index + 1}
-              aria-setsize={totalCount}
-              style={rowStyle}
-            >
+            <div id={`${id}-row-${index}`} key={itemKey(item, index)} role="listitem" aria-posinset={index + 1} aria-setsize={totalCount} style={rowStyle}>
               {renderRow(item, index, {
                 tabIndex: index === focusedIndex ? 0 : -1,
                 onFocus: () => setFocusedIndex(index),

@@ -4,14 +4,14 @@ export type PortableCognitionOriginFact = {
   readonly primaryId: string;
 } & (
   | {
-    readonly provenance: 'NATIVE';
-    readonly operationId: string;
-    readonly admissionDecisionId: string | null;
-  }
+      readonly provenance: 'NATIVE';
+      readonly operationId: string;
+      readonly admissionDecisionId: string | null;
+    }
   | {
-    readonly provenance: 'PORTABLE_REEXPORT';
-    readonly previousOriginAlias: string;
-  }
+      readonly provenance: 'PORTABLE_REEXPORT';
+      readonly previousOriginAlias: string;
+    }
 );
 
 export interface PortableCognitionRecord {

@@ -13,28 +13,24 @@ import { PortableArchiveFormatError } from '../../composition/portable-archive-f
 import { PortableArchiveSemanticError } from '../../composition/portable-archive-semantic.js';
 import { PortableRestoreTargetRejected } from '../../composition/portable-restore-empty-target.js';
 
-type PortableRestoreRouteContext = VerticalRouteContext<
-  'portableRestore' | 'userControl',
-  'runMutationExclusive'
->;
+type PortableRestoreRouteContext = VerticalRouteContext<'portableRestore' | 'userControl', 'runMutationExclusive'>;
 
 function isRestoreRejection(error: unknown): boolean {
-  return error instanceof PortableArchiveRestoreError
-    || error instanceof PortableArchiveFileIdentityInvalid
-    || error instanceof PortableArchiveFormatError
-    || error instanceof PortableArchiveSemanticError
-    || error instanceof PortableRestoreTargetRejected
-    || (error instanceof Error && /^PORTABLE_[A-Z0-9_]+(?::|$)/u.test(error.message));
+  return (
+    error instanceof PortableArchiveRestoreError ||
+    error instanceof PortableArchiveFileIdentityInvalid ||
+    error instanceof PortableArchiveFormatError ||
+    error instanceof PortableArchiveSemanticError ||
+    error instanceof PortableRestoreTargetRejected ||
+    (error instanceof Error && /^PORTABLE_[A-Z0-9_]+(?::|$)/u.test(error.message))
+  );
 }
 
 function previewRejectionCode(error: unknown): string {
-  if (error instanceof PortableRestoreTargetRejected
-    || (error instanceof PortableArchiveRestoreError && /empty bootstrap|empty target/u.test(error.message))) {
+  if (error instanceof PortableRestoreTargetRejected || (error instanceof PortableArchiveRestoreError && /empty bootstrap|empty target/u.test(error.message))) {
     return 'PORTABLE_RESTORE_TARGET_NOT_EMPTY';
   }
-  if (error instanceof PortableArchiveFileIdentityInvalid
-    || error instanceof PortableArchiveFormatError
-    || error instanceof PortableArchiveSemanticError) {
+  if (error instanceof PortableArchiveFileIdentityInvalid || error instanceof PortableArchiveFormatError || error instanceof PortableArchiveSemanticError) {
     return 'PORTABLE_RESTORE_ARCHIVE_INVALID';
   }
   return 'PORTABLE_RESTORE_PREVIEW_REJECTED';
@@ -52,8 +48,10 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
     try {
       await runMutationExclusive(request.id, async () => {
         preview = await options.portableRestore!.preview({
-          userId: currentUserId(), archivePath: parsed.data.archivePath,
-          passphrase: parsed.data.passphrase, nowMs: Date.now(),
+          userId: currentUserId(),
+          archivePath: parsed.data.archivePath,
+          passphrase: parsed.data.passphrase,
+          nowMs: Date.now(),
         });
       });
       const result = preview!;
@@ -103,9 +101,11 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
     try {
       await runMutationExclusive(request.id, async () => {
         accepted = await options.portableRestore!.confirm({
-          userId: currentUserId(), operationId: params.data.operationId,
+          userId: currentUserId(),
+          operationId: params.data.operationId,
           previewBindingDigest: parsed.data.previewBindingDigest,
-          archivePath: parsed.data.archivePath, passphrase: parsed.data.passphrase,
+          archivePath: parsed.data.archivePath,
+          passphrase: parsed.data.passphrase,
           nowMs: Date.now(),
         });
       });
@@ -133,7 +133,9 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
     try {
       await runMutationExclusive(request.id, async () => {
         options.portableRestore!.cancel({
-          userId: currentUserId(), operationId: params.data.operationId, nowMs: Date.now(),
+          userId: currentUserId(),
+          operationId: params.data.operationId,
+          nowMs: Date.now(),
         });
       });
       return PortableRestoreCancelledResponseSchema.parse({ operationId: params.data.operationId, state: 'CANCELLED' });

@@ -13,11 +13,11 @@ test('requires both explicit artifacts and never falls back to PATH, cache, or n
   const toolchainsRoot = join(repoRoot, '.sapilume-toolchains');
   const existedBefore = existsSync(toolchainsRoot);
   try {
-    const result = spawnSync(process.execPath, [
-      bootstrap,
-      '--archive', join(sandbox, 'missing-node.tar.xz'),
-      '--pnpm-archive', join(sandbox, 'missing-pnpm.tgz'),
-    ], { cwd: repoRoot, encoding: 'utf8' });
+    const result = spawnSync(
+      process.execPath,
+      [bootstrap, '--archive', join(sandbox, 'missing-node.tar.xz'), '--pnpm-archive', join(sandbox, 'missing-pnpm.tgz')],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
 
     assert.notEqual(result.status, 0);
     assert.match(`${result.stderr}${result.stdout}`, /artifact is not a regular file/u);

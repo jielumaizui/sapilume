@@ -1,14 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
-import type {
-  CognitionHeadIdentity,
-  ExclusiveSourceCognition,
-  ExclusiveSourceCognitionSnapshot,
-} from '../modules/cognition/cognition-persistence-contract.js';
-import {
-  SOURCE_CASCADE_PREVIEW_MAX_BYTES,
-  SOURCE_CASCADE_PREVIEW_MAX_ITEMS,
-} from '../modules/cognition/cognition-persistence-contract.js';
+import type { CognitionHeadIdentity, ExclusiveSourceCognition, ExclusiveSourceCognitionSnapshot } from '../modules/cognition/cognition-persistence-contract.js';
+import { SOURCE_CASCADE_PREVIEW_MAX_BYTES, SOURCE_CASCADE_PREVIEW_MAX_ITEMS } from '../modules/cognition/cognition-persistence-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import {
   SourceDeletionTargetStale,
@@ -17,11 +10,7 @@ import {
   type SourceDeletionPreview,
   type SourceDeletionPreviewItem,
 } from '../modules/data-lifecycle/data-lifecycle.js';
-import {
-  recordActivityWithAttention,
-  type ActivitySupportProjection,
-  type ActivitySupportWarning,
-} from '../support/activity-log-support.js';
+import { recordActivityWithAttention, type ActivitySupportProjection, type ActivitySupportWarning } from '../support/activity-log-support.js';
 
 export interface SourceDeletionCommandResult {
   readonly operationId: string;
@@ -32,12 +21,7 @@ export interface SourceDeletionCommandResult {
   readonly warningCode: ActivitySupportWarning | null;
 }
 
-export type SourceDeletionPreviewInvalidReason =
-  | 'NOT_FOUND'
-  | 'EXPIRED'
-  | 'CONSUMED'
-  | 'DRIFTED'
-  | 'REQUEST_CONFLICT';
+export type SourceDeletionPreviewInvalidReason = 'NOT_FOUND' | 'EXPIRED' | 'CONSUMED' | 'DRIFTED' | 'REQUEST_CONFLICT';
 
 const PREVIEW_ERROR_CODES: Record<SourceDeletionPreviewInvalidReason, string> = {
   NOT_FOUND: 'SOURCE_DELETION_PREVIEW_NOT_FOUND',
@@ -128,9 +112,11 @@ export class SourceDeletionCommandCoordinator {
 
   private snapshotIsCurrent(snapshot: Exclude<ExclusiveSourceCognitionSnapshot, { overflow: true }>): boolean {
     const current = this.dependencies.cognition.cognitionHeadIdentity();
-    return current.watermark === snapshot.watermark &&
+    return (
+      current.watermark === snapshot.watermark &&
       current.currentHeadDigest === snapshot.currentHeadDigest &&
-      current.activeHeadCount === snapshot.deleteCount + snapshot.degradeCount + snapshot.keepCount;
+      current.activeHeadCount === snapshot.deleteCount + snapshot.degradeCount + snapshot.keepCount
+    );
   }
 
   async previewCascade(input: {
@@ -142,21 +128,12 @@ export class SourceDeletionCommandCoordinator {
     const observedTarget = this.dependencies.sourceEvidence.findSourceDeletionTarget(input.sourceId);
     if (observedTarget === null) throw new SourceDeletionTargetUnknown(input.sourceId);
     if (observedTarget.sourceGeneration !== input.expectedSourceGeneration) {
-      throw new SourceDeletionTargetStale(
-        input.sourceId,
-        input.expectedSourceGeneration,
-        observedTarget.sourceGeneration,
-      );
+      throw new SourceDeletionTargetStale(input.sourceId, input.expectedSourceGeneration, observedTarget.sourceGeneration);
     }
-    const replay = this.dependencies.dataLifecycle.sourceDeletionPreviewByRequest(
-      input.userId,
-      input.requestId,
-    );
+    const replay = this.dependencies.dataLifecycle.sourceDeletionPreviewByRequest(input.userId, input.requestId);
     if (replay !== null) {
-      if (
-        replay.sourceId !== input.sourceId ||
-        replay.sourceGeneration !== input.expectedSourceGeneration
-      ) throw new SourceDeletionPreviewInvalid('REQUEST_CONFLICT');
+      if (replay.sourceId !== input.sourceId || replay.sourceGeneration !== input.expectedSourceGeneration)
+        throw new SourceDeletionPreviewInvalid('REQUEST_CONFLICT');
       this.requireFreshPreview(replay, input.userId, input.sourceId);
       return replay;
     }
@@ -218,18 +195,10 @@ export class SourceDeletionCommandCoordinator {
   }): readonly SourceDeletionPreviewItem[] {
     const preview = this.dependencies.dataLifecycle.sourceDeletionPreview(input.previewId);
     this.requireFreshPreview(preview, input.userId);
-    return this.dependencies.dataLifecycle.sourceDeletionPreviewItems(
-      input.previewId,
-      input.afterOrdinal,
-      input.limit,
-    );
+    return this.dependencies.dataLifecycle.sourceDeletionPreviewItems(input.previewId, input.afterOrdinal, input.limit);
   }
 
-  private requireFreshPreview(
-    preview: SourceDeletionPreview | null,
-    userId: string,
-    sourceId?: string,
-  ): asserts preview is SourceDeletionPreview {
+  private requireFreshPreview(preview: SourceDeletionPreview | null, userId: string, sourceId?: string): asserts preview is SourceDeletionPreview {
     if (preview === null || preview.userId !== userId || (sourceId !== undefined && preview.sourceId !== sourceId)) {
       throw new SourceDeletionPreviewInvalid('NOT_FOUND');
     }
@@ -240,20 +209,17 @@ export class SourceDeletionCommandCoordinator {
     const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(preview.sourceId);
     const currentHeads = this.dependencies.cognition.cognitionHeadIdentity();
     if (
-      target === null || target.sourceGeneration !== preview.sourceGeneration ||
-      this.dependencies.dataLifecycle.currentSourceDeletionGeneration(preview.sourceId) !==
-        preview.deletionGeneration ||
+      target === null ||
+      target.sourceGeneration !== preview.sourceGeneration ||
+      this.dependencies.dataLifecycle.currentSourceDeletionGeneration(preview.sourceId) !== preview.deletionGeneration ||
       currentHeads.watermark !== preview.cognitionWatermark ||
       currentHeads.currentHeadDigest !== preview.currentHeadDigest ||
       currentHeads.activeHeadCount !== preview.deleteCount + preview.degradeCount + preview.keepCount
-    ) throw new SourceDeletionPreviewInvalid('DRIFTED');
+    )
+      throw new SourceDeletionPreviewInvalid('DRIFTED');
   }
 
-  async confirmCascade(input: {
-    readonly previewId: string;
-    readonly userId: string;
-    readonly sourceId: string;
-  }): Promise<SourceDeletionCommandResult> {
+  async confirmCascade(input: { readonly previewId: string; readonly userId: string; readonly sourceId: string }): Promise<SourceDeletionCommandResult> {
     const observedPreview = this.dependencies.dataLifecycle.sourceDeletionPreview(input.previewId);
     this.requireFreshPreview(observedPreview, input.userId, input.sourceId);
     const snapshot = await this.dependencies.cognition.exclusiveSourceDeletionSnapshot(input.sourceId);
@@ -276,7 +242,8 @@ export class SourceDeletionCommandCoordinator {
       if (
         target.sourceGeneration !== preview.sourceGeneration ||
         this.dependencies.dataLifecycle.currentSourceDeletionGeneration(input.sourceId) !== preview.deletionGeneration ||
-        !this.snapshotIsCurrent(snapshot) || snapshot.watermark !== preview.cognitionWatermark ||
+        !this.snapshotIsCurrent(snapshot) ||
+        snapshot.watermark !== preview.cognitionWatermark ||
         snapshot.currentHeadDigest !== preview.currentHeadDigest ||
         materialized.candidateDigest !== preview.candidateDigest ||
         materialized.items.length !== preview.candidateCount ||
@@ -284,7 +251,8 @@ export class SourceDeletionCommandCoordinator {
         snapshot.deleteCount !== preview.deleteCount ||
         snapshot.degradeCount !== preview.degradeCount ||
         snapshot.keepCount !== preview.keepCount
-      ) throw new SourceDeletionPreviewInvalid('DRIFTED');
+      )
+        throw new SourceDeletionPreviewInvalid('DRIFTED');
       const operationId = randomUUID();
       const nowMs = Date.now();
       this.dependencies.cognition.retractExclusiveSourceCognitions({
@@ -295,10 +263,7 @@ export class SourceDeletionCommandCoordinator {
         inputDigest: preview.candidateDigest,
         createdAtMs: nowMs,
       });
-      const pending = this.dependencies.sourceEvidence.markSourceDeletePending(
-        input.sourceId,
-        preview.sourceGeneration,
-      );
+      const pending = this.dependencies.sourceEvidence.markSourceDeletePending(input.sourceId, preview.sourceGeneration);
       const deletion = this.dependencies.dataLifecycle.beginSourceDeletion(
         input.sourceId,
         pending.sourceGeneration,
@@ -311,28 +276,15 @@ export class SourceDeletionCommandCoordinator {
     return this.finish(operation.operationId, input.sourceId);
   }
 
-  request(input: {
-    readonly sourceId: string;
-    readonly expectedSourceGeneration: number;
-  }): SourceDeletionCommandResult {
+  request(input: { readonly sourceId: string; readonly expectedSourceGeneration: number }): SourceDeletionCommandResult {
     const operation = this.dependencies.transact(() => {
       const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(input.sourceId);
       if (target === null) throw new SourceDeletionTargetUnknown(input.sourceId);
       if (target.sourceGeneration !== input.expectedSourceGeneration) {
-        throw new SourceDeletionTargetStale(
-          input.sourceId,
-          input.expectedSourceGeneration,
-          target.sourceGeneration,
-        );
+        throw new SourceDeletionTargetStale(input.sourceId, input.expectedSourceGeneration, target.sourceGeneration);
       }
-      const pending = this.dependencies.sourceEvidence.markSourceDeletePending(
-        input.sourceId,
-        input.expectedSourceGeneration,
-      );
-      return this.dependencies.dataLifecycle.beginSourceDeletion(
-        input.sourceId,
-        pending.sourceGeneration,
-      );
+      const pending = this.dependencies.sourceEvidence.markSourceDeletePending(input.sourceId, input.expectedSourceGeneration);
+      return this.dependencies.dataLifecycle.beginSourceDeletion(input.sourceId, pending.sourceGeneration);
     });
 
     return this.finish(operation.operationId, input.sourceId);

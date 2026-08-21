@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync,
-} from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,14 +12,33 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 const ARGUMENTS = [
-  'phase', 'candidate-data-root', 'operation-id', 'pair-id', 'executable-generation-id', 'data-generation-id',
-  'active-pair-binding-id', 'executable-root-identity', 'data-dir-identity', 'package-digest', 'build-identity',
-  'migration-plan-digest', 'platform', 'arch', 'entrypoint-relative', 'entrypoint-digest',
-  'candidate-attestation-entrypoint-relative', 'candidate-attestation-entrypoint-digest', 'ui-root-relative',
-  'executable-inventory-digest', 'stable-launcher-contract-version', 'schema-family', 'schema-version', 'restore-epoch',
+  'phase',
+  'candidate-data-root',
+  'operation-id',
+  'pair-id',
+  'executable-generation-id',
+  'data-generation-id',
+  'active-pair-binding-id',
+  'executable-root-identity',
+  'data-dir-identity',
+  'package-digest',
+  'build-identity',
+  'migration-plan-digest',
+  'platform',
+  'arch',
+  'entrypoint-relative',
+  'entrypoint-digest',
+  'candidate-attestation-entrypoint-relative',
+  'candidate-attestation-entrypoint-digest',
+  'ui-root-relative',
+  'executable-inventory-digest',
+  'stable-launcher-contract-version',
+  'schema-family',
+  'schema-version',
+  'restore-epoch',
   'challenge',
 ] as const;
-type ArgumentName = typeof ARGUMENTS[number];
+type ArgumentName = (typeof ARGUMENTS)[number];
 
 function argumentsExact(argv: readonly string[]): Readonly<Record<ArgumentName, string>> {
   if (argv.length !== ARGUMENTS.length * 2) throw invalid('argv field count');
@@ -41,7 +58,11 @@ function integer(value: string, name: string): number {
   return parsed;
 }
 
-function artifactPath(value: string): { readonly path: string; readonly key: string; readonly components: readonly string[] } {
+function artifactPath(value: string): {
+  readonly path: string;
+  readonly key: string;
+  readonly components: readonly string[];
+} {
   const parsed = parseArtifactPathV1(value, invalid);
   return Object.freeze({ path: parsed.path, key: parsed.pathComparisonKey, components: parsed.components });
 }
@@ -52,8 +73,11 @@ function rootIdentity(path: string, platform: 'darwin' | 'win32'): Readonly<Reco
   const found = statSync(canonical, { bigint: true });
   if (!link.isDirectory() || link.isSymbolicLink() || !found.isDirectory() || found.dev === 0n || found.ino === 0n) throw invalid('root identity');
   return Object.freeze({
-    schema: 'ROOT_IDENTITY_V1', platform, canonicalPathSha256: sha256(Buffer.from(canonical, 'utf8')),
-    deviceIdDecimal: found.dev.toString(10), inodeDecimal: found.ino.toString(10),
+    schema: 'ROOT_IDENTITY_V1',
+    platform,
+    canonicalPathSha256: sha256(Buffer.from(canonical, 'utf8')),
+    deviceIdDecimal: found.dev.toString(10),
+    inodeDecimal: found.ino.toString(10),
   });
 }
 
@@ -70,17 +94,21 @@ function hashRegularFile(path: string, maximumBytes = 512 * 1024 ** 2): { readon
   const hash = createHash('sha256');
   try {
     const opened = fstatSync(fd, { bigint: true });
-    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs) throw invalid('regular file drift');
+    if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs)
+      throw invalid('regular file drift');
     const chunk = Buffer.allocUnsafe(1024 * 1024);
-    for (let position = 0; position < Number(before.size);) {
+    for (let position = 0; position < Number(before.size); ) {
       const count = readSync(fd, chunk, 0, Math.min(chunk.length, Number(before.size) - position), position);
       if (count <= 0) throw invalid('regular file read');
       hash.update(chunk.subarray(0, count));
       position += count;
     }
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
   const after = lstatSync(path, { bigint: true });
-  if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs) throw invalid('regular file changed');
+  if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs)
+    throw invalid('regular file changed');
   return Object.freeze({ bytes: Number(before.size), sha256: hash.digest('hex'), mode: Number(before.mode & 0o777n) });
 }
 
@@ -96,7 +124,7 @@ function readRegularFileExact(path: string, maximumBytes: number): Buffer {
       throw invalid('bounded regular file drift');
     }
     const bytes = Buffer.alloc(Number(before.size));
-    for (let position = 0; position < bytes.length;) {
+    for (let position = 0; position < bytes.length; ) {
       const count = readSync(fd, bytes, position, bytes.length - position, position);
       if (count <= 0) throw invalid('bounded regular file read');
       position += count;
@@ -106,7 +134,9 @@ function readRegularFileExact(path: string, maximumBytes: number): Buffer {
       throw invalid('bounded regular file changed');
     }
     return bytes;
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function attestUiBootstrap(root: string, relative: string, expectedDigest: string): void {
@@ -117,13 +147,18 @@ function attestUiBootstrap(root: string, relative: string, expectedDigest: strin
   const bytes = readRegularFileExact(path, 2 * 1024 * 1024);
   if (sha256(bytes) !== expectedDigest) throw invalid('UI bootstrap changed after inventory attestation');
   const text = bytes.toString('utf8');
-  if (!Buffer.from(text, 'utf8').equals(bytes)
-    || !/<(?:html|body|main|div)\b/iu.test(text)
-    || !/<\/(?:html|body|main|div)>/iu.test(text)) throw invalid('UI bootstrap content');
+  if (!Buffer.from(text, 'utf8').equals(bytes) || !/<(?:html|body|main|div)\b/iu.test(text) || !/<\/(?:html|body|main|div)>/iu.test(text))
+    throw invalid('UI bootstrap content');
 }
 
-function executableInventory(root: string, input: Readonly<Record<ArgumentName, string>>): {
-  readonly digest: string; readonly entrypointDigest: string; readonly candidateDigest: string; readonly uiIndexDigest: string;
+function executableInventory(
+  root: string,
+  input: Readonly<Record<ArgumentName, string>>,
+): {
+  readonly digest: string;
+  readonly entrypointDigest: string;
+  readonly candidateDigest: string;
+  readonly uiIndexDigest: string;
 } {
   const entrypoint = artifactPath(input['entrypoint-relative']);
   const candidate = artifactPath(input['candidate-attestation-entrypoint-relative']);
@@ -139,13 +174,21 @@ function executableInventory(root: string, input: Readonly<Record<ArgumentName, 
       const absolute = join(directory.absolute, name);
       const metadata = lstatSync(absolute, { bigint: true });
       if (metadata.isSymbolicLink()) throw invalid('inventory link');
-      if (metadata.isDirectory()) { pending.push({ absolute, components }); continue; }
+      if (metadata.isDirectory()) {
+        pending.push({ absolute, components });
+        continue;
+      }
       const file = hashRegularFile(absolute);
       total += file.bytes;
       if (files.length >= 10_000 || total > 4 * 1024 ** 3) throw invalid('inventory bound');
       const executable = parsed.key === entrypoint.key || parsed.key === candidate.key;
       if (process.platform !== 'win32' && file.mode !== (executable ? 0o700 : 0o600)) throw invalid('inventory mode');
-      files.push({ path: parsed.path, bytes: file.bytes, sha256: file.sha256, modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644' });
+      files.push({
+        path: parsed.path,
+        bytes: file.bytes,
+        sha256: file.sha256,
+        modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644',
+      });
     }
   }
   files.sort((left, right) => {
@@ -159,14 +202,20 @@ function executableInventory(root: string, input: Readonly<Record<ArgumentName, 
     if (current === previous || current.startsWith(`${previous}/`)) throw invalid('inventory collision');
   }
   const inventory = {
-    schema: 'SAPILUME_EXECUTABLE_GENERATION_V1', buildIdentity: input['build-identity'], platform: input.platform,
-    arch: input.arch, entrypointRelative: entrypoint.path, uiRootRelative: uiRoot.path, files,
+    schema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+    buildIdentity: input['build-identity'],
+    platform: input.platform,
+    arch: input.arch,
+    entrypointRelative: entrypoint.path,
+    uiRootRelative: uiRoot.path,
+    files,
   };
   const byPath = new Map(files.map((file) => [artifactPath(file.path).key, file]));
   const uiIndex = byPath.get(`${uiRoot.key}/index.html`);
   return Object.freeze({
     digest: sha256(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8')),
-    entrypointDigest: byPath.get(entrypoint.key)?.sha256 ?? '', candidateDigest: byPath.get(candidate.key)?.sha256 ?? '',
+    entrypointDigest: byPath.get(entrypoint.key)?.sha256 ?? '',
+    candidateDigest: byPath.get(candidate.key)?.sha256 ?? '',
     uiIndexDigest: uiIndex?.modeClass === 'REGULAR_0644' ? uiIndex.sha256 : '',
   });
 }
@@ -191,47 +240,67 @@ function bindCandidateData(database: DatabaseSync, dataGenerationId: string, act
   const rows = database.prepare('SELECT installation_id, data_generation_id, active_pair_binding_id FROM app_installations').all();
   if (rows.length !== 1) throw invalid('installation binding denominator');
   const row = rows[0] as Record<string, unknown>;
-  if (typeof row['installation_id'] !== 'string' || typeof row['data_generation_id'] !== 'string'
-    || typeof row['active_pair_binding_id'] !== 'string') throw invalid('installation binding fields');
-  const result = database.prepare(`UPDATE app_installations
+  if (typeof row['installation_id'] !== 'string' || typeof row['data_generation_id'] !== 'string' || typeof row['active_pair_binding_id'] !== 'string')
+    throw invalid('installation binding fields');
+  const result = database
+    .prepare(`UPDATE app_installations
     SET data_generation_id = ?, active_pair_binding_id = ?
-    WHERE installation_id = ? AND data_generation_id = ? AND active_pair_binding_id = ?`).run(
-    dataGenerationId, activePairBindingId,
-    row['installation_id'], row['data_generation_id'], row['active_pair_binding_id'],
-  );
+    WHERE installation_id = ? AND data_generation_id = ? AND active_pair_binding_id = ?`)
+    .run(dataGenerationId, activePairBindingId, row['installation_id'], row['data_generation_id'], row['active_pair_binding_id']);
   if (result.changes !== 1) throw invalid('installation binding CAS');
 }
 
 function assertCandidateDataBinding(database: DatabaseSync, dataGenerationId: string, activePairBindingId: string): void {
-  const rows = database.prepare(`SELECT 1 AS present FROM app_installations
-    WHERE data_generation_id = ? AND active_pair_binding_id = ?`).all(dataGenerationId, activePairBindingId);
+  const rows = database
+    .prepare(`SELECT 1 AS present FROM app_installations
+    WHERE data_generation_id = ? AND active_pair_binding_id = ?`)
+    .all(dataGenerationId, activePairBindingId);
   if (rows.length !== 1) throw invalid('candidate data binding');
 }
 
 function noJournal(dataRoot: string): void {
   for (const suffix of ['-wal', '-shm', '-journal']) {
-    try { lstatSync(join(dataRoot, `sapilume.db${suffix}`)); throw invalid('database sidecar remains'); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    try {
+      lstatSync(join(dataRoot, `sapilume.db${suffix}`));
+      throw invalid('database sidecar remains');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
   }
 }
 
 function run(): void {
   const input = argumentsExact(process.argv.slice(2));
-  if ((input.phase !== 'MIGRATE' && input.phase !== 'ATTEST') || (input.platform !== 'darwin' && input.platform !== 'win32')
-    || (input.arch !== 'x64' && input.arch !== 'arm64') || input.platform !== process.platform || input.arch !== process.arch
-    || !UUID.test(input['operation-id']) || !UUID.test(input['pair-id']) || !UUID.test(input['executable-generation-id'])
-    || !UUID.test(input['data-generation-id']) || !SHA256.test(input['package-digest']) || !SHA256.test(input['migration-plan-digest'])
-    || !SHA256.test(input['entrypoint-digest']) || !SHA256.test(input['candidate-attestation-entrypoint-digest'])
-    || !SHA256.test(input['executable-inventory-digest']) || !/^[A-Za-z0-9_-]{43}$/u.test(input.challenge)
-    || integer(input['stable-launcher-contract-version'], 'launcher contract') !== 1) throw invalid('request contract');
+  if (
+    (input.phase !== 'MIGRATE' && input.phase !== 'ATTEST') ||
+    (input.platform !== 'darwin' && input.platform !== 'win32') ||
+    (input.arch !== 'x64' && input.arch !== 'arm64') ||
+    input.platform !== process.platform ||
+    input.arch !== process.arch ||
+    !UUID.test(input['operation-id']) ||
+    !UUID.test(input['pair-id']) ||
+    !UUID.test(input['executable-generation-id']) ||
+    !UUID.test(input['data-generation-id']) ||
+    !SHA256.test(input['package-digest']) ||
+    !SHA256.test(input['migration-plan-digest']) ||
+    !SHA256.test(input['entrypoint-digest']) ||
+    !SHA256.test(input['candidate-attestation-entrypoint-digest']) ||
+    !SHA256.test(input['executable-inventory-digest']) ||
+    !/^[A-Za-z0-9_-]{43}$/u.test(input.challenge) ||
+    integer(input['stable-launcher-contract-version'], 'launcher contract') !== 1
+  )
+    throw invalid('request contract');
   const schemaVersion = integer(input['schema-version'], 'schema version');
   const restoreEpoch = integer(input['restore-epoch'], 'restore epoch');
   const executableRoot = realpathSync.native(process.cwd());
   const dataRoot = realpathSync.native(input['candidate-data-root']);
   const executableRootIdentity = rootIdentity(executableRoot, input.platform);
   const dataDirIdentity = rootIdentity(dataRoot, input.platform);
-  if (canonicalJsonScj1(executableRootIdentity) !== canonicalJsonScj1(expectedIdentity(input['executable-root-identity']))
-    || canonicalJsonScj1(dataDirIdentity) !== canonicalJsonScj1(expectedIdentity(input['data-dir-identity']))) throw invalid('root identity mismatch');
+  if (
+    canonicalJsonScj1(executableRootIdentity) !== canonicalJsonScj1(expectedIdentity(input['executable-root-identity'])) ||
+    canonicalJsonScj1(dataDirIdentity) !== canonicalJsonScj1(expectedIdentity(input['data-dir-identity']))
+  )
+    throw invalid('root identity mismatch');
   const inventory = executableInventory(executableRoot, input);
   if (inventory.digest !== input['executable-inventory-digest']) throw invalid('executable inventory digest mismatch');
   if (inventory.entrypointDigest !== input['entrypoint-digest']) throw invalid('Core entrypoint digest mismatch');
@@ -242,8 +311,14 @@ function run(): void {
   const planBytes = planFile.toString('utf8');
   if (!Buffer.from(planBytes, 'utf8').equals(planFile)) throw invalid('migration plan UTF-8');
   const plan = parseCanonicalJsonScj1(planBytes, invalid, { maximumBytes: 1024 * 1024 }) as Record<string, unknown>;
-  if (sha256(planFile) !== input['migration-plan-digest'] || plan['schema'] !== 'SAPKG_MIGRATION_PLAN_V1'
-    || plan['family'] !== input['schema-family'] || plan['output'] !== schemaVersion || !Array.isArray(plan['steps'])) throw invalid('migration plan');
+  if (
+    sha256(planFile) !== input['migration-plan-digest'] ||
+    plan['schema'] !== 'SAPKG_MIGRATION_PLAN_V1' ||
+    plan['family'] !== input['schema-family'] ||
+    plan['output'] !== schemaVersion ||
+    !Array.isArray(plan['steps'])
+  )
+    throw invalid('migration plan');
   const databasePath = join(dataRoot, 'sapilume.db');
   let migration: null | { fromSchema: number; toSchema: number; appliedMigrationDigest: string } = null;
   let uiSmoke: null | { indexSha256: string; health: 'PASSED'; ui: 'PASSED' } = null;
@@ -254,19 +329,34 @@ function run(): void {
       const fromSchema = databaseMetadata(database).schema_version;
       const steps = plan['steps'] as Array<Record<string, unknown>>;
       for (const step of steps) {
-        if (step['fromSchema'] !== databaseMetadata(database).schema_version || typeof step['scriptRelative'] !== 'string'
-          || typeof step['scriptSha256'] !== 'string') throw invalid('migration step contract');
+        if (
+          step['fromSchema'] !== databaseMetadata(database).schema_version ||
+          typeof step['scriptRelative'] !== 'string' ||
+          typeof step['scriptSha256'] !== 'string'
+        )
+          throw invalid('migration step contract');
         const script = readRegularFileExact(join(executableRoot, ...artifactPath(step['scriptRelative']).components), 16 * 1024 * 1024);
         if (sha256(script) !== step['scriptSha256']) throw invalid('migration script digest');
         database.exec('BEGIN IMMEDIATE');
-        try { database.exec(script.toString('utf8')); database.exec('COMMIT'); }
-        catch (error) { try { database.exec('ROLLBACK'); } catch { /* original failure remains authoritative */ } throw error; }
+        try {
+          database.exec(script.toString('utf8'));
+          database.exec('COMMIT');
+        } catch (error) {
+          try {
+            database.exec('ROLLBACK');
+          } catch {
+            /* original failure remains authoritative */
+          }
+          throw error;
+        }
       }
       bindCandidateData(database, input['data-generation-id'], input['active-pair-binding-id']);
       assertDatabase(database, input['schema-family'], schemaVersion);
       database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       migration = { fromSchema, toSchema: schemaVersion, appliedMigrationDigest: input['migration-plan-digest'] };
-    } finally { database.close(); }
+    } finally {
+      database.close();
+    }
     noJournal(dataRoot);
   } else {
     noJournal(dataRoot);
@@ -277,35 +367,59 @@ function run(): void {
       database.exec('PRAGMA query_only=ON');
       assertDatabase(database, input['schema-family'], schemaVersion);
       assertCandidateDataBinding(database, input['data-generation-id'], input['active-pair-binding-id']);
+    } finally {
+      database.close();
     }
-    finally { database.close(); }
     noJournal(dataRoot);
     attestUiBootstrap(executableRoot, input['ui-root-relative'], inventory.uiIndexDigest);
     uiSmoke = { indexSha256: inventory.uiIndexDigest, health: 'PASSED', ui: 'PASSED' };
   }
   const receipt = {
-    schema: 'CANDIDATE_ATTESTATION_V1', challenge: input.challenge, phase: input.phase,
-    operationId: input['operation-id'], pairId: input['pair-id'], executableGenerationId: input['executable-generation-id'],
-    dataGenerationId: input['data-generation-id'], activePairBindingId: input['active-pair-binding-id'],
-    executableRootIdentity, dataDirIdentity, packageDigest: input['package-digest'], buildIdentity: input['build-identity'],
-    migrationPlanDigest: input['migration-plan-digest'], platform: input.platform, arch: input.arch,
-    entrypointRelative: input['entrypoint-relative'], entrypointDigest: input['entrypoint-digest'],
+    schema: 'CANDIDATE_ATTESTATION_V1',
+    challenge: input.challenge,
+    phase: input.phase,
+    operationId: input['operation-id'],
+    pairId: input['pair-id'],
+    executableGenerationId: input['executable-generation-id'],
+    dataGenerationId: input['data-generation-id'],
+    activePairBindingId: input['active-pair-binding-id'],
+    executableRootIdentity,
+    dataDirIdentity,
+    packageDigest: input['package-digest'],
+    buildIdentity: input['build-identity'],
+    migrationPlanDigest: input['migration-plan-digest'],
+    platform: input.platform,
+    arch: input.arch,
+    entrypointRelative: input['entrypoint-relative'],
+    entrypointDigest: input['entrypoint-digest'],
     candidateAttestationEntrypointRelative: input['candidate-attestation-entrypoint-relative'],
-    candidateAttestationEntrypointDigest: input['candidate-attestation-entrypoint-digest'], uiRootRelative: input['ui-root-relative'],
-    executableInventoryDigest: input['executable-inventory-digest'], stableLauncherContractVersion: 1,
-    schemaFamily: input['schema-family'], schemaVersion, restoreEpoch, migration, uiSmoke,
+    candidateAttestationEntrypointDigest: input['candidate-attestation-entrypoint-digest'],
+    uiRootRelative: input['ui-root-relative'],
+    executableInventoryDigest: input['executable-inventory-digest'],
+    stableLauncherContractVersion: 1,
+    schemaFamily: input['schema-family'],
+    schemaVersion,
+    restoreEpoch,
+    migration,
+    uiSmoke,
   };
   const bytes = Buffer.from(canonicalJsonScj1(receipt, invalid), 'utf8');
   if (bytes.length > 24 * 1024) throw invalid('receipt size');
-  const length = Buffer.allocUnsafe(4); length.writeUInt32BE(bytes.length);
+  const length = Buffer.allocUnsafe(4);
+  length.writeUInt32BE(bytes.length);
   process.stdout.write(Buffer.concat([length, bytes]));
 }
 
-try { run(); }
-catch (error) {
+try {
+  run();
+} catch (error) {
   const message = error instanceof Error ? error.message : '';
   const detail = message.startsWith('CANDIDATE_ATTESTATION_INVALID: ')
-    ? message.slice('CANDIDATE_ATTESTATION_INVALID: '.length).toUpperCase().replace(/[^A-Z0-9]+/gu, '_').replace(/^_+|_+$/gu, '')
+    ? message
+        .slice('CANDIDATE_ATTESTATION_INVALID: '.length)
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/gu, '_')
+        .replace(/^_+|_+$/gu, '')
     : 'RUNTIME_FAILED';
   process.stderr.write(`CANDIDATE_ATTESTATION_${detail || 'FAILED'}\n`);
   process.exitCode = 1;

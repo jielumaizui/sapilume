@@ -12,13 +12,10 @@ import {
   type DataUseScope,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { DELIVERY_GRANT_EXISTS } from './garden-summary-read-model.js';
-import {
-  READ_MODEL_RECEIPT_BATCH_LIMITS,
-  ReadModelMaintenance,
-} from './read-model-maintenance.js';
+import { READ_MODEL_RECEIPT_BATCH_LIMITS, type ReadModelMaintenance } from './read-model-maintenance.js';
 import { ReadModelStore } from './read-model-store.js';
 import { ReadModelStatusReader } from './read-model-status.js';
-import { createGlobalReadModelsTestHarness } from './global-read-models-test-support.js';
+import { createGlobalReadModelsTestHarness } from '../../test-support/global-read-models-test-support.js';
 
 const harness = createGlobalReadModelsTestHarness();
 const { setup, drainReadModels } = harness;
@@ -34,14 +31,14 @@ describe('global Support read models', () => {
     const foreign = { ...claim, ownerId: 'cognition-quality' };
 
     expect(() => maintenance.renewClaim(foreign, 2_000)).toThrow('not held by this owner');
-    expect(() => maintenance.executeClaim(foreign, new AbortController().signal))
-      .toThrow('not held by this owner');
-    expect(() => maintenance.failClaim(foreign, { errorCode: 'FOREIGN_OWNER' }))
-      .toThrow('not held by this owner');
-    expect(database.get(
-      `SELECT COUNT(*) AS count
+    expect(() => maintenance.executeClaim(foreign, new AbortController().signal)).toThrow('not held by this owner');
+    expect(() => maintenance.failClaim(foreign, { errorCode: 'FOREIGN_OWNER' })).toThrow('not held by this owner');
+    expect(
+      database.get(
+        `SELECT COUNT(*) AS count
        FROM app_projection_work_receipts WHERE status='processing'`,
-    )).toEqual({ count: 1 });
+      ),
+    ).toEqual({ count: 1 });
     await maintenance.executeClaim(claim, new AbortController().signal);
   });
 
@@ -67,10 +64,15 @@ describe('global Support read models', () => {
     expect(needsAttention.pageOpen().issues).toEqual([]);
     expect(workshop.listQualityFindings({ limit: 10, highSequence: 0, beforeSequence: 1, statuses: [] })).toEqual([]);
     await drainReadModels(maintenance, 20);
-    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
-      .toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
-    expect(needsAttention.pageOpen().issues)
-      .toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
+    expect(
+      workshop.listQualityFindings({
+        limit: 10,
+        highSequence: workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
+    expect(needsAttention.pageOpen().issues).toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
   });
 
   it('rolls back every quality projection and retries the same durable receipt after a crash', async () => {
@@ -106,9 +108,11 @@ describe('global Support read models', () => {
       try {
         await maintenance.executeClaim(claim, new AbortController().signal);
       } catch (error) {
-        expect(error).toEqual(expect.objectContaining({
-          message: expect.stringContaining('synthetic quality projection crash'),
-        }));
+        expect(error).toEqual(
+          expect.objectContaining({
+            message: expect.stringContaining('synthetic quality projection crash'),
+          }),
+        );
         projectionClaim = claim;
         break;
       }
@@ -116,42 +120,52 @@ describe('global Support read models', () => {
     expect(projectionClaim).toBeDefined();
     expect(workshop.listQualityFindings({ limit: 10, highSequence: 0, beforeSequence: 1, statuses: [] })).toEqual([]);
     expect(needsAttention.pageOpen().issues).toEqual([]);
-    expect(database.get<{ status: string }>(
-      `SELECT status FROM app_projection_work_receipts
+    expect(
+      database.get<{ status: string }>(
+        `SELECT status FROM app_projection_work_receipts
        WHERE owner_kind='QUALITY_FINDING'`,
-    )).toEqual({ status: 'processing' });
+      ),
+    ).toEqual({ status: 'processing' });
 
     maintenance.failClaim(projectionClaim!, { errorCode: 'SYNTHETIC_PROJECTION_CRASH' });
     database.exec('DROP TRIGGER reject_quality_attention');
     const retry = maintenance.claimDue(Number.MAX_SAFE_INTEGER, 1)[0]!;
     await maintenance.executeClaim(retry, new AbortController().signal);
 
-    expect(workshop.listQualityFindings({ limit: 10, highSequence: workshop.qualityHighSequence(), beforeSequence: Number.MAX_SAFE_INTEGER, statuses: [] }))
-      .toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
-    expect(needsAttention.pageOpen().issues)
-      .toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
-    expect(database.get<{ status: string }>(
-      `SELECT status FROM app_projection_work_receipts
+    expect(
+      workshop.listQualityFindings({
+        limit: 10,
+        highSequence: workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toEqual([expect.objectContaining({ findingKind: 'TEMPORAL_REVIEW', status: 'OPEN' })]);
+    expect(needsAttention.pageOpen().issues).toEqual([expect.objectContaining({ code: 'COGNITION_QUALITY_FINDING' })]);
+    expect(
+      database.get<{ status: string }>(
+        `SELECT status FROM app_projection_work_receipts
        WHERE owner_kind='QUALITY_FINDING'`,
-    )).toEqual({ status: 'done' });
+      ),
+    ).toEqual({ status: 'done' });
   });
 
   it('keeps every immutable quality version inside one stable Workshop timeline cut', async () => {
     const { database, workshop } = await setup();
     const findingKey = 'd'.repeat(64);
-    const insert = (version: number, status: 'OPEN' | 'RESOLVED') => database.run(
-      `INSERT INTO cg_quality_finding_versions (
+    const insert = (version: number, status: 'OPEN' | 'RESOLVED') =>
+      database.run(
+        `INSERT INTO cg_quality_finding_versions (
          finding_key, finding_version, finding_kind, object_kind, object_id,
          cognition_ids_json, status, active_from_ms, condition_digest, detail_json,
          evaluated_at_ms
        ) VALUES (?, ?, 'COVERAGE_GAP', 'COVERAGE_SEGMENT', 'timeline-gap',
                  '[]', ?, 0, ?, '{}', ?)`,
-      findingKey,
-      version,
-      status,
-      String(version).repeat(64),
-      version,
-    );
+        findingKey,
+        version,
+        status,
+        String(version).repeat(64),
+        version,
+      );
     insert(1, 'OPEN');
     insert(2, 'RESOLVED');
     workshop.applyQualityFindingVersions([`${findingKey}:1`, `${findingKey}:2`]);
@@ -166,12 +180,14 @@ describe('global Support read models', () => {
 
     insert(3, 'OPEN');
     workshop.applyQualityFindingVersions([`${findingKey}:3`]);
-    expect(workshop.listQualityFindings({
-      limit: 10,
-      highSequence,
-      beforeSequence: first[0]!.projectionSequence,
-      statuses: [],
-    })).toEqual([expect.objectContaining({ findingVersion: 1, status: 'OPEN' })]);
+    expect(
+      workshop.listQualityFindings({
+        limit: 10,
+        highSequence,
+        beforeSequence: first[0]!.projectionSequence,
+        statuses: [],
+      }),
+    ).toEqual([expect.objectContaining({ findingVersion: 1, status: 'OPEN' })]);
   });
 
   it('promotes a due Hive freshness receipt without making future work current early', async () => {
@@ -196,21 +212,25 @@ describe('global Support read models', () => {
   it('records a six-figure owner batch atomically without an unbounded SQL payload', async () => {
     const { database, store, readModelStatus } = await setup();
     const batchSize = 150_001;
-    const receiptIds = store.recordOwnerChanges(Array.from({ length: batchSize }, (_, index) => ({
-      space: 'sources' as const,
-      ownerKind: 'SOURCE',
-      ownerObjectId: `source-batch-${index}`,
-      dueAtMs: 20,
-      createdAtMs: 20 + index,
-      summaryDelta: 0,
-    })));
+    const receiptIds = store.recordOwnerChanges(
+      Array.from({ length: batchSize }, (_, index) => ({
+        space: 'sources' as const,
+        ownerKind: 'SOURCE',
+        ownerObjectId: `source-batch-${index}`,
+        dueAtMs: 20,
+        createdAtMs: 20 + index,
+        summaryDelta: 0,
+      })),
+    );
 
     expect(receiptIds).toHaveLength(batchSize);
     expect(new Set(receiptIds).size).toBe(batchSize);
-    expect(database.get<{ count: number; maximum: number }>(
-      `SELECT COUNT(*) AS count, MAX(owner_watermark) AS maximum
+    expect(
+      database.get<{ count: number; maximum: number }>(
+        `SELECT COUNT(*) AS count, MAX(owner_watermark) AS maximum
        FROM app_projection_work_receipts WHERE projection_kind = 'SOURCES'`,
-    )).toEqual({ count: batchSize + 1, maximum: batchSize + 1 });
+      ),
+    ).toEqual({ count: batchSize + 1, maximum: batchSize + 1 });
     expect(readModelStatus.status('sources')).toMatchObject({
       readiness: 'UPDATING',
       backlogCount: batchSize + 1,
@@ -219,18 +239,23 @@ describe('global Support read models', () => {
   it('holds one projection batch at a time while a runner quantum drains the owner', async () => {
     const { database, store, maintenance } = await setup();
     await drainReadModels(maintenance, 20);
-    store.recordOwnerChanges(Array.from({ length: 800 }, (_, index) => ({
-      space: 'sources' as const,
-      ownerKind: 'SOURCE',
-      ownerObjectId: `bounded-source-${index}`,
-      dueAtMs: 20,
-      createdAtMs: 20,
-      summaryDelta: 0,
-    })));
+    store.recordOwnerChanges(
+      Array.from({ length: 800 }, (_, index) => ({
+        space: 'sources' as const,
+        ownerKind: 'SOURCE',
+        ownerObjectId: `bounded-source-${index}`,
+        dueAtMs: 20,
+        createdAtMs: 20,
+        summaryDelta: 0,
+      })),
+    );
 
     store.recordOwnerChange({
-      space: 'workshop', ownerKind: 'OPERATION', ownerObjectId: 'bounded-operation',
-      dueAtMs: 20, createdAtMs: 20,
+      space: 'workshop',
+      ownerKind: 'OPERATION',
+      ownerObjectId: 'bounded-operation',
+      dueAtMs: 20,
+      createdAtMs: 20,
       summaryDelta: 0,
     });
 
@@ -238,20 +263,18 @@ describe('global Support read models', () => {
       const claims = maintenance.claimDue(20, 4);
       expect(claims).toHaveLength(1);
       const claim = claims[0]!;
-      const batch = (
-        claim as typeof claim & { batch: { receipts: Array<{ space: keyof typeof READ_MODEL_RECEIPT_BATCH_LIMITS }> } }
-      ).batch;
+      const batch = (claim as typeof claim & { batch: { receipts: Array<{ space: keyof typeof READ_MODEL_RECEIPT_BATCH_LIMITS }> } }).batch;
       const space = batch.receipts[0]!.space;
       expect(batch.receipts.every((receipt) => receipt.space === space)).toBe(true);
       expect(batch.receipts.length).toBeLessThanOrEqual(READ_MODEL_RECEIPT_BATCH_LIMITS[space]);
-      expect(database.get(
-        `SELECT COUNT(*) AS count
+      expect(
+        database.get(
+          `SELECT COUNT(*) AS count
          FROM app_projection_work_receipts WHERE status = 'processing'`,
-      )).toEqual({ count: batch.receipts.length });
+        ),
+      ).toEqual({ count: batch.receipts.length });
       await maintenance.executeClaim(claim, new AbortController().signal);
-      expect(database.get(
-        `SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`,
-      )).toEqual({ count: 0 });
+      expect(database.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({ count: 0 });
     }
   });
   it('projects all four global surfaces from owner identities without request-side writes', async () => {
@@ -271,14 +294,16 @@ describe('global Support read models', () => {
       referencedOperationCount: 1,
       coverageState: 'PROCESSED',
     });
-    expect(sources.count({
-      sourceKind: 'FILE',
-      coverageState: 'PROCESSED',
-      folderId: null,
-      originAgentId: null,
-      receivedAfterMs: 10,
-      receivedBeforeMs: 11,
-    })).toBe(1);
+    expect(
+      sources.count({
+        sourceKind: 'FILE',
+        coverageState: 'PROCESSED',
+        folderId: null,
+        originAgentId: null,
+        receivedAfterMs: 10,
+        receivedBeforeMs: 11,
+      }),
+    ).toBe(1);
     expect(workshop.row('operation-1')).toMatchObject({
       operationId: 'operation-1',
       state: 'completed',
@@ -331,8 +356,7 @@ describe('global Support read models', () => {
     hive.list({ limit: 10, cursor: null, cognitionType: null });
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
     garden.read();
-    expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes)
-      .toBe(beforeReads);
+    expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes).toBe(beforeReads);
   });
 
   it('expands a cognition operation receipt from immutable revisions for Hive and Garden', async () => {
@@ -381,8 +405,7 @@ describe('global Support read models', () => {
     // The SQL predicate asks "exactly-one-agent grant shape"; the owner rule
     // answers the same question as coverage of a delivery to that named Agent.
     const ownerSaysDeliverable = (scope: DataUseScope) =>
-      scope.agent.mode === 'EXACT' &&
-      dataUseGrantCovers('CONTEXT_DELIVERY', scope, exactDataUseScope({ agent: scope.agent.value }));
+      scope.agent.mode === 'EXACT' && dataUseGrantCovers('CONTEXT_DELIVERY', scope, exactDataUseScope({ agent: scope.agent.value }));
     const shapes: ReadonlyArray<readonly [string, DataUseScope]> = [
       ['one exact Agent', exactDataUseScope({ agent: 'agent-1' })],
       ['another exact Agent', exactDataUseScope({ agent: 'agent-2' })],
@@ -392,7 +415,10 @@ describe('global Support read models', () => {
       [
         'Agent plus exact model profile triple',
         exactDataUseScope({
-          agent: 'agent-1', processingLocation: 'REMOTE', provider: 'provider-1', profileGeneration: 1,
+          agent: 'agent-1',
+          processingLocation: 'REMOTE',
+          provider: 'provider-1',
+          profileGeneration: 1,
         }),
       ],
       ['exact Source without an Agent', exactDataUseScope({ source: 'source-1' })],
@@ -408,10 +434,11 @@ describe('global Support read models', () => {
         canonicalDataUseScopeJson(scope),
         currentGeneration,
       );
-      const sqlSaysDeliverable = database.get<{ n: number }>(
-        `SELECT count(*) AS n FROM cg_cognitions AS cognition
+      const sqlSaysDeliverable =
+        database.get<{ n: number }>(
+          `SELECT count(*) AS n FROM cg_cognitions AS cognition
          WHERE cognition.cognition_id = 'cognition-1' AND ${DELIVERY_GRANT_EXISTS}`,
-      )!.n === 1;
+        )!.n === 1;
       expect(sqlSaysDeliverable, label).toBe(ownerSaysDeliverable(scope));
     }
   });
@@ -432,8 +459,12 @@ describe('global Support read models', () => {
       statement: 'Temporal Garden contribution.',
       type: 'WorldClaim',
       applicability: {
-        summary: 'Garden timing', activities: [], objects: [], toolsTechnologies: [],
-        environments: [], audiences: [],
+        summary: 'Garden timing',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
       },
       allowedInfluence: ['RETRIEVAL'],
       temporalValidity: {
@@ -444,60 +475,64 @@ describe('global Support read models', () => {
       uncertainty: 0.1,
       assertion: 'AUTO_DERIVED',
       createdByOperationId: 'operation-1',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        sourceId: imported.sourceId,
-        ordinal: 0,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: imported.evidenceSpanId,
+          sourceRevisionId: imported.sourceRevisionId,
+          sourceId: imported.sourceId,
+          ordinal: 0,
+        },
+      ],
       createdAtMs: nowMs,
     });
-    expect(database.get(
-      `SELECT count(*) AS count FROM app_projection_work_receipts
+    expect(
+      database.get(
+        `SELECT count(*) AS count FROM app_projection_work_receipts
        WHERE projection_kind = 'GARDEN' AND status = 'scheduled'`,
-    )).toEqual({ count: 2 });
+      ),
+    ).toEqual({ count: 2 });
 
     await drainReadModels(maintenance, nowMs + 100);
     expect(garden.read().deliverableInfluences).toBe(1);
     expect(store.status('garden', nowMs + 100)).toMatchObject({
-      readiness: 'CURRENT', backlogCount: 0,
+      readiness: 'CURRENT',
+      backlogCount: 0,
     });
-    const beforeEffectiveCacheGeneration = store.status(
-      'garden',
-      nowMs + 100,
-    ).displayCacheGeneration;
+    const beforeEffectiveCacheGeneration = store.status('garden', nowMs + 100).displayCacheGeneration;
     expect(store.status('garden', nowMs + 1_000)).toMatchObject({
-      readiness: 'UPDATING', backlogCount: 1,
+      readiness: 'UPDATING',
+      backlogCount: 1,
     });
     await drainReadModels(maintenance, nowMs + 1_000);
     expect(garden.read().deliverableInfluences).toBe(2);
     expect(store.status('garden', nowMs + 1_000)).toMatchObject({
-      readiness: 'CURRENT', backlogCount: 0,
+      readiness: 'CURRENT',
+      backlogCount: 0,
     });
-    const effectiveCacheGeneration = store.status(
-      'garden',
-      nowMs + 1_000,
-    ).displayCacheGeneration;
+    const effectiveCacheGeneration = store.status('garden', nowMs + 1_000).displayCacheGeneration;
     expect(effectiveCacheGeneration).toBeGreaterThan(beforeEffectiveCacheGeneration);
     expect(store.status('garden', nowMs + 2_000)).toMatchObject({
-      readiness: 'UPDATING', backlogCount: 1,
+      readiness: 'UPDATING',
+      backlogCount: 1,
     });
     await drainReadModels(maintenance, nowMs + 2_000);
     expect(garden.read().deliverableInfluences).toBe(1);
     expect(store.status('garden', nowMs + 2_000)).toMatchObject({
-      readiness: 'CURRENT', backlogCount: 0,
+      readiness: 'CURRENT',
+      backlogCount: 0,
     });
-    expect(store.status('garden', nowMs + 2_000).displayCacheGeneration)
-      .toBeGreaterThan(effectiveCacheGeneration);
+    expect(store.status('garden', nowMs + 2_000).displayCacheGeneration).toBeGreaterThan(effectiveCacheGeneration);
 
     const organization = new CognitionOrganizationStore(database, store);
-    database.transaction(() => organization.setDeliveryException({
-      cognitionId: 'cognition-1',
-      agentRegistrationId: 'agent-1',
-      decision: 'DENY',
-      authorizedByUserId: 'user-1',
-      nowMs: nowMs + 2_001,
-    }));
+    database.transaction(() =>
+      organization.setDeliveryException({
+        cognitionId: 'cognition-1',
+        agentRegistrationId: 'agent-1',
+        decision: 'DENY',
+        authorizedByUserId: 'user-1',
+        nowMs: nowMs + 2_001,
+      }),
+    );
     await drainReadModels(maintenance, nowMs + 2_001);
     expect(garden.read().deliverableInfluences).toBe(0);
   });
@@ -506,13 +541,15 @@ describe('global Support read models', () => {
     const { database, imported, sourceEvidence, garden, maintenance } = await setup();
     await drainReadModels(maintenance);
     expect(garden.read().allowedSources).toBe(1);
-    expect(database.get(
-      `SELECT count(*) AS count
+    expect(
+      database.get(
+        `SELECT count(*) AS count
        FROM app_source_metadata_fts AS lexical
        JOIN app_source_library_rows AS source ON source.rowid = lexical.rowid
        WHERE source.source_id = ?`,
-      imported.sourceId,
-    )).toEqual({ count: 1 });
+        imported.sourceId,
+      ),
+    ).toEqual({ count: 1 });
 
     expect(sourceEvidence.markSourceDeletePending(imported.sourceId, 1)).toMatchObject({
       sourceGeneration: 2,
@@ -523,14 +560,12 @@ describe('global Support read models', () => {
     sourceEvidence.removeSourceContent(imported.sourceId, 2);
     await drainReadModels(maintenance);
     expect(garden.read().allowedSources).toBe(0);
-    expect(database.all(
-      `SELECT summary_delta FROM app_projection_work_receipts
+    expect(
+      database.all(
+        `SELECT summary_delta FROM app_projection_work_receipts
        WHERE projection_kind = 'SOURCES' ORDER BY owner_watermark`,
-    )).toEqual([
-      { summary_delta: 1 },
-      { summary_delta: -1 },
-      { summary_delta: 0 },
-    ]);
+      ),
+    ).toEqual([{ summary_delta: 1 }, { summary_delta: -1 }, { summary_delta: 0 }]);
   });
 
   it('composes cache descriptors from Support and live DataLifecycle generations', async () => {
@@ -549,8 +584,7 @@ describe('global Support read models', () => {
       createdAtMs: 19,
       summaryDelta: 0,
     });
-    expect(readModelStatus.status('garden').displayCacheGeneration)
-      .toBe(gardenCacheGeneration + 1);
+    expect(readModelStatus.status('garden').displayCacheGeneration).toBe(gardenCacheGeneration + 1);
 
     const lifecycle = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));
     lifecycle.bumpUseGeneration('CONTEXT_DELIVERY', 20);
@@ -584,8 +618,12 @@ describe('global Support read models', () => {
     const { store, readModelStatus, maintenance } = await setup();
     await drainReadModels(maintenance);
     store.recordOwnerChange({
-      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-dependency',
-      dueAtMs: 30, createdAtMs: 30, summaryDelta: 0,
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: 'source-dependency',
+      dueAtMs: 30,
+      createdAtMs: 30,
+      summaryDelta: 0,
     });
 
     expect(store.status('garden')).toMatchObject({ readiness: 'CURRENT', backlogCount: 0 });
@@ -620,23 +658,33 @@ describe('global Support read models', () => {
     });
     workshop.applyOperations(['operation-after-snapshot'], 13);
 
-    expect(workshop.list({
-      limit: 10,
-      cursor: null,
-      snapshotHighRowId,
-      states: [],
-    }).map((row) => row.operationId)).toEqual(['operation-1']);
+    expect(
+      workshop
+        .list({
+          limit: 10,
+          cursor: null,
+          snapshotHighRowId,
+          states: [],
+        })
+        .map((row) => row.operationId),
+    ).toEqual(['operation-1']);
     expect(workshop.count({ snapshotHighRowId, states: [] })).toBe(1);
-    expect(workshop.list({
-      limit: 10,
-      cursor: null,
-      snapshotHighRowId: workshop.snapshotHighRowId(),
-      states: ['failed'],
-    }).map((row) => row.operationId)).toEqual(['operation-after-snapshot']);
-    expect(workshop.count({
-      snapshotHighRowId: workshop.snapshotHighRowId(),
-      states: ['failed'],
-    })).toBe(1);
+    expect(
+      workshop
+        .list({
+          limit: 10,
+          cursor: null,
+          snapshotHighRowId: workshop.snapshotHighRowId(),
+          states: ['failed'],
+        })
+        .map((row) => row.operationId),
+    ).toEqual(['operation-after-snapshot']);
+    expect(
+      workshop.count({
+        snapshotHighRowId: workshop.snapshotHighRowId(),
+        states: ['failed'],
+      }),
+    ).toBe(1);
   });
 
   it('keeps terminal projection failure distinct from an empty result', async () => {
@@ -668,8 +716,11 @@ describe('global Support read models', () => {
     const { database, store, maintenance } = await setup();
     await drainReadModels(maintenance);
     store.recordOwnerChange({
-      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'crashing-source',
-      dueAtMs: 20, createdAtMs: 20,
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: 'crashing-source',
+      dueAtMs: 20,
+      createdAtMs: 20,
       summaryDelta: 0,
     });
 
@@ -679,10 +730,12 @@ describe('global Support read models', () => {
       expect(claim).toBeDefined();
       nowMs = claim!.leaseUntilMs + 1;
       expect(maintenance.recoverExpiredClaims(nowMs)).toBe(1);
-      expect(database.get(
-        `SELECT status, attempt_count FROM app_projection_work_receipts
+      expect(
+        database.get(
+          `SELECT status, attempt_count FROM app_projection_work_receipts
          WHERE owner_object_id = 'crashing-source'`,
-      )).toEqual({
+        ),
+      ).toEqual({
         status: attempt === 3 ? 'failed' : 'pending',
         attempt_count: attempt,
       });
@@ -697,11 +750,19 @@ describe('global Support read models', () => {
     await drainReadModels(maintenance);
     expect(store.status('sources').ownerWatermark).toBe(1);
     store.recordOwnerChange({
-      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-a', dueAtMs: 20, createdAtMs: 20,
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: 'source-a',
+      dueAtMs: 20,
+      createdAtMs: 20,
       summaryDelta: 0,
     });
     store.recordOwnerChange({
-      space: 'sources', ownerKind: 'SOURCE', ownerObjectId: 'source-b', dueAtMs: 20, createdAtMs: 20,
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: 'source-b',
+      dueAtMs: 20,
+      createdAtMs: 20,
       summaryDelta: 0,
     });
     const singleReceiptLimits = { sources: 1, workshop: 1, hive: 1, garden: 1 } as const;
@@ -745,13 +806,14 @@ describe('global Support read models', () => {
     });
     await drain();
     expect(sources.row(imported.sourceId)?.folderPath).toBe('Child');
-    expect(database.get(
-      `SELECT count(*) AS count
+    expect(
+      database.get(
+        `SELECT count(*) AS count
        FROM app_source_metadata_fts AS lexical
        JOIN app_source_library_rows AS source ON source.rowid = lexical.rowid
        WHERE app_source_metadata_fts MATCH 'Child' AND source.source_id = ?`,
-      imported.sourceId,
-    )).toEqual({ count: 1 });
+        imported.sourceId,
+      ),
+    ).toEqual({ count: 1 });
   });
-
 });

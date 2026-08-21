@@ -1,11 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 
@@ -31,8 +26,11 @@ describe('SourceEvidence portable export snapshot port', () => {
 
     expect([...new SqliteSourceEvidencePortableExportRepository(database).originFacts()]).toEqual([
       expect.objectContaining({
-        sourceId: 'source-1', liveRevisionCount: 0, historyBackfillRevisionCount: 0,
-        evidenceCount: 0, matchingHistoryStreamCount: 0,
+        sourceId: 'source-1',
+        liveRevisionCount: 0,
+        historyBackfillRevisionCount: 0,
+        evidenceCount: 0,
+        matchingHistoryStreamCount: 0,
       }),
     ]);
   });
@@ -81,46 +79,109 @@ describe('SourceEvidence portable export snapshot port', () => {
 
     expect([...subject.originFacts()]).toEqual([
       expect.objectContaining({
-        sourceId: 'agent-source', sourceKind: 'AGENT_CONVERSATION',
+        sourceId: 'agent-source',
+        sourceKind: 'AGENT_CONVERSATION',
         sourceGeneration: 1,
-        stableOriginKey: Buffer.from([1, 2]), originAgentRegistrationId: 'agent-1',
-        connectorInstallationId: 'installation-1', nativeSessionId: 'native-1',
-        liveRevisionCount: 1, historyBackfillRevisionCount: 0,
-        evidenceCount: 1, matchingOriginAgentEvidenceCount: 1, nonNullEvidenceAgentCount: 1,
-        matchingHistoryStreamCount: 0, matchingHistorySurface: null, matchingHistoryReaderVersion: null,
+        stableOriginKey: Buffer.from([1, 2]),
+        originAgentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'native-1',
+        liveRevisionCount: 1,
+        historyBackfillRevisionCount: 0,
+        evidenceCount: 1,
+        matchingOriginAgentEvidenceCount: 1,
+        nonNullEvidenceAgentCount: 1,
+        matchingHistoryStreamCount: 0,
+        matchingHistorySurface: null,
+        matchingHistoryReaderVersion: null,
       }),
       expect.objectContaining({
-        sourceId: 'file-source', sourceKind: 'FILE', stableOriginKey: Buffer.from([3]),
+        sourceId: 'file-source',
+        sourceKind: 'FILE',
+        stableOriginKey: Buffer.from([3]),
         sourceGeneration: 2,
-        originAgentRegistrationId: null, connectorInstallationId: null, nativeSessionId: null,
-        liveRevisionCount: 1, evidenceCount: 1, matchingOriginAgentEvidenceCount: 0,
+        originAgentRegistrationId: null,
+        connectorInstallationId: null,
+        nativeSessionId: null,
+        liveRevisionCount: 1,
+        evidenceCount: 1,
+        matchingOriginAgentEvidenceCount: 0,
         nonNullEvidenceAgentCount: 0,
       }),
     ]);
     expect([...subject.sources()]).toEqual([
-      { sourceId: 'agent-source', userId: 'user-1', sourceKind: 'AGENT_CONVERSATION', sourceGeneration: 1, lifecycleState: 'ACTIVE', createdAtMs: 3 },
-      { sourceId: 'file-source', userId: 'user-1', sourceKind: 'FILE', sourceGeneration: 2, lifecycleState: 'CONTENT_REMOVED', createdAtMs: 4 },
+      {
+        sourceId: 'agent-source',
+        userId: 'user-1',
+        sourceKind: 'AGENT_CONVERSATION',
+        sourceGeneration: 1,
+        lifecycleState: 'ACTIVE',
+        createdAtMs: 3,
+      },
+      {
+        sourceId: 'file-source',
+        userId: 'user-1',
+        sourceKind: 'FILE',
+        sourceGeneration: 2,
+        lifecycleState: 'CONTENT_REMOVED',
+        createdAtMs: 4,
+      },
     ]);
     expect([...subject.sources()][0]).not.toHaveProperty('stableOriginKey');
     expect([...subject.revisions()]).toEqual([
-      expect.objectContaining({ sourceRevisionId: 'revision-agent', contentId: 'content-1', deletionGenerationObserved: 5 }),
+      expect.objectContaining({
+        sourceRevisionId: 'revision-agent',
+        contentId: 'content-1',
+        deletionGenerationObserved: 5,
+      }),
       expect.objectContaining({ sourceRevisionId: 'revision-file', contentId: null, deletionGenerationObserved: 7 }),
     ]);
-    expect([...subject.representations()]).toEqual([expect.objectContaining({
-      representationId: 'representation-1', outputContentId: 'content-1', warningsJsonUtf8: '[]',
-    })]);
+    expect([...subject.representations()]).toEqual([
+      expect.objectContaining({
+        representationId: 'representation-1',
+        outputContentId: 'content-1',
+        warningsJsonUtf8: '[]',
+      }),
+    ]);
     expect([...subject.evidence()]).toEqual([
-      { evidenceId: 'evidence-agent', sourceRevisionId: 'revision-agent', sourceId: 'agent-source', role: 'USER', fragmentOrdinal: 0, createdAtMs: 16 },
-      { evidenceId: 'evidence-file', sourceRevisionId: 'revision-file', sourceId: 'file-source', role: 'DOCUMENT', fragmentOrdinal: 0, createdAtMs: 17 },
+      {
+        evidenceId: 'evidence-agent',
+        sourceRevisionId: 'revision-agent',
+        sourceId: 'agent-source',
+        role: 'USER',
+        fragmentOrdinal: 0,
+        createdAtMs: 16,
+      },
+      {
+        evidenceId: 'evidence-file',
+        sourceRevisionId: 'revision-file',
+        sourceId: 'file-source',
+        role: 'DOCUMENT',
+        fragmentOrdinal: 0,
+        createdAtMs: 17,
+      },
     ]);
     expect([...subject.evidenceSpans()]).toEqual([expect.objectContaining({ evidenceSpanId: 'span-agent', lineStart: 1, lineEnd: 1 })]);
-    expect([...subject.contentMetadata()]).toEqual([{
-      contentId: 'content-1', sha256: digest, byteLength: payload.length, createdAtMs: 9, removedAtMs: null, hasPayload: true,
-    }]);
+    expect([...subject.contentMetadata()]).toEqual([
+      {
+        contentId: 'content-1',
+        sha256: digest,
+        byteLength: payload.length,
+        createdAtMs: 9,
+        removedAtMs: null,
+        hasPayload: true,
+      },
+    ]);
     expect(Buffer.concat([...subject.contentPayloadChunks('content-1', payload.length)!])).toEqual(payload);
     expect([...subject.folders()]).toEqual([expect.objectContaining({ folderId: 'folder-1', displayName: 'Portable' })]);
     expect([...subject.organizations()]).toEqual([
-      { sourceId: 'agent-source', displayName: 'Agent conversation', folderId: 'folder-1', organizationRevision: 1, updatedAtMs: 7 },
+      {
+        sourceId: 'agent-source',
+        displayName: 'Agent conversation',
+        folderId: 'folder-1',
+        organizationRevision: 1,
+        updatedAtMs: 7,
+      },
       { sourceId: 'file-source', displayName: 'File source', folderId: null, organizationRevision: 2, updatedAtMs: 8 },
     ]);
   });
@@ -164,9 +225,15 @@ describe('SourceEvidence portable export snapshot port', () => {
     `);
     expect([...new SqliteSourceEvidencePortableExportRepository(database).originFacts()]).toEqual([
       expect.objectContaining({
-        sourceId: 'source-1', liveRevisionCount: 0, historyBackfillRevisionCount: 1,
-        evidenceCount: 1, matchingOriginAgentEvidenceCount: 1, nonNullEvidenceAgentCount: 1,
-        matchingHistoryStreamCount: 2, matchingHistorySurface: 'surface-a', matchingHistoryReaderVersion: 1,
+        sourceId: 'source-1',
+        liveRevisionCount: 0,
+        historyBackfillRevisionCount: 1,
+        evidenceCount: 1,
+        matchingOriginAgentEvidenceCount: 1,
+        nonNullEvidenceAgentCount: 1,
+        matchingHistoryStreamCount: 2,
+        matchingHistorySurface: 'surface-a',
+        matchingHistoryReaderVersion: 1,
       }),
     ]);
   });

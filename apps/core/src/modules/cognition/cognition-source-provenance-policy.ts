@@ -6,9 +6,7 @@ import type { CognitionTargetSpanRef } from './cognition-contract.js';
 export class CognitionSourceProvenancePolicy {
   constructor(private readonly dependencies: CognitionDependencies) {}
 
-  resolve(
-    links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[],
-  ): readonly CognitionTargetSpanRef[] {
+  resolve(links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[]): readonly CognitionTargetSpanRef[] {
     if (links.length === 0) return [];
     const bundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
@@ -22,17 +20,11 @@ export class CognitionSourceProvenancePolicy {
     }));
   }
 
-  barrierTripped(
-    refs: readonly CognitionTargetSpanRef[],
-    observedDeletionGeneration: number,
-  ): boolean {
+  barrierTripped(refs: readonly CognitionTargetSpanRef[], observedDeletionGeneration: number): boolean {
     for (const sourceId of new Set(refs.map((ref) => ref.sourceId))) {
       const target = this.dependencies.sourceEvidence.findSourceDeletionTarget(sourceId);
       if (target === null) return true;
-      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor(
-        'source',
-        sourceDeletionBarrierKey(target.sourceId),
-      );
+      const barrier = this.dependencies.dataLifecycle.deletionBarrierFor('source', sourceDeletionBarrierKey(target.sourceId));
       if (barrier !== null && barrier.generation > observedDeletionGeneration) return true;
     }
     return false;

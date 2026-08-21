@@ -40,10 +40,12 @@ describe.skipIf(!nativeWindowsCi)('Hermes Windows remote-CI integration', () => 
 
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
-    await expect(new FileHermesPluginProbe(pluginDir, expectation, {
-      hermesHome,
-      timeoutMs: 30_000,
-    }).probeHermesPlugin()).resolves.toMatchObject({
+    await expect(
+      new FileHermesPluginProbe(pluginDir, expectation, {
+        hermesHome,
+        timeoutMs: 30_000,
+      }).probeHermesPlugin(),
+    ).resolves.toMatchObject({
       configured: true,
       damaged: false,
       definitionDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/u),

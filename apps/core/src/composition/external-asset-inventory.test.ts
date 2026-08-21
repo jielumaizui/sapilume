@@ -30,4 +30,3 @@ describe('external asset inventory owner', () => {
     expect(() => attestExternalAssets(descriptor, layout)).toThrow();
   });
 });
-

@@ -7,7 +7,10 @@ const FILE_SCHEMA = 'PORTABLE_FILE_IDENTITY_V1';
 const TARGET_TOKEN_SCHEMA = 'PORTABLE_TARGET_PATH_TOKEN_V1';
 const DECIMAL = /^(?:0|[1-9][0-9]*)$/u;
 const WINDOWS_RESERVED_LEAF_STEMS = new Set([
-  'CON', 'PRN', 'AUX', 'NUL',
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
   ...Array.from({ length: 9 }, (_, index) => `COM${index + 1}`),
   ...Array.from({ length: 9 }, (_, index) => `LPT${index + 1}`),
 ]);
@@ -38,9 +41,17 @@ function decimal(value: unknown, invalidValue: () => never): string {
 
 /** The one cross-platform grammar for durable portable artifact leaves. */
 export function isPortableArchiveLeafName(value: unknown): value is string {
-  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') < 1 || Buffer.byteLength(value, 'utf8') > 255
-    || value === '.' || value === '..' || value.endsWith('.') || value.endsWith(' ')
-    || /[\\/:*?"<>|\0]/u.test(value)) return false;
+  if (
+    typeof value !== 'string' ||
+    Buffer.byteLength(value, 'utf8') < 1 ||
+    Buffer.byteLength(value, 'utf8') > 255 ||
+    value === '.' ||
+    value === '..' ||
+    value.endsWith('.') ||
+    value.endsWith(' ') ||
+    /[\\/:*?"<>|\0]/u.test(value)
+  )
+    return false;
   return !WINDOWS_RESERVED_LEAF_STEMS.has(value.split('.', 1)[0]!.toUpperCase());
 }
 
@@ -106,7 +117,9 @@ export function parsePortableFileIdentity(bytesValue: Uint8Array, invalidValue: 
 
 export function portableTargetPathToken(input: PortableTargetPathFact): string {
   if (!isAbsolute(input.parentPath) || resolve(input.parentPath) !== input.parentPath) throw new Error('portable target parent path is invalid');
-  const normalizedLeaf = leafName(input.leafName, () => { throw new Error('portable target leaf is invalid'); });
+  const normalizedLeaf = leafName(input.leafName, () => {
+    throw new Error('portable target leaf is invalid');
+  });
   return Buffer.from(canonicalJsonScj1({ leafName: normalizedLeaf, parentPath: input.parentPath, schema: TARGET_TOKEN_SCHEMA }), 'utf8').toString('base64url');
 }
 
@@ -116,8 +129,13 @@ export function parsePortableTargetPathToken(value: string, invalidValue: () => 
   try {
     if (encoded.length === 0 || encoded.length > 12 * 1024 || encoded.toString('base64url') !== value) return invalid(invalidValue);
     const object = objectFrom(encoded, 12 * 1024, invalidValue);
-    if (object.schema !== TARGET_TOKEN_SCHEMA || typeof object.parentPath !== 'string'
-      || !isAbsolute(object.parentPath) || resolve(object.parentPath) !== object.parentPath) return invalid(invalidValue);
+    if (
+      object.schema !== TARGET_TOKEN_SCHEMA ||
+      typeof object.parentPath !== 'string' ||
+      !isAbsolute(object.parentPath) ||
+      resolve(object.parentPath) !== object.parentPath
+    )
+      return invalid(invalidValue);
     return { leafName: leafName(object.leafName, invalidValue), parentPath: object.parentPath };
   } finally {
     encoded.fill(0);

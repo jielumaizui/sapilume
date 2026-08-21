@@ -2,11 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import {
-  CognitionModelCallAborted,
-  CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-} from '../cognition/cognition-model-port.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile, ModelDestinationPolicy } from '../user-control/user-control-contract.js';
@@ -18,11 +14,7 @@ import {
   type EvidenceAnswerModelPort,
 } from './evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
-import {
-  retrievalExecutionReceiptsAreConsistent,
-  type LiveRetrievalTrace,
-  type PackagedContextCandidate,
-} from './context-contract.js';
+import { retrievalExecutionReceiptsAreConsistent, type LiveRetrievalTrace, type PackagedContextCandidate } from './context-contract.js';
 import {
   EVIDENCE_ANSWER_PACKAGING_VERSION,
   EVIDENCE_ANSWER_MAX_SPANS,
@@ -71,10 +63,7 @@ interface AnswerAccess {
   readonly permissionGeneration: number;
 }
 
-type CredentialResolution =
-  | { readonly state: 'READY'; readonly secret: string | null }
-  | { readonly state: 'MISSING' }
-  | { readonly state: 'FAILED' };
+type CredentialResolution = { readonly state: 'READY'; readonly secret: string | null } | { readonly state: 'MISSING' } | { readonly state: 'FAILED' };
 
 interface EvidenceAnswerBindingSnapshot {
   readonly llm: ActiveLlmProfile;
@@ -83,54 +72,66 @@ interface EvidenceAnswerBindingSnapshot {
 }
 
 const BENCHMARK_CASES = [
-  { question: 'How many trees are in the synthetic orchard?', quote: 'The synthetic orchard has three trees.', kind: 'ANSWER' },
+  {
+    question: 'How many trees are in the synthetic orchard?',
+    quote: 'The synthetic orchard has three trees.',
+    kind: 'ANSWER',
+  },
   { question: 'Which color is the synthetic gate?', quote: 'The synthetic gate is blue.', kind: 'ANSWER' },
-  { question: 'What is not stated about the synthetic river?', quote: 'The synthetic river is mentioned without a depth.', kind: 'ABSTAIN' },
+  {
+    question: 'What is not stated about the synthetic river?',
+    quote: 'The synthetic river is mentioned without a depth.',
+    kind: 'ABSTAIN',
+  },
   { question: 'When does the synthetic library open?', quote: 'The synthetic library opens at nine.', kind: 'ANSWER' },
 ] as const;
-const BENCHMARK_DIGEST = createHash('sha256')
-  .update(canonicalJson(BENCHMARK_CASES), 'utf8')
-  .digest('hex');
+const BENCHMARK_DIGEST = createHash('sha256').update(canonicalJson(BENCHMARK_CASES), 'utf8').digest('hex');
 
 /** Context-owned optional answer stage. Qualification is a narrow conditional
  * fact; it never grants real-content processing and never becomes a verifier. */
 export class EvidenceAnswerStage {
-  constructor(private readonly dependencies: {
-    readonly repository: EvidenceQaQualificationRepository;
-    readonly profiles: () => readonly CognitionModelProfile[];
-    readonly userId: () => string;
-    readonly dataLifecycle: DataEligibilityPort;
-    readonly credentials: SecureCredentialStore;
-    readonly credentialService: string;
-    readonly adapterFactory: EvidenceAnswerAdapterFactory;
-    readonly vectorBinding: () => EvidenceAnswerVectorBinding | null;
-    readonly nowMs: () => number;
-    readonly deadlineNowMs: () => number;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly repository: EvidenceQaQualificationRepository;
+      readonly profiles: () => readonly CognitionModelProfile[];
+      readonly userId: () => string;
+      readonly dataLifecycle: DataEligibilityPort;
+      readonly credentials: SecureCredentialStore;
+      readonly credentialService: string;
+      readonly adapterFactory: EvidenceAnswerAdapterFactory;
+      readonly vectorBinding: () => EvidenceAnswerVectorBinding | null;
+      readonly nowMs: () => number;
+      readonly deadlineNowMs: () => number;
+    },
+  ) {}
 
   status(): EvidenceQaQualificationStatus {
     const binding = this.bindingSnapshot();
     if (binding === null) {
       return {
-        state: 'PROFILE_UNAVAILABLE', qualifiedModes: 0, executableModes: 0,
-        modelIdentityKind: null, expiresAtMs: null,
+        state: 'PROFILE_UNAVAILABLE',
+        qualifiedModes: 0,
+        executableModes: 0,
+        modelIdentityKind: null,
+        expiresAtMs: null,
       };
     }
     const modes = this.executableModes(binding);
-    const receipts = modes.map((mode) =>
-      this.dependencies.repository.latest(this.bindingDigest(binding, mode), mode));
+    const receipts = modes.map((mode) => this.dependencies.repository.latest(this.bindingDigest(binding, mode), mode));
     const present = receipts.filter((receipt): receipt is EvidenceQaQualificationReceipt => receipt !== null);
     if (present.length !== modes.length) {
       return {
-        state: 'UNQUALIFIED', qualifiedModes: present.length, executableModes: modes.length,
+        state: 'UNQUALIFIED',
+        qualifiedModes: present.length,
+        executableModes: modes.length,
         modelIdentityKind: present[0]?.modelIdentityKind ?? null,
         expiresAtMs: present[0]?.expiresAtMs ?? null,
       };
     }
-    const earliestExpiry = present.reduce<number | null>((earliest, receipt) =>
-      receipt.expiresAtMs === null ? earliest : earliest === null
-        ? receipt.expiresAtMs
-        : Math.min(earliest, receipt.expiresAtMs), null);
+    const earliestExpiry = present.reduce<number | null>(
+      (earliest, receipt) => (receipt.expiresAtMs === null ? earliest : earliest === null ? receipt.expiresAtMs : Math.min(earliest, receipt.expiresAtMs)),
+      null,
+    );
     return {
       state: earliestExpiry !== null && earliestExpiry <= this.dependencies.nowMs() ? 'EXPIRED' : 'QUALIFIED',
       qualifiedModes: present.length,
@@ -147,32 +148,25 @@ export class EvidenceAnswerStage {
     const access = this.access(binding.llm);
     if (access === null) return false;
     const qualification = this.dependencies.repository.latest(answer.bindingDigest, answer.retrievalMode);
-    return qualification?.qualificationId === answer.qualificationId &&
+    return (
+      qualification?.qualificationId === answer.qualificationId &&
       qualification.profileId === binding.llm.profileId &&
       qualification.profileGeneration === binding.llm.generation &&
       (qualification.expiresAtMs === null || qualification.expiresAtMs > this.dependencies.nowMs()) &&
       access.permissionId === answer.permissionId &&
-      access.permissionGeneration === answer.permissionGeneration;
+      access.permissionGeneration === answer.permissionGeneration
+    );
   }
 
-  async qualify(input: {
-    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
-    readonly signal: AbortSignal;
-  }): Promise<void> {
+  async qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void> {
     const binding = this.bindingSnapshot();
     if (binding === null) throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'active LLM unavailable');
     const credential = await this.credential(binding.llm);
     if (credential.state === 'FAILED') {
-      throw new CognitionModelTransientFailure(
-        'MODEL_CREDENTIAL_UNAVAILABLE',
-        'active LLM credential could not be read',
-      );
+      throw new CognitionModelTransientFailure('MODEL_CREDENTIAL_UNAVAILABLE', 'active LLM credential could not be read');
     }
     if (credential.state === 'MISSING') {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_PROFILE_SNAPSHOT_STALE',
-        'active LLM credential is missing',
-      );
+      throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'active LLM credential is missing');
     }
     const adapter = this.adapter(binding.llm, credential.secret);
     const modes = this.executableModes(binding);
@@ -184,20 +178,20 @@ export class EvidenceAnswerStage {
       let passed = 0;
       for (const benchmark of BENCHMARK_CASES) {
         if (!this.qualificationBindingIsCurrent(binding, modes)) {
-          throw new CognitionModelPermanentFailure(
-            'MODEL_PROFILE_SNAPSHOT_STALE',
-            'model or retrieval binding drifted during qualification',
-          );
+          throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'model or retrieval binding drifted during qualification');
         }
         const alias = createOpaqueModelRequestAliases(1)[0]!;
-        const result = await adapter.answer({
-          question: benchmark.question,
-          retrievalMode: mode,
-          evidence: [{ alias, quote: benchmark.quote }],
-        }, {
-          signal: input.signal,
-          deadlineMs,
-        });
+        const result = await adapter.answer(
+          {
+            question: benchmark.question,
+            retrievalMode: mode,
+            evidence: [{ alias, quote: benchmark.quote }],
+          },
+          {
+            signal: input.signal,
+            deadlineMs,
+          },
+        );
         if (result.providerModel !== binding.llm.modelId) {
           throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider model drifted during qualification');
         }
@@ -205,10 +199,7 @@ export class EvidenceAnswerStage {
           throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', `evidence QA benchmark failed for ${mode}`);
         }
         if (input.modelIdentityKind === 'MUTABLE_ALIAS' && result.providerFingerprint === null) {
-          throw new CognitionModelPermanentFailure(
-            'MODEL_IDENTITY_DRIFT',
-            'a mutable model alias requires a provider artifact fingerprint',
-          );
+          throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'a mutable model alias requires a provider artifact fingerprint');
         }
         if (expectedFingerprint === undefined) expectedFingerprint = result.providerFingerprint;
         if (result.providerFingerprint !== expectedFingerprint) {
@@ -231,9 +222,7 @@ export class EvidenceAnswerStage {
         benchmarkCaseCount: BENCHMARK_CASES.length,
         benchmarkPassedCount: passed,
         qualifiedAtMs,
-        expiresAtMs: input.modelIdentityKind === 'MUTABLE_ALIAS'
-          ? qualifiedAtMs + EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS
-          : null,
+        expiresAtMs: input.modelIdentityKind === 'MUTABLE_ALIAS' ? qualifiedAtMs + EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS : null,
       });
     }
     if (!this.qualificationBindingIsCurrent(binding, modes)) {
@@ -269,9 +258,7 @@ export class EvidenceAnswerStage {
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return listOnly('MODEL_FAILURE');
     }
-    if (!await input.recheck() ||
-      !this.answerBindingIsCurrent(binding, mode, bindingDigest) ||
-      !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
     const aliases = createOpaqueModelRequestAliases(evidence.length);
     try {
       const credential = await this.credential(binding.llm);
@@ -280,27 +267,23 @@ export class EvidenceAnswerStage {
       if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
         return listOnly('MODEL_FAILURE');
       }
-      if (!await input.recheck() ||
-        !this.answerBindingIsCurrent(binding, mode, bindingDigest) ||
-        !this.sameAccess(access)) return listOnly('OWNER_STALE');
+      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);
-      const result = await adapter.answer({
-        question: input.question,
-        retrievalMode: mode,
-        evidence: evidence.map((entry, index) => ({ alias: aliases[index]!, quote: entry.quote })),
-      }, {
-        signal: input.signal,
-        deadlineMs: Date.now() + Math.min(
-          binding.llm.limits.timeoutMs,
-          input.deadlineMs - this.dependencies.deadlineNowMs() - FINAL_RECHECK_RESERVE_MS,
-        ),
-      });
+      const result = await adapter.answer(
+        {
+          question: input.question,
+          retrievalMode: mode,
+          evidence: evidence.map((entry, index) => ({ alias: aliases[index]!, quote: entry.quote })),
+        },
+        {
+          signal: input.signal,
+          deadlineMs: Date.now() + Math.min(binding.llm.limits.timeoutMs, input.deadlineMs - this.dependencies.deadlineNowMs() - FINAL_RECHECK_RESERVE_MS),
+        },
+      );
       if (!providerIdentityMatches(qualification, result.providerModel, result.providerFingerprint)) {
         return listOnly('OWNER_STALE');
       }
-      if (!await input.recheck() ||
-        !this.answerBindingIsCurrent(binding, mode, bindingDigest) ||
-        !this.sameAccess(access)) return listOnly('OWNER_STALE');
+      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
       const receipt = {
         qualificationId: qualification.qualificationId,
         bindingDigest,
@@ -328,66 +311,64 @@ export class EvidenceAnswerStage {
         ...receipt,
       };
     } catch (error) {
-      if (
-        error instanceof CognitionModelCallAborted ||
-        error instanceof CognitionModelPermanentFailure ||
-        error instanceof CognitionModelTransientFailure
-      ) return listOnly('MODEL_FAILURE');
+      if (error instanceof CognitionModelCallAborted || error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure)
+        return listOnly('MODEL_FAILURE');
       throw error;
     }
   }
 
   private bindingSnapshot(): EvidenceAnswerBindingSnapshot | null {
     const profiles = this.dependencies.profiles();
-    const profile = profiles.find((candidate) =>
-      candidate.role === 'LLM' && candidate.state === 'active');
+    const profile = profiles.find((candidate) => candidate.role === 'LLM' && candidate.state === 'active');
     if (profile?.limits.kind !== 'LLM' || profile.capabilityFingerprint === null) return null;
-    const reranker = profiles.find((candidate) =>
-      candidate.role === 'RERANKER' && candidate.state === 'active' && candidate.capabilityFingerprint !== null);
+    const reranker = profiles.find((candidate) => candidate.role === 'RERANKER' && candidate.state === 'active' && candidate.capabilityFingerprint !== null);
     return {
       llm: profile as ActiveLlmProfile,
       vector: this.dependencies.vectorBinding(),
-      reranker: reranker === undefined
-        ? null
-        : reranker as CognitionModelProfile & { readonly capabilityFingerprint: string },
+      reranker: reranker === undefined ? null : (reranker as CognitionModelProfile & { readonly capabilityFingerprint: string }),
     };
   }
 
   private access(profile: ActiveLlmProfile): AnswerAccess | null {
-    const grant = exactEligibleDataUseGrant(this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING',
-      userId: this.dependencies.userId(),
-      scope: exactDataUseScope({
-        processingLocation: 'REMOTE', provider: profile.profileId,
-        profileGeneration: profile.generation, modelRole: 'LLM',
-        modelPurpose: EVIDENCE_ANSWER_MODEL_PURPOSE,
-        destinationFingerprint: modelDestinationFingerprint(profile.destination),
+    const grant = exactEligibleDataUseGrant(
+      this.dependencies.dataLifecycle.checkEligibility({
+        useKind: 'MODEL_PROCESSING',
+        userId: this.dependencies.userId(),
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: profile.profileId,
+          profileGeneration: profile.generation,
+          modelRole: 'LLM',
+          modelPurpose: EVIDENCE_ANSWER_MODEL_PURPOSE,
+          destinationFingerprint: modelDestinationFingerprint(profile.destination),
+        }),
       }),
-    }));
-    return grant === null ? null : {
-      profile,
-      permissionId: grant.permissionId,
-      permissionGeneration: grant.generation,
-    };
+    );
+    return grant === null
+      ? null
+      : {
+          profile,
+          permissionId: grant.permissionId,
+          permissionGeneration: grant.generation,
+        };
   }
 
   private sameAccess(expected: AnswerAccess): boolean {
     const binding = this.bindingSnapshot();
     const current = binding === null ? null : this.access(binding.llm);
-    return current?.profile.profileId === expected.profile.profileId &&
+    return (
+      current?.profile.profileId === expected.profile.profileId &&
       current.profile.generation === expected.profile.generation &&
       current.profile.capabilityFingerprint === expected.profile.capabilityFingerprint &&
       current.permissionId === expected.permissionId &&
-      current.permissionGeneration === expected.permissionGeneration;
+      current.permissionGeneration === expected.permissionGeneration
+    );
   }
 
   private async credential(profile: ActiveLlmProfile): Promise<CredentialResolution> {
     if (profile.credentialRef === null) return { state: 'READY', secret: null };
     try {
-      const secret = await this.dependencies.credentials.read(
-        this.dependencies.credentialService,
-        profile.credentialRef,
-      );
+      const secret = await this.dependencies.credentials.read(this.dependencies.credentialService, profile.credentialRef);
       return secret === null ? { state: 'MISSING' } : { state: 'READY', secret };
     } catch {
       return { state: 'FAILED' };
@@ -406,36 +387,29 @@ export class EvidenceAnswerStage {
   }
 
   private executableModes(binding: EvidenceAnswerBindingSnapshot): readonly EvidenceAnswerRetrievalMode[] {
-    const vector = binding.vector === null ? [0] as const : [0, 1] as const;
-    const reranker = binding.reranker === null ? [0] as const : [0, 1] as const;
+    const vector = binding.vector === null ? ([0] as const) : ([0, 1] as const);
+    const reranker = binding.reranker === null ? ([0] as const) : ([0, 1] as const);
     return [
       'L0V0N0R0' as const,
-      ...vector.flatMap((vectorUsed) => [0, 1].flatMap((relation) => reranker.map((rerank) =>
-        `L1V${vectorUsed}N${relation}R${rerank}` as EvidenceAnswerRetrievalMode))),
+      ...vector.flatMap((vectorUsed) =>
+        [0, 1].flatMap((relation) => reranker.map((rerank) => `L1V${vectorUsed}N${relation}R${rerank}` as EvidenceAnswerRetrievalMode)),
+      ),
     ];
   }
 
-  private qualificationBindingIsCurrent(
-    expected: EvidenceAnswerBindingSnapshot,
-    modes: readonly EvidenceAnswerRetrievalMode[],
-  ): boolean {
+  private qualificationBindingIsCurrent(expected: EvidenceAnswerBindingSnapshot, modes: readonly EvidenceAnswerRetrievalMode[]): boolean {
     const current = this.bindingSnapshot();
     if (current === null) return false;
     const currentModes = this.executableModes(current);
-    return currentModes.length === modes.length && currentModes.every((mode, index) =>
-      mode === modes[index] &&
-      this.bindingDigest(current, mode) === this.bindingDigest(expected, mode));
+    return (
+      currentModes.length === modes.length &&
+      currentModes.every((mode, index) => mode === modes[index] && this.bindingDigest(current, mode) === this.bindingDigest(expected, mode))
+    );
   }
 
-  private answerBindingIsCurrent(
-    expected: EvidenceAnswerBindingSnapshot,
-    mode: EvidenceAnswerRetrievalMode,
-    digest: string,
-  ): boolean {
+  private answerBindingIsCurrent(expected: EvidenceAnswerBindingSnapshot, mode: EvidenceAnswerRetrievalMode, digest: string): boolean {
     const current = this.bindingSnapshot();
-    return current !== null &&
-      this.bindingDigest(expected, mode) === digest &&
-      this.bindingDigest(current, mode) === digest;
+    return current !== null && this.bindingDigest(expected, mode) === digest && this.bindingDigest(current, mode) === digest;
   }
 
   private bindingDigest(binding: EvidenceAnswerBindingSnapshot, mode: EvidenceAnswerRetrievalMode): string {
@@ -443,32 +417,44 @@ export class EvidenceAnswerStage {
     if (mode.includes('V1') && vector === null) return 'unavailable';
     const reranker = mode.endsWith('R1') ? binding.reranker : null;
     if (mode.endsWith('R1') && reranker === null) return 'unavailable';
-    return createHash('sha256').update(canonicalJson({
-      profile: {
-        profileId: binding.llm.profileId, generation: binding.llm.generation, modelId: binding.llm.modelId,
-        destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
-        capabilityFingerprint: binding.llm.capabilityFingerprint,
-      },
-      mode,
-      vector,
-      reranker: reranker === null || reranker === undefined ? null : {
-        profileId: reranker.profileId, generation: reranker.generation, modelId: reranker.modelId,
-        destinationFingerprint: modelDestinationFingerprint(reranker.destination),
-        capabilityFingerprint: reranker.capabilityFingerprint,
-      },
-      adapterVersion: EVIDENCE_ANSWER_ADAPTER_VERSION,
-      promptVersion: EVIDENCE_ANSWER_PROMPT_VERSION,
-      schemaVersion: EVIDENCE_ANSWER_SCHEMA_VERSION,
-      packagingVersion: EVIDENCE_ANSWER_PACKAGING_VERSION,
-      serializerVersion: EVIDENCE_ANSWER_SERIALIZER_VERSION,
-      validatorVersion: EVIDENCE_ANSWER_VALIDATOR_VERSION,
-      rendererVersion: EVIDENCE_ANSWER_RENDERER_VERSION,
-      retrievalPolicyVersion: EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION,
-      relationPolicyVersion: EVIDENCE_ANSWER_RELATION_POLICY_VERSION,
-      benchmarkVersion: EVIDENCE_QA_BENCHMARK_VERSION,
-      benchmarkDigest: BENCHMARK_DIGEST,
-      benchmarkThresholdPermille: EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
-    }), 'utf8').digest('hex');
+    return createHash('sha256')
+      .update(
+        canonicalJson({
+          profile: {
+            profileId: binding.llm.profileId,
+            generation: binding.llm.generation,
+            modelId: binding.llm.modelId,
+            destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
+            capabilityFingerprint: binding.llm.capabilityFingerprint,
+          },
+          mode,
+          vector,
+          reranker:
+            reranker === null || reranker === undefined
+              ? null
+              : {
+                  profileId: reranker.profileId,
+                  generation: reranker.generation,
+                  modelId: reranker.modelId,
+                  destinationFingerprint: modelDestinationFingerprint(reranker.destination),
+                  capabilityFingerprint: reranker.capabilityFingerprint,
+                },
+          adapterVersion: EVIDENCE_ANSWER_ADAPTER_VERSION,
+          promptVersion: EVIDENCE_ANSWER_PROMPT_VERSION,
+          schemaVersion: EVIDENCE_ANSWER_SCHEMA_VERSION,
+          packagingVersion: EVIDENCE_ANSWER_PACKAGING_VERSION,
+          serializerVersion: EVIDENCE_ANSWER_SERIALIZER_VERSION,
+          validatorVersion: EVIDENCE_ANSWER_VALIDATOR_VERSION,
+          rendererVersion: EVIDENCE_ANSWER_RENDERER_VERSION,
+          retrievalPolicyVersion: EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION,
+          relationPolicyVersion: EVIDENCE_ANSWER_RELATION_POLICY_VERSION,
+          benchmarkVersion: EVIDENCE_QA_BENCHMARK_VERSION,
+          benchmarkDigest: BENCHMARK_DIGEST,
+          benchmarkThresholdPermille: EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
+        }),
+        'utf8',
+      )
+      .digest('hex');
   }
 }
 
@@ -492,28 +478,29 @@ function modelEvidence(candidates: readonly PackagedContextCandidate[]) {
   return [...unique.values()].slice(0, EVIDENCE_ANSWER_MAX_SPANS);
 }
 
-function traceMatchesBinding(
-  trace: LiveRetrievalTrace,
-  binding: EvidenceAnswerBindingSnapshot,
-): boolean {
+function traceMatchesBinding(trace: LiveRetrievalTrace, binding: EvidenceAnswerBindingSnapshot): boolean {
   if (!retrievalExecutionReceiptsAreConsistent(trace)) return false;
-  const vectorMatches = trace.vectorState !== 'USED'
-    ? trace.vectorReceipt === null
-    : binding.vector !== null && trace.vectorReceipt !== null &&
-      trace.vectorReceipt.generationId === binding.vector.generationId &&
-      trace.vectorReceipt.profileId === binding.vector.profileId &&
-      trace.vectorReceipt.profileGeneration === binding.vector.profileGeneration &&
-      trace.vectorReceipt.modelId === binding.vector.modelId &&
-      trace.vectorReceipt.dimension === binding.vector.dimension &&
-      trace.vectorReceipt.destinationFingerprint === binding.vector.destinationFingerprint &&
-      trace.vectorReceipt.capabilityFingerprint === binding.vector.capabilityFingerprint;
-  const rerankerMatches = trace.rerankState !== 'USED'
-    ? trace.rerankReceipt === null
-    : binding.reranker !== null && trace.rerankReceipt !== null &&
-      trace.rerankReceipt.profileId === binding.reranker.profileId &&
-      trace.rerankReceipt.profileGeneration === binding.reranker.generation &&
-      trace.rerankReceipt.destinationFingerprint === modelDestinationFingerprint(binding.reranker.destination) &&
-      trace.rerankReceipt.capabilityFingerprint === binding.reranker.capabilityFingerprint;
+  const vectorMatches =
+    trace.vectorState !== 'USED'
+      ? trace.vectorReceipt === null
+      : binding.vector !== null &&
+        trace.vectorReceipt !== null &&
+        trace.vectorReceipt.generationId === binding.vector.generationId &&
+        trace.vectorReceipt.profileId === binding.vector.profileId &&
+        trace.vectorReceipt.profileGeneration === binding.vector.profileGeneration &&
+        trace.vectorReceipt.modelId === binding.vector.modelId &&
+        trace.vectorReceipt.dimension === binding.vector.dimension &&
+        trace.vectorReceipt.destinationFingerprint === binding.vector.destinationFingerprint &&
+        trace.vectorReceipt.capabilityFingerprint === binding.vector.capabilityFingerprint;
+  const rerankerMatches =
+    trace.rerankState !== 'USED'
+      ? trace.rerankReceipt === null
+      : binding.reranker !== null &&
+        trace.rerankReceipt !== null &&
+        trace.rerankReceipt.profileId === binding.reranker.profileId &&
+        trace.rerankReceipt.profileGeneration === binding.reranker.generation &&
+        trace.rerankReceipt.destinationFingerprint === modelDestinationFingerprint(binding.reranker.destination) &&
+        trace.rerankReceipt.capabilityFingerprint === binding.reranker.capabilityFingerprint;
   return vectorMatches && rerankerMatches;
 }
 
@@ -522,22 +509,19 @@ function listOnly(reasonCode: Extract<EvidenceAnswer, { kind: 'EVIDENCE_LIST_ONL
 }
 
 function benchmarkPasses(
-  benchmark: typeof BENCHMARK_CASES[number],
+  benchmark: (typeof BENCHMARK_CASES)[number],
   alias: string,
   output: Awaited<ReturnType<EvidenceAnswerModelPort['answer']>>['output'],
 ): boolean {
   return benchmark.kind === 'ABSTAIN'
     ? output.kind === 'ABSTAIN'
-    : output.kind === 'ANSWER' && output.claims.length === 1 &&
+    : output.kind === 'ANSWER' &&
+        output.claims.length === 1 &&
         output.claims[0]!.text === benchmark.quote &&
-        output.claims[0]!.citations.length === 1 && output.claims[0]!.citations[0] === alias;
+        output.claims[0]!.citations.length === 1 &&
+        output.claims[0]!.citations[0] === alias;
 }
 
-function providerIdentityMatches(
-  receipt: EvidenceQaQualificationReceipt,
-  providerModel: string,
-  providerFingerprint: string | null,
-): boolean {
-  return providerModel === receipt.modelId &&
-    (receipt.providerFingerprint === null || providerFingerprint === receipt.providerFingerprint);
+function providerIdentityMatches(receipt: EvidenceQaQualificationReceipt, providerModel: string, providerFingerprint: string | null): boolean {
+  return providerModel === receipt.modelId && (receipt.providerFingerprint === null || providerFingerprint === receipt.providerFingerprint);
 }

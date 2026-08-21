@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,16 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OfficeParseWorkerPool } from './office-worker-pool.js';
 import { officeWorkerLaunch } from './office-worker-sandbox.js';
-import {
-  SourceFileImportInvalid,
-  SourceFileImportUnsupported,
-  SourceFileParserUnavailable,
-  SourceFileParseTimeout,
-} from './source-evidence-values.js';
+import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParserUnavailable, SourceFileParseTimeout } from './source-evidence-values.js';
 
-const workerEntryPath = fileURLToPath(
-  new URL('../../../test-fixtures/office-worker-fixture.mjs', import.meta.url),
-);
+const workerEntryPath = fileURLToPath(new URL('../../../test-fixtures/office-worker-fixture.mjs', import.meta.url));
 const pools: OfficeParseWorkerPool[] = [];
 const directories: string[] = [];
 
@@ -56,12 +49,12 @@ describe('Office parse worker pool', () => {
 
   it('maps typed INVALID and UNSUPPORTED outcomes without touching outputs', async () => {
     const { pool, tempDir } = createPool();
-    await expect(pool.parse('docx', Buffer.from('invalid', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileImportInvalid);
-    await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8')))
-      .rejects.toMatchObject({ code: 'SOURCE_FILE_UNSUPPORTED', reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER' });
-    await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileImportUnsupported);
+    await expect(pool.parse('docx', Buffer.from('invalid', 'utf8'))).rejects.toBeInstanceOf(SourceFileImportInvalid);
+    await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8'))).rejects.toMatchObject({
+      code: 'SOURCE_FILE_UNSUPPORTED',
+      reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER',
+    });
+    await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8'))).rejects.toBeInstanceOf(SourceFileImportUnsupported);
     expect(staged(tempDir)).toEqual([]);
   });
 
@@ -81,19 +74,14 @@ describe('Office parse worker pool', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test listener unavailable');
 
-    const failure = await pool.parse(
-      'docx',
-      Buffer.from(`capability-probe:${address.port}`, 'utf8'),
-    ).catch((error: unknown) => error);
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    const failure = await pool.parse('docx', Buffer.from(`capability-probe:${address.port}`, 'utf8')).catch((error: unknown) => error);
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 
     expect(failure).toBeInstanceOf(SourceFileImportInvalid);
     const launch = officeWorkerLaunch(workerEntryPath, tempDir, 128);
     expect(launch.execArgv.join('\u0000')).not.toContain('--allow-net');
     if (process.platform === 'darwin') expect(launch.execArgv.join('\u0000')).toContain('(deny network*)');
-    expect((failure as Error).message).toMatch(
-      /tcp=denied;udp=denied;dns=(?:denied|error:ENOTFOUND);read=denied;write=denied;symlink=denied/u,
-    );
+    expect((failure as Error).message).toMatch(/tcp=denied;udp=denied;dns=(?:denied|error:ENOTFOUND);read=denied;write=denied;symlink=denied/u);
     expect(connections).toBe(0);
     expect(existsSync(outsideWrite)).toBe(false);
     expect(readFileSync(outsideSecret, 'utf8')).toBe('must remain unreadable');
@@ -102,15 +90,16 @@ describe('Office parse worker pool', () => {
 
   it('terminates a busy child at the deadline and cleans staged files', async () => {
     const { pool, tempDir } = createPool({ deadlineMs: 150 });
-    await expect(pool.parse('docx', Buffer.from('slow', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParseTimeout);
+    await expect(pool.parse('docx', Buffer.from('slow', 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
     expect(staged(tempDir)).toEqual([]);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
+      warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
+    });
   });
 
   it('escalates a SIGSTOPped child to SIGKILL after the deadline', async () => {
     const { pool, tempDir } = createPool({ deadlineMs: 150 });
-    await expect(pool.parse('docx', Buffer.from('stop-self', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParseTimeout);
+    await expect(pool.parse('docx', Buffer.from('stop-self', 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(staged(tempDir)).toEqual([]);
     // The stopped child was killed; the pool replenished and can serve again.
@@ -122,15 +111,13 @@ describe('Office parse worker pool', () => {
   it('rejects excess work instead of queueing or falling back to the main thread', async () => {
     const { pool } = createPool({ deadlineMs: 300 });
     const occupied = pool.parse('docx', Buffer.from('slow', 'utf8'));
-    await expect(pool.parse('docx', Buffer.from('ok', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
     await expect(occupied).rejects.toBeInstanceOf(SourceFileParseTimeout);
   });
 
   it('retires a child whose staged outputs fail digest verification', async () => {
     const { pool, tempDir } = createPool();
-    await expect(pool.parse('docx', Buffer.from('tampered', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('tampered', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
     expect(staged(tempDir)).toEqual([]);
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
@@ -139,8 +126,7 @@ describe('Office parse worker pool', () => {
 
   it('fails closed on malformed locator JSONL instead of leaking a SyntaxError', async () => {
     const { pool, tempDir } = createPool();
-    await expect(pool.parse('docx', Buffer.from('bad-locators', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('bad-locators', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
     expect(staged(tempDir)).toEqual([]);
   });
 
@@ -159,8 +145,7 @@ describe('Office parse worker pool', () => {
 
   it.each(['malformed', 'oversize'])('retires a faulty child on %s IPC', async (mode) => {
     const { pool } = createPool();
-    await expect(pool.parse('docx', Buffer.from(mode, 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from(mode, 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
     await new Promise((resolve) => setTimeout(resolve, 25));
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
@@ -169,12 +154,9 @@ describe('Office parse worker pool', () => {
 
   it('stops replenishing after consecutive crashes and recovers after the backoff', async () => {
     const { pool } = createPool();
-    await expect(pool.parse('docx', Buffer.from('crash', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
-    await expect(pool.parse('docx', Buffer.from('crash', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
-    await expect(pool.parse('docx', Buffer.from('ok', 'utf8')))
-      .rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('crash', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('crash', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({

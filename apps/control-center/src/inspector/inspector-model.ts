@@ -1,7 +1,4 @@
-import type {
-  ControlCenterSession,
-  NeedsAttentionIssue,
-} from '@sapilume/core/control-center/system-contract';
+import type { ControlCenterSession, NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
 import type { ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 
 /** Serializable, non-sensitive identity carried in browser history. */
@@ -47,9 +44,7 @@ export function parseInspectorDescriptor(search: URLSearchParams): InspectorDesc
   if (id === null || id.length === 0) return null;
   if (kind === 'source') {
     const evidenceSpanId = search.get('evidenceSpanId');
-    return evidenceSpanId === null || evidenceSpanId.length === 0
-      ? { kind, id }
-      : { kind, id, evidenceSpanId };
+    return evidenceSpanId === null || evidenceSpanId.length === 0 ? { kind, id } : { kind, id, evidenceSpanId };
   }
   return { kind, id };
 }
@@ -62,10 +57,7 @@ export function removeInspectorDescriptor(search: URLSearchParams): URLSearchPar
   return next;
 }
 
-export function writeInspectorDescriptor(
-  search: URLSearchParams,
-  descriptor: InspectorDescriptor,
-): URLSearchParams {
+export function writeInspectorDescriptor(search: URLSearchParams, descriptor: InspectorDescriptor): URLSearchParams {
   const next = removeInspectorDescriptor(search);
   next.set('inspect', descriptor.kind);
   next.set(ID_PARAMETER[descriptor.kind], descriptor.id);
@@ -80,10 +72,7 @@ export function resolveInspectorEntity(
   descriptor: InspectorDescriptor,
 ): InspectorEntity | null {
   if (descriptor.kind === 'agent') {
-    const value = session.agents.find(
-      (agent): agent is ProviderAgentListEntry =>
-        agent.provider?.agentRegistrationId === descriptor.id,
-    );
+    const value = session.agents.find((agent): agent is ProviderAgentListEntry => agent.provider?.agentRegistrationId === descriptor.id);
     return value === undefined ? null : { kind: descriptor.kind, value };
   }
   if (descriptor.kind === 'needs-attention') {
@@ -93,8 +82,6 @@ export function resolveInspectorEntity(
   if (descriptor.kind !== 'diagnostic-activity') {
     return null;
   }
-  const value = session.diagnostics.recentActivity.find(
-    (activity) => activity.entryId === descriptor.id,
-  );
+  const value = session.diagnostics.recentActivity.find((activity) => activity.entryId === descriptor.id);
   return value === undefined ? null : { kind: descriptor.kind, value };
 }

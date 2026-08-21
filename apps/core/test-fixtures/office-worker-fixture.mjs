@@ -77,11 +77,7 @@ process.on('message', (request) => {
     const port = Number(mode.slice('capability-probe:'.length));
     const slotDir = dirname(request.inputPath);
     const rootDir = dirname(slotDir);
-    void Promise.all([
-      tcpResult(port),
-      udpResult(port),
-      dnsResult(),
-    ]).then(([tcp, udp, dns]) => {
+    void Promise.all([tcpResult(port), udpResult(port), dnsResult()]).then(([tcp, udp, dns]) => {
       const read = permissionResult(() => readFileSync(join(rootDir, 'outside-secret')));
       const write = permissionResult(() => writeFileSync(join(rootDir, 'outside-write'), 'escaped'));
       const symlink = permissionResult(() => readFileSync(join(slotDir, 'outside-link')));

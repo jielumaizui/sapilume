@@ -6,10 +6,7 @@ import {
   type CognitionRevisionEvidenceRef,
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { SqliteDatabase } from './database.js';
-import {
-  decodeCognitionRevisionHead,
-  type CognitionRevisionHeadRow,
-} from './cognition-row-codec.js';
+import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
 
 const EXPORT_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id,
        revision.revision_no, revision.statement, revision.cognition_type,
@@ -25,15 +22,8 @@ const EXPORT_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cogn
 export class CognitionExportRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
-  enumerateExportableRevisions(input: {
-    readonly afterRevisionId: string | null;
-    readonly limit: number;
-  }): CognitionExportRevisionPage {
-    if (
-      !Number.isSafeInteger(input.limit) ||
-      input.limit < 1 ||
-      input.limit > EXPORT_ENUMERATION_MAX_PAGE
-    ) throw new CognitionStateCorrupt();
+  enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > EXPORT_ENUMERATION_MAX_PAGE) throw new CognitionStateCorrupt();
     const heads = this.db.all<CognitionRevisionHeadRow>(
       `${EXPORT_HEAD_SELECT}
        WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
@@ -92,8 +82,7 @@ export class CognitionExportRepository {
     });
     return {
       revisions,
-      nextAfterRevisionId:
-        revisions.length === input.limit ? revisions.at(-1)!.revisionId : null,
+      nextAfterRevisionId: revisions.length === input.limit ? revisions.at(-1)!.revisionId : null,
     };
   }
 }

@@ -19,6 +19,7 @@ import {
   type HistoryImportPreviewView,
 } from './contracts/conversation-history.js';
 import type { VerticalRouteContext } from './route-context.js';
+import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import type {
   ConversationHistoryRangeRecord,
   ConversationHistoryStreamRecord,
@@ -35,33 +36,37 @@ import {
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
 
 type ConversationHistoryRouteContext = VerticalRouteContext<
-  | 'activityLog'
-  | 'conversationHistoryDiscovery'
-  | 'sourceEvidence'
-  | 'userControl',
+  'activityLog' | 'conversationHistoryDiscovery' | 'needsAttention' | 'sourceEvidence' | 'transaction' | 'userControl',
   'requireWebSession' | 'requestSignal'
 >;
 
 const encodeStreamCursor = (createdAtMs: number, historyStreamId: string): string =>
   Buffer.from(JSON.stringify([createdAtMs, historyStreamId]), 'utf8').toString('base64url');
-const decodeStreamCursor = (cursor: string | undefined): {
+const decodeStreamCursor = (
+  cursor: string | undefined,
+): {
   createdAtMs: number;
   historyStreamId: string;
 } | null => {
   if (cursor === undefined) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (!Array.isArray(parsed) || parsed.length !== 2 ||
-      !Number.isSafeInteger(parsed[0]) || parsed[0] < 0 ||
-      typeof parsed[1] !== 'string' || parsed[1].length === 0) return null;
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 2 ||
+      !Number.isSafeInteger(parsed[0]) ||
+      parsed[0] < 0 ||
+      typeof parsed[1] !== 'string' ||
+      parsed[1].length === 0
+    )
+      return null;
     return { createdAtMs: parsed[0], historyStreamId: parsed[1] };
   } catch {
     return null;
   }
 };
 
-const encodeRangeCursor = (rangeSeq: number): string =>
-  Buffer.from(String(rangeSeq), 'utf8').toString('base64url');
+const encodeRangeCursor = (rangeSeq: number): string => Buffer.from(String(rangeSeq), 'utf8').toString('base64url');
 const decodeRangeCursor = (cursor: string | undefined): number | null => {
   if (cursor === undefined) return null;
   try {
@@ -148,11 +153,14 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.get('/api/v1/conversation-history/streams', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const query = z.object({
-      agentRegistrationId: z.string().min(1).optional(),
-      cursor: z.string().min(1).max(4_096).optional(),
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-    }).strict().safeParse(request.query);
+    const query = z
+      .object({
+        agentRegistrationId: z.string().min(1).optional(),
+        cursor: z.string().min(1).max(4_096).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!query.success) return sendError(reply, 400, 'CONVERSATION_HISTORY_QUERY_INVALID');
     const cursor = decodeStreamCursor(query.data.cursor);
     if (query.data.cursor !== undefined && cursor === null) {
@@ -169,9 +177,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
     const last = streams.at(-1);
     return ConversationHistoryStreamsResponseSchema.parse({
       streams: streams.map(streamView),
-      nextCursor: page.length > query.data.limit && last !== undefined
-        ? encodeStreamCursor(last.createdAtMs, last.historyStreamId)
-        : null,
+      nextCursor: page.length > query.data.limit && last !== undefined ? encodeStreamCursor(last.createdAtMs, last.historyStreamId) : null,
     });
   });
 
@@ -197,7 +203,10 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.post('/api/v1/conversation-history/streams/:streamId/discovery', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ streamId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ streamId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     const parsed = DiscoverConversationHistoryRangesCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) {
       return sendError(reply, 400, 'CONVERSATION_HISTORY_RANGE_DISCOVERY_INVALID');
@@ -222,11 +231,17 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.get('/api/v1/conversation-history/streams/:streamId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ streamId: z.string().min(1) }).strict().safeParse(request.params);
-    const query = z.object({
-      cursor: z.string().min(1).max(4_096).optional(),
-      limit: z.coerce.number().int().min(1).max(100).default(100),
-    }).strict().safeParse(request.query);
+    const params = z
+      .object({ streamId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const query = z
+      .object({
+        cursor: z.string().min(1).max(4_096).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(100),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!params.success || !query.success) {
       return sendError(reply, 400, 'CONVERSATION_HISTORY_QUERY_INVALID');
     }
@@ -246,16 +261,17 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
     return ConversationHistoryStreamDetailResponseSchema.parse({
       stream: streamView(stream),
       ranges: ranges.map(rangeView),
-      nextCursor: page.length > query.data.limit && last !== undefined
-        ? encodeRangeCursor(last.rangeSeq)
-        : null,
+      nextCursor: page.length > query.data.limit && last !== undefined ? encodeRangeCursor(last.rangeSeq) : null,
       totalRanges: owner.countHistoryRanges(stream.historyStreamId),
     });
   });
 
   app.post('/api/v1/conversation-history/streams/:streamId/import-previews', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ streamId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ streamId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     const parsed = CreateHistoryImportPreviewCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) {
       return sendError(reply, 400, 'CONVERSATION_HISTORY_PREVIEW_COMMAND_INVALID');
@@ -278,7 +294,10 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.post('/api/v1/conversation-history/import-previews/:requestId/confirm', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ requestId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ requestId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     const parsed = ConfirmHistoryImportPreviewCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) {
       return sendError(reply, 400, 'CONVERSATION_HISTORY_CONFIRM_COMMAND_INVALID');
@@ -292,7 +311,8 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
         previewId: existing.previewId,
         userId,
       });
-      options.activityLog.record(
+      await recordActivityAfterCommit(
+        options,
         'HISTORY_IMPORT_CONFIRMED',
         'conversation-history-stream',
         existing.historyStreamId,
@@ -314,7 +334,10 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.post('/api/v1/conversation-history/streams/:streamId/imports', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ streamId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ streamId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     const parsed = RequestHistoryImportCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) {
       return sendError(reply, 400, 'CONVERSATION_HISTORY_IMPORT_COMMAND_INVALID');
@@ -325,7 +348,8 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
         historyStreamId: params.data.streamId,
         historyRangeIds: parsed.data.historyRangeIds,
       });
-      options.activityLog.record(
+      await recordActivityAfterCommit(
+        options,
         'HISTORY_IMPORT_REQUESTED',
         'conversation-history-stream',
         params.data.streamId,
@@ -343,10 +367,12 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
 
   app.get('/api/v1/conversation-history/import-operations/:operationId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const params = z.object({ operationId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ operationId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'CONVERSATION_HISTORY_OPERATION_QUERY_INVALID');
-    const operation = options.sourceEvidence.conversationHistory
-      .historyImportOperation(params.data.operationId);
+    const operation = options.sourceEvidence.conversationHistory.historyImportOperation(params.data.operationId);
     if (operation === null) return sendError(reply, 404, 'HISTORY_IMPORT_OPERATION_UNKNOWN');
     return HistoryImportOperationResponseSchema.parse({ operation: operationView(operation) });
   });

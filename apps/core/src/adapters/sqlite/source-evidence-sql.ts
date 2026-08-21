@@ -38,21 +38,24 @@ export const IMPORT_RECEIPT_INSERT = `INSERT INTO se_import_receipts (
   created_at_ms, completed_at_ms, source_deleted_at_ms
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL)`;
 
-export function insertImportReceiptRow(db: SqliteDatabase, input: {
-  importRequestId: string;
-  userId: string;
-  sourceId: string;
-  sourceRevisionId: string;
-  expectedSourceRevisionId: string | null;
-  evidenceId: string;
-  primaryEvidenceSpanId: string;
-  fileOriginId: string;
-  mode: ImportFileMode;
-  originalSha256: string;
-  canonicalSha256: string;
-  distillationOperationId: string | null;
-  createdAtMs: number;
-}): void {
+export function insertImportReceiptRow(
+  db: SqliteDatabase,
+  input: {
+    importRequestId: string;
+    userId: string;
+    sourceId: string;
+    sourceRevisionId: string;
+    expectedSourceRevisionId: string | null;
+    evidenceId: string;
+    primaryEvidenceSpanId: string;
+    fileOriginId: string;
+    mode: ImportFileMode;
+    originalSha256: string;
+    canonicalSha256: string;
+    distillationOperationId: string | null;
+    createdAtMs: number;
+  },
+): void {
   db.run(
     IMPORT_RECEIPT_INSERT,
     input.importRequestId,
@@ -215,21 +218,19 @@ export function bindImportTerminalResult(
   terminalResult: string,
   completedAtMs: number,
 ): boolean {
-  return db.run(
-    `UPDATE se_import_receipts SET terminal_result = ?, completed_at_ms = ?
+  return (
+    db.run(
+      `UPDATE se_import_receipts SET terminal_result = ?, completed_at_ms = ?
      WHERE import_request_id = ? AND distillation_operation_id = ? AND terminal_result IS NULL`,
-    terminalResult,
-    completedAtMs,
-    importRequestId,
-    operationId,
-  ).changes === 1;
+      terminalResult,
+      completedAtMs,
+      importRequestId,
+      operationId,
+    ).changes === 1
+  );
 }
 
-export function removeSourceOwnedContent(
-  db: SqliteDatabase,
-  sourceId: string,
-  removedAtMs: number,
-): void {
+export function removeSourceOwnedContent(db: SqliteDatabase, sourceId: string, removedAtMs: number): void {
   db.run(
     `UPDATE se_exact_quote_index_work
      SET status = 'done', claim_token = NULL, lease_until_ms = NULL,

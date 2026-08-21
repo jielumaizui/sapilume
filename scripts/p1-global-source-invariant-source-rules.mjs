@@ -1,0 +1,465 @@
+export function analyzePerformanceAndOfficeRules(sources) {
+  const {
+    sourceRunner,
+    sourcePerformance,
+    fileCommit,
+    officeFormats,
+    officePool,
+    officeSandbox,
+    officeProtocol,
+    officeParsers,
+    officeContract,
+    officeMigration,
+    rootComposition,
+    sourceFacade,
+    commandRouter,
+    durableWorkRunner,
+    coreStack,
+    coreStackLifecycle,
+    parseLibraryOutsideWorker,
+    sourceProduction,
+  } = sources;
+  return {
+    runnerCases:
+      /SAPILUME_SOURCE_PERFORMANCE_CASE=source\b/.test(sourceRunner) &&
+      /SAPILUME_SOURCE_PERFORMANCE_CASE=cascade\b/.test(sourceRunner) &&
+      (sourceRunner.match(/performance\/p1-global-source\.test\.ts/g)?.length ?? 0) === 2,
+    runnerTitleFilter: /(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(sourceRunner),
+    executableCases:
+      /it\.runIf\([^\n]*'source'\)/.test(sourcePerformance) &&
+      /it\.runIf\([^\n]*'cascade'\)/.test(sourcePerformance) &&
+      /executedPerformanceCases\.add\('source'\)/.test(sourcePerformance) &&
+      /executedPerformanceCases\.add\('cascade'\)/.test(sourcePerformance) &&
+      /afterAll\([\s\S]*executedPerformanceCases/.test(sourcePerformance),
+    corpus:
+      /10 \* 1024 \* 1024/.test(sourcePerformance) &&
+      /300_000/.test(sourcePerformance) &&
+      /50_001/.test(sourcePerformance) &&
+      /'界'\.repeat\(171\)/.test(sourcePerformance) &&
+      /measureConcurrentHttp\([\s\S]{0,300}\b32\b/.test(sourcePerformance),
+    mutationProof: /DELETE FROM se_exact_quote_index/.test(sourcePerformance) && /DROP INDEX cg_revision_evidence_source_basis/.test(sourcePerformance),
+    cascadeConfirmGate:
+      /expectLatency\('10k cascade confirm \(production HTTP\)'/.test(sourcePerformance) &&
+      /p95:\s*1_300,\s*p99:\s*1_600,\s*max:\s*1_800/.test(sourcePerformance) &&
+      /lag:\s*800,\s*response:\s*64 \* 1024/.test(sourcePerformance) &&
+      !/reportLatency\('10k cascade confirm/.test(sourcePerformance),
+    byteOwner:
+      !/\bcanonicalText\b/.test(sourceProduction) &&
+      /const canonical = input\.canonicalBytes;/.test(fileCommit) &&
+      /this\.repository\.insertEvidenceSpans\(\s*prepared\.spans\.map/.test(fileCommit) &&
+      !/prepared\.spans\.(?:map|forEach)\([^\n]*insertEvidenceSpans\(\[/.test(fileCommit),
+    exactQuoteOwner: (() => {
+      const deadlineYield = new RegExp(
+        [
+          'if \\(nowMs >= this\\.exactQuoteTimerTurnDeadlineMs\\) \\{[\\s\\S]{0,240}',
+          'await scheduler\\.wait\\(0\\)[\\s\\S]{0,240}performance\\.now\\(\\)',
+          ' \\+ EXACT_QUOTE_TIMER_TURN_BUDGET_MS',
+        ].join(''),
+      );
+      return (
+        !/resolveExactQuoteScan|scanExactQuote|findExactQuoteCandidatesByScan/.test(sourceProduction) &&
+        /SMALL_BATCH_RECEIPTS = 64/.test(sourceProduction) &&
+        /SMALL_BATCH_PAYLOAD_BYTES = 96 \* 1024/.test(sourceProduction) &&
+        /EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8/.test(sourceFacade) &&
+        deadlineYield.test(sourceFacade) &&
+        !/scheduler\.yield\(\)/.test(sourceFacade)
+      );
+    })(),
+    foregroundScheduling:
+      /async withForegroundPriority<T>\(operation: \(\) => Promise<T>\)/.test(durableWorkRunner) &&
+      /lane === 'MAINTENANCE' && this\.foregroundPriorityHolders > 0/.test(durableWorkRunner) &&
+      /this\.foregroundPriorityHolders === 0/.test(durableWorkRunner) &&
+      /this\.startTick\('MAINTENANCE', controller\)/.test(durableWorkRunner) &&
+      (commandRouter.match(/this\.dependencies\.foregroundWork\.withForegroundPriority/g)?.length ?? 0) === 2 &&
+      /foregroundWork:\s*durableWorkRunner/.test(coreStack),
+    startupScheduling:
+      /start\(intervalMs: number, options: StartOwnerWorkOptions = \{\}\)/.test(durableWorkRunner) &&
+      /if \(options\.initialPass !== false\)/.test(durableWorkRunner) &&
+      /durableWorkRunner\.start\(intervalMs, \{ initialPass: false \}\)/.test(coreStackLifecycle) &&
+      /lanes:\s*\['CAPTURE'\]/.test(rootComposition),
+    officeWorker: {
+      parseLibrariesOnlyInWorker:
+        parseLibraryOutsideWorker.length === 0 &&
+        /from 'fast-xml-parser'/.test(officeParsers) &&
+        /from 'jszip'/.test(officeParsers) &&
+        /from 'linkedom'/.test(officeParsers) &&
+        /pdfjs-dist\/legacy\/build\/pdf\.mjs/.test(officeParsers),
+      workerCapabilityStructure:
+        /officeWorkerLaunch\(this\.entryPath, stagingDir/.test(officePool) &&
+        /'--permission'/.test(officeSandbox) &&
+        /macosProfile/.test(officeSandbox) &&
+        /\/usr\/bin\/sandbox-exec/.test(officeSandbox) &&
+        /\(deny network\*\)/.test(officeSandbox) &&
+        /--allow-fs-read=/.test(officeSandbox) &&
+        /--allow-fs-write=/.test(officeSandbox) &&
+        /SAPILUME_OFFICE_STAGING_DIR/.test(officeSandbox) &&
+        !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox),
+      boundedStaging:
+        /flag: 'wx'/.test(officePool) &&
+        /rm\(paths\.inputPath/.test(officePool) &&
+        /OFFICE_CANONICAL_MAX_BYTES/.test(officePool) &&
+        /inputSha256/.test(officeProtocol) &&
+        !/originalBytes\b/.test(officeProtocol),
+      deadlineBreakerAndMemory:
+        /OFFICE_WORKER_DEADLINE_MS = 30_000/.test(officeProtocol) &&
+        /SIGTERM/.test(officePool) &&
+        /SIGKILL/.test(officePool) &&
+        /replenishmentBlocked/.test(officePool) &&
+        /--max-old-space-size/.test(officeSandbox) &&
+        /LANG: 'C'/.test(officeSandbox),
+      parserSafetyBudgets:
+        /OFFICE_ZIP_MAX_ENTRIES = 10_000/.test(officeProtocol) &&
+        /OFFICE_ZIP_MAX_RATIO = 100/.test(officeProtocol) &&
+        /256 \* 1024 \* 1024/.test(officeProtocol) &&
+        /64 \* 1024 \* 1024/.test(officeProtocol) &&
+        /NESTED_ARCHIVE_EXTENSIONS/.test(officeParsers),
+      honestRejection:
+        /SOURCE_FILE_NO_TEXT_LAYER/.test(officeProtocol) &&
+        /EXTERNAL_REFERENCE_SKIPPED/.test(officeProtocol) &&
+        /HTML_FOREIGN_CHARSET_IGNORED/.test(officeProtocol) &&
+        !/docm|xlsm|pptm/.test(officeFormats) &&
+        /'PARSED'/.test(officeContract) &&
+        (officeFormats.match(/parserId: '/g)?.length ?? 0) === 7,
+      locatorOwner:
+        /CREATE TABLE se_span_native_locators/.test(officeMigration) &&
+        /REFERENCES se_evidence_spans/.test(officeMigration) &&
+        /insertSpanNativeLocators/.test(fileCommit),
+    },
+  };
+}
+
+export function analyzeSourceOwnerRules(sources) {
+  const {
+    files,
+    fileCommit,
+    directoryMigration,
+    scopeMigration,
+    representationMigration,
+    importFormats,
+    directoryContract,
+    directoryEngine,
+    directoryFs,
+    directoryRoutes,
+    directoryClient,
+    sourcesPage,
+    dataUsePanel,
+    i18nMessages,
+    serverSource,
+    lifecycleContract,
+    gardenSummary,
+    sourceFacade,
+    coreStack,
+  } = sources;
+  return {
+    scopeV2Contract: {
+      migration:
+        /CREATE TABLE dl_data_use_grants \(/.test(scopeMigration) &&
+        /scope_json TEXT NOT NULL/.test(scopeMigration) &&
+        /json_object\('mode', 'EXACT', 'value', grant_row\.agent_registration_id\)/.test(scopeMigration) &&
+        /json_object\('mode', 'EXACT', 'value', grant_row\.profile_generation\)/.test(scopeMigration) &&
+        !/agent_registration_id TEXT/.test(scopeMigration) &&
+        /schema_version = 8/.test(scopeMigration),
+      contract:
+        /DataUseScopeSchema/.test(lifecycleContract) &&
+        /dataUseDimensionSchema/.test(lifecycleContract) &&
+        /mode: z\.literal\('ANY'\)/.test(lifecycleContract) &&
+        /mode: z\.literal\('EXACT'\)/.test(lifecycleContract) &&
+        /canonicalDataUseScopeJson/.test(lifecycleContract) &&
+        /dataUseGrantCovers/.test(lifecycleContract),
+    },
+    representationContract: {
+      migration:
+        /CREATE TABLE se_source_representations/.test(representationMigration) &&
+        /source_revision_id TEXT NOT NULL UNIQUE REFERENCES se_source_revisions/.test(representationMigration) &&
+        /parser_id TEXT NOT NULL/.test(representationMigration) &&
+        /backfill:/.test(representationMigration) &&
+        /schema_version = 9/.test(representationMigration),
+      contract:
+        /SOURCE_IMPORT_FORMATS/.test(importFormats) &&
+        /SourceImportFormat/.test(importFormats) &&
+        /insertSourceRepresentation\(\{/.test(fileCommit) &&
+        /sourceRepresentation\(sourceRevisionId: string\)/.test(sourceFacade) &&
+        /findSourceRepresentation/.test(sourceFacade),
+    },
+    directoryContract: {
+      migration:
+        /CREATE TABLE se_directory_bindings/.test(directoryMigration) &&
+        /CREATE TABLE se_directory_entries/.test(directoryMigration) &&
+        /CREATE TABLE se_directory_scan_operations/.test(directoryMigration) &&
+        /'DIRECTORY_SYNC'/.test(directoryMigration) &&
+        /'RETIRED'/.test(directoryMigration) &&
+        /WHERE state IN \('ACTIVE', 'SUSPENDED'\)/.test(directoryMigration) &&
+        /json_set\(grant_row\.scope_json, '\$\.binding'/.test(directoryMigration) &&
+        /UNIQUE \(binding_id, scan_generation\)/.test(directoryMigration),
+      scopeDimension:
+        /'DIRECTORY_SYNC'/.test(lifecycleContract) &&
+        /binding: dataUseDimensionSchema/.test(lifecycleContract) &&
+        /dimensionCovers\(grantScope\.binding/.test(lifecycleContract) &&
+        /'\$\.binding\.mode'\) = 'ANY'/.test(gardenSummary),
+      ownerWiring:
+        /implements OwnerWorkParticipant/.test(directoryEngine) &&
+        /'MAINTENANCE' as const/.test(directoryEngine) &&
+        /isSymbolicLink/.test(directoryEngine) &&
+        /realpathSync\.native/.test(directoryEngine) &&
+        /COMPLETED_WITH_GAPS/.test(directoryEngine) &&
+        /'REVOKED'/.test(directoryEngine) &&
+        /authorizationGeneration/.test(directoryEngine) &&
+        /deleteMissingSource/.test(directoryEngine) &&
+        /retireDirectoryBinding/.test(directoryEngine) &&
+        /DIRECTORY_SCAN_ERROR_ENTRY_DRIFT/.test(directoryEngine) &&
+        /DIRECTORY_SCAN_ERROR_PARSER_FINGERPRINT/.test(directoryEngine) &&
+        /rawSegments/.test(directoryEngine) &&
+        /rawSegments/.test(directoryFs) &&
+        /normalize\('NFC'\)/.test(directoryFs) &&
+        /seenInodes/.test(directoryFs) &&
+        /readonly directorySync: SourceDirectorySync/.test(sourceFacade) &&
+        /ownerWorkRegistry\.register\((?:input\.)?sourceEvidence\.directorySync\)/.test(coreStack) &&
+        /exactDataUseScope\(\{ binding: input\.bindingId \}\)/.test(coreStack),
+      outcomes:
+        /'UNCHANGED'/.test(directoryContract) &&
+        /'NEW_COMMITTED'/.test(directoryContract) &&
+        /'CHANGED_COMMITTED'/.test(directoryContract) &&
+        /'MOVED_COMMITTED'/.test(directoryContract) &&
+        /'MISSING_OBSERVED'/.test(directoryContract) &&
+        /'TERMINAL_UNSUPPORTED'/.test(directoryContract) &&
+        /'BLOCKING_GAP'/.test(directoryContract),
+      part2: (() => {
+        // Reviewed exemption (P2-01C audit minor-3): UserControl.getState()
+        // creates the single uc_users row on a virgin database by design;
+        // that singleton INSERT is not a route write and stays exempt from
+        // the GET zero-write family of checks.
+        // GET handlers must stay pure reads: every mutating service call in
+        // the routes file belongs to a POST handler. The token list covers
+        // the directory orchestration commands plus the generic write seams
+        // (activity log, grant lifecycle, owner row writes).
+        const mutatingCallPattern = new RegExp(
+          [
+            '(?:authorizeBindAndScan|requestDirectoryScan|retireDirectoryBinding|previewDirectoryBinding',
+            '|activityLog\\.record|\\.grantUse|\\.revokeGrant|\\.bindDirectory|upsertDirectoryEntry',
+            '|deleteDirectoryEntry|insertDirectoryBinding|insertDirectoryScanOperation)\\(',
+          ].join(''),
+          'g',
+        );
+        const mutatingCalls = [...directoryRoutes.matchAll(mutatingCallPattern)];
+        const getZeroWrite = mutatingCalls.every((match) => {
+          const before = directoryRoutes.slice(0, match.index);
+          const lastHandler = /app\.(get|post|patch|delete)\(/g;
+          let handler = null;
+          for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+          return handler === 'post';
+        });
+        return {
+          httpSurface:
+            /app\.post\('\/api\/v1\/directory-bindings\/preview'/.test(directoryRoutes) &&
+            /app\.post\('\/api\/v1\/directory-bindings'/.test(directoryRoutes) &&
+            /app\.get\('\/api\/v1\/directory-bindings'/.test(directoryRoutes) &&
+            /app\.get\('\/api\/v1\/directory-bindings\/:bindingId'/.test(directoryRoutes) &&
+            /app\.post\('\/api\/v1\/directory-bindings\/:bindingId\/scans'/.test(directoryRoutes) &&
+            /app\.post\('\/api\/v1\/directory-bindings\/:bindingId\/retire'/.test(directoryRoutes) &&
+            /registerDirectoryBindingRoutes/.test(serverSource) &&
+            /directory-bindings-contract/.test(files['apps/core/package.json'] ?? '') &&
+            getZeroWrite,
+          webSurface:
+            /DirectorySyncPanel/.test(sourcesPage) &&
+            /previewDirectoryBinding/.test(directoryClient) &&
+            /requestDirectoryScan/.test(directoryClient) &&
+            /retireDirectoryBinding/.test(directoryClient) &&
+            /dataUseDirectorySyncHint/.test(dataUsePanel) &&
+            /directoryOutcomeGap/.test(i18nMessages) &&
+            /directoryRetireConfirm/.test(i18nMessages),
+        };
+      })(),
+    },
+  };
+}
+
+export function analyzeHistoryAndExportRules(sources) {
+  const {
+    files,
+    fileCommit,
+    officeContract,
+    sourcesPage,
+    i18nMessages,
+    historyMigration,
+    historyContract,
+    historyEngine,
+    historyImportEvent,
+    historyRoutes,
+    historyClient,
+    historyModel,
+    historyPanel,
+    sourcesWireContract,
+    connectorCapture,
+    historyRepo,
+    exportMigration,
+    exportComposer,
+    exportRoutes,
+    exportClient,
+    dataPrivacyPage,
+    rootComposition,
+    serverSource,
+    sourceFacade,
+    dataLifecycleOwner,
+    coreStack,
+    historyComposition,
+  } = sources;
+  return {
+    historyContract: {
+      migration:
+        /ALTER TABLE se_connector_turns[\s\S]*?HISTORY_BACKFILL/.test(historyMigration) &&
+        /ALTER TABLE se_source_revisions[\s\S]*?HISTORY_BACKFILL/.test(historyMigration) &&
+        /CREATE TABLE se_conversation_history_streams/.test(historyMigration) &&
+        /CREATE TABLE se_conversation_history_ranges/.test(historyMigration) &&
+        /CREATE TABLE se_history_import_operations/.test(historyMigration) &&
+        /CREATE TABLE se_history_import_previews/.test(historyMigration) &&
+        /UNIQUE \(\s*agent_registration_id, connector_installation_id, surface_id, native_session_id\s*\)/.test(historyMigration) &&
+        /UNIQUE \(user_id, request_id\)/.test(historyMigration) &&
+        /schema_version = 12/.test(historyMigration),
+      originWiring:
+        /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE'\]\)/.test(officeContract) &&
+        /origin: turn\.origin/.test(connectorCapture) &&
+        /origin: 'LIVE'/.test(fileCommit) &&
+        /row\.origin === 'LIVE'/.test(files['apps/core/src/gateway/local-agent-gateway/connector-inbox-drainer.ts'] ?? ''),
+      readerPort:
+        /interface ConversationHistoryReader/.test(historyContract) &&
+        /describeRanges\(input: \{/.test(historyContract) &&
+        /readRangeEvents\(input: \{/.test(historyContract) &&
+        /signal: AbortSignal/.test(historyContract) &&
+        /deadlineAtMs: number/.test(historyContract) &&
+        /maxRanges: number/.test(historyContract) &&
+        /maxEvents: number/.test(historyContract) &&
+        /maxBytes: number/.test(historyContract) &&
+        /Promise<ConversationHistoryRangePage>/.test(historyContract) &&
+        /Promise<ConversationHistoryEventPage>/.test(historyContract) &&
+        /ConversationHistoryRangePageSchema/.test(historyContract) &&
+        /ConversationHistoryEventPageSchema/.test(historyContract) &&
+        /HISTORY_IMPORT_MAX_PLANNED_EVENTS/.test(historyContract) &&
+        /HISTORY_IMPORT_MAX_BUFFERED_BYTES/.test(historyContract) &&
+        /nextCursor/.test(historyContract) &&
+        /historyRangeSetDigest/.test(historyContract) &&
+        /'ORIGINAL_COMPLETE'/.test(historyContract) &&
+        /'ORIGINAL_PARTIAL'/.test(historyContract) &&
+        /'COMPRESSED'/.test(historyContract) &&
+        /'UNAVAILABLE'/.test(historyContract),
+      ownerWiring:
+        /implements OwnerWorkParticipant/.test(historyEngine) &&
+        /'MAINTENANCE' as const/.test(historyEngine) &&
+        /AWAITING_CONFIRMATION/.test(historyEngine) &&
+        /historyRangeImportStateFor/.test(historyEngine) &&
+        /origin: 'HISTORY_BACKFILL'/.test(historyImportEvent) &&
+        /deletionGenerationObserved: 0/.test(historyImportEvent) &&
+        /authorization_permission_id/.test(historyMigration) &&
+        /operation\.authorizationPermissionId/.test(historyEngine) &&
+        /existing\.payloadSha256 !== payloadSha256/.test(historyImportEvent) &&
+        /HISTORY_IMPORT_COUNT_DRIFT/.test(historyEngine) &&
+        /ConversationHistoryReaderReportInvalid/.test(historyEngine) &&
+        /callHistoryReader/.test(historyEngine) &&
+        /HISTORY_READER_CALL_TIMEOUT_MS/.test(historyEngine) &&
+        /HISTORY_IMPORT_MAX_PLANNED_EVENTS/.test(historyEngine) &&
+        /HISTORY_IMPORT_MAX_BUFFERED_BYTES/.test(historyEngine) &&
+        /attempt_count = attempt_count \+ 1/.test(historyRepo) &&
+        /releaseHistoryImportOperationRanges/.test(historyEngine) &&
+        /expireHistoryImportPreviews/.test(historyEngine) &&
+        /readonly conversationHistory: SourceConversationHistory/.test(sourceFacade) &&
+        /ownerWorkRegistry\.register\((?:input\.)?sourceEvidence\.conversationHistory\)/.test(coreStack) &&
+        /useKind: 'CONVERSATION_HISTORY_READ'/.test(historyComposition) &&
+        /exactDataUseScope\(\{ agent: agentRegistrationId \}\)/.test(historyComposition) &&
+        /readerFor/.test(historyComposition),
+      part2: (() => {
+        // GET handlers stay pure reads: every mutating owner/activity call
+        // in the routes file belongs to a POST handler.
+        const mutatingCalls = [
+          ...historyRoutes.matchAll(
+            /(?:discoverSessions|discoverHistoryRanges|createHistoryImportPreview|confirmHistoryImportPreview|requestHistoryImport|activityLog\.record)\(/g,
+          ),
+        ];
+        const getZeroWrite = mutatingCalls.every((match) => {
+          const before = historyRoutes.slice(0, match.index);
+          const lastHandler = /app\.(get|post|patch|delete)\(/g;
+          let handler = null;
+          for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+          return handler === 'post';
+        });
+        return {
+          httpSurface:
+            /app\.get\('\/api\/v1\/conversation-history\/streams'/.test(historyRoutes) &&
+            /app\.post\('\/api\/v1\/conversation-history\/session-discoveries'/.test(historyRoutes) &&
+            /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/discovery'/.test(historyRoutes) &&
+            /app\.get\('\/api\/v1\/conversation-history\/streams\/:streamId'/.test(historyRoutes) &&
+            /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/import-previews'/.test(historyRoutes) &&
+            /app\.post\('\/api\/v1\/conversation-history\/import-previews\/:requestId\/confirm'/.test(historyRoutes) &&
+            /app\.post\('\/api\/v1\/conversation-history\/streams\/:streamId\/imports'/.test(historyRoutes) &&
+            /app\.get\('\/api\/v1\/conversation-history\/import-operations\/:operationId'/.test(historyRoutes) &&
+            /registerConversationHistoryRoutes/.test(serverSource) &&
+            /conversation-history-contract/.test(files['apps/core/package.json'] ?? '') &&
+            /conversation:\s*z\s*\.object/.test(sourcesWireContract) &&
+            getZeroWrite,
+          webSurface:
+            /ConversationHistoryPanel/.test(sourcesPage) &&
+            /discoverSessions/.test(historyPanel) &&
+            /discoverRanges/.test(historyPanel) &&
+            /refreshEpoch/.test(historyPanel) &&
+            /AbortController/.test(historyPanel) &&
+            /conversationHistoryStreams/.test(historyClient) &&
+            /createHistoryImportPreview/.test(historyClient) &&
+            /confirmHistoryImportPreview/.test(historyClient) &&
+            /requestHistoryImport/.test(historyClient) &&
+            /historyFidelityCompressed/.test(historyModel) &&
+            /historyFidelityCompressed/.test(i18nMessages) &&
+            /historyConfirmContentHidden/.test(i18nMessages) &&
+            /conversationHistoryReaders/.test(rootComposition),
+        };
+      })(),
+    },
+    exportContract: {
+      migration:
+        /CREATE TABLE dl_export_previews/.test(exportMigration) &&
+        /UNIQUE \(user_id, request_id\)/.test(exportMigration) &&
+        /cut_digest TEXT NOT NULL/.test(exportMigration) &&
+        /include_evidence INTEGER NOT NULL CHECK \(include_evidence IN \(0, 1\)\)/.test(exportMigration) &&
+        /CHECK \(status IN \('ACTIVE', 'CONFIRMED', 'EXPIRED'\)\)/.test(exportMigration) &&
+        /schema_version = 13/.test(exportMigration),
+      ownerWiring:
+        /createExportPreview/.test(dataLifecycleOwner) &&
+        /confirmExportPreview/.test(dataLifecycleOwner) &&
+        /maintainExportPreviews/.test(dataLifecycleOwner) &&
+        /enumerateExportableRevisions/.test(exportComposer) &&
+        /exportEvidenceSpans/.test(exportComposer) &&
+        /exportCutDigest/.test(exportComposer) &&
+        /renameSync/.test(exportComposer) &&
+        /FORBIDDEN_OUTPUT_PATTERNS/.test(exportComposer) &&
+        /new HumanReadableExportCoordinator\(\{/.test(coreStack) &&
+        /sweepExportStagingDirectories/.test(rootComposition),
+      part2: (() => {
+        // GET handlers stay pure reads: every mutating owner call in the
+        // routes file belongs to a POST handler.
+        const mutatingCalls = [...exportRoutes.matchAll(/(?:\.createPreview|\.start|\.cancel)\(/g)];
+        const getZeroWrite = mutatingCalls.every((match) => {
+          const before = exportRoutes.slice(0, match.index);
+          const lastHandler = /app\.(get|post|patch|delete)\(/g;
+          let handler = null;
+          for (const handlerMatch of before.matchAll(lastHandler)) handler = handlerMatch[1];
+          return handler === 'post';
+        });
+        return {
+          httpSurface:
+            /app\.post\('\/api\/v1\/exports\/preview'/.test(exportRoutes) &&
+            /app\.post\('\/api\/v1\/exports'/.test(exportRoutes) &&
+            /app\.get\('\/api\/v1\/exports\/current'/.test(exportRoutes) &&
+            /app\.post\('\/api\/v1\/exports\/current\/cancel'/.test(exportRoutes) &&
+            /registerExportRoutes/.test(serverSource) &&
+            /exports-contract/.test(files['apps/core/package.json'] ?? '') &&
+            getZeroWrite,
+          webSurface:
+            /ExportPanel/.test(dataPrivacyPage) &&
+            /previewExport/.test(exportClient) &&
+            /startExport/.test(exportClient) &&
+            /cancelExport/.test(exportClient) &&
+            /exportStatus/.test(exportClient) &&
+            /exportEvidenceWarning/.test(i18nMessages) &&
+            /exportFailedDrifted/.test(i18nMessages),
+        };
+      })(),
+    },
+  };
+}

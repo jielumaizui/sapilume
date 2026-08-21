@@ -6,11 +6,7 @@ import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
-import {
-  freePort,
-  PLUGIN_NOT_INSTALLED_PROBE,
-  urlHttp as http,
-} from '../test-support/core-start-fixture.js';
+import { freePort, PLUGIN_NOT_INSTALLED_PROBE, urlHttp as http } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 
 const tempDirs: string[] = [];
@@ -36,10 +32,7 @@ interface BrowserSession {
   headers: Record<string, string>;
 }
 
-async function bootstrapBrowserSession(
-  dataDir: string,
-  platform: FakePlatformAdapter,
-): Promise<BrowserSession> {
+async function bootstrapBrowserSession(dataDir: string, platform: FakePlatformAdapter): Promise<BrowserSession> {
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const canonical = new URL(opened.canonicalUrl);
   const openUrl = new URL(opened.openUrl);
@@ -115,25 +108,20 @@ function restoredBrowserSession(session: BrowserSession, body: unknown): Browser
   };
 }
 
-async function importFileViaApi(
-  session: BrowserSession,
-  importRequestId: string,
-  fileName: string,
-  content: string,
-): Promise<string> {
+async function importFileViaApi(session: BrowserSession, importRequestId: string, fileName: string, content: string): Promise<string> {
   const boundary = `sapilume-${importRequestId}`;
   const body = Buffer.from(
-    `--${boundary}\r\n`
-      + 'Content-Disposition: form-data; name="importRequestId"\r\n\r\n'
-      + `${importRequestId}\r\n`
-      + `--${boundary}\r\n`
-      + 'Content-Disposition: form-data; name="mode"\r\n\r\n'
-      + 'IMPORT_ONLY\r\n'
-      + `--${boundary}\r\n`
-      + `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`
-      + 'Content-Type: text/plain\r\n\r\n'
-      + `${content}\r\n`
-      + `--${boundary}--\r\n`,
+    `--${boundary}\r\n` +
+      'Content-Disposition: form-data; name="importRequestId"\r\n\r\n' +
+      `${importRequestId}\r\n` +
+      `--${boundary}\r\n` +
+      'Content-Disposition: form-data; name="mode"\r\n\r\n' +
+      'IMPORT_ONLY\r\n' +
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n` +
+      'Content-Type: text/plain\r\n\r\n' +
+      `${content}\r\n` +
+      `--${boundary}--\r\n`,
     'utf8',
   );
   const response = await http(
@@ -161,59 +149,29 @@ describe('online backup/restore through the loopback API', () => {
     await startTestCore(dataDir, platform);
     const session = await bootstrapBrowserSession(dataDir, platform);
 
-    const initialProgress = await http(
-      'GET',
-      `${session.base}/api/v1/backup/status`,
-      session.headers,
-    );
+    const initialProgress = await http('GET', `${session.base}/api/v1/backup/status`, session.headers);
     expect(initialProgress.status).toBe(200);
     expect(JSON.parse(initialProgress.body)).toEqual({ state: 'IDLE' });
 
-    const beforeBackup = await importFileViaApi(
-      session,
-      'before-backup-import',
-      'before.txt',
-      'This source belongs to the authenticated global backup.',
-    );
-    const created = await http(
-      'POST',
-      `${session.base}/api/v1/backup/create`,
-      session.headers,
-      '{}',
-    );
+    const beforeBackup = await importFileViaApi(session, 'before-backup-import', 'before.txt', 'This source belongs to the authenticated global backup.');
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
     expect(created.status).toBe(200);
     const backup = JSON.parse(created.body) as { path: string; sizeBytes: number };
     expect(backup.path.endsWith('.sapbk')).toBe(true);
     expect(JSON.parse(created.body)).toMatchObject({ supportWarning: null });
 
     // State diverges after the backup: this Source exists only in the live DB.
-    const afterBackup = await importFileViaApi(
-      session,
-      'after-backup-import',
-      'after.txt',
-      'This source must disappear when the older archive is restored.',
-    );
+    const afterBackup = await importFileViaApi(session, 'after-backup-import', 'after.txt', 'This source must disappear when the older archive is restored.');
     expect(await sourceStatus(session, beforeBackup)).toBe(200);
     expect(await sourceStatus(session, afterBackup)).toBe(200);
 
-    const portablePreview = await http(
-      'POST',
-      `${session.base}/api/v1/portable-archives/preview`,
-      session.headers,
-      '{}',
-    );
+    const portablePreview = await http('POST', `${session.base}/api/v1/portable-archives/preview`, session.headers, '{}');
     expect(portablePreview.status).toBe(200);
-    const portableOperationId = (JSON.parse(portablePreview.body) as { preview: { operationId: string } })
-      .preview.operationId;
+    const portableOperationId = (JSON.parse(portablePreview.body) as { preview: { operationId: string } }).preview.operationId;
     const portableScratch = join(dataDir, '.sapilume-portable-scratch', portableOperationId);
     expect(existsSync(portableScratch)).toBe(true);
 
-    const restored = await http(
-      'POST',
-      `${session.base}/api/v1/backup/restore`,
-      session.headers,
-      JSON.stringify({ path: backup.path }),
-    );
+    const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
     expect(restored.status, restored.body).toBe(200);
     const restoreBody = JSON.parse(restored.body) as {
       restored: true;
@@ -233,11 +191,7 @@ describe('online backup/restore through the loopback API', () => {
     // Restore closes the old SQLite handle. Every browser-owned read port
     // must be rebound to the adopted stack, not only the session/project
     // owners that this test exercised above.
-    const cognitionList = await http(
-      'GET',
-      `${session.base}/api/v1/cognitions?limit=1`,
-      restoredSession.headers,
-    );
+    const cognitionList = await http('GET', `${session.base}/api/v1/cognitions?limit=1`, restoredSession.headers);
     expect(cognitionList.status).toBe(200);
     expect(JSON.parse(cognitionList.body)).toMatchObject({ rows: [] });
 
@@ -260,24 +214,14 @@ describe('online backup/restore through the loopback API', () => {
     const platform = new FakePlatformAdapter(dataDir);
     await startTestCore(dataDir, platform);
     const session = await bootstrapBrowserSession(dataDir, platform);
-    const stableSource = await importFileViaApi(
-      session,
-      'stable-import',
-      'stable.txt',
-      'A failed restore must not change this current Source.',
-    );
+    const stableSource = await importFileViaApi(session, 'stable-import', 'stable.txt', 'A failed restore must not change this current Source.');
     // Create a backup first so the machine holds a backup key at all.
     await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
 
     const corrupt = join(makeDataDir(), 'corrupt.sapbk');
     writeFileSync(corrupt, readFileSync(join(dataDir, 'sapilume.db')));
 
-    const response = await http(
-      'POST',
-      `${session.base}/api/v1/backup/restore`,
-      session.headers,
-      JSON.stringify({ path: corrupt }),
-    );
+    const response = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: corrupt }));
     expect(response.status).toBe(400);
     expect(JSON.parse(response.body)).toMatchObject({
       error: { code: 'BACKUP_ARCHIVE_INVALID' },
@@ -310,12 +254,7 @@ describe('online backup/restore through the loopback API', () => {
         'This write creates WAL frames after the external reader snapshot.',
       );
 
-      const restored = await http(
-        'POST',
-        `${session.base}/api/v1/backup/restore`,
-        session.headers,
-        JSON.stringify({ path: backup.path }),
-      );
+      const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
       expect(restored.status).toBe(500);
       expect(JSON.parse(restored.body)).toMatchObject({
         error: { code: 'RESTORE_SWITCH_FAILED' },
@@ -362,12 +301,7 @@ describe('online backup/restore through the loopback API', () => {
 
     const destinationDir = makeDataDir();
     const firstPath = join(destinationDir, 'warning-first.sapbk');
-    const created = await http(
-      'POST',
-      `${session.base}/api/v1/backup/create`,
-      session.headers,
-      JSON.stringify({ destinationPath: firstPath }),
-    );
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, JSON.stringify({ destinationPath: firstPath }));
     expect(created.status).toBe(200);
     expect(JSON.parse(created.body)).toMatchObject({
       path: firstPath,
@@ -378,9 +312,11 @@ describe('online backup/restore through the loopback API', () => {
     const warnedSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
     expect(warnedSession.status).toBe(200);
     expect(
-      (JSON.parse(warnedSession.body) as {
-        needsAttention: { issues: Array<{ code: string }> };
-      }).needsAttention.issues,
+      (
+        JSON.parse(warnedSession.body) as {
+          needsAttention: { issues: Array<{ code: string }> };
+        }
+      ).needsAttention.issues,
     ).toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
 
     const repairedDatabase = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
@@ -399,9 +335,11 @@ describe('online backup/restore through the loopback API', () => {
     expect(JSON.parse(second.body)).toMatchObject({ supportWarning: null });
     const recoveredSession = await http('GET', `${session.base}/api/v1/session`, session.headers);
     expect(
-      (JSON.parse(recoveredSession.body) as {
-        needsAttention: { issues: Array<{ code: string }> };
-      }).needsAttention.issues,
+      (
+        JSON.parse(recoveredSession.body) as {
+          needsAttention: { issues: Array<{ code: string }> };
+        }
+      ).needsAttention.issues,
     ).not.toContainEqual(expect.objectContaining({ code: 'ACTIVITY_LOG_WRITE_FAILED' }));
   });
 
@@ -442,28 +380,13 @@ describe('online backup/restore through the loopback API', () => {
       'stable.txt',
       'Restore must wait for the active probe before publishing this Source.',
     );
-    const created = await http(
-      'POST',
-      `${session.base}/api/v1/backup/create`,
-      session.headers,
-      '{}',
-    );
+    const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
     const backup = JSON.parse(created.body) as { path: string };
 
     blockProbe = true;
-    const reprobe = http(
-      'POST',
-      `${session.base}/api/v1/agents/reprobe`,
-      session.headers,
-      '{}',
-    );
+    const reprobe = http('POST', `${session.base}/api/v1/agents/reprobe`, session.headers, '{}');
     await probeStarted.promise;
-    const restore = http(
-      'POST',
-      `${session.base}/api/v1/backup/restore`,
-      session.headers,
-      JSON.stringify({ path: backup.path }),
-    );
+    const restore = http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
     const queuedRead = http('GET', `${session.base}/api/v1/session`, session.headers);
 
     const early = await Promise.race([
@@ -510,12 +433,7 @@ describe('online backup/restore through the loopback API', () => {
     foreignBytes[10] = (foreignBytes[10] as number) ^ 0xff; // inside the nonce → auth failure
     const foreignPath = join(makeDataDir(), 'foreign.sapbk');
     writeFileSync(foreignPath, foreignBytes);
-    const tampered = await http(
-      'POST',
-      `${session.base}/api/v1/backup/restore`,
-      session.headers,
-      JSON.stringify({ path: foreignPath }),
-    );
+    const tampered = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: foreignPath }));
     expect(tampered.status).toBe(400);
     expect(JSON.parse(tampered.body)).toMatchObject({
       error: { code: 'BACKUP_ARCHIVE_INVALID' },

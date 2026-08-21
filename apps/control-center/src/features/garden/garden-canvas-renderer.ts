@@ -55,11 +55,7 @@ const DARK_PALETTE: Palette = {
  * lifecycle ownership (visibility, resize and cleanup) lives here instead of
  * in page code.
  */
-export function mountGardenCanvas(
-  canvas: HTMLCanvasElement,
-  map: HTMLElement,
-  readState: () => GardenCanvasState,
-): GardenCanvasController | null {
+export function mountGardenCanvas(canvas: HTMLCanvasElement, map: HTMLElement, readState: () => GardenCanvasState): GardenCanvasController | null {
   const context = canvas.getContext('2d');
   if (context === null) return null;
 
@@ -95,33 +91,17 @@ export function mountGardenCanvas(
   const tangentOnCurve = (curve: Curve, progress: number): number => {
     const t = Math.max(0, Math.min(1, progress));
     const u = 1 - t;
-    const x = 3 * u ** 2 * (curve[1].x - curve[0].x)
-      + 6 * u * t * (curve[2].x - curve[1].x)
-      + 3 * t ** 2 * (curve[3].x - curve[2].x);
-    const y = 3 * u ** 2 * (curve[1].y - curve[0].y)
-      + 6 * u * t * (curve[2].y - curve[1].y)
-      + 3 * t ** 2 * (curve[3].y - curve[2].y);
+    const x = 3 * u ** 2 * (curve[1].x - curve[0].x) + 6 * u * t * (curve[2].x - curve[1].x) + 3 * t ** 2 * (curve[3].x - curve[2].x);
+    const y = 3 * u ** 2 * (curve[1].y - curve[0].y) + 6 * u * t * (curve[2].y - curve[1].y) + 3 * t ** 2 * (curve[3].y - curve[2].y);
     return Math.atan2(y, x);
   };
 
   const curveBetween = (from: Point, to: Point, lift = -30): Curve => {
     const distance = to.x - from.x;
-    return [
-      from,
-      { x: from.x + distance * 0.34, y: from.y + lift },
-      { x: from.x + distance * 0.68, y: to.y + lift },
-      to,
-    ];
+    return [from, { x: from.x + distance * 0.34, y: from.y + lift }, { x: from.x + distance * 0.68, y: to.y + lift }, to];
   };
 
-  const drawLeaf = (
-    x: number,
-    y: number,
-    angle: number,
-    size = 18,
-    color = palette.leaf,
-    alpha = 1,
-  ): void => {
+  const drawLeaf = (x: number, y: number, angle: number, size = 18, color = palette.leaf, alpha = 1): void => {
     context.save();
     context.translate(x, y);
     context.rotate(angle);
@@ -166,14 +146,7 @@ export function mountGardenCanvas(
     context.restore();
   };
 
-  const drawPetal = (
-    angle: number,
-    length: number,
-    petalWidth: number,
-    innerColor: string,
-    outerColor: string,
-    phase: number,
-  ): void => {
+  const drawPetal = (angle: number, length: number, petalWidth: number, innerColor: string, outerColor: string, phase: number): void => {
     context.save();
     context.rotate(angle + Math.sin(phase + angle * 1.7) * 0.018);
     const gradient = context.createLinearGradient(0, 0, 0, -length);
@@ -200,22 +173,25 @@ export function mountGardenCanvas(
   };
 
   const drawFlower = (point: Point, kind: GardenGrowthKey, selected: boolean, time: number): void => {
-    const flowerStyles: Readonly<Record<GardenGrowthKey, {
-      readonly petals: number;
-      readonly layers: number;
-      readonly length: number;
-      readonly width: number;
-      readonly colors: ColorSet;
-    }>> = {
+    const flowerStyles: Readonly<
+      Record<
+        GardenGrowthKey,
+        {
+          readonly petals: number;
+          readonly layers: number;
+          readonly length: number;
+          readonly width: number;
+          readonly colors: ColorSet;
+        }
+      >
+    > = {
       source: { petals: 12, layers: 2, length: 34, width: 13, colors: palette.source },
       candidate: { petals: 8, layers: 2, length: 39, width: 18, colors: palette.candidate },
       active: { petals: 10, layers: 3, length: 36, width: 16, colors: palette.active },
       influence: { petals: 6, layers: 2, length: 43, width: 20, colors: palette.influence },
     };
     const style = flowerStyles[kind];
-    const breathing = readState().paused
-      ? 1
-      : 1 + Math.sin(time * 0.00115 + point.x * 0.01) * 0.018;
+    const breathing = readState().paused ? 1 : 1 + Math.sin(time * 0.00115 + point.x * 0.01) * 0.018;
     context.save();
     context.translate(point.x, point.y);
     context.scale(breathing, breathing);
@@ -230,9 +206,9 @@ export function mountGardenCanvas(
     }
     for (let layer = 0; layer < style.layers; layer += 1) {
       const scale = 1 - layer * 0.22;
-      const offset = layer * Math.PI / style.petals;
+      const offset = (layer * Math.PI) / style.petals;
       for (let index = 0; index < style.petals; index += 1) {
-        const angle = Math.PI * 2 * index / style.petals + offset;
+        const angle = (Math.PI * 2 * index) / style.petals + offset;
         drawPetal(angle, style.length * scale, style.width * scale, style.colors[0], style.colors[1 + (layer % 2)] ?? style.colors[1], time * 0.001 + layer);
       }
     }
@@ -300,7 +276,9 @@ export function mountGardenCanvas(
     context.ellipse(0, 2, 21, 11, 0, 0, Math.PI * 2);
     context.clip();
     context.fillStyle = '#40372a';
-    [-9, 2, 12].forEach((x) => context.fillRect(x, -12, 4, 28));
+    [-9, 2, 12].forEach((x) => {
+      context.fillRect(x, -12, 4, 28);
+    });
     context.restore();
     context.beginPath();
     context.arc(-20, 1, 8, 0, Math.PI * 2);
@@ -401,7 +379,7 @@ export function mountGardenCanvas(
 
   const drawAmbient = (time: number): void => {
     for (let index = 0; index < 5; index += 1) {
-      const x = (time * 0.018 + index * 173) % (width + 140) - 70;
+      const x = ((time * 0.018 + index * 173) % (width + 140)) - 70;
       const y = height * (0.15 + index * 0.105) + Math.sin(time * 0.0008 + index * 1.7) * 13;
       const angle = -0.18 + Math.sin(time * 0.001 + index) * 0.32;
       drawLeaf(x, y, angle, 8 + (index % 3) * 2, index % 2 === 1 ? '#a8bc99' : '#c4cfaa', 0.13 + (index % 2) * 0.05);

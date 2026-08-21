@@ -21,10 +21,7 @@ import {
   OpenAiCompatibleCognitionModelAdapter,
 } from './openai-compatible-adapter.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import {
-  loopbackHttpsCertificate,
-  loopbackHttpsTransport,
-} from '../../test-support/loopback-https.js';
+import { loopbackHttpsCertificate, loopbackHttpsTransport } from '../../test-support/loopback-https.js';
 
 /**
  * The bounded OpenAI-compatible adapter against a loopback contract server
@@ -35,9 +32,7 @@ import {
  * frozen-destination fence and the absence of any fallback.
  */
 
-const FIXTURES_DIR = fileURLToPath(
-  new URL('../../../test-fixtures/cognition-model', import.meta.url),
-);
+const FIXTURES_DIR = fileURLToPath(new URL('../../../test-fixtures/cognition-model', import.meta.url));
 
 function fixtureText(name: string): string {
   return readFileSync(`${FIXTURES_DIR}/${name}`, 'utf8');
@@ -87,9 +82,7 @@ function chatCompletion(content: string): Record<string, unknown> {
 /** Answers with a valid batch whose references echo the request's window. */
 function echoingValidBatch(requestBody: Record<string, unknown>): Record<string, unknown> {
   const messages = requestBody['messages'] as Array<{ role: string; content: string }>;
-  const userPayload = JSON.parse(
-    messages.find((message) => message.role === 'user')?.content ?? '{}',
-  ) as {
+  const userPayload = JSON.parse(messages.find((message) => message.role === 'user')?.content ?? '{}') as {
     spans: Array<{ spanId: string; sourceRevisionId: string }>;
   };
   const firstSpan = userPayload.spans[0];
@@ -101,7 +94,14 @@ function echoingValidBatch(requestBody: Record<string, unknown>): Record<string,
           type: 'OperationalLearning',
           targetSpanIds: [firstSpan?.spanId ?? 'missing'],
           sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
-          applicability: { summary: 'synthetic contract', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
+          applicability: {
+            summary: 'synthetic contract',
+            activities: [],
+            objects: [],
+            toolsTechnologies: [],
+            environments: [],
+            audiences: [],
+          },
           allowedInfluence: ['RETRIEVAL', 'REASONING'],
           temporalValidity: { kind: 'STANDING' },
           assertionStatus: 'AUTO_DERIVED',
@@ -130,9 +130,7 @@ class ContractServer {
   onRequest: ((body: Record<string, unknown>) => ScriptedResponse) | null = null;
 
   async start(): Promise<void> {
-    this.server = createServer(
-      loopbackHttpsCertificate(),
-      (request: IncomingMessage, response: ServerResponse) => {
+    this.server = createServer(loopbackHttpsCertificate(), (request: IncomingMessage, response: ServerResponse) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -145,9 +143,7 @@ class ContractServer {
         });
         const scripted: ScriptedResponse =
           this.onRequest?.(body) ??
-          (this.script.length > 1
-            ? (this.script.shift() as ScriptedResponse)
-            : (this.script[0] ?? { status: 500, body: { error: 'unscripted' } }));
+          (this.script.length > 1 ? (this.script.shift() as ScriptedResponse) : (this.script[0] ?? { status: 500, body: { error: 'unscripted' } }));
         const write = () => {
           response.writeHead(scripted.status, {
             'content-type': 'application/json',
@@ -180,11 +176,7 @@ class ContractServer {
             writeNext();
             return;
           }
-          response.end(
-            typeof scripted.body === 'string' || Buffer.isBuffer(scripted.body)
-              ? scripted.body
-              : JSON.stringify(scripted.body),
-          );
+          response.end(typeof scripted.body === 'string' || Buffer.isBuffer(scripted.body) ? scripted.body : JSON.stringify(scripted.body));
         };
         if (scripted.delayMs !== undefined) {
           setTimeout(write, scripted.delayMs);
@@ -192,8 +184,7 @@ class ContractServer {
           write();
         }
       });
-      },
-    );
+    });
     await new Promise<void>((resolveListen) => {
       this.server?.listen(0, '127.0.0.1', resolveListen);
     });
@@ -225,10 +216,10 @@ function adapterFor(
 ): OpenAiCompatibleCognitionModelAdapter {
   // Out-of-contract fixture URLs get a valid stand-in destination so the
   // constructor itself reports MODEL_ENDPOINT_INVALID.
-  const destination = overrides.destination !== undefined && overrides.destination !== null
-    ? overrides.destination
-    : (freezeModelDestination(endpointUrl)
-      ?? freezeModelDestination('https://fixture.invalid/v1/chat/completions'))!;
+  const destination =
+    overrides.destination !== undefined && overrides.destination !== null
+      ? overrides.destination
+      : (freezeModelDestination(endpointUrl) ?? freezeModelDestination('https://fixture.invalid/v1/chat/completions'))!;
   return new OpenAiCompatibleCognitionModelAdapter({
     endpointUrl,
     modelId: overrides.modelId ?? 'qwen3-synthetic',
@@ -238,9 +229,7 @@ function adapterFor(
     inputBudgetTokens: overrides.inputBudgetTokens ?? 4096,
     outputBudgetTokens: overrides.outputBudgetTokens ?? 1024,
     ...(overrides.totalAttempts === undefined ? {} : { totalAttempts: overrides.totalAttempts }),
-    ...(overrides.maxStructuredRepairs === undefined
-      ? {}
-      : { maxStructuredRepairs: overrides.maxStructuredRepairs }),
+    ...(overrides.maxStructuredRepairs === undefined ? {} : { maxStructuredRepairs: overrides.maxStructuredRepairs }),
   });
 }
 
@@ -290,12 +279,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(responseFormat.json_schema.name).toBe('sapilume_cognition_interpretation_batch');
     expect(responseFormat.json_schema.strict).toBe(true);
     expect(responseFormat.json_schema.schema['type']).toBe('object');
-    const interpretations = (
-      responseFormat.json_schema.schema['properties'] as Record<string, unknown>
-    )['interpretations'] as Record<string, unknown>;
-    const interpretationProperties = (interpretations['items'] as Record<string, unknown>)[
-      'properties'
-    ] as Record<string, unknown>;
+    const interpretations = (responseFormat.json_schema.schema['properties'] as Record<string, unknown>)['interpretations'] as Record<string, unknown>;
+    const interpretationProperties = (interpretations['items'] as Record<string, unknown>)['properties'] as Record<string, unknown>;
     expect((interpretationProperties['targetSpanIds'] as Record<string, unknown>)['items']).toEqual({
       type: 'string',
       minLength: 1,
@@ -349,7 +334,14 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             type: 'OperationalLearning',
             targetSpanIds: ['smoke-span-1'],
             sourceRevisionIds: ['smoke-revision-1'],
-            applicability: { summary: 'orchard', activities: [], objects: ['orchard'], toolsTechnologies: [], environments: [], audiences: [] },
+            applicability: {
+              summary: 'orchard',
+              activities: [],
+              objects: ['orchard'],
+              toolsTechnologies: [],
+              environments: [],
+              audiences: [],
+            },
             allowedInfluence: ['EXPRESSION'],
             temporalValidity: { kind: 'STANDING' },
             assertionStatus: 'AUTO_DERIVED',
@@ -381,9 +373,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     // A failing call must not carry the secret into the thrown error either.
     server.onRequest = null;
     server.respondWith([{ status: 400, body: { error: { message: 'bad request' } } }]);
-    const failure = await withCredential
-      .interpret(smokeRequest(), callOptions())
-      .catch((error: unknown) => error);
+    const failure = await withCredential.interpret(smokeRequest(), callOptions()).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
     expect(JSON.stringify(failure)).not.toContain(secret);
 
@@ -394,35 +384,23 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   it('rejects endpoint URLs with query, fragment, userinfo or non-HTTPS remote hosts at construction', () => {
-    expect(() => adapterFor(`${server.baseUrl}/v1/chat/completions?key=1`)).toThrow(
-      CognitionModelPermanentFailure,
-    );
-    expect(() => adapterFor(`${server.baseUrl}/v1/chat/completions#frag`)).toThrow(
-      CognitionModelPermanentFailure,
-    );
-    expect(() => adapterFor('http://user:pw@127.0.0.1:1/v1/chat/completions')).toThrow(
-      CognitionModelPermanentFailure,
-    );
-    expect(() => adapterFor('http://api.example.com/v1/chat/completions')).toThrow(
-      CognitionModelPermanentFailure,
-    );
-    expect(() => adapterFor('ftp://127.0.0.1/v1/chat/completions')).toThrow(
-      CognitionModelPermanentFailure,
-    );
+    expect(() => adapterFor(`${server.baseUrl}/v1/chat/completions?key=1`)).toThrow(CognitionModelPermanentFailure);
+    expect(() => adapterFor(`${server.baseUrl}/v1/chat/completions#frag`)).toThrow(CognitionModelPermanentFailure);
+    expect(() => adapterFor('http://user:pw@127.0.0.1:1/v1/chat/completions')).toThrow(CognitionModelPermanentFailure);
+    expect(() => adapterFor('http://api.example.com/v1/chat/completions')).toThrow(CognitionModelPermanentFailure);
+    expect(() => adapterFor('ftp://127.0.0.1/v1/chat/completions')).toThrow(CognitionModelPermanentFailure);
     const bad = adapterFor;
     expect(() => bad('https://api.example.com/v1/chat/completions')).not.toThrow();
   });
 
   it('refuses a frozen-destination mismatch at construction before any request', () => {
     const drifted = freezeModelDestination('https://other.example.com/v1/chat/completions')!;
-    expect(() =>
-      adapterFor(`${server.baseUrl}/v1/chat/completions`, { destination: drifted }),
-    ).toThrowError(expect.objectContaining({ code: 'MODEL_DESTINATION_DRIFT' }));
+    expect(() => adapterFor(`${server.baseUrl}/v1/chat/completions`, { destination: drifted })).toThrowError(
+      expect.objectContaining({ code: 'MODEL_DESTINATION_DRIFT' }),
+    );
     expect(server.recorded).toHaveLength(0);
     // Loopback http is outside the contract even for tests: the fixture fails closed.
-    expect(() => adapterFor('http://127.0.0.1:9/v1/chat/completions')).toThrow(
-      CognitionModelPermanentFailure,
-    );
+    expect(() => adapterFor('http://127.0.0.1:9/v1/chat/completions')).toThrow(CognitionModelPermanentFailure);
   });
 
   it('rechecks the frozen destination at send time and emits no request after config drift', async () => {
@@ -443,16 +421,15 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const adapter = new OpenAiCompatibleCognitionModelAdapter(config);
     config.endpointUrl = 'https://drifted.example.com/v1/chat/completions';
 
-    await expect(adapter.interpret(smokeRequest(), callOptions()))
-      .rejects.toMatchObject({ code: 'MODEL_DESTINATION_DRIFT' });
+    await expect(adapter.interpret(smokeRequest(), callOptions())).rejects.toMatchObject({
+      code: 'MODEL_DESTINATION_DRIFT',
+    });
     expect(transportCalls).toBe(0);
     expect(server.recorded).toHaveLength(0);
   });
 
   it('never follows redirects: a 3xx is a definite failure with exactly one request', async () => {
-    server.respondWith([
-      { status: 302, body: '', headers: { location: `${server.baseUrl}/elsewhere` } },
-    ]);
+    server.respondWith([{ status: 302, body: '', headers: { location: `${server.baseUrl}/elsewhere` } }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
     const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
@@ -461,17 +438,20 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   it('rejects response model identity drift before accepting structured content', async () => {
-    server.respondWith([{
-      status: 200,
-      body: {
-        ...chatCompletion(fixtureText('valid-batch.json')),
-        model: 'different-model',
+    server.respondWith([
+      {
+        status: 200,
+        body: {
+          ...chatCompletion(fixtureText('valid-batch.json')),
+          model: 'different-model',
+        },
       },
-    }]);
+    ]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
 
-    await expect(adapter.interpret(smokeRequest(), callOptions()))
-      .rejects.toMatchObject({ code: 'MODEL_IDENTITY_DRIFT' });
+    await expect(adapter.interpret(smokeRequest(), callOptions())).rejects.toMatchObject({
+      code: 'MODEL_IDENTITY_DRIFT',
+    });
     expect(server.recorded).toHaveLength(1);
   });
 
@@ -497,18 +477,27 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
               type: 'OperationalLearning',
               targetSpanIds: ['smoke-span-1'],
               sourceRevisionIds: ['smoke-revision-1'],
-              applicability: { summary: 'orchard', activities: [], objects: ['orchard'], toolsTechnologies: [], environments: [], audiences: [] },
+              applicability: {
+                summary: 'orchard',
+                activities: [],
+                objects: ['orchard'],
+                toolsTechnologies: [],
+                environments: [],
+                audiences: [],
+              },
               allowedInfluence: ['RETRIEVAL'],
               temporalValidity: { kind: 'STANDING' },
               assertionStatus: 'AUTO_DERIVED',
               confidence: 0.9,
               rationaleSummary: 'Synthetic relation test.',
-              relations: [{
-                revisionId: 'candidate-revision-1',
-                kind: 'SAME',
-                confidence: 0.98,
-                explanation: 'The statements are equivalent.',
-              }],
+              relations: [
+                {
+                  revisionId: 'candidate-revision-1',
+                  kind: 'SAME',
+                  confidence: 0.98,
+                  explanation: 'The statements are equivalent.',
+                },
+              ],
             },
           ],
         }),
@@ -526,12 +515,14 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       ],
     };
     const result = await adapter.interpret(request, callOptions());
-    expect(result.batch.interpretations[0]?.relations).toEqual([{
-      revisionId: 'candidate-revision-1',
-      kind: 'SAME',
-      confidence: 0.98,
-      explanation: 'The statements are equivalent.',
-    }]);
+    expect(result.batch.interpretations[0]?.relations).toEqual([
+      {
+        revisionId: 'candidate-revision-1',
+        kind: 'SAME',
+        confidence: 0.98,
+        explanation: 'The statements are equivalent.',
+      },
+    ]);
     expect(result.repairsUsed).toBe(0);
   });
 
@@ -544,18 +535,27 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
             type: 'OperationalLearning',
             targetSpanIds: ['smoke-span-1'],
             sourceRevisionIds: ['smoke-revision-1'],
-            applicability: { summary: 'orchard', activities: [], objects: ['orchard'], toolsTechnologies: [], environments: [], audiences: [] },
+            applicability: {
+              summary: 'orchard',
+              activities: [],
+              objects: ['orchard'],
+              toolsTechnologies: [],
+              environments: [],
+              audiences: [],
+            },
             allowedInfluence: ['RETRIEVAL'],
             temporalValidity: { kind: 'STANDING' },
             assertionStatus: 'AUTO_DERIVED',
             confidence: 0.9,
             rationaleSummary: 'Synthetic invalid relation test.',
-            relations: [{
-              revisionId: 'never-listed-revision',
-              kind: 'SAME',
-              confidence: 0.98,
-              explanation: null,
-            }],
+            relations: [
+              {
+                revisionId: 'never-listed-revision',
+                kind: 'SAME',
+                confidence: 0.98,
+                explanation: null,
+              },
+            ],
           },
         ],
       }),
@@ -581,34 +581,30 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(server.recorded).toHaveLength(1 + COGNITION_MODEL_MAX_STRUCTURED_REPAIRS);
   });
 
-  it.each([
-    'malformed-json.json',
-    'schema-mismatch.json',
-    'unknown-type.json',
-    'out-of-window-references.json',
-  ])('repairs invalid output at most once, then fails permanently: %s', async (fixture) => {
-    server.respondWith([
-      { status: 200, body: chatCompletion(fixtureText(fixture)) },
-      { status: 200, body: chatCompletion(fixtureText(fixture)) },
-    ]);
-    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
-    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
-    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
-    // Exactly one structured repair was attempted (initial + 1 repair).
-    expect(server.recorded).toHaveLength(1 + COGNITION_MODEL_MAX_STRUCTURED_REPAIRS);
-    const repairBody = server.recorded[1]?.body;
-    const repairMessages = repairBody?.['messages'] as Array<{ role: string }>;
-    expect(repairMessages.map((message) => message.role)).toEqual(['system', 'user', 'user']);
-  });
+  it.each(['malformed-json.json', 'schema-mismatch.json', 'unknown-type.json', 'out-of-window-references.json'])(
+    'repairs invalid output at most once, then fails permanently: %s',
+    async (fixture) => {
+      server.respondWith([
+        { status: 200, body: chatCompletion(fixtureText(fixture)) },
+        { status: 200, body: chatCompletion(fixtureText(fixture)) },
+      ]);
+      const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+      const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+      expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
+      // Exactly one structured repair was attempted (initial + 1 repair).
+      expect(server.recorded).toHaveLength(1 + COGNITION_MODEL_MAX_STRUCTURED_REPAIRS);
+      const repairBody = server.recorded[1]?.body;
+      const repairMessages = repairBody?.['messages'] as Array<{ role: string }>;
+      expect(repairMessages.map((message) => message.role)).toEqual(['system', 'user', 'user']);
+    },
+  );
 
   it('succeeds through one repair when the repair output validates', async () => {
     let calls = 0;
     server.onRequest = (body) => {
       calls += 1;
-      return calls === 1
-        ? { status: 200, body: chatCompletion(fixtureText('malformed-json.json')) }
-        : { status: 200, body: echoingValidBatch(body) };
+      return calls === 1 ? { status: 200, body: chatCompletion(fixtureText('malformed-json.json')) } : { status: 200, body: echoingValidBatch(body) };
     };
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
     const result = await adapter.interpret(smokeRequest(), callOptions());
@@ -665,13 +661,9 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   it('maps a deadline overrun to a bounded transient timeout', async () => {
-    server.respondWith([
-      { status: 200, body: chatCompletion(fixtureText('valid-batch.json')), delayMs: 500 },
-    ]);
+    server.respondWith([{ status: 200, body: chatCompletion(fixtureText('valid-batch.json')), delayMs: 500 }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const failure = await adapter
-      .interpret(smokeRequest(), { deadlineMs: Date.now() + 100, signal: new AbortController().signal })
-      .catch((e: unknown) => e);
+    const failure = await adapter.interpret(smokeRequest(), { deadlineMs: Date.now() + 100, signal: new AbortController().signal }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelTransientFailure);
     expect((failure as CognitionModelTransientFailure).code).toBe('MODEL_REQUEST_TIMEOUT');
     expect(server.recorded.length).toBeGreaterThanOrEqual(1);
@@ -724,12 +716,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   it('applies the decoded-byte cap after content encoding decompression', async () => {
-    const compressed = gzipSync(
-      Buffer.from(
-        `{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`,
-        'utf8',
-      ),
-    );
+    const compressed = gzipSync(Buffer.from(`{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`, 'utf8'));
     expect(compressed.byteLength).toBeLessThan(COGNITION_MODEL_MAX_RESPONSE_BYTES);
     server.respondWith([
       {
@@ -768,9 +755,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     });
 
     const valid = fixtureText('valid-batch.json').trimEnd();
-    const boundedContent = `${valid}${' '.repeat(
-      COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES - Buffer.byteLength(valid),
-    )}`;
+    const boundedContent = `${valid}${' '.repeat(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES - Buffer.byteLength(valid))}`;
     expect(Buffer.byteLength(boundedContent)).toBe(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES);
     server.respondWith([{ status: 200, body: chatCompletion(boundedContent) }]);
     await expect(adapter.interpret(smokeRequest(), callOptions())).resolves.toMatchObject({
@@ -792,9 +777,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       },
     ]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const choicesFailure = await adapter
-      .interpret(smokeRequest(), callOptions())
-      .catch((e: unknown) => e);
+    const choicesFailure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
     expect(choicesFailure).toBeInstanceOf(CognitionModelPermanentFailure);
     expect((choicesFailure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
     expect(server.recorded).toHaveLength(1);
@@ -805,19 +788,14 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
         body: chatCompletion('界'.repeat(Math.floor(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES / 3) + 1)),
       },
     ]);
-    const contentFailure = await adapter
-      .interpret(smokeRequest(), callOptions())
-      .catch((e: unknown) => e);
+    const contentFailure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
     expect(contentFailure).toBeInstanceOf(CognitionModelPermanentFailure);
     expect((contentFailure as CognitionModelPermanentFailure).code).toBe('MODEL_OUTPUT_INVALID');
     expect(server.recorded).toHaveLength(2);
   });
 
   it('applies the shared deadline while reading a slow chunked body and never retries after expiry', async () => {
-    const chunks = [
-      Buffer.from('{"choices":[{"message":{"content":"', 'utf8'),
-      ...Array.from({ length: 100 }, () => Buffer.from('a'.repeat(1024))),
-    ];
+    const chunks = [Buffer.from('{"choices":[{"message":{"content":"', 'utf8'), ...Array.from({ length: 100 }, () => Buffer.from('a'.repeat(1024)))];
     server.respondWith([{ status: 200, body: '', chunks, chunkDelayMs: 20 }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
     const startedAt = performance.now();
@@ -840,9 +818,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
     const controller = new AbortController();
     controller.abort();
-    const failure = await adapter
-      .interpret(smokeRequest(), { deadlineMs: Date.now() + 10_000, signal: controller.signal })
-      .catch((e: unknown) => e);
+    const failure = await adapter.interpret(smokeRequest(), { deadlineMs: Date.now() + 10_000, signal: controller.signal }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelCallAborted);
     expect(server.recorded).toHaveLength(0);
   });

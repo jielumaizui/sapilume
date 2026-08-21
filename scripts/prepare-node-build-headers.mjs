@@ -1,20 +1,8 @@
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { nodeArtifactFor } from './node-toolchain-contract.mjs';
-import {
-  approvedRegularArtifact,
-  extractNodeSelection,
-  validatedNodeArchive,
-} from './node-toolchain-archive.mjs';
+import { approvedRegularArtifact, extractNodeSelection, validatedNodeArchive } from './node-toolchain-archive.mjs';
 
 function fail(message) {
   throw new Error(`NODE_BUILD_HEADERS_FAILED: ${message}`);
@@ -80,15 +68,16 @@ function main() {
   let published = false;
   try {
     const selected = layout.entries
-      .filter((entry) => entry.name.startsWith(`${layout.root}/include/node/`)
-        && (layout.archiveType === 'zip' ? !entry.directory : entry.type === '-'))
+      .filter((entry) => entry.name.startsWith(`${layout.root}/include/node/`) && (layout.archiveType === 'zip' ? !entry.directory : entry.type === '-'))
       .map((entry) => entry.name);
     if (selected.length === 0) fail('Node archive has no headers');
     extractNodeSelection(archive, layout, selected, staging, fail);
     const extractedRoot = join(staging, layout.root);
     safeDirectory(extractedRoot, 'header archive did not produce its exact root');
     const expected = expectedTree(selected.map((entry) => entry.slice(layout.root.length + 1)));
-    const actual = walk(extractedRoot).filter((entry) => entry !== '').sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+    const actual = walk(extractedRoot)
+      .filter((entry) => entry !== '')
+      .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
     if (actual.join('\n') !== expected.join('\n')) fail('extracted Node headers do not match the verified archive selection');
     renameSync(extractedRoot, destination);
     published = true;

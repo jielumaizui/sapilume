@@ -43,11 +43,7 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
     }
   }
 
-  static open(input: {
-    readonly path: string;
-    readonly busyTimeoutMs: number;
-    readonly fail: () => never;
-  }): SqlitePortableArchiveRelationshipIndex {
+  static open(input: { readonly path: string; readonly busyTimeoutMs: number; readonly fail: () => never }): SqlitePortableArchiveRelationshipIndex {
     try {
       return new SqlitePortableArchiveRelationshipIndex(
         openTransientScratchDatabase({
@@ -67,13 +63,16 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
     if (this.entryCount >= MAX_ENTRIES) this.fail();
     const bytes = this.valueBytes(kind, key, value);
     try {
-      if (this.database.run(
-        `INSERT INTO portable_archive_relationship_index (relation_kind, relation_key, value_scj1)
+      if (
+        this.database.run(
+          `INSERT INTO portable_archive_relationship_index (relation_kind, relation_key, value_scj1)
          VALUES (?, ?, ?)`,
-        kind,
-        key,
-        bytes,
-      ).changes !== 1) this.fail();
+          kind,
+          key,
+          bytes,
+        ).changes !== 1
+      )
+        this.fail();
       this.entryCount += 1;
     } catch {
       this.fail();
@@ -102,13 +101,16 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
     this.assertOpen();
     const bytes = this.valueBytes(kind, key, value);
     try {
-      if (this.database.run(
-        `UPDATE portable_archive_relationship_index
+      if (
+        this.database.run(
+          `UPDATE portable_archive_relationship_index
          SET value_scj1 = ? WHERE relation_kind = ? AND relation_key = ?`,
-        bytes,
-        kind,
-        key,
-      ).changes !== 1) this.fail();
+          bytes,
+          kind,
+          key,
+        ).changes !== 1
+      )
+        this.fail();
     } catch {
       this.fail();
     } finally {
@@ -144,9 +146,12 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
 
   private assertKey(kind: string, key: string): void {
     if (
-      Buffer.byteLength(kind, 'utf8') < 1 || Buffer.byteLength(kind, 'utf8') > MAX_KIND_BYTES
-      || Buffer.byteLength(key, 'utf8') < 1 || Buffer.byteLength(key, 'utf8') > MAX_KEY_BYTES
-    ) this.fail();
+      Buffer.byteLength(kind, 'utf8') < 1 ||
+      Buffer.byteLength(kind, 'utf8') > MAX_KIND_BYTES ||
+      Buffer.byteLength(key, 'utf8') < 1 ||
+      Buffer.byteLength(key, 'utf8') > MAX_KEY_BYTES
+    )
+      this.fail();
   }
 
   private valueBytes(kind: string, key: string, value: unknown): Buffer {

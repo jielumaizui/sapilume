@@ -10,8 +10,6 @@ describe('bilingual string registry', () => {
   });
 
   it('fails visibly when development code asks for a missing translation', () => {
-    expect(() => translate('missing-key' as StringKey, 'en')).toThrow(
-      'missing translation: missing-key.en',
-    );
+    expect(() => translate('missing-key' as StringKey, 'en')).toThrow('missing translation: missing-key.en');
   });
 });

@@ -34,10 +34,7 @@ async function prepareSpans(canonical: Buffer) {
       lineStart: boundary.lineStart,
       lineEnd: boundary.lineEnd,
     });
-    if (
-      (index + 1) % SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE === 0
-      && index + 1 < boundaries.length
-    ) {
+    if ((index + 1) % SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE === 0 && index + 1 < boundaries.length) {
       await scheduler.wait(0);
     }
   }
@@ -62,9 +59,7 @@ export class SourceFileCommitService {
     const canonicalSha256 = `sha256:${sourceDigest(canonical)}`;
     // IDENTITY only when the in-process parser preserved every byte; parsed
     // office formats always derive the canonical from the original bytes.
-    const originalSha256 = parser.execution === 'IN_PROCESS' && parsed.warnings.length === 0
-      ? canonicalSha256
-      : `sha256:${sourceDigest(input.originalBytes)}`;
+    const originalSha256 = parser.execution === 'IN_PROCESS' && parsed.warnings.length === 0 ? canonicalSha256 : `sha256:${sourceDigest(input.originalBytes)}`;
     const { originalBytes: _originalBytes, ...command } = input;
     const spans = await prepareSpans(canonical);
     if (parsed.nativeLocators !== null && parsed.nativeLocators.length !== spans.length) {
@@ -92,18 +87,21 @@ export class SourceFileCommitService {
       if (existing !== null) return this.replay(existing, prepared);
 
       const target = input.target;
-      let source;
+      let source: NonNullable<ReturnType<SourceEvidenceRepository['findSourceById']>>;
       let parentSourceRevisionId: string | null;
       let revisionSeq: number;
       let fileOriginId: string;
       if (target === null) {
         fileOriginId = input.fileOriginId!;
         const origin = stableOriginKey('FILE', [fileOriginId]);
-        if (this.repository.findSourceByStableOrigin({
-          userId: input.userId,
-          sourceKind: 'FILE',
-          stableOriginKey: origin,
-        }) !== null) throw new SourceFileImportConflict();
+        if (
+          this.repository.findSourceByStableOrigin({
+            userId: input.userId,
+            sourceKind: 'FILE',
+            stableOriginKey: origin,
+          }) !== null
+        )
+          throw new SourceFileImportConflict();
         source = this.repository.insertSource({
           userId: input.userId,
           sourceKind: 'FILE',
@@ -119,12 +117,17 @@ export class SourceFileCommitService {
         parentSourceRevisionId = null;
         revisionSeq = 1;
       } else {
-        source = this.repository.findSourceById(target.sourceId);
-        const latest = source === null ? null : this.repository.findLatestRevision(source.sourceId);
+        const existingSource = this.repository.findSourceById(target.sourceId);
+        const latest = existingSource === null ? null : this.repository.findLatestRevision(existingSource.sourceId);
         if (
-          source === null || source.userId !== input.userId || source.sourceKind !== 'FILE' ||
-          source.lifecycleState !== 'ACTIVE' || latest?.sourceRevisionId !== target.expectedSourceRevisionId
-        ) throw new SourceFileRevisionConflict();
+          existingSource === null ||
+          existingSource.userId !== input.userId ||
+          existingSource.sourceKind !== 'FILE' ||
+          existingSource.lifecycleState !== 'ACTIVE' ||
+          latest?.sourceRevisionId !== target.expectedSourceRevisionId
+        )
+          throw new SourceFileRevisionConflict();
+        source = existingSource;
         fileOriginId = this.repository.findFileOriginId(source.sourceId) ?? '';
         if (fileOriginId.length === 0) throw new SourceEvidenceStateCorrupt();
         parentSourceRevisionId = latest.sourceRevisionId;
@@ -227,13 +230,15 @@ export class SourceFileCommitService {
     }
     const expectedSourceRevisionId = input.target?.expectedSourceRevisionId ?? null;
     if (
-      receipt.userId !== input.userId || receipt.mode !== input.mode ||
+      receipt.userId !== input.userId ||
+      receipt.mode !== input.mode ||
       receipt.originalSha256 !== prepared.originalSha256 ||
       receipt.canonicalSha256 !== prepared.canonicalSha256 ||
       receipt.expectedSourceRevisionId !== expectedSourceRevisionId ||
       (input.target === null && receipt.fileOriginId !== input.fileOriginId) ||
       (input.target !== null && receipt.sourceId !== input.target.sourceId)
-    ) throw new SourceFileImportConflict();
+    )
+      throw new SourceFileImportConflict();
     return {
       outcome: 'REPLAYED',
       sourceId: receipt.sourceId,

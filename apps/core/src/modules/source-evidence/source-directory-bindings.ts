@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { previewDirectoryTree } from './source-directory-scan-fs.js';
 import { runDirectoryReconcile } from './source-directory-scan-reconcile.js';
@@ -60,7 +56,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
 
   /** Canonicalizes and validates one candidate root without writing anything. */
   private canonicalizeRoot(rootPath: string): { canonical: string; rootDev: string; rootIno: string } {
-    let given;
+    let given: import('node:fs').Stats;
     try {
       given = lstatSync(rootPath);
     } catch {
@@ -95,9 +91,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
       if (existing !== null) {
         if (existing.state === 'SUSPENDED') {
           if (existing.rootDev !== rootDev || existing.rootIno !== rootIno) {
-            throw new DirectoryBindingInvalid(
-              'the suspended root identity changed; retire the binding first',
-            );
+            throw new DirectoryBindingInvalid('the suspended root identity changed; retire the binding first');
           }
           this.repository.updateDirectoryBindingState(existing.bindingId, 'ACTIVE', Date.now());
           return this.repository.findDirectoryBinding(existing.bindingId) ?? existing;
@@ -126,10 +120,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
    * flow: same canonicalization and validation as bindDirectory, then
    * counted statistics. Never creates a binding, grant or scan.
    */
-  async previewDirectoryBinding(input: {
-    userId: string;
-    rootPath: string;
-  }): Promise<DirectoryBindingPreview> {
+  async previewDirectoryBinding(input: { userId: string; rootPath: string }): Promise<DirectoryBindingPreview> {
     const { canonical, rootDev, rootIno } = this.canonicalizeRoot(input.rootPath);
     const stats = await previewDirectoryTree({
       rootPath: canonical,
@@ -141,8 +132,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
       rootPath: canonical,
       rootDev,
       rootIno,
-      existingBindingId: this.repository.findDirectoryBindingByRoot(input.userId, canonical)
-        ?.bindingId ?? null,
+      existingBindingId: this.repository.findDirectoryBindingByRoot(input.userId, canonical)?.bindingId ?? null,
       ...stats,
     };
   }
@@ -189,11 +179,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     return this.repository.listDirectoryEntries(bindingId);
   }
 
-  directoryEntriesPage(input: {
-    bindingId: string;
-    afterRelativePath: string | null;
-    limit: number;
-  }): readonly DirectoryEntryRecord[] {
+  directoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): readonly DirectoryEntryRecord[] {
     return this.repository.listDirectoryEntriesPage(input);
   }
 
@@ -303,10 +289,7 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     const failedAtMs = Date.now();
     this.repository.failDirectoryScanClaim(claim.claimToken, {
       errorCode: failure.errorCode,
-      nextRetryAtMs: terminal ? null : failedAtMs + ports.retryPolicy.delayMs(
-        attempts,
-        work.operationId,
-      ),
+      nextRetryAtMs: terminal ? null : failedAtMs + ports.retryPolicy.delayMs(attempts, work.operationId),
       terminal,
       failedAtMs,
     });

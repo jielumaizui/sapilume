@@ -46,11 +46,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
   }
 
   it('opens agent-scoped issues and keeps base-stream receipts until rotation', () => {
-    writeMarkers([
-      marker('codex', 'CORE_UNREACHABLE'),
-      marker('codex', 'CORE_UNREACHABLE'),
-      marker('claude-code', 'CAPTURE_BACKPRESSURE'),
-    ]);
+    writeMarkers([marker('codex', 'CORE_UNREACHABLE'), marker('codex', 'CORE_UNREACHABLE'), marker('claude-code', 'CAPTURE_BACKPRESSURE')]);
 
     expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(3);
     const issues = needsAttention.pageOpen({ limit: 50 }).issues;
@@ -99,10 +95,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
 
   it('projects a fixed spill slot and an unreadable slot without hiding either failure', () => {
     writeMarkers([marker('claude-code', 'CAPTURE_BACKPRESSURE')]);
-    writeFileSync(
-      join(dir, 'platform-diagnostics.jsonl.pending-00'),
-      `${marker('codex', 'CORE_UNREACHABLE')}\n`,
-    );
+    writeFileSync(join(dir, 'platform-diagnostics.jsonl.pending-00'), `${marker('codex', 'CORE_UNREACHABLE')}\n`);
     mkdirSync(join(dir, 'platform-diagnostics.jsonl.pending-01'));
 
     expect(materializeAgentConnectorGapMarkers(dir, db, needsAttention, activityLog)).toBe(3);

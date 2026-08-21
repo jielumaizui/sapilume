@@ -1,9 +1,5 @@
 import { useRef, useState } from 'react';
-import {
-  SOURCE_IMPORT_ACCEPT,
-  SOURCE_IMPORT_FORMATS,
-  type SourceFileImportResponse,
-} from '@sapilume/core/control-center/sources-contract';
+import { SOURCE_IMPORT_ACCEPT, SOURCE_IMPORT_FORMATS, type SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { sourcesClient } from '../../api/sources-client';
@@ -13,9 +9,7 @@ import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import styles from './file-import.module.css';
 
-const importExtensionList = SOURCE_IMPORT_FORMATS
-  .map((format) => `.${format.fileExtension}`)
-  .join(' / ');
+const importExtensionList = SOURCE_IMPORT_FORMATS.map((format) => `.${format.fileExtension}`).join(' / ');
 
 function formatBytes(bytes: number, locale: Locale): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,11 +22,7 @@ function formatBytes(bytes: number, locale: Locale): string {
  * operation-scoped authorization. "Import & distill" enqueues the real
  * chunked DISTILL operation — the file never goes to the model whole.
  */
-export function FileImportPanel({
-  locale,
-}: {
-  locale: Locale;
-}) {
+export function FileImportPanel({ locale }: { locale: Locale }) {
   const { replaceDataUses } = useSession();
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState<'IMPORT_ONLY' | 'IMPORT_AND_DISTILL'>('IMPORT_ONLY');
@@ -75,85 +65,68 @@ export function FileImportPanel({
         </div>
       </div>
       <div className={styles.form}>
+        <label>
+          <span>{fileFieldLabel}</span>
+          <input
+            aria-label={fileFieldLabel}
+            type="file"
+            accept={SOURCE_IMPORT_ACCEPT}
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null);
+              setResult(null);
+              setError(null);
+            }}
+          />
+        </label>
+        <fieldset>
+          <legend>{t('fileImportModeLabel', locale)}</legend>
           <label>
-            <span>{fileFieldLabel}</span>
-            <input
-              aria-label={fileFieldLabel}
-              type="file"
-              accept={SOURCE_IMPORT_ACCEPT}
-              onChange={(event) => {
-                setFile(event.target.files?.[0] ?? null);
-                setResult(null);
-                setError(null);
-              }}
-            />
+            <input type="radio" name="file-import-mode" checked={mode === 'IMPORT_ONLY'} onChange={() => setMode('IMPORT_ONLY')} />
+            {t('fileImportOnlyLabel', locale)}
           </label>
-          <fieldset>
-            <legend>{t('fileImportModeLabel', locale)}</legend>
-            <label>
-              <input
-                type="radio"
-                name="file-import-mode"
-                checked={mode === 'IMPORT_ONLY'}
-                onChange={() => setMode('IMPORT_ONLY')}
-              />
-              {t('fileImportOnlyLabel', locale)}
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="file-import-mode"
-                data-testid="file-import-mode-distill"
-                checked={mode === 'IMPORT_AND_DISTILL'}
-                onChange={() => setMode('IMPORT_AND_DISTILL')}
-              />
-              {t('fileImportDistillLabel', locale)}
-            </label>
-          </fieldset>
-          {file !== null ? (
-            <p className={styles.fileSummary}>
-              {file.name} · {formatBytes(file.size, locale)} ·{' '}
-              {mode === 'IMPORT_AND_DISTILL'
-                ? t('fileImportDistillLabel', locale)
-                : t('fileImportOnlyLabel', locale)}
-            </p>
-          ) : null}
-          <div>
-            <button
-              type="button"
-              disabled={busy || file === null}
-              onClick={() => void importFile()}
-            >
-              {busy ? t('fileImportBusy', locale) : t('fileImportAction', locale)}
-            </button>
+          <label>
+            <input
+              type="radio"
+              name="file-import-mode"
+              data-testid="file-import-mode-distill"
+              checked={mode === 'IMPORT_AND_DISTILL'}
+              onChange={() => setMode('IMPORT_AND_DISTILL')}
+            />
+            {t('fileImportDistillLabel', locale)}
+          </label>
+        </fieldset>
+        {file !== null ? (
+          <p className={styles.fileSummary}>
+            {file.name} · {formatBytes(file.size, locale)} ·{' '}
+            {mode === 'IMPORT_AND_DISTILL' ? t('fileImportDistillLabel', locale) : t('fileImportOnlyLabel', locale)}
+          </p>
+        ) : null}
+        <div>
+          <button type="button" disabled={busy || file === null} onClick={() => void importFile()}>
+            {busy ? t('fileImportBusy', locale) : t('fileImportAction', locale)}
+          </button>
+        </div>
+        {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
+        {result !== null ? (
+          <div className={styles.resultCard} data-testid="file-import-result">
+            <h3>{result.outcome === 'REPLAYED' ? t('fileImportReplayedTitle', locale) : t('fileImportCommittedTitle', locale)}</h3>
+            <dl>
+              <dt>{t('fileImportCanonicalBytes', locale)}</dt>
+              <dd>{formatBytes(result.canonicalByteLength, locale)}</dd>
+              <dt>{t('fileImportOriginalBytes', locale)}</dt>
+              <dd>{formatBytes(result.originalByteLength, locale)}</dd>
+              <dt>{t('fileImportTransform', locale)}</dt>
+              <dd>
+                {result.transformCode === 'UTF8_BOM_STRIPPED'
+                  ? t('fileImportTransformBom', locale)
+                  : result.transformCode === 'PARSED'
+                    ? t('fileImportTransformParsed', locale)
+                    : t('fileImportTransformIdentity', locale)}
+              </dd>
+            </dl>
+            {result.distillationOperationId !== null ? <p data-testid="file-import-distill-queued">{t('fileImportDistillQueued', locale)}</p> : null}
           </div>
-          {error !== null ? <p role="alert">{commandErrorText(error, locale)}</p> : null}
-          {result !== null ? (
-            <div className={styles.resultCard} data-testid="file-import-result">
-              <h3>
-                {result.outcome === 'REPLAYED'
-                  ? t('fileImportReplayedTitle', locale)
-                  : t('fileImportCommittedTitle', locale)}
-              </h3>
-              <dl>
-                <dt>{t('fileImportCanonicalBytes', locale)}</dt>
-                <dd>{formatBytes(result.canonicalByteLength, locale)}</dd>
-                <dt>{t('fileImportOriginalBytes', locale)}</dt>
-                <dd>{formatBytes(result.originalByteLength, locale)}</dd>
-                <dt>{t('fileImportTransform', locale)}</dt>
-                <dd>
-                  {result.transformCode === 'UTF8_BOM_STRIPPED'
-                    ? t('fileImportTransformBom', locale)
-                    : result.transformCode === 'PARSED'
-                      ? t('fileImportTransformParsed', locale)
-                      : t('fileImportTransformIdentity', locale)}
-                </dd>
-              </dl>
-              {result.distillationOperationId !== null ? (
-                <p data-testid="file-import-distill-queued">{t('fileImportDistillQueued', locale)}</p>
-              ) : null}
-            </div>
-          ) : null}
+        ) : null}
       </div>
     </section>
   );

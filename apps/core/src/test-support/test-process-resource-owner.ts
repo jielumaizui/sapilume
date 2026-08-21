@@ -2,15 +2,10 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
-import {
-  RUNTIME_DESCRIPTOR_FILENAME,
-  RuntimeDescriptorSchema,
-  type RuntimeDescriptor,
-} from '@sapilume/contracts/runtime-descriptor';
+import { RUNTIME_DESCRIPTOR_FILENAME, RuntimeDescriptorSchema, type RuntimeDescriptor } from '@sapilume/contracts/runtime-descriptor';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
 
-const pause = (milliseconds: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
 function processExists(pid: number): boolean {
   try {
@@ -34,14 +29,16 @@ function processStartIdentity(pid: number): string | null {
 }
 
 function sameRuntimeIdentity(left: RuntimeDescriptor, right: RuntimeDescriptor): boolean {
-  return left.schemaVersion === right.schemaVersion
-    && left.runtimeId === right.runtimeId
-    && left.installationId === right.installationId
-    && left.bootstrapCredentialAccount === right.bootstrapCredentialAccount
-    && left.pid === right.pid
-    && left.port === right.port
-    && left.canonicalUrl === right.canonicalUrl
-    && left.startedAtMs === right.startedAtMs;
+  return (
+    left.schemaVersion === right.schemaVersion &&
+    left.runtimeId === right.runtimeId &&
+    left.installationId === right.installationId &&
+    left.bootstrapCredentialAccount === right.bootstrapCredentialAccount &&
+    left.pid === right.pid &&
+    left.port === right.port &&
+    left.canonicalUrl === right.canonicalUrl &&
+    left.startedAtMs === right.startedAtMs
+  );
 }
 
 function listenerIsClosed(port: number): Promise<boolean> {
@@ -62,10 +59,7 @@ function listenerIsClosed(port: number): Promise<boolean> {
   });
 }
 
-async function waitUntil(
-  condition: () => boolean | Promise<boolean>,
-  timeoutMs: number,
-): Promise<boolean> {
+async function waitUntil(condition: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   do {
     if (await condition()) return true;
@@ -76,10 +70,13 @@ async function waitUntil(
 
 /** Owns every child and detached runtime created by one isolated test. */
 export class TestProcessResourceOwner {
-  private readonly children = new Map<ChildProcess, {
-    readonly isClosed: () => boolean;
-    readonly processGroupId: number | null;
-  }>();
+  private readonly children = new Map<
+    ChildProcess,
+    {
+      readonly isClosed: () => boolean;
+      readonly processGroupId: number | null;
+    }
+  >();
   private readonly runtimeDataDirs = new Set<string>();
 
   trackChild<T extends ChildProcess>(child: T, ownsProcessGroup = false): T {
@@ -87,13 +84,15 @@ export class TestProcessResourceOwner {
       throw new Error('POSIX process-group ownership is unavailable on Windows');
     }
     let closed = false;
-    const done = () => { closed = true; };
+    const done = () => {
+      closed = true;
+    };
     child.once('exit', done);
     child.once('close', done);
     child.once('error', done);
     this.children.set(child, {
       isClosed: () => closed,
-      processGroupId: ownsProcessGroup ? child.pid ?? null : null,
+      processGroupId: ownsProcessGroup ? (child.pid ?? null) : null,
     });
     return child;
   }
@@ -106,8 +105,7 @@ export class TestProcessResourceOwner {
     const resource = this.children.get(child);
     if (resource === undefined) return true;
     return waitUntil(() => {
-      return resource.isClosed()
-        && (resource.processGroupId === null || !processExists(-resource.processGroupId));
+      return resource.isClosed() && (resource.processGroupId === null || !processExists(-resource.processGroupId));
     }, timeoutMs);
   }
 
@@ -134,34 +132,22 @@ export class TestProcessResourceOwner {
 
   private readRuntime(dataDir: string): RuntimeDescriptor | null {
     try {
-      return RuntimeDescriptorSchema.parse(JSON.parse(
-        readFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8'),
-      ) as unknown);
+      return RuntimeDescriptorSchema.parse(JSON.parse(readFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), 'utf8')) as unknown);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw new Error(
-        `owned test runtime descriptor is invalid: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      throw new Error(`owned test runtime descriptor is invalid: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
-  private async runtimeIsQuiescent(
-    dataDir: string,
-    descriptor: RuntimeDescriptor,
-  ): Promise<boolean> {
+  private async runtimeIsQuiescent(dataDir: string, descriptor: RuntimeDescriptor): Promise<boolean> {
     const current = this.readRuntime(dataDir);
     if (current !== null && !sameRuntimeIdentity(current, descriptor)) {
       throw new Error(`owned test runtime ${descriptor.runtimeId} was replaced by ${current.runtimeId}`);
     }
-    return !processExists(descriptor.pid)
-      && current === null
-      && await listenerIsClosed(descriptor.port);
+    return !processExists(descriptor.pid) && current === null && (await listenerIsClosed(descriptor.port));
   }
 
-  private async proveRuntimeIdentity(
-    dataDir: string,
-    descriptor: RuntimeDescriptor,
-  ): Promise<string> {
+  private async proveRuntimeIdentity(dataDir: string, descriptor: RuntimeDescriptor): Promise<string> {
     const processIdentity = processStartIdentity(descriptor.pid);
     if (processIdentity === null) {
       throw new Error(`owned test runtime ${descriptor.runtimeId} process is absent`);
@@ -235,10 +221,7 @@ export class TestProcessResourceOwner {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
     }
-    const stopped = await waitUntil(
-      async () => !processExists(ownedDescriptor.pid) && await listenerIsClosed(ownedDescriptor.port),
-      5_000,
-    );
+    const stopped = await waitUntil(async () => !processExists(ownedDescriptor.pid) && (await listenerIsClosed(ownedDescriptor.port)), 5_000);
     if (!stopped) throw new Error(`owned test runtime ${ownedDescriptor.runtimeId} did not stop`);
 
     const stale = this.readRuntime(dataDir);
@@ -254,10 +237,18 @@ export class TestProcessResourceOwner {
   async close(): Promise<void> {
     const failures: unknown[] = [];
     for (const child of [...this.children.keys()]) {
-      try { await this.stopChild(child); } catch (error) { failures.push(error); }
+      try {
+        await this.stopChild(child);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     for (const dataDir of [...this.runtimeDataDirs]) {
-      try { await this.stopRuntime(dataDir); } catch (error) { failures.push(error); }
+      try {
+        await this.stopRuntime(dataDir);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length > 0) {
       throw new AggregateError(failures, 'TEST_PROCESS_RESOURCE_CLEANUP_FAILED');

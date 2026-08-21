@@ -15,66 +15,87 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const token128 = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u);
 const safeNonnegative = z.number().int().nonnegative().safe();
 
-const PackageEntrySchema = z.object({
-  path: z.string(),
-  bytes: safeNonnegative.max(MAXIMUM_ENTRY_BYTES),
-  sha256,
-  modeClass: z.enum(['REGULAR_0644', 'EXECUTABLE_0755']),
-}).strict().readonly();
+const PackageEntrySchema = z
+  .object({
+    path: z.string(),
+    bytes: safeNonnegative.max(MAXIMUM_ENTRY_BYTES),
+    sha256,
+    modeClass: z.enum(['REGULAR_0644', 'EXECUTABLE_0755']),
+  })
+  .strict()
+  .readonly();
 
-const MigrationStepSchema = z.object({
-  stepId: token128,
-  fromSchema: safeNonnegative,
-  toSchema: safeNonnegative,
-  scriptRelative: z.string(),
-  scriptSha256: sha256,
-}).strict().readonly();
+const MigrationStepSchema = z
+  .object({
+    stepId: token128,
+    fromSchema: safeNonnegative,
+    toSchema: safeNonnegative,
+    scriptRelative: z.string(),
+    scriptSha256: sha256,
+  })
+  .strict()
+  .readonly();
 
-const MigrationPlanSchema = z.object({
-  schema: z.literal('SAPKG_MIGRATION_PLAN_V1'),
-  family: z.string().min(1).max(128),
-  inputMin: safeNonnegative,
-  inputMax: safeNonnegative,
-  output: safeNonnegative,
-  steps: z.array(MigrationStepSchema).max(256),
-}).strict().readonly();
+const MigrationPlanSchema = z
+  .object({
+    schema: z.literal('SAPKG_MIGRATION_PLAN_V1'),
+    family: z.string().min(1).max(128),
+    inputMin: safeNonnegative,
+    inputMax: safeNonnegative,
+    output: safeNonnegative,
+    steps: z.array(MigrationStepSchema).max(256),
+  })
+  .strict()
+  .readonly();
 
-export const SapkgManifestV1Schema = z.object({
-  schema: z.literal('SAPKG_MANIFEST_V1'),
-  format: z.literal('SAPKG01'),
-  formatVersion: z.literal(1),
-  productId: z.literal('sapilume'),
-  packageId: token128,
-  semanticVersion: z.string().regex(/^[0-9A-Za-z.+-]{1,64}$/u),
-  channel: z.string().regex(/^[a-z0-9-]{1,32}$/u),
-  platform: z.enum(['darwin', 'win32']),
-  arch: z.enum(['x64', 'arm64']),
-  buildIdentity: token128,
-  buildSequence: safeNonnegative,
-  policyEpoch: safeNonnegative,
-  lifecycleStoreSchema: z.object({ min: safeNonnegative, max: safeNonnegative }).strict().readonly(),
-  stableLauncherContract: z.object({ min: safeNonnegative, max: safeNonnegative }).strict().readonly(),
-  databaseSchema: z.object({
-    family: z.string().min(1).max(128), inputMin: safeNonnegative, inputMax: safeNonnegative, output: safeNonnegative,
-  }).strict().readonly(),
-  migrationPlan: MigrationPlanSchema,
-  contentLayoutVersion: z.literal(1),
-  connectorVersion: z.literal(14),
-  portableFormatVersions: z.tuple([z.literal(1)]).readonly(),
-  ownerSegmentVersions: z.object({
-    cognition: z.literal(1),
-    'data-lifecycle': z.literal(1),
-    'source-evidence': z.literal(1),
-    'user-control': z.literal(1),
-  }).strict().readonly(),
-  entrypointRelative: z.string(),
-  candidateAttestationEntrypointRelative: z.string(),
-  uiRootRelative: z.string(),
-  digestSuite: z.literal('SHA-256'),
-  signatureSuite: z.literal('Ed25519'),
-  signerKeyId: token128,
-  entries: z.array(PackageEntrySchema).min(1).max(MAXIMUM_ENTRY_COUNT),
-}).strict().readonly();
+export const SapkgManifestV1Schema = z
+  .object({
+    schema: z.literal('SAPKG_MANIFEST_V1'),
+    format: z.literal('SAPKG01'),
+    formatVersion: z.literal(1),
+    productId: z.literal('sapilume'),
+    packageId: token128,
+    semanticVersion: z.string().regex(/^[0-9A-Za-z.+-]{1,64}$/u),
+    channel: z.string().regex(/^[a-z0-9-]{1,32}$/u),
+    platform: z.enum(['darwin', 'win32']),
+    arch: z.enum(['x64', 'arm64']),
+    buildIdentity: token128,
+    buildSequence: safeNonnegative,
+    policyEpoch: safeNonnegative,
+    lifecycleStoreSchema: z.object({ min: safeNonnegative, max: safeNonnegative }).strict().readonly(),
+    stableLauncherContract: z.object({ min: safeNonnegative, max: safeNonnegative }).strict().readonly(),
+    databaseSchema: z
+      .object({
+        family: z.string().min(1).max(128),
+        inputMin: safeNonnegative,
+        inputMax: safeNonnegative,
+        output: safeNonnegative,
+      })
+      .strict()
+      .readonly(),
+    migrationPlan: MigrationPlanSchema,
+    contentLayoutVersion: z.literal(1),
+    connectorVersion: z.literal(14),
+    portableFormatVersions: z.tuple([z.literal(1)]).readonly(),
+    ownerSegmentVersions: z
+      .object({
+        cognition: z.literal(1),
+        'data-lifecycle': z.literal(1),
+        'source-evidence': z.literal(1),
+        'user-control': z.literal(1),
+      })
+      .strict()
+      .readonly(),
+    entrypointRelative: z.string(),
+    candidateAttestationEntrypointRelative: z.string(),
+    uiRootRelative: z.string(),
+    digestSuite: z.literal('SHA-256'),
+    signatureSuite: z.literal('Ed25519'),
+    signerKeyId: token128,
+    entries: z.array(PackageEntrySchema).min(1).max(MAXIMUM_ENTRY_COUNT),
+  })
+  .strict()
+  .readonly();
 
 export type SapkgManifestV1 = z.infer<typeof SapkgManifestV1Schema>;
 
@@ -117,19 +138,26 @@ function assertManifestSemantics(manifest: SapkgManifestV1): void {
   if (!entries.every((entry, index) => index === 0 || compareUtf8(entries[index - 1]!.path, entry.path) < 0)) {
     throw invalid('manifest entries are not strictly sorted by original UTF-8 path bytes');
   }
-  validateArtifactPathSetV1(entries.map(({ path }) => path), invalid);
+  validateArtifactPathSetV1(
+    entries.map(({ path }) => path),
+    invalid,
+  );
   const byComparisonKey = new Map(entries.map((entry) => [parseArtifactPathV1(entry.path, invalid).pathComparisonKey, entry]));
   const entrypoint = parseArtifactPathV1(manifest.entrypointRelative, invalid);
   const candidate = parseArtifactPathV1(manifest.candidateAttestationEntrypointRelative, invalid);
   const uiRoot = parseArtifactPathV1(manifest.uiRootRelative, invalid);
-  if (byComparisonKey.get(entrypoint.pathComparisonKey)?.modeClass !== 'EXECUTABLE_0755'
-    || byComparisonKey.get(candidate.pathComparisonKey)?.modeClass !== 'EXECUTABLE_0755') {
+  if (
+    byComparisonKey.get(entrypoint.pathComparisonKey)?.modeClass !== 'EXECUTABLE_0755' ||
+    byComparisonKey.get(candidate.pathComparisonKey)?.modeClass !== 'EXECUTABLE_0755'
+  ) {
     throw invalid('package entrypoints are absent or not executable');
   }
   const collides = (left: string, right: string): boolean => left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
-  if (collides(entrypoint.pathComparisonKey, candidate.pathComparisonKey)
-    || collides(entrypoint.pathComparisonKey, uiRoot.pathComparisonKey)
-    || collides(candidate.pathComparisonKey, uiRoot.pathComparisonKey)) {
+  if (
+    collides(entrypoint.pathComparisonKey, candidate.pathComparisonKey) ||
+    collides(entrypoint.pathComparisonKey, uiRoot.pathComparisonKey) ||
+    collides(candidate.pathComparisonKey, uiRoot.pathComparisonKey)
+  ) {
     throw invalid('entrypoint and UI roots collide');
   }
   const uiEntries = entries.filter(({ path }) => parseArtifactPathV1(path, invalid).pathComparisonKey.startsWith(`${uiRoot.pathComparisonKey}/`));
@@ -155,15 +183,15 @@ function assertManifestSemantics(manifest: SapkgManifestV1): void {
       parseArtifactPathV1(step.scriptRelative, invalid);
       const script = byComparisonKey.get(parseArtifactPathV1(step.scriptRelative, invalid).pathComparisonKey);
       if (script?.modeClass !== 'REGULAR_0644' || script.sha256 !== step.scriptSha256) throw invalid('migration script is absent or has the wrong digest');
-      if ((index === 0 && step.fromSchema !== plan.inputMin)
-        || (index > 0 && plan.steps[index - 1]!.toSchema !== step.fromSchema)) throw invalid('migration steps are not contiguous');
+      if ((index === 0 && step.fromSchema !== plan.inputMin) || (index > 0 && plan.steps[index - 1]!.toSchema !== step.fromSchema))
+        throw invalid('migration steps are not contiguous');
     }
     if (plan.steps.at(-1)!.toSchema !== plan.output || plan.inputMax !== plan.steps.at(-1)!.fromSchema) {
       throw invalid('migration plan does not terminate at the declared output');
     }
   }
-  if (manifest.lifecycleStoreSchema.min > manifest.lifecycleStoreSchema.max
-    || manifest.stableLauncherContract.min > manifest.stableLauncherContract.max) throw invalid('closed compatibility range is inverted');
+  if (manifest.lifecycleStoreSchema.min > manifest.lifecycleStoreSchema.max || manifest.stableLauncherContract.min > manifest.stableLauncherContract.max)
+    throw invalid('closed compatibility range is inverted');
 }
 
 export function readVerifiedSapkg01(input: {
@@ -183,7 +211,7 @@ export function readVerifiedSapkg01(input: {
   const read = (length: number, includeInContentRoot: boolean): Buffer => {
     if (!Number.isSafeInteger(length) || length < 0 || position + length > packageBytes) throw invalid('package is truncated or declares an unsafe length');
     const bytes = Buffer.allocUnsafe(length);
-    for (let offset = 0; offset < length;) {
+    for (let offset = 0; offset < length; ) {
       const count = readSync(fd, bytes, offset, length - offset, position + offset);
       if (count <= 0) throw invalid('package read made no progress');
       offset += count;
@@ -202,7 +230,9 @@ export function readVerifiedSapkg01(input: {
     const manifestLength = read(4, true).readUInt32BE();
     if (manifestLength < 1 || manifestLength > MAXIMUM_MANIFEST_BYTES) throw invalid('manifest length is outside its bound');
     const manifestBytes = read(manifestLength, true);
-    const decoded = parseCanonicalJsonScj1(manifestBytes.toString('utf8'), invalid, { maximumBytes: MAXIMUM_MANIFEST_BYTES });
+    const decoded = parseCanonicalJsonScj1(manifestBytes.toString('utf8'), invalid, {
+      maximumBytes: MAXIMUM_MANIFEST_BYTES,
+    });
     const parsed = SapkgManifestV1Schema.safeParse(decoded);
     if (!parsed.success) throw invalid(`manifest contract failed: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
     const manifest = parsed.data;
@@ -218,13 +248,14 @@ export function readVerifiedSapkg01(input: {
       const pathLength = read(2, true).readUInt16BE();
       if (pathLength < 1 || pathLength > 4096) throw invalid('entry path length is outside its bound');
       const pathBytes = read(pathLength, true);
-      if (pathBytes.toString('utf8') !== expected.path || !pathBytes.equals(Buffer.from(expected.path, 'utf8'))) throw invalid('entry path differs from manifest');
+      if (pathBytes.toString('utf8') !== expected.path || !pathBytes.equals(Buffer.from(expected.path, 'utf8')))
+        throw invalid('entry path differs from manifest');
       const declared = read(8, true).readBigUInt64BE();
       if (declared > BigInt(Number.MAX_SAFE_INTEGER)) throw invalid('entry length is not a safe integer');
       if (Number(declared) !== expected.bytes) throw invalid('entry length differs from manifest');
       const contentOffset = position;
       const entryHash = createHash('sha256');
-      for (let remaining = expected.bytes; remaining > 0;) {
+      for (let remaining = expected.bytes; remaining > 0; ) {
         const chunk = read(Math.min(1024 * 1024, remaining), true);
         entryHash.update(chunk);
         remaining -= chunk.length;

@@ -1,15 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import type { SourceSpanNativeLocator } from './source-span-locators.js';
-import {
-  SourceFileImportInvalid,
-  SourceFileParserUnavailable,
-} from './source-evidence-values.js';
-import {
-  SOURCE_IMPORT_FORMATS,
-  type OfficeParserId,
-  type SourceImportFormat,
-  type SourceParserId,
-} from './source-import-formats.js';
+import { SourceFileImportInvalid, SourceFileParserUnavailable } from './source-evidence-values.js';
+import { SOURCE_IMPORT_FORMATS, type OfficeParserId, type SourceImportFormat, type SourceParserId } from './source-import-formats.js';
 
 export const SOURCE_PARSE_WARNING_UTF8_BOM_STRIPPED = 'UTF8_BOM_STRIPPED';
 export const SOURCE_PARSE_WARNING_EXTERNAL_REFERENCE_SKIPPED = 'EXTERNAL_REFERENCE_SKIPPED';
@@ -60,9 +52,7 @@ function parseUtf8Text(originalBytes: Buffer): SourceParseResult {
   if (originalBytes.length === 0) {
     throw new SourceFileImportInvalid('the file is empty');
   }
-  const hasBom =
-    originalBytes.length >= UTF8_BOM.length &&
-    UTF8_BOM.every((byte, index) => originalBytes[index] === byte);
+  const hasBom = originalBytes.length >= UTF8_BOM.length && UTF8_BOM.every((byte, index) => originalBytes[index] === byte);
   const canonicalBytes = hasBom ? originalBytes.subarray(UTF8_BOM.length) : originalBytes;
   if (canonicalBytes.length === 0) {
     throw new SourceFileImportInvalid('the file is empty after removing the UTF-8 BOM');
@@ -74,11 +64,7 @@ function parseUtf8Text(originalBytes: Buffer): SourceParseResult {
   };
 }
 
-async function parseInOfficeWorker(
-  parserId: OfficeParserId,
-  originalBytes: Buffer,
-  office: OfficeParsePort | null,
-): Promise<SourceParseResult> {
+async function parseInOfficeWorker(parserId: OfficeParserId, originalBytes: Buffer, office: OfficeParsePort | null): Promise<SourceParseResult> {
   if (office === null) throw new SourceFileParserUnavailable();
   return office.parse(parserId, originalBytes);
 }
@@ -89,15 +75,12 @@ const parsers: readonly SourceParser[] = SOURCE_IMPORT_FORMATS.map((format) => (
   fileExtensions: [format.fileExtension],
   mediaTypes: format.mediaTypes,
   execution: format.execution,
-  parse: format.execution === 'IN_PROCESS'
-    ? (originalBytes: Buffer) => Promise.resolve(parseUtf8Text(originalBytes))
-    : (originalBytes: Buffer, office: OfficeParsePort | null) =>
-      parseInOfficeWorker(format.parserId as OfficeParserId, originalBytes, office),
+  parse:
+    format.execution === 'IN_PROCESS'
+      ? (originalBytes: Buffer) => Promise.resolve(parseUtf8Text(originalBytes))
+      : (originalBytes: Buffer, office: OfficeParsePort | null) => parseInOfficeWorker(format.parserId as OfficeParserId, originalBytes, office),
 }));
-const parsersByExtension = new Map(
-  parsers.flatMap((parser) =>
-    parser.fileExtensions.map((extension) => [extension, parser] as const)),
-);
+const parsersByExtension = new Map(parsers.flatMap((parser) => parser.fileExtensions.map((extension) => [extension, parser] as const)));
 
 /**
  * Resolves the parser for one import candidate. The extension and the
@@ -111,10 +94,10 @@ export const SourceParserRegistry = {
     const declaredMime = input.declaredMimeType.split(';', 1)[0]?.trim().toLowerCase();
     const parser = extension === undefined ? undefined : parsersByExtension.get(extension);
     if (parser === undefined || !parser.mediaTypes.includes(declaredMime ?? '')) {
-      const extensions = this.importFormats().map((format) => `.${format.fileExtension}`).join('/');
-      throw new SourceFileImportInvalid(
-        `only ${extensions} with a matching media type can be imported (got ${baseName} / ${declaredMime})`,
-      );
+      const extensions = this.importFormats()
+        .map((format) => `.${format.fileExtension}`)
+        .join('/');
+      throw new SourceFileImportInvalid(`only ${extensions} with a matching media type can be imported (got ${baseName} / ${declaredMime})`);
     }
     return parser;
   },

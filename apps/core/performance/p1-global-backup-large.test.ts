@@ -6,10 +6,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
-import {
-  checkpointTruncate,
-  restorableDatabaseLogicalIssue,
-} from '../src/adapters/sqlite/backup-restore-support.js';
+import { restorableDatabaseLogicalIssue } from '../src/adapters/sqlite/backup-restore-support.js';
 import { SqliteInstallationRepository } from '../src/adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { config } from '../src/config.js';
@@ -75,7 +72,7 @@ function expandDatabase(db: SqliteDatabase, dbPath: string, targetBytes: number)
       payload,
       ordinal,
     );
-    checkpointTruncate(db);
+    db.checkpointWriteAheadLog();
   }
 }
 
@@ -91,18 +88,15 @@ interface Observation {
   progressIntervalsMs: number[];
 }
 
-function assertObservationHardLimits(
-  label: string,
-  observation: Observation,
-  elapsedMaxMs: number,
-): void {
+function assertObservationHardLimits(label: string, observation: Observation, elapsedMaxMs: number): void {
   expect(observation.elapsedMs, `${label} elapsed hard max`).toBeLessThanOrEqual(elapsedMaxMs);
-  expect(
-    observation.rssDeltaBytes,
-    `${label} RSS delta; external=${observation.externalDeltaBytes}; arrayBuffers=${observation.arrayBuffersDeltaBytes}; phases=${JSON.stringify(observation.rssDeltaByPhase)}`,
-  ).toBeLessThanOrEqual(256 * 1024 * 1024);
-  expect(percentile(observation.lagSamples, 0.99), `${label} event-loop lag p99`)
-    .toBeLessThanOrEqual(50);
+  const memoryDetail = [
+    `external=${observation.externalDeltaBytes}`,
+    `arrayBuffers=${observation.arrayBuffersDeltaBytes}`,
+    `phases=${JSON.stringify(observation.rssDeltaByPhase)}`,
+  ].join('; ');
+  expect(observation.rssDeltaBytes, `${label} RSS delta; ${memoryDetail}`).toBeLessThanOrEqual(256 * 1024 * 1024);
+  expect(percentile(observation.lagSamples, 0.99), `${label} event-loop lag p99`).toBeLessThanOrEqual(50);
   expect(observation.progressFirstMs, `${label} progress first frame`).toBeLessThanOrEqual(200);
   expect(
     Math.max(0, ...observation.progressIntervalsMs),
@@ -110,11 +104,7 @@ function assertObservationHardLimits(
   ).toBeLessThanOrEqual(500);
 }
 
-async function observe(
-  tracker: BackupProgressTracker,
-  operation: 'CREATE' | 'RESTORE',
-  run: () => Promise<void>,
-): Promise<Observation> {
+async function observe(tracker: BackupProgressTracker, operation: 'CREATE' | 'RESTORE', run: () => Promise<void>): Promise<Observation> {
   const started = performance.now();
   const memoryStart = process.memoryUsage();
   let rssPeak = memoryStart.rss;
@@ -155,9 +145,7 @@ async function observe(
     rssDeltaBytes: Math.max(0, rssPeak - memoryStart.rss),
     externalDeltaBytes: Math.max(0, externalPeak - memoryStart.external),
     arrayBuffersDeltaBytes: Math.max(0, arrayBuffersPeak - memoryStart.arrayBuffers),
-    rssDeltaByPhase: Object.fromEntries(
-      Object.entries(rssPeakByPhase).map(([phase, peak]) => [phase, Math.max(0, peak - memoryStart.rss)]),
-    ),
+    rssDeltaByPhase: Object.fromEntries(Object.entries(rssPeakByPhase).map(([phase, peak]) => [phase, Math.max(0, peak - memoryStart.rss)])),
     maxProgressIntervalByPhase,
     lagSamples,
     progressFirstMs: progressTimes[0]! - started,
@@ -166,29 +154,31 @@ async function observe(
 }
 
 const notDetectedProbe = {
-  probeCodex: () => Promise.resolve({
-    cli: { version: null, error: null },
-    desktop: { version: null, error: null },
-    ideExtensionDetected: false,
-    ideExtensionError: null,
-    codexInstallationId: null,
-    codexInstallationIdError: null,
-  }),
+  probeCodex: () =>
+    Promise.resolve({
+      cli: { version: null, error: null },
+      desktop: { version: null, error: null },
+      ideExtensionDetected: false,
+      ideExtensionError: null,
+      codexInstallationId: null,
+      codexInstallationIdError: null,
+    }),
 };
 
 const noPluginProbe = {
-  probeCodexPlugin: () => Promise.resolve({
-    marketplaceRegistered: false,
-    marketplaceSource: null,
-    pluginRegistered: false,
-    cachePresent: false,
-    pluginInstalled: false,
-    pluginEnabled: false,
-    installedVersion: null,
-    mcpServerConfigured: false,
-    definitionDigest: null,
-    error: null,
-  }),
+  probeCodexPlugin: () =>
+    Promise.resolve({
+      marketplaceRegistered: false,
+      marketplaceSource: null,
+      pluginRegistered: false,
+      cachePresent: false,
+      pluginInstalled: false,
+      pluginEnabled: false,
+      installedVersion: null,
+      mcpServerConfigured: false,
+      definitionDigest: null,
+      error: null,
+    }),
 };
 
 it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smoke', {
@@ -216,10 +206,7 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
   runMigrations(db, defaultMigrationsDir);
   new SqliteInstallationRepository(db).create(controlCenterPort, installationId);
 
-  const runPair = async (
-    label: string,
-    hardMax: { backupMs: number; restoreMs: number },
-  ) => {
+  const runPair = async (label: string, hardMax: { backupMs: number; restoreMs: number }) => {
     const tracker = new BackupProgressTracker();
     const archivePath = join(archiveDir, `${label}.sapbk`);
     const databaseBytes = statSync(dbPath).size;
@@ -231,15 +218,11 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
       assertObservationHardLimits(`${label} backup`, backup, hardMax.backupMs);
       const archiveBytes = statSync(archivePath).size;
       const restore = await observe(tracker, 'RESTORE', async () => {
-        const staged = await stageRestoredDatabase(
-          deps,
-          archivePath,
-          (progress) => tracker.update(progress),
-        );
+        const staged = await stageRestoredDatabase(deps, archivePath, (progress) => tracker.update(progress));
         stagingPath = staged.stagingPath;
         reconcileStagedRestore({ staged, currentDb: db, installationId, controlCenterPort });
         await sealStagedDatabase(staged);
-        checkpointTruncate(db);
+        db.checkpointWriteAheadLog();
         db.close();
         tracker.update({ phase: 'PUBLISH', processedBytes: 0, totalBytes: null });
         await adoptStagedDatabase(dbPath, staged.stagingPath, (adoptedPath) => {
@@ -294,13 +277,16 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
   expect(percentile(restoreTimes, 0.95)).toBeLessThanOrEqual(60_000);
   expect(Math.max(...restoreTimes)).toBeLessThanOrEqual(75_000);
   expect(Math.max(...all2GiB.map((sample) => sample.rssDeltaBytes))).toBeLessThanOrEqual(256 * 1024 * 1024);
-  expect(percentile(all2GiB.flatMap((sample) => sample.lagSamples), 0.99)).toBeLessThanOrEqual(50);
+  expect(
+    percentile(
+      all2GiB.flatMap((sample) => sample.lagSamples),
+      0.99,
+    ),
+  ).toBeLessThanOrEqual(50);
   expect(Math.max(...all2GiB.map((sample) => sample.progressFirstMs))).toBeLessThanOrEqual(200);
   expect(Math.max(...all2GiB.flatMap((sample) => sample.progressIntervalsMs))).toBeLessThanOrEqual(500);
   for (const sample of samples2GiB) {
-    expect(sample.archiveBytes - sample.databaseBytes).toBeLessThanOrEqual(
-      sample.databaseBytes * 0.02 + 1024 * 1024,
-    );
+    expect(sample.archiveBytes - sample.databaseBytes).toBeLessThanOrEqual(sample.databaseBytes * 0.02 + 1024 * 1024);
   }
 
   expandDatabase(db, dbPath, EIGHT_GIB_TARGET);
@@ -309,38 +295,35 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
   expect(sample8GiB.databaseBytes).toBeLessThanOrEqual(MAX_BACKUP_DATABASE_BYTES);
   expect(sample8GiB.backup.elapsedMs).toBeLessThanOrEqual(180_000);
   expect(sample8GiB.restore.elapsedMs).toBeLessThanOrEqual(240_000);
-  expect(Math.max(sample8GiB.backup.rssDeltaBytes, sample8GiB.restore.rssDeltaBytes))
-    .toBeLessThanOrEqual(256 * 1024 * 1024);
-  expect(percentile([...sample8GiB.backup.lagSamples, ...sample8GiB.restore.lagSamples], 0.99))
-    .toBeLessThanOrEqual(50);
-  expect(Math.max(sample8GiB.backup.progressFirstMs, sample8GiB.restore.progressFirstMs))
-    .toBeLessThanOrEqual(200);
-  expect(Math.max(...sample8GiB.backup.progressIntervalsMs, ...sample8GiB.restore.progressIntervalsMs))
-    .toBeLessThanOrEqual(500);
-  expect(sample8GiB.archiveBytes - sample8GiB.databaseBytes)
-    .toBeLessThanOrEqual(sample8GiB.databaseBytes * 0.02 + 1024 * 1024);
+  expect(Math.max(sample8GiB.backup.rssDeltaBytes, sample8GiB.restore.rssDeltaBytes)).toBeLessThanOrEqual(256 * 1024 * 1024);
+  expect(percentile([...sample8GiB.backup.lagSamples, ...sample8GiB.restore.lagSamples], 0.99)).toBeLessThanOrEqual(50);
+  expect(Math.max(sample8GiB.backup.progressFirstMs, sample8GiB.restore.progressFirstMs)).toBeLessThanOrEqual(200);
+  expect(Math.max(...sample8GiB.backup.progressIntervalsMs, ...sample8GiB.restore.progressIntervalsMs)).toBeLessThanOrEqual(500);
+  expect(sample8GiB.archiveBytes - sample8GiB.databaseBytes).toBeLessThanOrEqual(sample8GiB.databaseBytes * 0.02 + 1024 * 1024);
 
-  process.stdout.write(`${JSON.stringify({
-    workload: 'SAPBK02',
-    samples2GiB: samples2GiB.map(({ label, databaseBytes, archiveBytes, backup, restore }) => ({
-      label,
-      databaseBytes,
-      archiveBytes,
-      backupMs: backup.elapsedMs,
-      restoreMs: restore.elapsedMs,
-      rssDeltaBytes: Math.max(backup.rssDeltaBytes, restore.rssDeltaBytes),
-    })),
-    backupP95Ms: percentile(backupTimes, 0.95),
-    backupP99Ms: percentile(backupTimes, 0.99),
-    restoreP95Ms: percentile(restoreTimes, 0.95),
-    restoreP99Ms: percentile(restoreTimes, 0.99),
-    sample8GiB: {
-      databaseBytes: sample8GiB.databaseBytes,
-      archiveBytes: sample8GiB.archiveBytes,
-      backupMs: sample8GiB.backup.elapsedMs,
-      restoreMs: sample8GiB.restore.elapsedMs,
-    },
-  })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({
+      workload: 'SAPBK02',
+      samples2GiB: samples2GiB.map(({ label, databaseBytes, archiveBytes, backup, restore }) => ({
+        label,
+        databaseBytes,
+        archiveBytes,
+        backupMs: backup.elapsedMs,
+        restoreMs: restore.elapsedMs,
+        rssDeltaBytes: Math.max(backup.rssDeltaBytes, restore.rssDeltaBytes),
+      })),
+      backupP95Ms: percentile(backupTimes, 0.95),
+      backupP99Ms: percentile(backupTimes, 0.99),
+      restoreP95Ms: percentile(restoreTimes, 0.95),
+      restoreP99Ms: percentile(restoreTimes, 0.99),
+      sample8GiB: {
+        databaseBytes: sample8GiB.databaseBytes,
+        archiveBytes: sample8GiB.archiveBytes,
+        backupMs: sample8GiB.backup.elapsedMs,
+        restoreMs: sample8GiB.restore.elapsedMs,
+      },
+    })}\n`,
+  );
   db.close();
   activeDatabase = undefined;
 });

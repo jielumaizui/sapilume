@@ -13,9 +13,7 @@ describe('P2-04B Reranker ownership boundaries', () => {
     const userControlContract = read('apps/core/src/modules/user-control/user-control-contract.ts');
     const rerankerPort = read('apps/core/src/modules/context/reranker-model-port.ts');
     const aliasOwner = read('apps/core/src/modules/context/opaque-model-request-alias.ts');
-    const adapter = read(
-      'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts',
-    );
+    const adapter = read('apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts');
     const modelCard = read('apps/control-center/src/features/settings/ModelProfileCard.tsx');
     const workerProtocol = read('apps/core/src/modules/context/worker/context-worker-protocol.ts');
 
@@ -39,9 +37,6 @@ describe('P2-04B Reranker ownership boundaries', () => {
     expect(adapter).not.toContain('/^r1\\.');
 
     expect(workerProtocol).not.toContain('selectedAtMs');
-    expect(existsSync(resolve(
-      repositoryRoot,
-      'apps/control-center/src/features/settings/ModelRoleUnavailableCard.tsx',
-    ))).toBe(false);
+    expect(existsSync(resolve(repositoryRoot, 'apps/control-center/src/features/settings/ModelRoleUnavailableCard.tsx'))).toBe(false);
   });
 });

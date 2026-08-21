@@ -18,11 +18,7 @@ import {
 } from './portable-archive-semantic.js';
 import { portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
 import { readPortableArchive } from './portable-archive-reader.js';
-import {
-  readPortableArchiveFrames,
-  writePortableArchiveFrames,
-  type PortableArchiveFrame,
-} from './portable-archive-format.js';
+import { readPortableArchiveFrames, writePortableArchiveFrames, type PortableArchiveFrame } from './portable-archive-format.js';
 import {
   PORTABLE_RECORD_TYPES,
   createPortableOwnerCodecs,
@@ -76,15 +72,21 @@ class MemoryRelationshipIndex implements PortableArchiveRelationshipIndex {
 class MemoryRestoreTarget implements PortableOwnerRestoreWritePort {
   readonly records: PortableOwnerRestoreRecord[] = [];
   constructor(readonly ownerId: PortableOwnerId) {}
-  writeRecord(record: PortableOwnerRestoreRecord): void { this.records.push(record); }
+  writeRecord(record: PortableOwnerRestoreRecord): void {
+    this.records.push(record);
+  }
 }
 
 class MemoryContentTarget implements PortableContentRestoreWritePort {
   readonly ownerId = 'source-evidence' as const;
   readonly values = new Map<string, Buffer>();
   private active: { id: string; bytes: Buffer[] } | null = null;
-  beginContent(contentId: string): void { this.active = { id: contentId, bytes: [] }; }
-  writeContent(chunk: Uint8Array): void { this.active?.bytes.push(Buffer.from(chunk)); }
+  beginContent(contentId: string): void {
+    this.active = { id: contentId, bytes: [] };
+  }
+  writeContent(chunk: Uint8Array): void {
+    this.active?.bytes.push(Buffer.from(chunk));
+  }
   finishContent(): void {
     if (this.active === null) throw new Error('missing active content');
     this.values.set(this.active.id, Buffer.concat(this.active.bytes));
@@ -102,7 +104,9 @@ function sqliteRelationships(): SqlitePortableArchiveRelationshipIndex {
   return SqlitePortableArchiveRelationshipIndex.open({
     path,
     busyTimeoutMs: 1_000,
-    fail: () => { throw new Error('portable semantic relationship index rejected'); },
+    fail: () => {
+      throw new Error('portable semantic relationship index rejected');
+    },
   });
 }
 
@@ -117,12 +121,18 @@ function recordId(ownerId: string, recordType: string, tuple: unknown): string {
   const primary = Buffer.from(canonicalJsonScj1(tuple), 'utf8');
   const bytes = Buffer.allocUnsafe(domain.length + 4 + owner.length + 4 + type.length + 4 + primary.length);
   let offset = 0;
-  domain.copy(bytes, offset); offset += domain.length;
-  bytes.writeUInt32BE(owner.length, offset); offset += 4;
-  owner.copy(bytes, offset); offset += owner.length;
-  bytes.writeUInt32BE(type.length, offset); offset += 4;
-  type.copy(bytes, offset); offset += type.length;
-  bytes.writeUInt32BE(primary.length, offset); offset += 4;
+  domain.copy(bytes, offset);
+  offset += domain.length;
+  bytes.writeUInt32BE(owner.length, offset);
+  offset += 4;
+  owner.copy(bytes, offset);
+  offset += owner.length;
+  bytes.writeUInt32BE(type.length, offset);
+  offset += 4;
+  type.copy(bytes, offset);
+  offset += type.length;
+  bytes.writeUInt32BE(primary.length, offset);
+  offset += 4;
   primary.copy(bytes, offset);
   return createHash('sha256').update(bytes).digest('base64url');
 }
@@ -137,15 +147,18 @@ function ownerRecord(input: {
   readonly contentRefs?: readonly string[];
 }): PortableOwnerRecord {
   const id = recordId(input.ownerId, input.recordType, input.tuple);
-  const bytes = Buffer.from(canonicalJsonScj1({
-    body: input.body,
-    ordinal: input.ordinal,
-    ownerId: input.ownerId,
-    recordId: id,
-    recordType: input.recordType,
-    schema: 'OWNER_RECORD_V1',
-    segmentVersion: 1,
-  }), 'utf8');
+  const bytes = Buffer.from(
+    canonicalJsonScj1({
+      body: input.body,
+      ordinal: input.ordinal,
+      ownerId: input.ownerId,
+      recordId: id,
+      recordType: input.recordType,
+      schema: 'OWNER_RECORD_V1',
+      segmentVersion: 1,
+    }),
+    'utf8',
+  );
   return {
     ownerId: input.ownerId,
     ownerOrdinal: input.ownerOrdinal,
@@ -169,14 +182,32 @@ function sourceRecord(): PortableOwnerRecord {
     sourceKind: 'FILE',
     userId: 'user-1',
   };
-  return ownerRecord({ ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'SOURCE', ordinal: 3, tuple: ['source-1'], body });
+  return ownerRecord({
+    ownerId: 'source-evidence',
+    ownerOrdinal: 2,
+    recordType: 'SOURCE',
+    ordinal: 3,
+    tuple: ['source-1'],
+    body,
+  });
 }
 
 function sourceOrganization(): PortableOwnerRecord {
   const body = {
-    displayName: 'Source 1', folderId: null, organizationRevision: 1, sourceId: 'source-1', updatedAtMs: 1,
+    displayName: 'Source 1',
+    folderId: null,
+    organizationRevision: 1,
+    sourceId: 'source-1',
+    updatedAtMs: 1,
   };
-  return ownerRecord({ ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'ORGANIZATION', ordinal: 1, tuple: ['source-1'], body });
+  return ownerRecord({
+    ownerId: 'source-evidence',
+    ownerOrdinal: 2,
+    recordType: 'ORGANIZATION',
+    ordinal: 1,
+    tuple: ['source-1'],
+    body,
+  });
 }
 
 function sourceRevision(): PortableOwnerRecord {
@@ -195,8 +226,13 @@ function sourceRevision(): PortableOwnerRecord {
     sourceRevisionId: 'source-revision-1',
   };
   return ownerRecord({
-    ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'SOURCE_REVISION', ordinal: 4,
-    tuple: ['source-revision-1'], body, contentRefs: ['content-1'],
+    ownerId: 'source-evidence',
+    ownerOrdinal: 2,
+    recordType: 'SOURCE_REVISION',
+    ordinal: 4,
+    tuple: ['source-revision-1'],
+    body,
+    contentRefs: ['content-1'],
   });
 }
 
@@ -211,7 +247,14 @@ function portableOrigin(): PortableOwnerRecord {
     sourceKind: 'FILE',
     surface: null,
   };
-  return ownerRecord({ ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'PORTABLE_ORIGIN', ordinal: 2, tuple: ['a'.repeat(43)], body });
+  return ownerRecord({
+    ownerId: 'source-evidence',
+    ownerOrdinal: 2,
+    recordType: 'PORTABLE_ORIGIN',
+    ordinal: 2,
+    tuple: ['a'.repeat(43)],
+    body,
+  });
 }
 
 function contentMetadata(byteLength = 7): PortableOwnerRecord {
@@ -223,7 +266,14 @@ function contentMetadata(byteLength = 7): PortableOwnerRecord {
     removedAtMs: null,
     sha256: createHash('sha256').update('payload').digest('hex'),
   };
-  return ownerRecord({ ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'CONTENT_META', ordinal: 0, tuple: ['content-1'], body });
+  return ownerRecord({
+    ownerId: 'source-evidence',
+    ownerOrdinal: 2,
+    recordType: 'CONTENT_META',
+    ordinal: 0,
+    tuple: ['content-1'],
+    body,
+  });
 }
 
 function owners(records: readonly PortableOwnerRecord[]): readonly PortableArchiveOwnerSegment[] {
@@ -244,7 +294,13 @@ function owners(records: readonly PortableOwnerRecord[]): readonly PortableArchi
       ownerOrdinal,
       segmentVersion: 1,
       criticality: 'CANONICAL_CRITICAL',
-      estimate: { recordCount: ownerRecords.length, contentRefCount, logicalBytes, recordsDigest: digest.digest('hex'), recordTypes: PORTABLE_RECORD_TYPES[ownerId] },
+      estimate: {
+        recordCount: ownerRecords.length,
+        contentRefCount,
+        logicalBytes,
+        recordsDigest: digest.digest('hex'),
+        recordTypes: PORTABLE_RECORD_TYPES[ownerId],
+      },
     };
   });
 }
@@ -266,10 +322,7 @@ function currentProducer(): { readonly platform: 'darwin' | 'win32'; readonly ar
 const CROSS_PLATFORM_PASSPHRASE = 'portable cross platform fixture passphrase';
 const CROSS_PLATFORM_SALT = Buffer.alloc(32, 0x35);
 const CROSS_PLATFORM_ARCHIVE_ID = Buffer.alloc(16, 0x46);
-const CROSS_PLATFORM_FIXTURE_PATH = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../../../../scripts/fixtures/p2-portable-semantic-cross-platform.json',
-);
+const CROSS_PLATFORM_FIXTURE_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../scripts/fixtures/p2-portable-semantic-cross-platform.json');
 
 interface CrossPlatformFixture {
   readonly schema: 'SAPPA01_CROSS_PLATFORM_FIXTURES_V1';
@@ -282,12 +335,20 @@ interface CrossPlatformFixture {
 
 async function minimalSemanticArchive(): Promise<Buffer> {
   const user = ownerRecord({
-    ownerId: 'user-control', ownerOrdinal: 0, recordType: 'USER', ordinal: 0, tuple: ['fixture-user'],
+    ownerId: 'user-control',
+    ownerOrdinal: 0,
+    recordType: 'USER',
+    ordinal: 0,
+    tuple: ['fixture-user'],
     body: { createdAtMs: 1, locale: 'en', onboardingStep: 'done', updatedAtMs: 1, userId: 'fixture-user' },
   });
   const epoch = ownerRecord({
-    ownerId: 'data-lifecycle', ownerOrdinal: 1, recordType: 'RESTORE_EPOCH', ordinal: 0,
-    tuple: ['singleton'], body: { restoreEpoch: 7 },
+    ownerId: 'data-lifecycle',
+    ownerOrdinal: 1,
+    recordType: 'RESTORE_EPOCH',
+    ordinal: 0,
+    tuple: ['singleton'],
+    body: { restoreEpoch: 7 },
   });
   const parts: Buffer[] = [];
   await writePortableArchive({
@@ -301,25 +362,28 @@ async function minimalSemanticArchive(): Promise<Buffer> {
       inventory: new MemoryInventoryJournal(),
       producer: currentProducer(),
       cut: {
-        operationId: 'cross-platform-fixture', cutCreatedAtMs: 1,
-        snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-        pinCount: 0, pinDigest: createHash('sha256').digest('hex'),
-        databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 31 }, restoreEpoch: 7,
+        operationId: 'cross-platform-fixture',
+        cutCreatedAtMs: 1,
+        snapshotSha256: 'a'.repeat(64),
+        snapshotBytes: 2,
+        pinCount: 0,
+        pinDigest: createHash('sha256').digest('hex'),
+        databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 31 },
+        restoreEpoch: 7,
       },
       connectorVersion: 14,
     }),
     salt: CROSS_PLATFORM_SALT,
     archiveId: CROSS_PLATFORM_ARCHIVE_ID,
     relationships: new MemoryRelationshipIndex(),
-    write: async (bytes) => { parts.push(Buffer.from(bytes)); },
+    write: async (bytes) => {
+      parts.push(Buffer.from(bytes));
+    },
   });
   return Buffer.concat(parts);
 }
 
-async function encodeProducerFixture(
-  archive: Buffer,
-  producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' },
-): Promise<Buffer> {
+async function encodeProducerFixture(archive: Buffer, producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' }): Promise<Buffer> {
   const decoded: PortableArchiveFrame[] = [];
   await readPortableArchiveFrames({
     chunks: [archive],
@@ -337,7 +401,9 @@ async function encodeProducerFixture(
     passphrase: CROSS_PLATFORM_PASSPHRASE,
     salt: CROSS_PLATFORM_SALT,
     archiveId: CROSS_PLATFORM_ARCHIVE_ID,
-    write: async (bytes) => { parts.push(Buffer.from(bytes)); },
+    write: async (bytes) => {
+      parts.push(Buffer.from(bytes));
+    },
     afterFrame: async (frame) => {
       if (frame.frame.kind === 'EOF') return;
       rolling.update(frame.header).update(frame.ciphertext).update(frame.tag);
@@ -357,13 +423,16 @@ async function encodeProducerFixture(
           const eof = JSON.parse(Buffer.from(frame.plaintext).toString('utf8')) as Record<string, unknown>;
           yield {
             ...frame,
-            plaintext: Buffer.from(canonicalJsonScj1({
-              ...eof,
-              preEofBytes,
-              preEofFrameCount,
-              preEofRollingDigest: rolling.digest('hex'),
-              rootIndexDigest: createHash('sha256').update(rootBytes).digest('hex'),
-            }), 'utf8'),
+            plaintext: Buffer.from(
+              canonicalJsonScj1({
+                ...eof,
+                preEofBytes,
+                preEofFrameCount,
+                preEofRollingDigest: rolling.digest('hex'),
+                rootIndexDigest: createHash('sha256').update(rootBytes).digest('hex'),
+              }),
+              'utf8',
+            ),
           };
           continue;
         }
@@ -388,8 +457,7 @@ describe('SAPPA01 semantic writer', () => {
       expect(generated.toString('base64')).toBe(fixture.archiveBase64);
       expect(createHash('sha256').update(generated).digest('hex')).toBe(fixture.archiveSha256);
 
-      const targets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const)
-        .map((ownerId) => new MemoryRestoreTarget(ownerId));
+      const targets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const).map((ownerId) => new MemoryRestoreTarget(ownerId));
       const receipt = await readPortableArchive({
         chunks: [Buffer.from(fixture.archiveBase64, 'base64')],
         passphrase: CROSS_PLATFORM_PASSPHRASE,
@@ -399,27 +467,37 @@ describe('SAPPA01 semantic writer', () => {
       });
       expect(receipt.producer).toEqual(fixture.producer);
       expect(receipt).toMatchObject({ databaseSchemaVersion: 31, restoreEpoch: 7, ownerRecordCount: 2 });
-      expect(targets.flatMap((target) => target.records.map(({ ownerId, recordType }) => `${ownerId}/${recordType}`)))
-        .toEqual(['user-control/USER', 'data-lifecycle/RESTORE_EPOCH']);
+      expect(targets.flatMap((target) => target.records.map(({ ownerId, recordType }) => `${ownerId}/${recordType}`))).toEqual([
+        'user-control/USER',
+        'data-lifecycle/RESTORE_EPOCH',
+      ]);
     }
     expect(fixed.fixtures[0]!.archiveSha256).not.toBe(fixed.fixtures[1]!.archiveSha256);
   });
 
   it('derives destination admission from the frozen format limits without accepting an impossible bound', () => {
     expect(portableArchiveWorstCaseBytes({ logicalItems: 0, logicalBytes: 0 })).toBeGreaterThan(0);
-    expect(portableArchiveWorstCaseBytes({ logicalItems: 500_000, logicalBytes: 8 * 1024 * 1024 * 1024 }))
-      .toBeLessThanOrEqual(128 * 1024 * 1024 * 1024);
+    expect(portableArchiveWorstCaseBytes({ logicalItems: 500_000, logicalBytes: 8 * 1024 * 1024 * 1024 })).toBeLessThanOrEqual(128 * 1024 * 1024 * 1024);
     expect(() => portableArchiveWorstCaseBytes({ logicalItems: 500_001, logicalBytes: 0 })).toThrow();
     expect(() => portableArchiveWorstCaseBytes({ logicalItems: 1, logicalBytes: 128 * 1024 * 1024 * 1024 })).toThrow();
   });
 
   it('writes exact metadata, binary logical fragments, inventory, root and authenticated EOF', async () => {
     const user = ownerRecord({
-      ownerId: 'user-control', ownerOrdinal: 0, recordType: 'USER', ordinal: 0, tuple: ['user-1'],
+      ownerId: 'user-control',
+      ownerOrdinal: 0,
+      recordType: 'USER',
+      ordinal: 0,
+      tuple: ['user-1'],
       body: { createdAtMs: 1, locale: 'en', onboardingStep: 'done', updatedAtMs: 1, userId: 'user-1' },
     });
     const epoch = ownerRecord({
-      ownerId: 'data-lifecycle', ownerOrdinal: 1, recordType: 'RESTORE_EPOCH', ordinal: 0, tuple: ['singleton'], body: { restoreEpoch: 0 },
+      ownerId: 'data-lifecycle',
+      ownerOrdinal: 1,
+      recordType: 'RESTORE_EPOCH',
+      ordinal: 0,
+      tuple: ['singleton'],
+      body: { restoreEpoch: 0 },
     });
     const source = sourceRecord();
     const organization = sourceOrganization();
@@ -433,33 +511,47 @@ describe('SAPPA01 semantic writer', () => {
       passphrase: 'a valid portable passphrase',
       prepare: () => ({
         owners: owners([user, epoch, content, organization, origin, source, revision]),
-        items: () => [
-          { kind: 'OWNER_RECORD', record: user },
-          { kind: 'OWNER_RECORD', record: epoch },
-          { kind: 'OWNER_RECORD', record: content },
-          { kind: 'OWNER_RECORD', record: organization },
-          { kind: 'OWNER_RECORD', record: origin },
-          { kind: 'OWNER_RECORD', record: source },
-          { kind: 'OWNER_RECORD', record: revision },
-          { kind: 'CONTENT', contentId: 'content-1', byteLength: 7, sha256: createHash('sha256').update('payload').digest('hex'), chunks: [Buffer.from('pay'), Buffer.from('load')] },
-        ] satisfies readonly PortableArchiveLogicalItem[],
+        items: () =>
+          [
+            { kind: 'OWNER_RECORD', record: user },
+            { kind: 'OWNER_RECORD', record: epoch },
+            { kind: 'OWNER_RECORD', record: content },
+            { kind: 'OWNER_RECORD', record: organization },
+            { kind: 'OWNER_RECORD', record: origin },
+            { kind: 'OWNER_RECORD', record: source },
+            { kind: 'OWNER_RECORD', record: revision },
+            {
+              kind: 'CONTENT',
+              contentId: 'content-1',
+              byteLength: 7,
+              sha256: createHash('sha256').update('payload').digest('hex'),
+              chunks: [Buffer.from('pay'), Buffer.from('load')],
+            },
+          ] satisfies readonly PortableArchiveLogicalItem[],
         inventory,
         producer: currentProducer(),
         cut: {
-          operationId: 'operation-1', cutCreatedAtMs: 1, snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-          pinCount: 1, pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), 7), databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 }, restoreEpoch: 0,
+          operationId: 'operation-1',
+          cutCreatedAtMs: 1,
+          snapshotSha256: 'a'.repeat(64),
+          snapshotBytes: 2,
+          pinCount: 1,
+          pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), 7),
+          databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
+          restoreEpoch: 0,
         },
         connectorVersion: 14,
       }),
       salt: Buffer.alloc(32, 0x11),
       archiveId: Buffer.alloc(16, 0x22),
       relationships: writeRelationships,
-      write: async (bytes) => { archiveParts.push(Buffer.from(bytes)); },
+      write: async (bytes) => {
+        archiveParts.push(Buffer.from(bytes));
+      },
     });
     writeRelationships.close();
     const readRelationships = sqliteRelationships();
-    const restoreTargets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const)
-      .map((ownerId) => new MemoryRestoreTarget(ownerId));
+    const restoreTargets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const).map((ownerId) => new MemoryRestoreTarget(ownerId));
     const contentTarget = new MemoryContentTarget();
     try {
       await readPortableArchive({
@@ -473,121 +565,192 @@ describe('SAPPA01 semantic writer', () => {
       readRelationships.close();
     }
     expect(receipt.publicHeader.archiveId).toBe(Buffer.alloc(16, 0x22).toString('base64url'));
-    expect(restoreTargets.flatMap((target) => target.records.map((record) => `${record.ownerId}/${record.recordType}`)))
-      .toEqual([
-        'user-control/USER', 'data-lifecycle/RESTORE_EPOCH', 'source-evidence/CONTENT_META',
-        'source-evidence/ORGANIZATION', 'source-evidence/PORTABLE_ORIGIN',
-        'source-evidence/SOURCE', 'source-evidence/SOURCE_REVISION',
-      ]);
+    expect(restoreTargets.flatMap((target) => target.records.map((record) => `${record.ownerId}/${record.recordType}`))).toEqual([
+      'user-control/USER',
+      'data-lifecycle/RESTORE_EPOCH',
+      'source-evidence/CONTENT_META',
+      'source-evidence/ORGANIZATION',
+      'source-evidence/PORTABLE_ORIGIN',
+      'source-evidence/SOURCE',
+      'source-evidence/SOURCE_REVISION',
+    ]);
     expect(contentTarget.values.get('content-1')?.toString('utf8')).toBe('payload');
   });
 
   it('rejects a content stream that is not exactly represented by CONTENT_META', async () => {
     const source = sourceRecord();
-    await expect(writePortableArchive({
-      passphrase: 'a valid portable passphrase',
-      prepare: () => ({
-        owners: owners([source]),
-        items: () => [{
-          kind: 'OWNER_RECORD', record: source,
-        }, {
-          kind: 'CONTENT', contentId: 'content-1', byteLength: 7,
-          sha256: createHash('sha256').update('payload').digest('hex'), chunks: [Buffer.from('payload')],
-        }],
-        inventory: new MemoryInventoryJournal(),
-        producer: currentProducer(),
-        cut: {
-          operationId: 'operation-1', cutCreatedAtMs: 1, snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-          pinCount: 1, pinDigest: 'b'.repeat(64), databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 }, restoreEpoch: 0,
-        },
-        connectorVersion: 14,
+    await expect(
+      writePortableArchive({
+        passphrase: 'a valid portable passphrase',
+        prepare: () => ({
+          owners: owners([source]),
+          items: () => [
+            {
+              kind: 'OWNER_RECORD',
+              record: source,
+            },
+            {
+              kind: 'CONTENT',
+              contentId: 'content-1',
+              byteLength: 7,
+              sha256: createHash('sha256').update('payload').digest('hex'),
+              chunks: [Buffer.from('payload')],
+            },
+          ],
+          inventory: new MemoryInventoryJournal(),
+          producer: currentProducer(),
+          cut: {
+            operationId: 'operation-1',
+            cutCreatedAtMs: 1,
+            snapshotSha256: 'a'.repeat(64),
+            snapshotBytes: 2,
+            pinCount: 1,
+            pinDigest: 'b'.repeat(64),
+            databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
+            restoreEpoch: 0,
+          },
+          connectorVersion: 14,
+        }),
+        relationships: new MemoryRelationshipIndex(),
+        write: async () => {},
       }),
-      relationships: new MemoryRelationshipIndex(),
-      write: async () => {},
-    })).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
+    ).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
   });
 
   it('rejects an over-budget declared stream before writing a public archive prefix', async () => {
     const bytes = 128 * 1024 * 1024 * 1024;
     const content = contentMetadata(bytes);
     const writes: Buffer[] = [];
-    await expect(writePortableArchive({
-      passphrase: 'a valid portable passphrase',
-      prepare: () => ({
-        owners: owners([content]),
-        items: () => [{
-          kind: 'OWNER_RECORD', record: content,
-        }, {
-          kind: 'CONTENT', contentId: 'content-1', byteLength: bytes,
-          sha256: createHash('sha256').update('payload').digest('hex'), chunks: [],
-        }],
-        inventory: new MemoryInventoryJournal(),
-        producer: currentProducer(),
-        cut: {
-          operationId: 'operation-1', cutCreatedAtMs: 1, snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-          pinCount: 1, pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), bytes), databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 }, restoreEpoch: 0,
+    await expect(
+      writePortableArchive({
+        passphrase: 'a valid portable passphrase',
+        prepare: () => ({
+          owners: owners([content]),
+          items: () => [
+            {
+              kind: 'OWNER_RECORD',
+              record: content,
+            },
+            {
+              kind: 'CONTENT',
+              contentId: 'content-1',
+              byteLength: bytes,
+              sha256: createHash('sha256').update('payload').digest('hex'),
+              chunks: [],
+            },
+          ],
+          inventory: new MemoryInventoryJournal(),
+          producer: currentProducer(),
+          cut: {
+            operationId: 'operation-1',
+            cutCreatedAtMs: 1,
+            snapshotSha256: 'a'.repeat(64),
+            snapshotBytes: 2,
+            pinCount: 1,
+            pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), bytes),
+            databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
+            restoreEpoch: 0,
+          },
+          connectorVersion: 14,
+        }),
+        relationships: new MemoryRelationshipIndex(),
+        write: async (value) => {
+          writes.push(Buffer.from(value));
         },
-        connectorVersion: 14,
       }),
-      relationships: new MemoryRelationshipIndex(),
-      write: async (value) => { writes.push(Buffer.from(value)); },
-    })).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
+    ).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
     expect(writes).toEqual([]);
   });
 
   it('accepts a newly admitted Source before optional organization and revision records arrive', async () => {
     const user = ownerRecord({
-      ownerId: 'user-control', ownerOrdinal: 0, recordType: 'USER', ordinal: 0, tuple: ['user-1'],
+      ownerId: 'user-control',
+      ownerOrdinal: 0,
+      recordType: 'USER',
+      ordinal: 0,
+      tuple: ['user-1'],
       body: { createdAtMs: 1, locale: 'en', onboardingStep: 'done', updatedAtMs: 1, userId: 'user-1' },
     });
     const epoch = ownerRecord({
-      ownerId: 'data-lifecycle', ownerOrdinal: 1, recordType: 'RESTORE_EPOCH', ordinal: 0,
-      tuple: ['singleton'], body: { restoreEpoch: 0 },
+      ownerId: 'data-lifecycle',
+      ownerOrdinal: 1,
+      recordType: 'RESTORE_EPOCH',
+      ordinal: 0,
+      tuple: ['singleton'],
+      body: { restoreEpoch: 0 },
     });
     const origin = ownerRecord({
-      ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'PORTABLE_ORIGIN', ordinal: 0,
-      tuple: ['a'.repeat(43)], body: portableOrigin().body,
+      ownerId: 'source-evidence',
+      ownerOrdinal: 2,
+      recordType: 'PORTABLE_ORIGIN',
+      ordinal: 0,
+      tuple: ['a'.repeat(43)],
+      body: portableOrigin().body,
     });
     const source = ownerRecord({
-      ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'SOURCE', ordinal: 1,
-      tuple: ['source-1'], body: sourceRecord().body,
+      ownerId: 'source-evidence',
+      ownerOrdinal: 2,
+      recordType: 'SOURCE',
+      ordinal: 1,
+      tuple: ['source-1'],
+      body: sourceRecord().body,
     });
     const records = [user, epoch, origin, source];
     const writes: Buffer[] = [];
-    await expect(writePortableArchive({
-      passphrase: 'a valid portable passphrase',
-      prepare: () => ({
-        owners: owners(records),
-        items: () => records.map((record) => ({ kind: 'OWNER_RECORD' as const, record })),
-        inventory: new MemoryInventoryJournal(),
-        producer: currentProducer(),
-        cut: {
-          operationId: 'operation-1', cutCreatedAtMs: 1, snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-          pinCount: 0, pinDigest: createHash('sha256').digest('hex'),
-          databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 31 }, restoreEpoch: 0,
+    await expect(
+      writePortableArchive({
+        passphrase: 'a valid portable passphrase',
+        prepare: () => ({
+          owners: owners(records),
+          items: () => records.map((record) => ({ kind: 'OWNER_RECORD' as const, record })),
+          inventory: new MemoryInventoryJournal(),
+          producer: currentProducer(),
+          cut: {
+            operationId: 'operation-1',
+            cutCreatedAtMs: 1,
+            snapshotSha256: 'a'.repeat(64),
+            snapshotBytes: 2,
+            pinCount: 0,
+            pinDigest: createHash('sha256').digest('hex'),
+            databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 31 },
+            restoreEpoch: 0,
+          },
+          connectorVersion: 14,
+        }),
+        relationships: new MemoryRelationshipIndex(),
+        write: async (value) => {
+          writes.push(Buffer.from(value));
         },
-        connectorVersion: 14,
       }),
-      relationships: new MemoryRelationshipIndex(),
-      write: async (value) => { writes.push(Buffer.from(value)); },
-    })).resolves.toMatchObject({ bytesWritten: expect.any(Number) });
+    ).resolves.toMatchObject({ bytesWritten: expect.any(Number) });
     expect(writes.length).toBeGreaterThan(0);
   });
 
   it('rejects a non-contiguous source revision before writing a public prefix', async () => {
     const user = ownerRecord({
-      ownerId: 'user-control', ownerOrdinal: 0, recordType: 'USER', ordinal: 0, tuple: ['user-1'],
+      ownerId: 'user-control',
+      ownerOrdinal: 0,
+      recordType: 'USER',
+      ordinal: 0,
+      tuple: ['user-1'],
       body: { createdAtMs: 1, locale: 'en', onboardingStep: 'done', updatedAtMs: 1, userId: 'user-1' },
     });
     const epoch = ownerRecord({
-      ownerId: 'data-lifecycle', ownerOrdinal: 1, recordType: 'RESTORE_EPOCH', ordinal: 0,
-      tuple: ['singleton'], body: { restoreEpoch: 0 },
+      ownerId: 'data-lifecycle',
+      ownerOrdinal: 1,
+      recordType: 'RESTORE_EPOCH',
+      ordinal: 0,
+      tuple: ['singleton'],
+      body: { restoreEpoch: 0 },
     });
     const content = contentMetadata();
     const origin = portableOrigin();
     const source = sourceRecord();
     const invalidRevision = ownerRecord({
-      ownerId: 'source-evidence', ownerOrdinal: 2, recordType: 'SOURCE_REVISION', ordinal: 4,
+      ownerId: 'source-evidence',
+      ownerOrdinal: 2,
+      recordType: 'SOURCE_REVISION',
+      ordinal: 4,
       tuple: ['source-revision-2'],
       body: {
         ...sourceRevision().body,
@@ -601,29 +764,41 @@ describe('SAPPA01 semantic writer', () => {
     const writes: Buffer[] = [];
     const relationships = sqliteRelationships();
     try {
-      await expect(writePortableArchive({
-        passphrase: 'a valid portable passphrase',
-        prepare: () => ({
-          owners: owners(records),
-          items: () => [
-            ...records.map((record) => ({ kind: 'OWNER_RECORD' as const, record })),
-            {
-              kind: 'CONTENT' as const, contentId: 'content-1', byteLength: 7,
-              sha256: createHash('sha256').update('payload').digest('hex'), chunks: [Buffer.from('payload')],
+      await expect(
+        writePortableArchive({
+          passphrase: 'a valid portable passphrase',
+          prepare: () => ({
+            owners: owners(records),
+            items: () => [
+              ...records.map((record) => ({ kind: 'OWNER_RECORD' as const, record })),
+              {
+                kind: 'CONTENT' as const,
+                contentId: 'content-1',
+                byteLength: 7,
+                sha256: createHash('sha256').update('payload').digest('hex'),
+                chunks: [Buffer.from('payload')],
+              },
+            ],
+            inventory: new MemoryInventoryJournal(),
+            producer: currentProducer(),
+            cut: {
+              operationId: 'operation-1',
+              cutCreatedAtMs: 1,
+              snapshotSha256: 'a'.repeat(64),
+              snapshotBytes: 2,
+              pinCount: 1,
+              pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), 7),
+              databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
+              restoreEpoch: 0,
             },
-          ],
-          inventory: new MemoryInventoryJournal(),
-          producer: currentProducer(),
-          cut: {
-            operationId: 'operation-1', cutCreatedAtMs: 1, snapshotSha256: 'a'.repeat(64), snapshotBytes: 2,
-            pinCount: 1, pinDigest: pinDigest('content-1', createHash('sha256').update('payload').digest('hex'), 7),
-            databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 }, restoreEpoch: 0,
+            connectorVersion: 14,
+          }),
+          relationships,
+          write: async (value) => {
+            writes.push(Buffer.from(value));
           },
-          connectorVersion: 14,
         }),
-        relationships,
-        write: async (value) => { writes.push(Buffer.from(value)); },
-      })).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
+      ).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
     } finally {
       relationships.close();
     }

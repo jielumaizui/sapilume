@@ -73,12 +73,13 @@ export class CognitionVectorQueryCapacityExceeded extends Error {
 export class SqliteCognitionVectorStore {
   constructor(private readonly db: SqliteDatabase) {}
 
-  startGeneration(input: Omit<VectorGenerationRecord,
-  'generationId' | 'status' | 'lastErrorCode' | 'createdAtMs' | 'activatedAtMs'> & {
-    readonly generationId?: string;
-    readonly items: readonly { readonly cognitionId: string; readonly revisionId: string }[];
-    readonly createdAtMs: number;
-  }): VectorGenerationRecord {
+  startGeneration(
+    input: Omit<VectorGenerationRecord, 'generationId' | 'status' | 'lastErrorCode' | 'createdAtMs' | 'activatedAtMs'> & {
+      readonly generationId?: string;
+      readonly items: readonly { readonly cognitionId: string; readonly revisionId: string }[];
+      readonly createdAtMs: number;
+    },
+  ): VectorGenerationRecord {
     const generationId = input.generationId ?? randomUUID();
     return this.db.transaction(() => {
       if (this.db.get(`${GENERATION_SELECT} WHERE status = 'BUILDING'`) !== undefined) {
@@ -110,13 +111,7 @@ export class SqliteCognitionVectorStore {
         `INSERT INTO app_cognition_vector_items (
            generation_id, ordinal, cognition_id, revision_id, status, due_at_ms
          ) VALUES (?, ?, ?, ?, 'PENDING', ?)`,
-        input.items.map((item, ordinal) => [
-          generationId,
-          ordinal,
-          item.cognitionId,
-          item.revisionId,
-          input.createdAtMs,
-        ]),
+        input.items.map((item, ordinal) => [generationId, ordinal, item.cognitionId, item.revisionId, input.createdAtMs]),
       );
       if (inserted !== 1 || itemChanges !== input.items.length) {
         throw new CognitionVectorStoreCorrupt('vector generation insert was incomplete');
@@ -203,51 +198,54 @@ export class SqliteCognitionVectorStore {
   }
 
   renewClaim(claim: VectorItemClaim, leaseUntilMs: number): boolean {
-    return this.db.run(
-      `UPDATE app_cognition_vector_items SET lease_until_ms = ?
+    return (
+      this.db.run(
+        `UPDATE app_cognition_vector_items SET lease_until_ms = ?
        WHERE generation_id = ? AND revision_id = ? AND status = 'CLAIMED' AND claim_token = ?`,
-      leaseUntilMs,
-      claim.generationId,
-      claim.revisionId,
-      claim.claimToken,
-    ).changes === 1;
-  }
-
-  completeClaim(
-    claim: VectorItemClaim,
-    vector: Float32Array,
-    completedAtMs: number,
-    activate: boolean,
-  ): void {
-    const bytes = Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
-    this.db.transaction(() => {
-      if (this.db.run(
-        `UPDATE app_cognition_vector_items
-         SET status = 'COMPLETED', vector = ?, completed_at_ms = ?,
-             claim_token = NULL, lease_until_ms = NULL, last_error_code = NULL
-         WHERE generation_id = ? AND revision_id = ? AND status = 'CLAIMED' AND claim_token = ?`,
-        bytes,
-        completedAtMs,
+        leaseUntilMs,
         claim.generationId,
         claim.revisionId,
         claim.claimToken,
-      ).changes !== 1) throw new CognitionVectorStoreCorrupt();
+      ).changes === 1
+    );
+  }
+
+  completeClaim(claim: VectorItemClaim, vector: Float32Array, completedAtMs: number, activate: boolean): void {
+    const bytes = Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
+    this.db.transaction(() => {
+      if (
+        this.db.run(
+          `UPDATE app_cognition_vector_items
+         SET status = 'COMPLETED', vector = ?, completed_at_ms = ?,
+             claim_token = NULL, lease_until_ms = NULL, last_error_code = NULL
+         WHERE generation_id = ? AND revision_id = ? AND status = 'CLAIMED' AND claim_token = ?`,
+          bytes,
+          completedAtMs,
+          claim.generationId,
+          claim.revisionId,
+          claim.claimToken,
+        ).changes !== 1
+      )
+        throw new CognitionVectorStoreCorrupt();
       if (activate) this.activateInsideTransaction(claim.generationId, completedAtMs);
     });
   }
 
   failClaimRetry(claim: VectorItemClaim, errorCode: string, dueAtMs: number): void {
-    if (this.db.run(
-      `UPDATE app_cognition_vector_items
+    if (
+      this.db.run(
+        `UPDATE app_cognition_vector_items
        SET status = 'PENDING', attempt_count = attempt_count + 1, due_at_ms = ?,
            claim_token = NULL, lease_until_ms = NULL, last_error_code = ?
        WHERE generation_id = ? AND revision_id = ? AND status = 'CLAIMED' AND claim_token = ?`,
-      dueAtMs,
-      errorCode,
-      claim.generationId,
-      claim.revisionId,
-      claim.claimToken,
-    ).changes !== 1) throw new CognitionVectorStoreCorrupt();
+        dueAtMs,
+        errorCode,
+        claim.generationId,
+        claim.revisionId,
+        claim.claimToken,
+      ).changes !== 1
+    )
+      throw new CognitionVectorStoreCorrupt();
   }
 
   failGeneration(claim: VectorItemClaim | null, generationId: string, errorCode: string, nowMs: number): void {
@@ -269,14 +267,17 @@ export class SqliteCognitionVectorStore {
           claim.claimToken,
         );
       }
-      if (this.db.run(
-        `UPDATE app_cognition_vector_generations
+      if (
+        this.db.run(
+          `UPDATE app_cognition_vector_generations
          SET status = 'FAILED', last_error_code = ?, terminal_at_ms = ?
          WHERE generation_id = ? AND status = 'BUILDING'`,
-        errorCode,
-        nowMs,
-        generationId,
-      ).changes !== 1) throw new CognitionVectorStoreCorrupt();
+          errorCode,
+          nowMs,
+          generationId,
+        ).changes !== 1
+      )
+        throw new CognitionVectorStoreCorrupt();
     });
   }
 
@@ -292,11 +293,13 @@ export class SqliteCognitionVectorStore {
   }
 
   completedItemCount(generationId: string): number {
-    return this.db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM app_cognition_vector_items
+    return (
+      this.db.get<{ count: number }>(
+        `SELECT count(*) AS count FROM app_cognition_vector_items
        WHERE generation_id = ? AND status = 'COMPLETED'`,
-      generationId,
-    )?.count ?? 0;
+        generationId,
+      )?.count ?? 0
+    );
   }
 
   activateGeneration(generationId: string, activatedAtMs: number): VectorGenerationRecord {
@@ -317,27 +320,25 @@ export class SqliteCognitionVectorStore {
     if (Buffer.byteLength(eligibleJson, 'utf8') > 16 * 1024 * 1024) {
       throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');
     }
-    const queryBytes = Buffer.from(
-      input.queryVector.buffer,
-      input.queryVector.byteOffset,
-      input.queryVector.byteLength,
-    );
-    return this.db.all<{ revision_id: string; cognition_id: string; distance: number }>(
-      `SELECT item.revision_id, item.cognition_id,
+    const queryBytes = Buffer.from(input.queryVector.buffer, input.queryVector.byteOffset, input.queryVector.byteLength);
+    return this.db
+      .all<{ revision_id: string; cognition_id: string; distance: number }>(
+        `SELECT item.revision_id, item.cognition_id,
               vec_distance_cosine(item.vector, ?) AS distance
        FROM app_cognition_vector_items AS item
        WHERE item.generation_id = ? AND item.status = 'COMPLETED'
          AND item.revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
        ORDER BY distance, item.revision_id LIMIT ?`,
-      queryBytes,
-      input.generationId,
-      eligibleJson,
-      input.limit,
-    ).map((row) => ({
-      revisionId: row.revision_id,
-      cognitionId: row.cognition_id,
-      score: 1 - row.distance,
-    }));
+        queryBytes,
+        input.generationId,
+        eligibleJson,
+        input.limit,
+      )
+      .map((row) => ({
+        revisionId: row.revision_id,
+        cognitionId: row.cognition_id,
+        score: 1 - row.distance,
+      }));
   }
 
   private requireGeneration(generationId: string): VectorGenerationRecord {
@@ -348,25 +349,24 @@ export class SqliteCognitionVectorStore {
 
   private activateInsideTransaction(generationId: string, activatedAtMs: number): void {
     const generation = this.requireGeneration(generationId);
-    if (
-      generation.status !== 'BUILDING' ||
-      this.completedItemCount(generationId) !== generation.expectedItemCount
-    ) throw new CognitionVectorStoreCorrupt('an incomplete vector generation cannot activate');
+    if (generation.status !== 'BUILDING' || this.completedItemCount(generationId) !== generation.expectedItemCount)
+      throw new CognitionVectorStoreCorrupt('an incomplete vector generation cannot activate');
     this.db.run(
       `UPDATE app_cognition_vector_generations
        SET status = 'RETIRED', terminal_at_ms = ? WHERE status = 'ACTIVE'`,
       activatedAtMs,
     );
-    if (this.db.run(
-      `UPDATE app_cognition_vector_generations
+    if (
+      this.db.run(
+        `UPDATE app_cognition_vector_generations
        SET status = 'ACTIVE', activated_at_ms = ?
        WHERE generation_id = ? AND status = 'BUILDING'`,
-      activatedAtMs,
-      generationId,
-    ).changes !== 1) throw new CognitionVectorStoreCorrupt();
-    this.db.run(
-      `DELETE FROM app_cognition_vector_generations WHERE status IN ('FAILED', 'RETIRED')`,
-    );
+        activatedAtMs,
+        generationId,
+      ).changes !== 1
+    )
+      throw new CognitionVectorStoreCorrupt();
+    this.db.run(`DELETE FROM app_cognition_vector_generations WHERE status IN ('FAILED', 'RETIRED')`);
   }
 
   private requireClaim(generationId: string, revisionId: string): VectorItemClaim {
@@ -376,10 +376,7 @@ export class SqliteCognitionVectorStore {
   }
 
   private toGeneration(row: GenerationRow): VectorGenerationRecord {
-    if (
-      !['BUILDING', 'ACTIVE', 'FAILED', 'RETIRED'].includes(row.status) ||
-      row.normalization !== 'L2'
-    ) throw new CognitionVectorStoreCorrupt();
+    if (!['BUILDING', 'ACTIVE', 'FAILED', 'RETIRED'].includes(row.status) || row.normalization !== 'L2') throw new CognitionVectorStoreCorrupt();
     return {
       generationId: row.generation_id,
       profileId: row.profile_id,

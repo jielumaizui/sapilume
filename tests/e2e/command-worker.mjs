@@ -1,7 +1,4 @@
-import {
-  executeOpenCommand,
-  toStartCoreOptions,
-} from '../../apps/core/dist/main.js';
+import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/main.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
 import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 
@@ -13,11 +10,7 @@ import { readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import {
-  acquireE2EInstalledCore,
-  E2ECoreService,
-  resolveE2EInstallLayout,
-} from './installed-core-lifecycle.mjs';
+import { acquireE2EInstalledCore, E2ECoreService, resolveE2EInstallLayout } from './installed-core-lifecycle.mjs';
 import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
 
 function isolatedCodexProbe(installationId) {
@@ -86,10 +79,7 @@ function send(message) {
 // checked-in test fixture certificate (apps/core/test-fixtures/loopback-https).
 // Mirrors apps/core/src/test-support/loopback-https.ts — that helper is
 // excluded from dist, so the worker keeps its own copy; update both together.
-const E2E_MODEL_CA = readFileSync(
-  new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url),
-  'utf8',
-);
+const E2E_MODEL_CA = readFileSync(new URL('../../apps/core/test-fixtures/loopback-https/cert.pem', import.meta.url), 'utf8');
 
 function e2eModelTransport(url, init) {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -106,10 +96,13 @@ function e2eModelTransport(url, init) {
         // cancel-safe stream (a capped reader may close first).
         const encoding = response.headers['content-encoding'];
         const decoded =
-          encoding === 'gzip' ? response.pipe(createGunzip())
-          : encoding === 'deflate' ? response.pipe(createInflate())
-          : encoding === 'br' ? response.pipe(createBrotliDecompress())
-          : response;
+          encoding === 'gzip'
+            ? response.pipe(createGunzip())
+            : encoding === 'deflate'
+              ? response.pipe(createInflate())
+              : encoding === 'br'
+                ? response.pipe(createBrotliDecompress())
+                : response;
         const headers = new Headers();
         for (const [name, value] of Object.entries(response.headers)) {
           if (typeof value !== 'string') continue;
@@ -187,27 +180,29 @@ async function seedConversationHistory(core, fixture, reader) {
   const userId = stack.userControl.getState().userId;
   // Live turns enter through the same capture acceptance and inbox drain.
   for (const event of fixture.liveEvents ?? []) {
-    const payloadSha256 =
-      `sha256:${createHash('sha256').update(event.payload, 'utf8').digest('hex')}`;
-    const accepted = stack.sourceEvidence.connectorCapture.accept({
-      agentRegistrationId: registration.agentRegistrationId,
-      connectorInstallationId: fixture.stream.connectorInstallationId,
-      nativeSessionId: fixture.stream.nativeSessionId,
-      nativeTurnId: event.nativeTurnId,
-      eventKind: event.eventKind,
-      origin: 'LIVE',
-      bridgeRequestId: `e2e-live-${event.nativeTurnId}-${event.eventKind}`,
-      agentSessionGeneration: 1,
-      permissionGeneration: 0,
-      deletionGenerationObserved: 0,
-      stopCycle: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
-      stopHookActive: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? false : null,
-      payloadSha256,
-      payload: event.payload,
-      cwdHint: null,
-      occurredAtMs: event.occurredAtMs ?? 1,
-      capturedAtMs: Date.now(),
-    }, { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 });
+    const payloadSha256 = `sha256:${createHash('sha256').update(event.payload, 'utf8').digest('hex')}`;
+    const accepted = stack.sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId: registration.agentRegistrationId,
+        connectorInstallationId: fixture.stream.connectorInstallationId,
+        nativeSessionId: fixture.stream.nativeSessionId,
+        nativeTurnId: event.nativeTurnId,
+        eventKind: event.eventKind,
+        origin: 'LIVE',
+        bridgeRequestId: `e2e-live-${event.nativeTurnId}-${event.eventKind}`,
+        agentSessionGeneration: 1,
+        permissionGeneration: 0,
+        deletionGenerationObserved: 0,
+        stopCycle: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
+        stopHookActive: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? false : null,
+        payloadSha256,
+        payload: event.payload,
+        cwdHint: null,
+        occurredAtMs: event.occurredAtMs ?? 1,
+        capturedAtMs: Date.now(),
+      },
+      { maxPendingEvents: 100, maxPendingPayloadBytes: 1_000_000 },
+    );
     if (accepted.inboxId !== null) stack.agentGateway.drainInboxEvent(accepted.inboxId);
   }
   const history = stack.sourceEvidence.conversationHistory;
@@ -257,12 +252,14 @@ async function seedExportFixture(core, input) {
     });
     const committed = stack.sourceEvidence.commitPreparedFile(prepared);
     sourceId = committed.sourceId;
-    basisSpanRefs = [{
-      evidenceSpanId: committed.evidenceSpanId,
-      sourceRevisionId: committed.sourceRevisionId,
-      sourceId: committed.sourceId,
-      ordinal: 0,
-    }];
+    basisSpanRefs = [
+      {
+        evidenceSpanId: committed.evidenceSpanId,
+        sourceRevisionId: committed.sourceRevisionId,
+        sourceId: committed.sourceId,
+        ordinal: 0,
+      },
+    ];
   }
   const count = input.cognitions ?? 1;
   const filler = 'x'.repeat(Math.max(0, (input.statementSize ?? 32) - 24));
@@ -289,28 +286,27 @@ async function seedExportFixture(core, input) {
       `trigger-${cognitionId}`,
       `sha256:e2e-export-${index}`,
     );
-    new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db))
-      .insertCognitionWithFirstRevision({
-        cognitionId,
-        revisionId: `e2e-revision-${index}`,
-        statement: `e2e export cognition ${index} ${filler}`,
-        type: 'WorldClaim',
-        applicability: {
-          summary: 'e2e export fixture',
-          activities: [],
-          objects: [],
-          toolsTechnologies: [],
-          environments: [],
-          audiences: [],
-        },
-        allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: { kind: 'STANDING' },
-        uncertainty: 0.1,
-        assertion: 'AUTO_DERIVED',
-        createdByOperationId: `operation-${cognitionId}`,
-        basisSpanRefs: (index === 0 ? basisSpanRefs : []).map((ref, ordinal) => ({ ...ref, ordinal })),
-        createdAtMs: 10 + index,
-      });
+    new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db)).insertCognitionWithFirstRevision({
+      cognitionId,
+      revisionId: `e2e-revision-${index}`,
+      statement: `e2e export cognition ${index} ${filler}`,
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'e2e export fixture',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: { kind: 'STANDING' },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: `operation-${cognitionId}`,
+      basisSpanRefs: (index === 0 ? basisSpanRefs : []).map((ref, ordinal) => ({ ...ref, ordinal })),
+      createdAtMs: 10 + index,
+    });
   }
   return { cognitionCount: count, sourceId };
 }
@@ -353,16 +349,11 @@ async function runCore(platform) {
     noOpen: false,
   };
   const isolatedInstallationId = process.env.SAPILUME_E2E_CODEX_INSTALLATION_ID;
-  const agentProbes = isolatedInstallationId === undefined
-    ? ISOLATED_AGENT_PROBES
-    : { ...ISOLATED_AGENT_PROBES, codexProbe: isolatedCodexProbe(isolatedInstallationId) };
+  const agentProbes =
+    isolatedInstallationId === undefined ? ISOLATED_AGENT_PROBES : { ...ISOLATED_AGENT_PROBES, codexProbe: isolatedCodexProbe(isolatedInstallationId) };
   const historyFixturePath = process.env.SAPILUME_E2E_HISTORY_FIXTURE;
-  const historyFixture = historyFixturePath === undefined
-    ? null
-    : JSON.parse(readFileSync(historyFixturePath, 'utf8'));
-  const historyReader = historyFixture === null
-    ? null
-    : new SyntheticHistoryReader(historyFixture);
+  const historyFixture = historyFixturePath === undefined ? null : JSON.parse(readFileSync(historyFixturePath, 'utf8'));
+  const historyReader = historyFixture === null ? null : new SyntheticHistoryReader(historyFixture);
   let core;
   try {
     core = await startCore({
@@ -418,7 +409,7 @@ async function runCore(platform) {
       try {
         send({
           type: 'history-seeded',
-          ...await seedConversationHistory(core, historyFixture, historyReader),
+          ...(await seedConversationHistory(core, historyFixture, historyReader)),
         });
       } catch (error) {
         send({
@@ -433,23 +424,27 @@ async function runCore(platform) {
       // P2-01E: seeding calls owner seams on the composition's own stack.
       seedExportFixture(core, message)
         .then((seeded) => send({ type: 'export-seeded', ...seeded }))
-        .catch((error) => send({
-          type: 'fatal',
-          error: {
-            code: error?.code,
-            message: error instanceof Error ? error.message : String(error),
-          },
-        }));
+        .catch((error) =>
+          send({
+            type: 'fatal',
+            error: {
+              code: error?.code,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          }),
+        );
     } else if (message?.type === 'seed-portable-archive') {
       seedPortableArchiveFixture(core)
         .then((seeded) => send({ type: 'portable-archive-seeded', ...seeded }))
-        .catch((error) => send({
-          type: 'fatal',
-          error: {
-            code: error?.code,
-            message: error instanceof Error ? error.message : String(error),
-          },
-        }));
+        .catch((error) =>
+          send({
+            type: 'fatal',
+            error: {
+              code: error?.code,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          }),
+        );
     }
   });
   process.on('disconnect', () => void close(1, false));

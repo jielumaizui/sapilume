@@ -3,22 +3,13 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
-import {
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from '../adapters/sqlite/global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
-import {
-  createManagedDestination,
-  createOwnerOnlyRegularFileWriter,
-  portableTargetBinding,
-} from './fs-target-discipline.js';
+import { createManagedDestination, createOwnerOnlyRegularFileWriter, portableTargetBinding } from './fs-target-discipline.js';
 import { ensurePortableScratchRoot } from './portable-scratch-discipline.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -46,8 +37,11 @@ async function waitForReleasedTerminal(
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const status = subject.status({ userId: 'user-1', operationId });
     latest = status;
-    if (status !== null && status.cleanupState === 'RELEASED'
-      && !['ENCRYPTING', 'VERIFYING', 'PUBLISH_INTENT', 'PUBLISHING', 'CLEANUP_PENDING'].includes(status.state)) {
+    if (
+      status !== null &&
+      status.cleanupState === 'RELEASED' &&
+      !['ENCRYPTING', 'VERIFYING', 'PUBLISH_INTENT', 'PUBLISHING', 'CLEANUP_PENDING'].includes(status.state)
+    ) {
       return status;
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -74,43 +68,52 @@ describe('portable archive export coordinator', () => {
   it('creates one durable snapshot cut and pin inventory before the short mutation-exclusive commit', async () => {
     const previousUmask = process.umask(0o077);
     try {
-    const dataDir = temporaryDirectory();
-    const database = databaseAt(join(dataDir, 'sapilume.db'));
-    runMigrations(database, defaultMigrationsDir);
-    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-    const operationStore = new SqlitePortableArchiveOperationRepository(database);
-    const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
-      liveDatabase: database,
-      operationStore,
-      admissionGate,
-      durableWorkRunner: runner(admissionGate),
-      dataDir,
-      sqliteBusyTimeoutMs: 1_000,
-      nowMs: Date.now,
-    });
+      const dataDir = temporaryDirectory();
+      const database = databaseAt(join(dataDir, 'sapilume.db'));
+      runMigrations(database, defaultMigrationsDir);
+      database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+      const operationStore = new SqlitePortableArchiveOperationRepository(database);
+      const admissionGate = new ApplicationAdmissionGate();
+      const subject = new PortableArchiveExportCoordinator({
+        liveDatabase: database,
+        operationStore,
+        admissionGate,
+        durableWorkRunner: runner(admissionGate),
+        dataDir,
+        sqliteBusyTimeoutMs: 1_000,
+        nowMs: Date.now,
+      });
 
-    const preview = await subject.createPreview({
-      operationId: 'f4afc4f6-319e-4b02-84de-2ed7f164b6b2', nowMs: 10, expiresAtMs: 100,
-    });
+      const preview = await subject.createPreview({
+        operationId: 'f4afc4f6-319e-4b02-84de-2ed7f164b6b2',
+        nowMs: 10,
+        expiresAtMs: 100,
+      });
 
-    expect(preview).toMatchObject({
-      userId: 'user-1', pinCount: 0, totalItems: 2, restoreEpoch: 0, databaseSchemaVersion: 31,
-    });
-    expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
-    expect(operationStore.find(preview.operationId)).toMatchObject({
-      state: 'CUT_READY', totalItems: 2, totalBytes: preview.totalBytes,
-    });
-    const exported = await subject.export({
-      operationId: preview.operationId,
-      passphrase: 'a valid portable passphrase',
-      destinationPath: join(temporaryDirectory(), 'portable.sappa'),
-      nowMs: 20,
-    });
-    expect(exported).toMatchObject({ bytes: expect.any(Number), sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
-    expect(operationStore.find(preview.operationId)).toMatchObject({
-      state: 'COMPLETED', cleanupState: 'RELEASED',
-    });
+      expect(preview).toMatchObject({
+        userId: 'user-1',
+        pinCount: 0,
+        totalItems: 2,
+        restoreEpoch: 0,
+        databaseSchemaVersion: 31,
+      });
+      expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
+      expect(operationStore.find(preview.operationId)).toMatchObject({
+        state: 'CUT_READY',
+        totalItems: 2,
+        totalBytes: preview.totalBytes,
+      });
+      const exported = await subject.export({
+        operationId: preview.operationId,
+        passphrase: 'a valid portable passphrase',
+        destinationPath: join(temporaryDirectory(), 'portable.sappa'),
+        nowMs: 20,
+      });
+      expect(exported).toMatchObject({ bytes: expect.any(Number), sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+      expect(operationStore.find(preview.operationId)).toMatchObject({
+        state: 'COMPLETED',
+        cleanupState: 'RELEASED',
+      });
     } finally {
       process.umask(previousUmask);
     }
@@ -138,15 +141,18 @@ describe('portable archive export coordinator', () => {
       const operationId = '3e75ce3f-3590-49ed-a760-4ac9913c21d6';
       await subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 });
 
-      await expect(subject.export({
-        operationId,
-        passphrase: 'short',
-        destinationPath: join(destinationDir, 'portable.sappa'),
-        nowMs: 20,
-      })).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_CUT_FAILED' });
+      await expect(
+        subject.export({
+          operationId,
+          passphrase: 'short',
+          destinationPath: join(destinationDir, 'portable.sappa'),
+          nowMs: 20,
+        }),
+      ).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_CUT_FAILED' });
 
       expect(operationStore.find(operationId)).toMatchObject({
-        state: 'CUT_READY', cleanupState: 'PENDING',
+        state: 'CUT_READY',
+        cleanupState: 'PENDING',
       });
       expect(existsSync(join(destinationDir, `.sapilume-${operationId}.sappa-staging`))).toBe(false);
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(true);
@@ -178,18 +184,20 @@ describe('portable archive export coordinator', () => {
       const destinationPath = join(destinationDir, 'cancelled.sappa');
       await subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100, userId: 'user-1' });
 
-      await expect(subject.start({
-        userId: 'user-1',
-        operationId,
-        passphrase: 'a valid portable passphrase',
-        destinationPath,
-        nowMs: 20,
-      })).resolves.toMatchObject({ state: 'ENCRYPTING' });
-      expect(subject.cancel({ userId: 'user-1', operationId, nowMs: 21 }))
-        .toMatchObject({ state: 'CANCELLED' });
+      await expect(
+        subject.start({
+          userId: 'user-1',
+          operationId,
+          passphrase: 'a valid portable passphrase',
+          destinationPath,
+          nowMs: 20,
+        }),
+      ).resolves.toMatchObject({ state: 'ENCRYPTING' });
+      expect(subject.cancel({ userId: 'user-1', operationId, nowMs: 21 })).toMatchObject({ state: 'CANCELLED' });
 
       await expect(waitForReleasedTerminal(subject, operationId)).resolves.toMatchObject({
-        state: 'CANCELLED', cleanupState: 'RELEASED',
+        state: 'CANCELLED',
+        cleanupState: 'RELEASED',
       });
       expect(existsSync(destinationPath)).toBe(false);
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
@@ -202,7 +210,8 @@ describe('portable archive export coordinator', () => {
       });
       await subject.prepareForDatabaseReplacement(31);
       expect(subject.status({ userId: 'user-1', operationId: pending.operationId })).toMatchObject({
-        state: 'CANCELLED', cleanupState: 'RELEASED',
+        state: 'CANCELLED',
+        cleanupState: 'RELEASED',
       });
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', pending.operationId))).toBe(false);
     } finally {
@@ -278,11 +287,17 @@ describe('portable archive export coordinator', () => {
         requiredExtension: '.sappa',
       });
       const binding = portableTargetBinding(destination, (detail) => new Error(detail));
-      expect(operationStore.recordTargetBinding(operationId, {
-        targetParentIdentityScj1: binding.parentIdentityScj1,
-        targetLeafName: binding.leafName,
-        targetPathToken: binding.pathToken,
-      }, 21)).toBe(true);
+      expect(
+        operationStore.recordTargetBinding(
+          operationId,
+          {
+            targetParentIdentityScj1: binding.parentIdentityScj1,
+            targetLeafName: binding.leafName,
+            targetPathToken: binding.pathToken,
+          },
+          21,
+        ),
+      ).toBe(true);
       expect(operationStore.beginVerifying(operationId, 22)).toBe(true);
       const writer = createOwnerOnlyRegularFileWriter({
         parent: destination.parent,
@@ -292,23 +307,32 @@ describe('portable archive export coordinator', () => {
       const bytes = Buffer.from('previously verified archive bytes', 'utf8');
       await writer.write(bytes);
       const staged = writer.finish();
-      const stagingIdentity = Buffer.from(canonicalJsonScj1({
-        bytes: staged.size,
-        dev: staged.dev.toString(),
-        ino: staged.ino.toString(),
-        mtimeNs: staged.mtimeNs.toString(),
-        schema: 'PORTABLE_FILE_IDENTITY_V1',
-      }), 'utf8');
+      const stagingIdentity = Buffer.from(
+        canonicalJsonScj1({
+          bytes: staged.size,
+          dev: staged.dev.toString(),
+          ino: staged.ino.toString(),
+          mtimeNs: staged.mtimeNs.toString(),
+          schema: 'PORTABLE_FILE_IDENTITY_V1',
+        }),
+        'utf8',
+      );
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       try {
-        expect(operationStore.recordPublishIntent(operationId, {
-          targetParentIdentityScj1: binding.parentIdentityScj1,
-          targetLeafName: binding.leafName,
-          targetPathToken: binding.pathToken,
-          stagingIdentityScj1: stagingIdentity,
-          expectedSha256: sha256,
-          expectedBytes: bytes.length,
-        }, 22)).toBe(true);
+        expect(
+          operationStore.recordPublishIntent(
+            operationId,
+            {
+              targetParentIdentityScj1: binding.parentIdentityScj1,
+              targetLeafName: binding.leafName,
+              targetPathToken: binding.pathToken,
+              stagingIdentityScj1: stagingIdentity,
+              expectedSha256: sha256,
+              expectedBytes: bytes.length,
+            },
+            22,
+          ),
+        ).toBe(true);
       } finally {
         binding.parentIdentityScj1.fill(0);
         stagingIdentity.fill(0);
@@ -318,7 +342,8 @@ describe('portable archive export coordinator', () => {
 
       expect(readFileSync(destination.path)).toEqual(bytes);
       expect(operationStore.find(operationId)).toMatchObject({
-        state: 'COMPLETED', cleanupState: 'RELEASED',
+        state: 'COMPLETED',
+        cleanupState: 'RELEASED',
       });
       expect(existsSync(join(destinationDir, `.sapilume-${operationId}.sappa-staging`))).toBe(false);
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
@@ -357,11 +382,17 @@ describe('portable archive export coordinator', () => {
         requiredExtension: '.sappa',
       });
       const binding = portableTargetBinding(destination, (detail) => new Error(detail));
-      expect(operationStore.recordTargetBinding(operationId, {
-        targetParentIdentityScj1: binding.parentIdentityScj1,
-        targetLeafName: binding.leafName,
-        targetPathToken: binding.pathToken,
-      }, 21)).toBe(true);
+      expect(
+        operationStore.recordTargetBinding(
+          operationId,
+          {
+            targetParentIdentityScj1: binding.parentIdentityScj1,
+            targetLeafName: binding.leafName,
+            targetPathToken: binding.pathToken,
+          },
+          21,
+        ),
+      ).toBe(true);
       expect(operationStore.beginVerifying(operationId, 22)).toBe(true);
       const writer = createOwnerOnlyRegularFileWriter({
         parent: destination.parent,
@@ -371,23 +402,32 @@ describe('portable archive export coordinator', () => {
       const bytes = Buffer.from('verified staging bytes', 'utf8');
       await writer.write(bytes);
       const staged = writer.finish();
-      const stagingIdentity = Buffer.from(canonicalJsonScj1({
-        bytes: staged.size,
-        dev: staged.dev.toString(),
-        ino: staged.ino.toString(),
-        mtimeNs: staged.mtimeNs.toString(),
-        schema: 'PORTABLE_FILE_IDENTITY_V1',
-      }), 'utf8');
+      const stagingIdentity = Buffer.from(
+        canonicalJsonScj1({
+          bytes: staged.size,
+          dev: staged.dev.toString(),
+          ino: staged.ino.toString(),
+          mtimeNs: staged.mtimeNs.toString(),
+          schema: 'PORTABLE_FILE_IDENTITY_V1',
+        }),
+        'utf8',
+      );
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       try {
-        expect(operationStore.recordPublishIntent(operationId, {
-          targetParentIdentityScj1: binding.parentIdentityScj1,
-          targetLeafName: binding.leafName,
-          targetPathToken: binding.pathToken,
-          stagingIdentityScj1: stagingIdentity,
-          expectedSha256: sha256,
-          expectedBytes: bytes.length,
-        }, 22)).toBe(true);
+        expect(
+          operationStore.recordPublishIntent(
+            operationId,
+            {
+              targetParentIdentityScj1: binding.parentIdentityScj1,
+              targetLeafName: binding.leafName,
+              targetPathToken: binding.pathToken,
+              stagingIdentityScj1: stagingIdentity,
+              expectedSha256: sha256,
+              expectedBytes: bytes.length,
+            },
+            22,
+          ),
+        ).toBe(true);
       } finally {
         binding.parentIdentityScj1.fill(0);
         stagingIdentity.fill(0);
@@ -399,7 +439,9 @@ describe('portable archive export coordinator', () => {
 
       expect(readFileSync(destination.path, 'utf8')).toBe('unrelated target bytes');
       expect(operationStore.find(operationId)).toMatchObject({
-        state: 'FAILED', cleanupState: 'RELEASED', failureReason: 'PORTABLE_PUBLISH_RECOVERY_FAILED',
+        state: 'FAILED',
+        cleanupState: 'RELEASED',
+        failureReason: 'PORTABLE_PUBLISH_RECOVERY_FAILED',
       });
       expect(existsSync(join(destinationDir, `.sapilume-${operationId}.sappa-staging`))).toBe(false);
     } finally {
@@ -438,11 +480,17 @@ describe('portable archive export coordinator', () => {
       });
       const binding = portableTargetBinding(destination, (detail) => new Error(detail));
       try {
-        expect(operationStore.recordTargetBinding(operationId, {
-          targetParentIdentityScj1: binding.parentIdentityScj1,
-          targetLeafName: binding.leafName,
-          targetPathToken: binding.pathToken,
-        }, 21)).toBe(true);
+        expect(
+          operationStore.recordTargetBinding(
+            operationId,
+            {
+              targetParentIdentityScj1: binding.parentIdentityScj1,
+              targetLeafName: binding.leafName,
+              targetPathToken: binding.pathToken,
+            },
+            21,
+          ),
+        ).toBe(true);
       } finally {
         binding.parentIdentityScj1.fill(0);
       }
@@ -458,7 +506,9 @@ describe('portable archive export coordinator', () => {
       await subject.recover(30);
 
       expect(operationStore.find(operationId)).toMatchObject({
-        state: 'FAILED', cleanupState: 'RELEASED', failureReason: 'PORTABLE_EXPORT_INTERRUPTED',
+        state: 'FAILED',
+        cleanupState: 'RELEASED',
+        failureReason: 'PORTABLE_EXPORT_INTERRUPTED',
       });
       expect(existsSync(join(destinationDir, stagingLeaf))).toBe(false);
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
@@ -489,13 +539,15 @@ describe('portable archive export coordinator', () => {
       const preview = await subject.createPreview({ nowMs: 10, expiresAtMs: 100, userId: 'user-1' });
 
       expect(subject.status({ userId: 'another-user', operationId: preview.operationId })).toBeNull();
-      await expect(subject.start({
-        userId: 'user-1',
-        operationId: preview.operationId,
-        passphrase: 'a valid portable passphrase',
-        destinationPath: join(destinationDir, 'portable.sappa'),
-        nowMs: 20,
-      })).resolves.toMatchObject({ state: 'ENCRYPTING', totalItems: preview.totalItems });
+      await expect(
+        subject.start({
+          userId: 'user-1',
+          operationId: preview.operationId,
+          passphrase: 'a valid portable passphrase',
+          destinationPath: join(destinationDir, 'portable.sappa'),
+          nowMs: 20,
+        }),
+      ).resolves.toMatchObject({ state: 'ENCRYPTING', totalItems: preview.totalItems });
 
       const allLease = 'portable-archive-test-all';
       await admissionGate.enter(allLease, 'MUTATION');
@@ -537,18 +589,22 @@ describe('portable archive export coordinator', () => {
       });
       const cancelled = await subject.createPreview({ nowMs: 10, expiresAtMs: 100, userId: 'user-1' });
 
-      expect(subject.cancel({ userId: 'user-1', operationId: cancelled.operationId, nowMs: 20 }))
-        .toMatchObject({ state: 'CANCELLED', cleanupState: 'RELEASED' });
+      expect(subject.cancel({ userId: 'user-1', operationId: cancelled.operationId, nowMs: 20 })).toMatchObject({
+        state: 'CANCELLED',
+        cleanupState: 'RELEASED',
+      });
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', cancelled.operationId))).toBe(false);
 
       const expired = await subject.createPreview({ nowMs: 30, expiresAtMs: 31, userId: 'user-1' });
-      await expect(subject.start({
-        userId: 'user-1',
-        operationId: expired.operationId,
-        passphrase: 'a valid portable passphrase',
-        destinationPath: join(temporaryDirectory(), 'portable.sappa'),
-        nowMs: 31,
-      })).resolves.toMatchObject({ state: 'EXPIRED', cleanupState: 'RELEASED' });
+      await expect(
+        subject.start({
+          userId: 'user-1',
+          operationId: expired.operationId,
+          passphrase: 'a valid portable passphrase',
+          destinationPath: join(temporaryDirectory(), 'portable.sappa'),
+          nowMs: 31,
+        }),
+      ).resolves.toMatchObject({ state: 'EXPIRED', cleanupState: 'RELEASED' });
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', expired.operationId))).toBe(false);
     } finally {
       process.umask(previousUmask);
@@ -576,9 +632,13 @@ describe('portable archive export coordinator', () => {
       });
       const originalBackup = database.backup.bind(database);
       let signalBackupStarted!: () => void;
-      const backupStarted = new Promise<void>((resolve) => { signalBackupStarted = resolve; });
+      const backupStarted = new Promise<void>((resolve) => {
+        signalBackupStarted = resolve;
+      });
       let releaseBackup!: () => void;
-      const heldBackup = new Promise<void>((resolve) => { releaseBackup = resolve; });
+      const heldBackup = new Promise<void>((resolve) => {
+        releaseBackup = resolve;
+      });
       const backup = vi.spyOn(database, 'backup').mockImplementation(async (path) => {
         signalBackupStarted();
         await heldBackup;
@@ -587,7 +647,9 @@ describe('portable archive export coordinator', () => {
       subject.startMaintenance(1);
       try {
         const previewPromise = subject.createPreview({
-          operationId: '0df07a55-d487-470a-8327-6a4e2167e1b6', nowMs, expiresAtMs: nowMs + 20,
+          operationId: '0df07a55-d487-470a-8327-6a4e2167e1b6',
+          nowMs,
+          expiresAtMs: nowMs + 20,
           userId: 'user-1',
         });
         await backupStarted;
@@ -596,7 +658,9 @@ describe('portable archive export coordinator', () => {
 
         releaseBackup();
         const preview = await previewPromise;
-        await expect(waitForState(subject, preview.operationId, 'EXPIRED')).resolves.toMatchObject({ cleanupState: 'RELEASED' });
+        await expect(waitForState(subject, preview.operationId, 'EXPIRED')).resolves.toMatchObject({
+          cleanupState: 'RELEASED',
+        });
         expect(existsSync(join(dataDir, '.sapilume-portable-scratch', preview.operationId))).toBe(false);
       } finally {
         releaseBackup();
@@ -631,11 +695,7 @@ describe('portable archive export coordinator', () => {
 
   it('does not disguise a structural maintenance failure as normal shutdown', async () => {
     class FailingAdmissionGate extends ApplicationAdmissionGate {
-      override async enter(
-        _leaseId: string,
-        _admission: 'READ' | 'MUTATION',
-        signal?: AbortSignal,
-      ): Promise<void> {
+      override async enter(_leaseId: string, _admission: 'READ' | 'MUTATION', signal?: AbortSignal): Promise<void> {
         await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
         throw new Error('STRUCTURAL_MAINTENANCE_FAILURE');
       }
@@ -689,7 +749,9 @@ describe('portable archive export coordinator', () => {
 
     for (let index = 0; index < 129; index += 1) {
       expect(operationStore.find(`recovery-${String(index).padStart(3, '0')}`)).toMatchObject({
-        state: 'FAILED', cleanupState: 'RELEASED', failureReason: 'PORTABLE_EXPORT_INTERRUPTED',
+        state: 'FAILED',
+        cleanupState: 'RELEASED',
+        failureReason: 'PORTABLE_EXPORT_INTERRUPTED',
       });
     }
   });

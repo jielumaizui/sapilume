@@ -2,16 +2,16 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
-import {
-  legacyAgentBindingCredentialAccount,
-  legacyBootstrapCredentialAccount,
-} from './legacy-credential-account.js';
+import { legacyAgentBindingCredentialAccount, legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { BACKUP_KEY_ACCOUNT, BACKUP_KEY_SERVICE } from './backup-archive.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 
-interface CredentialRef { readonly service: string; readonly account: string }
+interface CredentialRef {
+  readonly service: string;
+  readonly account: string;
+}
 interface ExpectedCredential extends CredentialRef {
   readonly verification: 'BOOTSTRAP' | 'BINDING' | 'MODEL' | 'PRESENCE' | 'BACKUP';
   readonly fingerprint: string | null;
@@ -26,8 +26,8 @@ export class LegacyCredentialCensusInvalid extends Error {
 }
 
 const invalid = (detail: string): LegacyCredentialCensusInvalid => new LegacyCredentialCensusInvalid(detail);
-const compare = (left: CredentialRef, right: CredentialRef): number => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service))
-  || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
+const compare = (left: CredentialRef, right: CredentialRef): number =>
+  Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)) || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
 const key = ({ service, account }: CredentialRef): string => `${service}\u0000${account}`;
 
 function strictLegacyIdentity(path: string): { installationId: string; credentialAccounts: CredentialRef[] } {
@@ -36,25 +36,40 @@ function strictLegacyIdentity(path: string): { installationId: string; credentia
     throw invalid('installation identity is not one bounded regular file');
   }
   let parsed: unknown;
-  try { parsed = JSON.parse(readFileSync(path, 'utf8')); } catch { throw invalid('installation identity is not valid JSON'); }
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw invalid('installation identity is not valid JSON');
+  }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('installation identity is not an object');
   const value = parsed as Record<string, unknown>;
-  if (JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(['credentialAccounts', 'installationId', 'schemaVersion'])
-    || value['schemaVersion'] !== 1 || typeof value['installationId'] !== 'string'
-    || !/^[0-9a-f-]{36}$/u.test(value['installationId']) || !Array.isArray(value['credentialAccounts'])) {
+  if (
+    JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(['credentialAccounts', 'installationId', 'schemaVersion']) ||
+    value['schemaVersion'] !== 1 ||
+    typeof value['installationId'] !== 'string' ||
+    !/^[0-9a-f-]{36}$/u.test(value['installationId']) ||
+    !Array.isArray(value['credentialAccounts'])
+  ) {
     throw invalid('installation identity has unknown, missing, or invalid fields');
   }
-  const refs = value['credentialAccounts'].map((candidate): CredentialRef => {
-    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw invalid('credential registry entry is not an object');
-    const ref = candidate as Record<string, unknown>;
-    if (JSON.stringify(Object.keys(ref).sort()) !== JSON.stringify(['account', 'service'])
-      || typeof ref['service'] !== 'string' || typeof ref['account'] !== 'string'
-      || ref['service'].length < 1 || ref['account'].length < 1
-      || Buffer.byteLength(ref['service'], 'utf8') > 512 || Buffer.byteLength(ref['account'], 'utf8') > 512) {
-      throw invalid('credential registry entry is malformed');
-    }
-    return { service: ref['service'], account: ref['account'] };
-  }).sort(compare);
+  const refs = value['credentialAccounts']
+    .map((candidate): CredentialRef => {
+      if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw invalid('credential registry entry is not an object');
+      const ref = candidate as Record<string, unknown>;
+      if (
+        JSON.stringify(Object.keys(ref).sort()) !== JSON.stringify(['account', 'service']) ||
+        typeof ref['service'] !== 'string' ||
+        typeof ref['account'] !== 'string' ||
+        ref['service'].length < 1 ||
+        ref['account'].length < 1 ||
+        Buffer.byteLength(ref['service'], 'utf8') > 512 ||
+        Buffer.byteLength(ref['account'], 'utf8') > 512
+      ) {
+        throw invalid('credential registry entry is malformed');
+      }
+      return { service: ref['service'], account: ref['account'] };
+    })
+    .sort(compare);
   if (refs.some((ref, index) => index > 0 && key(ref) === key(refs[index - 1]!))) throw invalid('credential registry contains a duplicate pair');
   return { installationId: value['installationId'], credentialAccounts: refs };
 }
@@ -82,7 +97,11 @@ export async function censusLegacyCredentials(input: {
   readonly database: SqliteDatabase;
   readonly credentials: SecureCredentialStore;
   readonly hasBackupArchives: boolean;
-}): Promise<{ readonly installationId: string; readonly controlCenterPort: number; readonly refs: readonly CredentialRef[] }> {
+}): Promise<{
+  readonly installationId: string;
+  readonly controlCenterPort: number;
+  readonly refs: readonly CredentialRef[];
+}> {
   const identity = strictLegacyIdentity(input.identityPath);
   const installations = input.database.all<{ installation_id: string; control_center_port: number }>(
     'SELECT installation_id, control_center_port FROM app_installations ORDER BY installation_id',
@@ -101,33 +120,42 @@ export async function censusLegacyCredentials(input: {
      JOIN uc_agent_registrations AS registration ON registration.agent_registration_id = binding.agent_registration_id
      WHERE binding.status = 'active' ORDER BY registration.agent_type`,
   )) {
-    if (row.keychain_account !== legacyAgentBindingCredentialAccount(input.dataDir, row.agent_type)
-      || !/^[0-9a-f]{64}$/u.test(row.secret_hash)) throw invalid(`active ${row.agent_type} binding is not canonically owned`);
+    if (row.keychain_account !== legacyAgentBindingCredentialAccount(input.dataDir, row.agent_type) || !/^[0-9a-f]{64}$/u.test(row.secret_hash))
+      throw invalid(`active ${row.agent_type} binding is not canonically owned`);
     mergeExpected(expected, {
-      service: AGENT_BINDING_CREDENTIAL_SERVICE, account: row.keychain_account,
-      verification: 'BINDING', fingerprint: row.secret_hash,
+      service: AGENT_BINDING_CREDENTIAL_SERVICE,
+      account: row.keychain_account,
+      verification: 'BINDING',
+      fingerprint: row.secret_hash,
     });
   }
   for (const row of input.database.all<{ model_role: string; credential_ref: string; credential_fingerprint: string }>(
     `SELECT model_role, credential_ref, credential_fingerprint FROM uc_cognition_model_profiles
      WHERE credential_ref IS NOT NULL ORDER BY model_role, profile_id`,
   )) {
-    if (!['LLM', 'EMBEDDING', 'RERANKER'].includes(row.model_role)
-      || !/^sha256:[0-9a-f]{64}$/u.test(row.credential_fingerprint)) throw invalid('model credential owner is malformed');
+    if (!['LLM', 'EMBEDDING', 'RERANKER'].includes(row.model_role) || !/^sha256:[0-9a-f]{64}$/u.test(row.credential_fingerprint))
+      throw invalid('model credential owner is malformed');
     mergeExpected(expected, {
       service: modelProfileCredentialService(row.model_role as 'LLM' | 'EMBEDDING' | 'RERANKER'),
-      account: row.credential_ref, verification: 'MODEL', fingerprint: row.credential_fingerprint,
+      account: row.credential_ref,
+      verification: 'MODEL',
+      fingerprint: row.credential_fingerprint,
     });
   }
   for (const row of input.database.all<{ service: string; account: string }>(
     `SELECT service, account FROM uc_credential_cleanup_operations
      WHERE status != 'COMPLETED' ORDER BY service, account`,
-  )) mergeExpected(expected, { ...row, verification: 'PRESENCE', fingerprint: null });
+  ))
+    mergeExpected(expected, { ...row, verification: 'PRESENCE', fingerprint: null });
 
   const backupSecret = await input.credentials.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT);
-  if (backupSecret !== null) mergeExpected(expected, {
-    service: BACKUP_KEY_SERVICE, account: BACKUP_KEY_ACCOUNT, verification: 'BACKUP', fingerprint: null,
-  });
+  if (backupSecret !== null)
+    mergeExpected(expected, {
+      service: BACKUP_KEY_SERVICE,
+      account: BACKUP_KEY_ACCOUNT,
+      verification: 'BACKUP',
+      fingerprint: null,
+    });
   if (input.hasBackupArchives && backupSecret === null) throw invalid('backup archives exist but the canonical backup key is absent');
 
   const refs = [...expected.values()].sort(compare);

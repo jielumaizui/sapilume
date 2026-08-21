@@ -6,10 +6,7 @@ import type {
   CognitionMocNodeDetail,
   CognitionMocNodePage,
 } from './read-model-contract.js';
-import {
-  COGNITION_MOC_CURSOR_MAX_CHARS,
-  COGNITION_MOC_PAGE_LIMIT_MAX,
-} from './read-model-contract.js';
+import { COGNITION_MOC_CURSOR_MAX_CHARS, COGNITION_MOC_PAGE_LIMIT_MAX } from './read-model-contract.js';
 
 type MocNodeKind = CognitionMocNode['nodeKind'];
 type MocRelatedView = 'MEMBERSHIPS' | 'COLLECTION_RELATIONS';
@@ -73,24 +70,24 @@ function isSequence(value: unknown): value is number {
 function decodeNodeCursor(value: string | null): NodeCursor | null {
   if (value === null) return null;
   const cursor = parseCursor(value) as Partial<NodeCursor>;
-  if (cursor.version !== 1 || !isSequence(cursor.highSeq) || !isSequence(cursor.afterSeq)
-    || cursor.afterSeq > cursor.highSeq) {
+  if (cursor.version !== 1 || !isSequence(cursor.highSeq) || !isSequence(cursor.afterSeq) || cursor.afterSeq > cursor.highSeq) {
     throw new CognitionMocCursorInvalid();
   }
   return cursor as NodeCursor;
 }
 
-function decodeRelatedCursor(
-  value: string | null,
-  nodeKind: MocNodeKind,
-  nodeId: string,
-  view: MocRelatedView,
-): RelatedCursor | null {
+function decodeRelatedCursor(value: string | null, nodeKind: MocNodeKind, nodeId: string, view: MocRelatedView): RelatedCursor | null {
   if (value === null) return null;
   const cursor = parseCursor(value) as Partial<RelatedCursor>;
-  if (cursor.version !== 1 || !isSequence(cursor.highSeq) || !isSequence(cursor.afterSeq)
-    || cursor.afterSeq > cursor.highSeq || cursor.nodeKind !== nodeKind
-    || cursor.nodeId !== nodeId || cursor.view !== view) {
+  if (
+    cursor.version !== 1 ||
+    !isSequence(cursor.highSeq) ||
+    !isSequence(cursor.afterSeq) ||
+    cursor.afterSeq > cursor.highSeq ||
+    cursor.nodeKind !== nodeKind ||
+    cursor.nodeId !== nodeId ||
+    cursor.view !== view
+  ) {
     throw new CognitionMocCursorInvalid();
   }
   return cursor as RelatedCursor;
@@ -248,9 +245,7 @@ export class CognitionMocReadModel {
   nodes(input: { readonly limit: number; readonly cursor: string | null }): CognitionMocNodePage {
     requireLimit(input.limit);
     const cursor = decodeNodeCursor(input.cursor);
-    const currentHighSeq = this.db.get<{ high: number }>(
-      'SELECT COALESCE(MAX(page_seq), 0) AS high FROM app_cognition_moc_nodes',
-    )!.high;
+    const currentHighSeq = this.db.get<{ high: number }>('SELECT COALESCE(MAX(page_seq), 0) AS high FROM app_cognition_moc_nodes')!.high;
     if (cursor !== null && cursor.highSeq > currentHighSeq) throw new CognitionMocCursorInvalid();
     const highSeq = cursor?.highSeq ?? currentHighSeq;
     const afterSeq = cursor?.afterSeq ?? 0;
@@ -266,9 +261,7 @@ export class CognitionMocReadModel {
     const visible = rows.slice(0, input.limit);
     return {
       nodes: visible.map(nodeFromRow),
-      nextCursor: rows.length > input.limit
-        ? encodeCursor({ version: 1, highSeq, afterSeq: visible.at(-1)!.page_seq })
-        : null,
+      nextCursor: rows.length > input.limit ? encodeCursor({ version: 1, highSeq, afterSeq: visible.at(-1)!.page_seq }) : null,
     };
   }
 
@@ -283,9 +276,7 @@ export class CognitionMocReadModel {
     const node = this.node(input.nodeKind, input.nodeId);
     if (node === null) return null;
     const memberships = this.memberships(input, input.limit);
-    const collectionRelations = input.nodeKind === 'COLLECTION'
-      ? this.collectionRelations(input, input.limit)
-      : { rows: [], nextCursor: null };
+    const collectionRelations = input.nodeKind === 'COLLECTION' ? this.collectionRelations(input, input.limit) : { rows: [], nextCursor: null };
     return { node, memberships, collectionRelations };
   }
 
@@ -325,12 +316,7 @@ export class CognitionMocReadModel {
     },
     limit: number,
   ): CognitionMocNodeDetail['memberships'] {
-    const cursor = decodeRelatedCursor(
-      input.membershipCursor,
-      input.nodeKind,
-      input.nodeId,
-      'MEMBERSHIPS',
-    );
+    const cursor = decodeRelatedCursor(input.membershipCursor, input.nodeKind, input.nodeId, 'MEMBERSHIPS');
     const currentHighSeq = this.db.get<{ high: number }>(
       `SELECT COALESCE(MAX(membership_seq), 0) AS high
        FROM app_cognition_moc_memberships WHERE node_kind=? AND node_id=?`,
@@ -358,16 +344,17 @@ export class CognitionMocReadModel {
     const visible = rows.slice(0, limit);
     return {
       rows: visible.map(({ membershipSeq: _, ...membership }) => membership),
-      nextCursor: rows.length > limit
-        ? encodeCursor({
-          version: 1,
-          nodeKind: input.nodeKind,
-          nodeId: input.nodeId,
-          view: 'MEMBERSHIPS',
-          highSeq,
-          afterSeq: visible.at(-1)!.membershipSeq,
-        })
-        : null,
+      nextCursor:
+        rows.length > limit
+          ? encodeCursor({
+              version: 1,
+              nodeKind: input.nodeKind,
+              nodeId: input.nodeId,
+              view: 'MEMBERSHIPS',
+              highSeq,
+              afterSeq: visible.at(-1)!.membershipSeq,
+            })
+          : null,
     };
   }
 
@@ -379,12 +366,7 @@ export class CognitionMocReadModel {
     },
     limit: number,
   ): CognitionMocNodeDetail['collectionRelations'] {
-    const cursor = decodeRelatedCursor(
-      input.collectionRelationCursor,
-      input.nodeKind,
-      input.nodeId,
-      'COLLECTION_RELATIONS',
-    );
+    const cursor = decodeRelatedCursor(input.collectionRelationCursor, input.nodeKind, input.nodeId, 'COLLECTION_RELATIONS');
     const currentHighSeq = this.db.get<{ high: number }>(
       `SELECT MAX(high) AS high FROM (
          SELECT COALESCE(MAX(edge_seq), 0) AS high
@@ -429,16 +411,17 @@ export class CognitionMocReadModel {
     const visible = rows.slice(0, limit);
     return {
       rows: visible.map(({ edgeSeq: _, ...relation }) => relation),
-      nextCursor: rows.length > limit
-        ? encodeCursor({
-          version: 1,
-          nodeKind: input.nodeKind,
-          nodeId: input.nodeId,
-          view: 'COLLECTION_RELATIONS',
-          highSeq,
-          afterSeq: visible.at(-1)!.edgeSeq,
-        })
-        : null,
+      nextCursor:
+        rows.length > limit
+          ? encodeCursor({
+              version: 1,
+              nodeKind: input.nodeKind,
+              nodeId: input.nodeId,
+              view: 'COLLECTION_RELATIONS',
+              highSeq,
+              afterSeq: visible.at(-1)!.edgeSeq,
+            })
+          : null,
     };
   }
 }

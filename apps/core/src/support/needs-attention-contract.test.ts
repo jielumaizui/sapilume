@@ -3,9 +3,7 @@ import { NEEDS_ATTENTION_CODES, NEEDS_ATTENTION_REGISTRY } from './needs-attenti
 
 describe('needs-attention code registry', () => {
   it('has a bilingual title, impact and action for every producible code', () => {
-    expect(Object.keys(NEEDS_ATTENTION_REGISTRY).sort()).toEqual(
-      [...NEEDS_ATTENTION_CODES].sort(),
-    );
+    expect(Object.keys(NEEDS_ATTENTION_REGISTRY).sort()).toEqual([...NEEDS_ATTENTION_CODES].sort());
     for (const code of NEEDS_ATTENTION_CODES) {
       const entry = NEEDS_ATTENTION_REGISTRY[code];
       for (const locale of ['zh', 'en'] as const) {

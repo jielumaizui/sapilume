@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildProfileSmokeRequest,
-  type CognitionModelRequest,
-} from '../../modules/cognition/cognition-model-port.js';
+import { buildProfileSmokeRequest, type CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
 
@@ -19,17 +16,25 @@ describe('OpenAI-compatible consolidation contract', () => {
       outputBudgetTokens: 1_024,
       transport: async (_url, init) => {
         sent = JSON.parse(init.body) as Record<string, unknown>;
-        return new Response(JSON.stringify({
-          model: 'qwen3-synthetic',
-          choices: [{
-            message: { content: JSON.stringify({
-              interpretations: [],
-              consolidationJudgment: {
-                decision: 'NO_CHANGE', reasonCode: 'HEADS_ALREADY_COHERENT',
+        return new Response(
+          JSON.stringify({
+            model: 'qwen3-synthetic',
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    interpretations: [],
+                    consolidationJudgment: {
+                      decision: 'NO_CHANGE',
+                      reasonCode: 'HEADS_ALREADY_COHERENT',
+                    },
+                  }),
+                },
               },
-            }) },
-          }],
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
       },
     });
     const request: CognitionModelRequest = {
@@ -46,16 +51,19 @@ describe('OpenAI-compatible consolidation contract', () => {
       signal: new AbortController().signal,
     });
     expect(result.batch).toMatchObject({
-      interpretations: [], consolidationJudgment: { decision: 'NO_CHANGE' },
+      interpretations: [],
+      consolidationJudgment: { decision: 'NO_CHANGE' },
     });
     const messages = sent!['messages'] as Array<{ role: string; content: string }>;
     expect(messages[0]?.content).toContain('never claim that a current head was written or merged');
     expect(JSON.parse(messages[1]!.content)).toMatchObject({
       consolidationRevisionIds: ['cognition-r1', 'cognition-r2'],
     });
-    const schema = ((sent!['response_format'] as {
-      json_schema: { schema: Record<string, unknown> };
-    }).json_schema.schema);
+    const schema = (
+      sent!['response_format'] as {
+        json_schema: { schema: Record<string, unknown> };
+      }
+    ).json_schema.schema;
     expect(schema['required']).toContain('consolidationJudgment');
     expect((schema['properties'] as Record<string, unknown>)['windowContentResult']).toBeUndefined();
   });

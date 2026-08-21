@@ -29,16 +29,20 @@ export function buildFailureProjection(input: {
       'source-connector-inbox',
       summary === null
         ? null
-        : `${summary.count} accepted event(s) failed; latest ${summary.latestEventKind} exhausted ${summary.latestAttempts} attempts (${summary.latestErrorCode})`,
+        : [
+            `${summary.count} accepted event(s) failed;`,
+            `latest ${summary.latestEventKind} exhausted ${summary.latestAttempts} attempts (${summary.latestErrorCode})`,
+          ].join(' '),
     );
   };
-  const exactQuote = () => input.needsAttention.synchronize(
-    'BACKGROUND_WORK_FAILED',
-    'source-exact-quote-index',
-    input.sourceRepository.exactQuoteIndex.readiness() === 'FAILED'
-      ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
-      : null,
-  );
+  const exactQuote = () =>
+    input.needsAttention.synchronize(
+      'BACKGROUND_WORK_FAILED',
+      'source-exact-quote-index',
+      input.sourceRepository.exactQuoteIndex.readiness() === 'FAILED'
+        ? 'Source exact quote indexing has terminally failed and exact targeting is unavailable'
+        : null,
+    );
   const history = () => {
     const failures = input.sourceEvidence.conversationHistory.failedHistoryImportOperations();
     const latest = failures.at(-1);
@@ -54,9 +58,7 @@ export function buildFailureProjection(input: {
     try {
       synchronize();
     } catch (error) {
-      process.stderr.write(
-        `[sapilume] ${owner} failure projection failed (${supportErrorCode(error)})\n`,
-      );
+      process.stderr.write(`[sapilume] ${owner} failure projection failed (${supportErrorCode(error)})\n`);
     }
   };
   return {

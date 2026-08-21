@@ -1,8 +1,5 @@
-import { useEffect, useState } from 'react';
-import type {
-  PortableArchivePreview,
-  PortableArchiveStatus,
-} from '@sapilume/core/control-center/portable-archive-contract';
+import { useCallback, useEffect, useState } from 'react';
+import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { commandErrorText } from '../../api/command-error';
 import { portableArchiveClient } from '../../api/portable-archive-client';
@@ -45,7 +42,12 @@ function terminalIsSuccess(status: PortableArchiveStatus): boolean {
   return status.state === 'COMPLETED';
 }
 
-function ArchiveFacts({ preview, locale, receipt = false, completedAtMs = null }: {
+function ArchiveFacts({
+  preview,
+  locale,
+  receipt = false,
+  completedAtMs = null,
+}: {
   readonly preview: PortableArchivePreview;
   readonly locale: Locale;
   readonly receipt?: boolean | undefined;
@@ -62,23 +64,46 @@ function ArchiveFacts({ preview, locale, receipt = false, completedAtMs = null }
   ] as const;
   return (
     <div className={receipt ? styles.receiptFacts : undefined} data-testid={receipt ? 'portable-archive-receipt-facts' : undefined}>
-      <p>{t('portableArchiveFormat', locale)}: {preview.format} v{preview.formatVersion}</p>
-      <p>{t('portableArchiveItems', locale).replace('{count}', String(preview.totalItems))} · {t('portableArchiveBytes', locale).replace('{bytes}', String(preview.totalBytes))}</p>
+      <p>
+        {t('portableArchiveFormat', locale)}: {preview.format} v{preview.formatVersion}
+      </p>
+      <p>
+        {t('portableArchiveItems', locale).replace('{count}', String(preview.totalItems))} ·{' '}
+        {t('portableArchiveBytes', locale).replace('{bytes}', String(preview.totalBytes))}
+      </p>
       <p>{t('portableArchiveContentFiles', locale).replace('{count}', String(preview.contentFileCount))}</p>
-      <p>{t('portableArchiveCut', locale)}: <code>{preview.cutDigest}</code></p>
-      {receipt ? null : <p>{t('portableArchiveExpiresAt', locale)}: {expiry.dateTime === null
-        ? expiry.text
-        : <time dateTime={expiry.dateTime}>{expiry.text}</time>}</p>}
-      {receipt && completion !== null ? <p>{t('portableArchiveCompletedAt', locale)}: {completion.dateTime === null
-        ? completion.text
-        : <time dateTime={completion.dateTime}>{completion.text}</time>}</p> : null}
+      <p>
+        {t('portableArchiveCut', locale)}: <code>{preview.cutDigest}</code>
+      </p>
+      {receipt ? null : (
+        <p>
+          {t('portableArchiveExpiresAt', locale)}: {expiry.dateTime === null ? expiry.text : <time dateTime={expiry.dateTime}>{expiry.text}</time>}
+        </p>
+      )}
+      {receipt && completion !== null ? (
+        <p>
+          {t('portableArchiveCompletedAt', locale)}:{' '}
+          {completion.dateTime === null ? completion.text : <time dateTime={completion.dateTime}>{completion.text}</time>}
+        </p>
+      ) : null}
       <strong>{t('portableArchiveOwners', locale)}</strong>
-      <ul>{preview.owners.map((owner) => <li key={owner.ownerId}>
-        {t('portableArchiveOwnerSummary', locale).replace('{owner}', owner.ownerId).replace('{count}', String(owner.recordCount))}
-        {' · '}{t('portableArchiveBytes', locale).replace('{bytes}', String(owner.logicalBytes))}
-      </li>)}</ul>
+      <ul>
+        {preview.owners.map((owner) => (
+          <li key={owner.ownerId}>
+            {t('portableArchiveOwnerSummary', locale).replace('{owner}', owner.ownerId).replace('{count}', String(owner.recordCount))}
+            {' · '}
+            {t('portableArchiveBytes', locale).replace('{bytes}', String(owner.logicalBytes))}
+          </li>
+        ))}
+      </ul>
       <strong>{t('portableArchiveExclusions', locale)}</strong>
-      <ul>{exclusions.map(([label, value]) => <li key={label}>{label} <code>{value}</code></li>)}</ul>
+      <ul>
+        {exclusions.map(([label, value]) => (
+          <li key={label}>
+            {label} <code>{value}</code>
+          </li>
+        ))}
+      </ul>
       {receipt ? null : <p>{t('portableArchiveLimits', locale)}</p>}
     </div>
   );
@@ -96,7 +121,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
   const [failure, setFailure] = useState<unknown>(null);
   const running = status !== null && active(status.state) && !reconciliationNeeded;
 
-  const reconcileStatus = async (operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatus | null> => {
+  const reconcileStatus = useCallback(async (operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatus | null> => {
     if (signal?.aborted) return null;
     setReconciling(true);
     setFailure(null);
@@ -104,9 +129,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     try {
       for (let attempt = 0; attempt < RETRIEVAL_ATTEMPTS; attempt += 1) {
         try {
-          const response = signal === undefined
-            ? await portableArchiveClient.status(operationId)
-            : await portableArchiveClient.status(operationId, signal);
+          const response = signal === undefined ? await portableArchiveClient.status(operationId) : await portableArchiveClient.status(operationId, signal);
           const next = response.status;
           if (signal?.aborted) return null;
           setStatus(next);
@@ -123,7 +146,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     } finally {
       if (!signal?.aborted) setReconciling(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!running || preview === null) return;
@@ -134,7 +157,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         const next = (await portableArchiveClient.status(preview.operationId, controller.signal)).status;
         setStatus(next);
         if (active(next.state) && !controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) {
           const recovered = await reconcileStatus(preview.operationId, controller.signal);
           if (recovered !== null && active(recovered.state) && !controller.signal.aborted) {
@@ -148,7 +171,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
       controller.abort();
       if (timer !== null) clearTimeout(timer);
     };
-  }, [preview, running]);
+  }, [preview, reconcileStatus, running]);
 
   const reset = (): void => {
     setDestinationPath('');
@@ -182,11 +205,15 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     const submittedPassphrase = passphrase;
     setPassphrase('');
     try {
-      setStatus((await portableArchiveClient.start({
-        operationId: preview.operationId,
-        passphrase: submittedPassphrase,
-        destinationPath,
-      })).status);
+      setStatus(
+        (
+          await portableArchiveClient.start({
+            operationId: preview.operationId,
+            passphrase: submittedPassphrase,
+            destinationPath,
+          })
+        ).status,
+      );
     } catch (error) {
       if (error instanceof ApiRequestTimeout && error.outcomeMayBeCommitted) {
         await reconcileStatus(preview.operationId);
@@ -210,8 +237,12 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     }
   };
 
-  const terminal = status?.state === 'COMPLETED' || status?.state === 'CANCELLED'
-    || status?.state === 'EXPIRED' || status?.state === 'FAILED' || status?.state === 'CLEANUP_PENDING';
+  const terminal =
+    status?.state === 'COMPLETED' ||
+    status?.state === 'CANCELLED' ||
+    status?.state === 'EXPIRED' ||
+    status?.state === 'FAILED' ||
+    status?.state === 'CLEANUP_PENDING';
 
   return (
     <section className={management.card} aria-labelledby="portable-archive-heading" data-testid="portable-archive-panel">
@@ -222,7 +253,13 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
       </div>
 
       {preview === null ? (
-        <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void createPreview(); }}>
+        <form
+          className={styles.form}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void createPreview();
+          }}
+        >
           <label>
             <span>{t('portableArchiveDestination', locale)}</span>
             <input
@@ -240,7 +277,14 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
       ) : null}
 
       {preview !== null && status === null && !reconciliationNeeded ? (
-        <form className={styles.preview} data-testid="portable-archive-preview" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+        <form
+          className={styles.preview}
+          data-testid="portable-archive-preview"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
           <ArchiveFacts preview={preview} locale={locale} />
           <label htmlFor="portable-archive-passphrase">
             <span>{t('portableArchivePassphrase', locale)}</span>
@@ -258,8 +302,12 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
           <span id="portable-archive-passphrase-hint" className={styles.hint}>
             {t('portableArchivePassphraseHint', locale)}
           </span>
-          <button type="submit" className="primary">{t('portableArchiveConfirm', locale)}</button>
-          <button type="button" onClick={() => void cancel()}>{t('portableArchiveCancel', locale)}</button>
+          <button type="submit" className="primary">
+            {t('portableArchiveConfirm', locale)}
+          </button>
+          <button type="button" onClick={() => void cancel()}>
+            {t('portableArchiveCancel', locale)}
+          </button>
         </form>
       ) : null}
 
@@ -274,21 +322,33 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
 
       {running && status !== null ? (
         <div className={styles.progress} role="status" aria-live="polite" data-testid="portable-archive-progress">
-          <span id="portable-archive-progress-label">{t('portableArchiveWorking', locale)} · {activeStateText(status, locale)}</span>
+          <span id="portable-archive-progress-label">
+            {t('portableArchiveWorking', locale)} · {activeStateText(status, locale)}
+          </span>
           <progress aria-labelledby="portable-archive-progress-label" max={Math.max(1, status.totalItems)} value={status.completedItems} />
-          {status.state === 'ENCRYPTING' ? <button type="button" onClick={() => void cancel()}>{t('portableArchiveCancel', locale)}</button> : null}
+          {status.state === 'ENCRYPTING' ? (
+            <button type="button" onClick={() => void cancel()}>
+              {t('portableArchiveCancel', locale)}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
       {terminal && status !== null ? (
         <div className={`${styles.result} ${terminalIsSuccess(status) ? styles.resultSuccess : styles.resultAttention}`} data-testid="portable-archive-result">
           <p role="status">{terminalMessage(status, locale)}</p>
-          {status.archive === null ? null : <p><code>{status.archive.sha256}</code> · {t('portableArchiveBytes', locale).replace('{bytes}', String(status.archive.bytes))}</p>}
+          {status.archive === null ? null : (
+            <p>
+              <code>{status.archive.sha256}</code> · {t('portableArchiveBytes', locale).replace('{bytes}', String(status.archive.bytes))}
+            </p>
+          )}
           {preview?.operationId === status.operationId ? <ArchiveFacts preview={preview} locale={locale} receipt completedAtMs={status.completedAtMs} /> : null}
-          {status.state !== 'CLEANUP_PENDING' && status.cleanupState === 'CLEANUP_PENDING'
-            ? <p className={styles.cleanupRepair}>{t('portableArchiveCleanupRepair', locale)}</p>
-            : null}
-          <button type="button" onClick={reset}>{t('portableArchiveAgain', locale)}</button>
+          {status.state !== 'CLEANUP_PENDING' && status.cleanupState === 'CLEANUP_PENDING' ? (
+            <p className={styles.cleanupRepair}>{t('portableArchiveCleanupRepair', locale)}</p>
+          ) : null}
+          <button type="button" onClick={reset}>
+            {t('portableArchiveAgain', locale)}
+          </button>
         </div>
       ) : null}
 

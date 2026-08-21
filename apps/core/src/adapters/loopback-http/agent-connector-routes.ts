@@ -17,10 +17,7 @@ import {
   AgentConnectorStatusResponseSchema,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
-import {
-  AgentBindingInvalid,
-  LocalAgentGatewayNotSynced,
-} from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 
 interface AgentConnectorRouteOptions {
   readonly connectorBootstrapCredential: string;
@@ -31,12 +28,7 @@ interface AgentConnectorRouteContext {
   readonly app: FastifyInstance;
   readonly options: AgentConnectorRouteOptions;
   readonly requestSignal: (request: FastifyRequest) => AbortSignal;
-  readonly sendError: (
-    reply: FastifyReply,
-    statusCode: number,
-    code: string,
-    details?: Record<string, unknown>,
-  ) => FastifyReply;
+  readonly sendError: (reply: FastifyReply, statusCode: number, code: string, details?: Record<string, unknown>) => FastifyReply;
 }
 
 function bindingSecret(request: FastifyRequest): string | undefined {
@@ -48,12 +40,7 @@ function bindingSecret(request: FastifyRequest): string | undefined {
  * The shared vNext route family. It resolves a registered adapter by the
  * payload's build-time AgentTypeId and has no Agent-specific branch.
  */
-export function registerAgentConnectorRoutes({
-  app,
-  options,
-  requestSignal,
-  sendError,
-}: AgentConnectorRouteContext): void {
+export function registerAgentConnectorRoutes({ app, options, requestSignal, sendError }: AgentConnectorRouteContext): void {
   const checkContractVersion = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const version = request.headers['x-sapilume-contract-version'];
     const provided = Array.isArray(version) ? version[0] : version;
@@ -129,9 +116,7 @@ export function registerAgentConnectorRoutes({
     const connector = connectorFor(parsed.data.agentType, reply);
     if (connector === null) return;
     try {
-      return AgentConnectorPreflightResponseSchema.parse(
-        await connector.exchangePreflight(parsed.data, bindingSecret(request)),
-      );
+      return AgentConnectorPreflightResponseSchema.parse(await connector.exchangePreflight(parsed.data, bindingSecret(request)));
     } catch (error) {
       return handleError(error, reply);
     }
@@ -144,9 +129,7 @@ export function registerAgentConnectorRoutes({
     const connector = connectorFor(parsed.data.agentType, reply);
     if (connector === null) return;
     try {
-      return AgentConnectorAcceptanceSchema.parse(
-        await connector.exchangeEvent(parsed.data, bindingSecret(request)),
-      );
+      return AgentConnectorAcceptanceSchema.parse(await connector.exchangeEvent(parsed.data, bindingSecret(request)));
     } catch (error) {
       return handleError(error, reply);
     }
@@ -159,9 +142,7 @@ export function registerAgentConnectorRoutes({
     const connector = connectorFor(parsed.data.agentType, reply);
     if (connector === null) return;
     try {
-      return AgentConnectorContextDeliveryResponseSchema.parse(
-        await connector.deliverContext(parsed.data, bindingSecret(request), requestSignal(request)),
-      );
+      return AgentConnectorContextDeliveryResponseSchema.parse(await connector.deliverContext(parsed.data, bindingSecret(request), requestSignal(request)));
     } catch (error) {
       return handleError(error, reply);
     }
@@ -174,9 +155,7 @@ export function registerAgentConnectorRoutes({
     const connector = connectorFor(parsed.data.agentType, reply);
     if (connector === null) return;
     try {
-      return AgentConnectorContextDeliveryResponseSchema.parse(
-        await connector.replayContext(parsed.data, bindingSecret(request)),
-      );
+      return AgentConnectorContextDeliveryResponseSchema.parse(await connector.replayContext(parsed.data, bindingSecret(request)));
     } catch (error) {
       return handleError(error, reply);
     }

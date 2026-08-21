@@ -1,9 +1,6 @@
 import Fastify, { type FastifyReply } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
-  agentConnectorCapabilityFingerprint,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
 
@@ -67,16 +64,13 @@ function connector(): AgentConnectorPort {
   };
 }
 
-function app(
-  port: AgentConnectorPort = connector(),
-  requestSignal: () => AbortSignal = () => new AbortController().signal,
-) {
+function app(port: AgentConnectorPort = connector(), requestSignal: () => AbortSignal = () => new AbortController().signal) {
   const instance = Fastify();
   registerAgentConnectorRoutes({
     app: instance,
     options: {
       connectorBootstrapCredential: 'bootstrap-secret',
-      connectorFor: (requestedAgentType) => requestedAgentType === agentType ? port : null,
+      connectorFor: (requestedAgentType) => (requestedAgentType === agentType ? port : null),
     },
     requestSignal,
     sendError: (reply: FastifyReply, statusCode, code) => reply.code(statusCode).send({ error: { code } }),

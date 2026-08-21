@@ -10,10 +10,20 @@ interface CubeCoordinate {
 }
 
 const RING_SIDE_ORIGINS = [
-  [-1, 1], [0, 1], [1, 0], [1, -1], [0, -1], [-1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, 0],
 ] as const;
 const RING_SIDE_DIRECTIONS = [
-  [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1],
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, 0],
+  [-1, 1],
+  [0, 1],
 ] as const;
 
 /** Stable clockwise axial spiral. Position zero is the origin. */
@@ -60,19 +70,11 @@ function coordinateKey(coordinate: AxialCoordinate): string {
  * endpoints. Long display paths are evenly sampled instead of exploring a
  * rectangle or allocating BFS parent state.
  */
-export function shortestHivePath(
-  from: AxialCoordinate,
-  to: AxialCoordinate,
-  maxPoints = 256,
-): readonly AxialCoordinate[] {
+export function shortestHivePath(from: AxialCoordinate, to: AxialCoordinate, maxPoints = 256): readonly AxialCoordinate[] {
   if (!Number.isSafeInteger(maxPoints) || maxPoints < 2) throw new Error('invalid Hive path budget');
   const start = axialToCube(from);
   const end = axialToCube(to);
-  const distance = Math.max(
-    Math.abs(start.x - end.x),
-    Math.abs(start.y - end.y),
-    Math.abs(start.z - end.z),
-  );
+  const distance = Math.max(Math.abs(start.x - end.x), Math.abs(start.y - end.y), Math.abs(start.z - end.z));
   if (distance === 0) return [from];
   const segments = Math.min(distance, maxPoints - 1);
   const path: AxialCoordinate[] = [];

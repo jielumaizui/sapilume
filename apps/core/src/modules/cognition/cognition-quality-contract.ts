@@ -10,18 +10,9 @@ export const COGNITION_QUALITY_FINDING_KINDS = [
   'CONSOLIDATION_FAILURE',
 ] as const;
 export type CognitionQualityFindingKind = (typeof COGNITION_QUALITY_FINDING_KINDS)[number];
-export const COGNITION_QUALITY_OBJECT_KINDS = [
-  'COVERAGE_SEGMENT',
-  'RELATION',
-  'COGNITION_REVISION',
-  'COGNITION_OPERATION',
-] as const;
+export const COGNITION_QUALITY_OBJECT_KINDS = ['COVERAGE_SEGMENT', 'RELATION', 'COGNITION_REVISION', 'COGNITION_OPERATION'] as const;
 export type CognitionQualityObjectKind = (typeof COGNITION_QUALITY_OBJECT_KINDS)[number];
-export type CognitionFreshnessStatus =
-  | 'FRESH'
-  | 'REVIEW_SCHEDULED'
-  | 'NEEDS_ATTENTION'
-  | 'EXPIRED';
+export type CognitionFreshnessStatus = 'FRESH' | 'REVIEW_SCHEDULED' | 'NEEDS_ATTENTION' | 'EXPIRED';
 
 export interface CognitionQualityFinding {
   readonly findingKey: string;
@@ -39,9 +30,7 @@ export interface CognitionQualityFinding {
 
 const QUALITY_FINDING_OWNER_OBJECT_ID = /^([0-9a-f]{64}):(0|[1-9][0-9]*)$/u;
 
-export function qualityFindingOwnerObjectId(
-  finding: Pick<CognitionQualityFinding, 'findingKey' | 'version'>,
-): string {
+export function qualityFindingOwnerObjectId(finding: Pick<CognitionQualityFinding, 'findingKey' | 'version'>): string {
   return `${finding.findingKey}:${finding.version}`;
 }
 
@@ -52,9 +41,7 @@ export function parseQualityFindingOwnerObjectId(value: string): {
   const match = QUALITY_FINDING_OWNER_OBJECT_ID.exec(value);
   if (match === null) return null;
   const findingVersion = Number(match[2]);
-  return Number.isSafeInteger(findingVersion) && findingVersion >= 1
-    ? { findingKey: match[1]!, findingVersion }
-    : null;
+  return Number.isSafeInteger(findingVersion) && findingVersion >= 1 ? { findingKey: match[1]!, findingVersion } : null;
 }
 
 export interface CognitionQualityView {
@@ -73,10 +60,7 @@ export interface CognitionQualitySummary {
 }
 
 export function cognitionFreshness(
-  summary: Pick<
-    CognitionQualitySummary,
-    'openFindingCount' | 'firstActiveFromMs' | 'firstTemporalReviewAtMs'
-  >,
+  summary: Pick<CognitionQualitySummary, 'openFindingCount' | 'firstActiveFromMs' | 'firstTemporalReviewAtMs'>,
   evaluatedAtMs: number,
 ): CognitionFreshnessStatus {
   if (summary.firstTemporalReviewAtMs !== null && summary.firstTemporalReviewAtMs <= evaluatedAtMs) {

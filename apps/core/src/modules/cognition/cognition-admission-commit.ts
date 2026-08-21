@@ -2,16 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { CognitionStateCorrupt } from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionType } from './cognition-domain-contract.js';
-import type {
-  AdmittedInterpretation,
-  ProposalDecisionMerged,
-} from './cognition-orchestration-internals.js';
+import type { AdmittedInterpretation, ProposalDecisionMerged } from './cognition-orchestration-internals.js';
 import { digestOfStatement } from './cognition-orchestration-internals.js';
-import type {
-  CognitionOperationRecord,
-  CognitionProposalRecord,
-  CognitionRepository,
-} from './cognition-persistence-contract.js';
+import type { CognitionOperationRecord, CognitionProposalRecord, CognitionRepository } from './cognition-persistence-contract.js';
 
 /** Converges one admitted identity through the existing Proposal owner. */
 export function commitCognitionProposal(input: {
@@ -24,11 +17,7 @@ export function commitCognitionProposal(input: {
   readonly nowMs: number;
 }): string {
   if (input.existing !== null) {
-    input.repository.commitExistingProposal(
-      input.existing.proposalId,
-      input.cognitionId,
-      input.nowMs,
-    );
+    input.repository.commitExistingProposal(input.existing.proposalId, input.cognitionId, input.nowMs);
     return input.existing.proposalId;
   }
   const proposalId = randomUUID();

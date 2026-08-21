@@ -22,6 +22,12 @@ const SAMPLES = 5;
 const PASSPHRASE = 'portable restore performance passphrase';
 const SERVICE_DEFINITION = 'portable-restore-performance-service-v1';
 const SERVICE_DEFINITION_DIGEST = createHash('sha256').update(SERVICE_DEFINITION).digest('hex');
+const THRESHOLD_RATIONALE = [
+  'Locked Node 24 calibration on the 1000-Source plus 64-KiB D whole-corpus path measured',
+  'preview p95 591.383 ms, confirm through rebuild p95 1552.664 ms, activation p95 35.026 ms,',
+  'total p95 2156.954 ms, and peak RSS 593494016 bytes. Frozen budgets retain bounded OS and',
+  'filesystem jitter headroom without changing the corpus or omitting derived-state and terminal activation proof.',
+].join(' ');
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '../../..');
 const BUDGETS = Object.freeze({
   previewAuthenticationP95Ms: 900,
@@ -44,17 +50,37 @@ class OwnedService implements CoreServiceController {
 
   constructor(readonly definitionPath: string) {}
 
-  renderDefinition(_descriptor: CoreServiceDescriptor): string { return SERVICE_DEFINITION; }
-  readInstalledDefinition(): string { return SERVICE_DEFINITION; }
-  install(): Promise<void> { return Promise.resolve(); }
-  kickstart(): Promise<void> { return Promise.resolve(); }
-  unload(): Promise<void> { return Promise.resolve(); }
+  renderDefinition(_descriptor: CoreServiceDescriptor): string {
+    return SERVICE_DEFINITION;
+  }
+  readInstalledDefinition(): string {
+    return SERVICE_DEFINITION;
+  }
+  install(): Promise<void> {
+    return Promise.resolve();
+  }
+  kickstart(): Promise<void> {
+    return Promise.resolve();
+  }
+  unload(): Promise<void> {
+    return Promise.resolve();
+  }
   removeDefinition(): void {}
-  uninstall(): Promise<void> { return Promise.resolve(); }
-  isLoaded(): Promise<boolean> { return Promise.resolve(true); }
-  loadedPid(): Promise<number> { return Promise.resolve(process.pid); }
-  ownsRuntime(): Promise<boolean> { return Promise.resolve(true); }
-  uninstallRecoveryAction(): string { return 'portable-restore-performance'; }
+  uninstall(): Promise<void> {
+    return Promise.resolve();
+  }
+  isLoaded(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  loadedPid(): Promise<number> {
+    return Promise.resolve(process.pid);
+  }
+  ownsRuntime(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+  uninstallRecoveryAction(): string {
+    return 'portable-restore-performance';
+  }
 }
 
 function percentile(values: readonly number[], quantile: number): number {
@@ -77,11 +103,7 @@ function commit(): string {
   return value;
 }
 
-function transition(
-  fixture: ReturnType<typeof createPortableRestoreFixture>,
-  name: StableLauncherTransition,
-  attemptId?: string,
-): void {
+function transition(fixture: ReturnType<typeof createPortableRestoreFixture>, name: StableLauncherTransition, attemptId?: string): void {
   const current = fixture.lifecycleStore.read();
   if (current === null) throw new Error('portable restore lifecycle disappeared');
   fixture.lifecycleStore.compareAndSwap(current.launcherControl.storeRevision, fixture.baton, (payload) => ({
@@ -139,7 +161,10 @@ describe('P2-06D portable restore performance', () => {
         if (serviceRef === null || serviceRef === undefined) throw new Error('portable restore service owner is absent');
         const service = new OwnedService(serviceRef.definitionPath);
         const serviceDescriptor: CoreServiceDescriptor = {
-          programArguments: [], environment: {}, stdoutPath: '', stderrPath: '',
+          programArguments: [],
+          environment: {},
+          stdoutPath: '',
+          stderrPath: '',
         };
         writeFileSync(fixture.archivePath, archive, { mode: 0o600 });
 
@@ -165,8 +190,8 @@ describe('P2-06D portable restore performance', () => {
         const confirmationValidationRestoreRebuildHandoffMs = performance.now() - confirmationStarted;
         const prepared = fixture.lifecycleStore.read();
         const targetPair = prepared?.launcherControl.launcherView?.targetPair;
-        if (prepared?.coordinatorPayload.currentOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION'
-          || targetPair === undefined) throw new Error('portable restore did not produce one lifecycle handoff');
+        if (prepared?.coordinatorPayload.currentOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION' || targetPair === undefined)
+          throw new Error('portable restore did not produce one lifecycle handoff');
         const restored = openDatabase(join(targetPair.dataDir, 'sapilume.db'), 5_000);
         try {
           if (restored.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources')?.count !== CANONICAL_SOURCES) {
@@ -197,8 +222,11 @@ describe('P2-06D portable restore performance', () => {
         });
         const activationMs = performance.now() - activationStarted;
         const completed = fixture.lifecycleStore.read();
-        if (!activated || completed?.coordinatorPayload.currentOperation !== null
-          || completed.coordinatorPayload.terminalReceipts.at(-1)?.outcome !== 'COMPLETED') {
+        if (
+          !activated ||
+          completed?.coordinatorPayload.currentOperation !== null ||
+          completed.coordinatorPayload.terminalReceipts.at(-1)?.outcome !== 'COMPLETED'
+        ) {
           throw new Error('portable restore activation did not reach one terminal owner');
         }
         return {
@@ -217,9 +245,7 @@ describe('P2-06D portable restore performance', () => {
     for (let sample = 0; sample < SAMPLES; sample += 1) samples.push(await run(WARMUPS + sample));
     peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss());
     const previewAuthentication = summarize(samples, 'previewAuthenticationMs');
-    const confirmationValidationRestoreRebuildHandoff = summarize(
-      samples, 'confirmationValidationRestoreRebuildHandoffMs',
-    );
+    const confirmationValidationRestoreRebuildHandoff = summarize(samples, 'confirmationValidationRestoreRebuildHandoffMs');
     const activation = summarize(samples, 'activationMs');
     const total = summarize(samples, 'totalMs');
     requireBudget(previewAuthentication.p95Ms, BUDGETS.previewAuthenticationP95Ms, 'preview authentication p95');
@@ -232,32 +258,38 @@ describe('P2-06D portable restore performance', () => {
     requireBudget(total.p95Ms, BUDGETS.totalP95Ms, 'total p95');
     requireBudget(peakRssBytes, BUDGETS.peakRssBytes, 'peak RSS bytes');
     const cpu = cpus()[0];
-    console.log(JSON.stringify({
-      schema: 'P2_06D_PORTABLE_RESTORE_PERFORMANCE_RECEIPT_V1',
-      result: 'PASSED',
-      nodeVersion: process.version,
-      pnpmVersion: '10.30.3',
-      platform: process.platform,
-      arch: process.arch,
-      commit: commit(),
-      hardware: {
-        os: `${type()} ${release()}`,
-        cpuModel: cpu?.model ?? 'unavailable',
-        logicalCpuCount: cpus().length,
-        memoryBytes: totalmem(),
-      },
-      archiveSha256,
-      corpus: { canonicalSources: CANONICAL_SOURCES, boundedContentBytes: BOUNDED_CONTENT_BYTES, derivedIndexes: true },
-      warmupRuns: WARMUPS,
-      measuredRuns: SAMPLES,
-      previewAuthentication,
-      confirmationValidationRestoreRebuildHandoff,
-      activation,
-      total,
-      peakRssBytes,
-      thresholds: BUDGETS,
-      thresholdRationale: 'Locked Node 24 calibration on the 1000-Source plus 64-KiB D whole-corpus path measured preview p95 591.383 ms, confirm through rebuild p95 1552.664 ms, activation p95 35.026 ms, total p95 2156.954 ms, and peak RSS 593494016 bytes. Frozen budgets retain bounded OS and filesystem jitter headroom without changing the corpus or omitting derived-state and terminal activation proof.',
-      samples,
-    }));
+    console.log(
+      JSON.stringify({
+        schema: 'P2_06D_PORTABLE_RESTORE_PERFORMANCE_RECEIPT_V1',
+        result: 'PASSED',
+        nodeVersion: process.version,
+        pnpmVersion: '10.30.3',
+        platform: process.platform,
+        arch: process.arch,
+        commit: commit(),
+        hardware: {
+          os: `${type()} ${release()}`,
+          cpuModel: cpu?.model ?? 'unavailable',
+          logicalCpuCount: cpus().length,
+          memoryBytes: totalmem(),
+        },
+        archiveSha256,
+        corpus: {
+          canonicalSources: CANONICAL_SOURCES,
+          boundedContentBytes: BOUNDED_CONTENT_BYTES,
+          derivedIndexes: true,
+        },
+        warmupRuns: WARMUPS,
+        measuredRuns: SAMPLES,
+        previewAuthentication,
+        confirmationValidationRestoreRebuildHandoff,
+        activation,
+        total,
+        peakRssBytes,
+        thresholds: BUDGETS,
+        thresholdRationale: THRESHOLD_RATIONALE,
+        samples,
+      }),
+    );
   }, 120_000);
 });

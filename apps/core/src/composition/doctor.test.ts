@@ -34,7 +34,11 @@ describe('sapilume doctor', () => {
       join(dir, 'platform-diagnostics.jsonl'),
       [
         JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }),
-        JSON.stringify({ atMs: 1785000001000, eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'CORE_RESPONSE_INVALID' }),
+        JSON.stringify({
+          atMs: 1785000001000,
+          eventKind: 'ASSISTANT_STOP_OBSERVED',
+          errorCode: 'CORE_RESPONSE_INVALID',
+        }),
         'not json',
       ].join('\n'),
     );
@@ -93,16 +97,30 @@ describe('sapilume doctor', () => {
     const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
     try {
       new InstallationLifecycleStore(join(controlRoot, 'installation-lifecycle.json')).create(payload, baton);
-    } finally { baton.release(); }
-    const report = await runDoctor(dir, { lifecycle: {
-      storePath: join(controlRoot, 'installation-lifecycle.json'),
-      runtimeDescriptorPath: join(controlRoot, 'runtime', 'control-center.runtime.json'),
-      service: { expectedDefinition: 'expected', readInstalledDefinition: () => 'expected',
-        isLoaded: () => Promise.resolve(true), loadedPid: () => Promise.resolve(43123) },
-    } });
-    expect(report.installation).toMatchObject({ storeStatus: 'VALID', storeVersion: 2,
-      installationState: 'ACTIVE', activeExecutable: 'ACTIVE_EXECUTABLE', activeData: 'ACTIVE_DATA',
-      identityStatus: 'INVALID', errorCode: 'ACTIVE_PAIR_IDENTITY_INVALID' });
+    } finally {
+      baton.release();
+    }
+    const report = await runDoctor(dir, {
+      lifecycle: {
+        storePath: join(controlRoot, 'installation-lifecycle.json'),
+        runtimeDescriptorPath: join(controlRoot, 'runtime', 'control-center.runtime.json'),
+        service: {
+          expectedDefinition: 'expected',
+          readInstalledDefinition: () => 'expected',
+          isLoaded: () => Promise.resolve(true),
+          loadedPid: () => Promise.resolve(43123),
+        },
+      },
+    });
+    expect(report.installation).toMatchObject({
+      storeStatus: 'VALID',
+      storeVersion: 2,
+      installationState: 'ACTIVE',
+      activeExecutable: 'ACTIVE_EXECUTABLE',
+      activeData: 'ACTIVE_DATA',
+      identityStatus: 'INVALID',
+      errorCode: 'ACTIVE_PAIR_IDENTITY_INVALID',
+    });
     expect(report.service).toEqual({ definition: 'MATCH', loaded: true, pid: 43123, errorCode: null });
     expect(JSON.stringify(report)).not.toContain(activePair.dataDir);
   });
@@ -122,10 +140,7 @@ describe('sapilume doctor', () => {
       join(dir, 'platform-diagnostics.jsonl'),
       JSON.stringify({ atMs: 1785000000000, eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_UNREACHABLE' }) + '\n',
     );
-    const output = await executeDoctorCommand(
-      { dataDir: dir, noOpen: true },
-      new FakePlatformAdapter(dir),
-    );
+    const output = await executeDoctorCommand({ dataDir: dir, noOpen: true }, new FakePlatformAdapter(dir));
     expect(output).toContain('core: not running');
     expect(output).toContain('connector gaps: 1 recorded');
     expect(output).toContain('USER_PROMPT_SUBMITTED');
@@ -133,10 +148,7 @@ describe('sapilume doctor', () => {
   });
 
   it('emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite', async () => {
-    const output = await executeDoctorCommand(
-      { dataDir: dir, noOpen: true, diagnosticsJson: true, diagnosticsDeep: true },
-      new FakePlatformAdapter(dir),
-    );
+    const output = await executeDoctorCommand({ dataDir: dir, noOpen: true, diagnosticsJson: true, diagnosticsDeep: true }, new FakePlatformAdapter(dir));
     const report = JSON.parse(output) as { schema: string; mode: string; cost: string };
     expect(report).toMatchObject({ schema: 'OFFLINE_DIAGNOSTIC_REPORT_V1', mode: 'OFFLINE', cost: 'FULL' });
   });

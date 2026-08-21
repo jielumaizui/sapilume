@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from './isolated-package-upgrade-harness.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('isolated package upgrade harness', () => {
   it('uses a same-process random 128-bit token and rejects path escape before mutation', async () => {

@@ -5,10 +5,7 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  OPENCODE_INSTALLATION_ID_FILENAME,
-  OPENCODE_INSTALLATION_ID_PATTERN,
-} from '@sapilume/contracts/opencode-connector-extension-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 import {
   isSapilumeOpenCodePluginSource,
   isOpenCodePluginExpectationAbsolute,

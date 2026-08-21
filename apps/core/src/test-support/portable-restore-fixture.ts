@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqlitePortableRestoreOperationRepository } from '../adapters/sqlite/portable-restore-operation-repository.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
-import { defaultMigrationsDir, runMigrations } from '../adapters/sqlite/global-schema-test-support.js';
+import { defaultMigrationsDir, runMigrations } from './global-schema-test-support.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
@@ -22,9 +22,7 @@ import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
 
 export interface PortableRestoreFixtureOptions {
   readonly restoreEpoch?: number;
-  readonly serviceRef?: (
-    installationRoot: string,
-  ) => NonNullable<ReturnType<typeof lifecyclePayloadFixture>['coordinatorPayload']['serviceRef']>;
+  readonly serviceRef?: (installationRoot: string) => NonNullable<ReturnType<typeof lifecyclePayloadFixture>['coordinatorPayload']['serviceRef']>;
 }
 
 export function createPortableRestoreFixture(options: PortableRestoreFixtureOptions = {}) {
@@ -106,12 +104,12 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
     admissionGate: new ApplicationAdmissionGate(),
     drainOwnerWrites: () => Promise.resolve(),
     resumeOwnerWrites: () => {},
-    scheduleGracefulExit: () => { gracefulExit = true; },
+    scheduleGracefulExit: () => {
+      gracefulExit = true;
+    },
   };
-  const makeCoordinator = (overrides: {
-    readonly operations?: PortableRestoreOperationStore;
-    readonly sessions?: WebSessions;
-  } = {}) => new PortableArchiveRestoreCoordinator({ ...dependencies, ...overrides });
+  const makeCoordinator = (overrides: { readonly operations?: PortableRestoreOperationStore; readonly sessions?: WebSessions } = {}) =>
+    new PortableArchiveRestoreCoordinator({ ...dependencies, ...overrides });
   let cleaned = false;
   return {
     archivePath: join(installationRoot, 'restore.sappa'),

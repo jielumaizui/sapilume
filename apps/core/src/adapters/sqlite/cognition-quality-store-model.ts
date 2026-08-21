@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
-import type {
-  CognitionQualityFinding,
-  CognitionQualityFindingKind,
-  CognitionQualityObjectKind,
-} from '../../modules/cognition/cognition-quality-contract.js';
+import type { CognitionQualityFinding, CognitionQualityFindingKind, CognitionQualityObjectKind } from '../../modules/cognition/cognition-quality-contract.js';
 
 // One claim stays below the interactive event-loop budget even when it opens
 // findings and schedules both Workshop and Hive consumers for every owner.
 export const QUALITY_EVALUATION_BATCH_SIZE = 200;
+export const QUALITY_EVALUATION_INTERVAL_MS = 60_000;
+export const STALE_OPEN_TAIL_AFTER_MS = 24 * 60 * 60 * 1_000;
+export const FINDING_INSERT_BATCH_SIZE = 1_000;
 export const QUALITY_EVALUATION_STAGES = [
   'COVERAGE_GAP',
   'STALE_OPEN_TAIL',
@@ -19,6 +18,25 @@ export const QUALITY_EVALUATION_STAGES = [
 ] as const;
 
 export type QualityEvaluationStage = 'IDLE' | (typeof QUALITY_EVALUATION_STAGES)[number];
+
+export interface RevisionHealthRow {
+  cognition_id: string;
+  cognitive_revision_id: string;
+  created_at_ms: number;
+  drift_count: number;
+  degraded_count: number;
+}
+
+export interface QualityEvaluationStateRow {
+  last_evaluated_at_ms: number | null;
+  sweep_token: string | null;
+  sweep_stage: QualityEvaluationStage;
+  scan_after_key: string | null;
+  sweep_cognition_watermark: number | null;
+  sweep_source_watermark: number | null;
+  last_cognition_watermark: number | null;
+  last_source_watermark: number | null;
+}
 
 export interface DesiredFinding {
   readonly kind: CognitionQualityFindingKind;
@@ -58,20 +76,14 @@ export class CognitionQualityStateCorrupt extends Error {
   }
 }
 
-export function nextQualityStage(
-  stage: Exclude<QualityEvaluationStage, 'IDLE' | 'RESOLVE'>,
-): Exclude<QualityEvaluationStage, 'IDLE'> {
+export function nextQualityStage(stage: Exclude<QualityEvaluationStage, 'IDLE' | 'RESOLVE'>): Exclude<QualityEvaluationStage, 'IDLE'> {
   const index = QUALITY_EVALUATION_STAGES.indexOf(stage);
   const next = QUALITY_EVALUATION_STAGES[index + 1];
   if (index < 0 || next === undefined) throw new CognitionQualityStateCorrupt();
   return next;
 }
 
-export function findingBatch<Row>(
-  rows: readonly Row[],
-  keyOf: (row: Row) => string,
-  findingsOf: (row: Row) => readonly DesiredFinding[],
-): DesiredFindingBatch {
+export function findingBatch<Row>(rows: readonly Row[], keyOf: (row: Row) => string, findingsOf: (row: Row) => readonly DesiredFinding[]): DesiredFindingBatch {
   const selected = rows.slice(0, QUALITY_EVALUATION_BATCH_SIZE);
   return {
     findings: selected.flatMap(findingsOf),
@@ -80,9 +92,7 @@ export function findingBatch<Row>(
   };
 }
 
-export function findingIdentity(
-  input: Pick<DesiredFinding, 'kind' | 'objectKind' | 'objectId'>,
-): string {
+export function findingIdentity(input: Pick<DesiredFinding, 'kind' | 'objectKind' | 'objectId'>): string {
   return digest(`${input.kind}\0${input.objectKind}\0${input.objectId}`);
 }
 

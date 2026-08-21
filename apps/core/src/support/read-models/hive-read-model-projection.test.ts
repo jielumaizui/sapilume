@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  hiveCellViewportQuery,
-  HIVE_VIEWPORT_EDGES_SQL,
-} from './cognition-hive-read-model.js';
-import { createGlobalReadModelsTestHarness } from './global-read-models-test-support.js';
+import { hiveCellViewportQuery, HIVE_VIEWPORT_EDGES_SQL } from './cognition-hive-read-model.js';
+import { createGlobalReadModelsTestHarness } from '../../test-support/global-read-models-test-support.js';
 
 const harness = createGlobalReadModelsTestHarness();
 const { setup, drainReadModels } = harness;
@@ -19,13 +16,8 @@ describe('Hive projection read model', () => {
       maxTileR: 6,
       limit: 1_200,
     });
-    const plan = database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN ${query.sql}`,
-      ...query.parameters,
-    ).map((step) => step.detail);
-    expect(plan).toContain(
-      'SEARCH app_cognition_hive_cells USING INDEX app_cognition_hive_cells_viewport (tile_q=? AND tile_r=?)',
-    );
+    const plan = database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query.sql}`, ...query.parameters).map((step) => step.detail);
+    expect(plan).toContain('SEARCH app_cognition_hive_cells USING INDEX app_cognition_hive_cells_viewport (tile_q=? AND tile_r=?)');
   });
 
   it('projects one Hive cognition without moving an unrelated persisted cell', async () => {
@@ -84,12 +76,14 @@ describe('Hive projection read model', () => {
       uncertainty: 0,
       assertion: 'USER_CONFIRMED',
       createdByOperationId: 'operation-0',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        sourceId: imported.sourceId,
-        ordinal: 0,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: imported.evidenceSpanId,
+          sourceRevisionId: imported.sourceRevisionId,
+          sourceId: imported.sourceId,
+          ordinal: 0,
+        },
+      ],
       createdAtMs: 22,
     });
     await drainReadModels(maintenance);
@@ -127,12 +121,14 @@ describe('Hive projection read model', () => {
         uncertainty: 0,
         assertion: 'AUTO_DERIVED',
         createdByOperationId: 'operation-1',
-        basisSpanRefs: [{
-          evidenceSpanId: imported.evidenceSpanId,
-          sourceRevisionId: imported.sourceRevisionId,
-          sourceId: imported.sourceId,
-          ordinal: 0,
-        }],
+        basisSpanRefs: [
+          {
+            evidenceSpanId: imported.evidenceSpanId,
+            sourceRevisionId: imported.sourceRevisionId,
+            sourceId: imported.sourceId,
+            ordinal: 0,
+          },
+        ],
         createdAtMs: 30,
       });
     };
@@ -158,31 +154,33 @@ describe('Hive projection read model', () => {
       explanation: null,
       createdAtMs: 30,
     });
-    expect(database.all(
-      `SELECT owner_kind, COUNT(*) AS count
+    expect(
+      database.all(
+        `SELECT owner_kind, COUNT(*) AS count
        FROM app_projection_work_receipts
        WHERE projection_kind = 'HIVE' AND status = 'pending'
        GROUP BY owner_kind ORDER BY owner_kind`,
-    )).toEqual([
+      ),
+    ).toEqual([
       { owner_kind: 'COGNITION', count: 3 },
       { owner_kind: 'RELATION', count: 1 },
     ]);
     await drainReadModels(maintenance);
 
     const hub = hive.cell('z-hub')!;
-    expect(database.all(
-      `SELECT cognition_id FROM app_cognition_hive_cells
+    expect(
+      database.all(
+        `SELECT cognition_id FROM app_cognition_hive_cells
        WHERE cognition_id IN ('z-hub', 'a-isolated', 'm-leaf')
        ORDER BY position_seq`,
-    )).toEqual([
-      { cognition_id: 'z-hub' },
-      { cognition_id: 'a-isolated' },
-      { cognition_id: 'm-leaf' },
-    ]);
-    expect(database.get(
-      `SELECT relation_id, cognition_id, related_cognition_id
+      ),
+    ).toEqual([{ cognition_id: 'z-hub' }, { cognition_id: 'a-isolated' }, { cognition_id: 'm-leaf' }]);
+    expect(
+      database.get(
+        `SELECT relation_id, cognition_id, related_cognition_id
        FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       relation_id: 'relation-layout',
       cognition_id: 'z-hub',
       related_cognition_id: 'm-leaf',
@@ -210,19 +208,19 @@ describe('Hive projection read model', () => {
       parentRevisionId: 'revision-hub',
       parentRelation: 'REVISES',
       revisionLifecycle: 'ACTIVE',
-      basisSpanRefs: [{
-        evidenceSpanId: imported.evidenceSpanId,
-        sourceRevisionId: imported.sourceRevisionId,
-        ordinal: 0,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: imported.evidenceSpanId,
+          sourceRevisionId: imported.sourceRevisionId,
+          ordinal: 0,
+        },
+      ],
       createdAtMs: 31,
     });
     expect(cognition.compareAndSwapHead('z-hub', 'revision-hub', 'revision-hub-2')).toBe(true);
     await drainReadModels(maintenance);
     expect(hive.cell('z-hub')).toMatchObject({ axialQ: hub.axialQ, axialR: hub.axialR });
-    expect(database.get(
-      `SELECT relation_id FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`,
-    )).toBeUndefined();
+    expect(database.get(`SELECT relation_id FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`)).toBeUndefined();
   });
 
   it('keeps the 600 external-endpoint budget separate from the 2,400 edge budget', async () => {
@@ -259,8 +257,12 @@ describe('Hive projection read model', () => {
     );
 
     const tile = hive.tile({
-      minTileQ: 125, maxTileQ: 213, minTileR: 0, maxTileR: 0,
-      limit: 1_200, edgeLimit: 2_400,
+      minTileQ: 125,
+      maxTileQ: 213,
+      minTileR: 0,
+      maxTileR: 0,
+      limit: 1_200,
+      edgeLimit: 2_400,
     });
     expect(tile.edges).toHaveLength(700);
     expect(tile.edgeWindow).toMatchObject({ hasMore: false, returnedCount: 700 });
@@ -286,22 +288,15 @@ describe('Hive projection read model', () => {
          ('relation-20', 'b', 'x3', 'RELATED'),
          ('relation-40', 'b', 'x4', 'RELATED')`,
     );
-    const relationIds = (selected: readonly string[]) => database.all<{ relation_id: string }>(
-      HIVE_VIEWPORT_EDGES_SQL,
-      JSON.stringify(selected),
-      2,
-      2,
-      2,
-    ).map((row) => row.relation_id);
+    const relationIds = (selected: readonly string[]) =>
+      database.all<{ relation_id: string }>(HIVE_VIEWPORT_EDGES_SQL, JSON.stringify(selected), 2, 2, 2).map((row) => row.relation_id);
     expect(relationIds(['a', 'b'])).toEqual(['relation-10', 'relation-20']);
     expect(relationIds(['b', 'a'])).toEqual(['relation-10', 'relation-20']);
   });
 
   it('fails a Hive projection instead of publishing an empty normalized title', async () => {
     const { database, hive } = await setup();
-    database.run(
-      `UPDATE cg_revisions SET statement = ' \n\t ' WHERE cognitive_revision_id = 'revision-1'`,
-    );
+    database.run(`UPDATE cg_revisions SET statement = ' \n\t ' WHERE cognitive_revision_id = 'revision-1'`);
     expect(() => hive.applyCognitions(['cognition-1'], 20)).toThrow('HIVE_CELL_TITLE_EMPTY');
   });
 });

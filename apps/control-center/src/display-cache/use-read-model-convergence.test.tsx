@@ -13,9 +13,7 @@ describe('useReadModelConvergenceRevision', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     const root = createRoot(container);
-    const Revision = ({ readiness }: { readiness: 'CURRENT' | 'UPDATING' }) => (
-      <output>{useReadModelConvergenceRevision(readiness)}</output>
-    );
+    const Revision = ({ readiness }: { readiness: 'CURRENT' | 'UPDATING' }) => <output>{useReadModelConvergenceRevision(readiness)}</output>;
 
     await act(async () => root.render(<Revision readiness="UPDATING" />));
     await act(async () => vi.advanceTimersByTime(250));

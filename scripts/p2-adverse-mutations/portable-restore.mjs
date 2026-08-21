@@ -37,22 +37,22 @@ export const mutations = [
   {
     name: 'portable restore cancellation removes the sole durable preview',
     target: 'apps/core/src/composition/portable-archive-restore.ts',
-    search: '      || !this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)) {',
-    replacement: '      || false) {',
+    search: "operation.state !== 'PREVIEWED' ||\n      !this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)",
+    replacement: "operation.state !== 'PREVIEWED' ||\n      false",
     suite: 'src/composition/portable-archive-restore.test.ts',
   },
   {
     name: 'portable restore completion removes the inactive data generation',
     target: 'apps/core/src/composition/lifecycle-activation.ts',
     search: "  if (artifactState === 'INTACT') {\n    const facts = restoreFacts(current);",
-    replacement: "  if (false) {\n    const facts = restoreFacts(current);",
+    replacement: '  if (false) {\n    const facts = restoreFacts(current);',
     suite: 'src/composition/portable-restore-activation.test.ts',
   },
   {
     name: 'portable lifecycle cleanup owns the empty generation scratch root',
     target: 'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
-    search: '  cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);\n  removeRoot(pair.dataDir, join(layout.generationsRoot, \'data\'));',
-    replacement: '  removeRoot(pair.dataDir, join(layout.generationsRoot, \'data\'));',
+    search: "  cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);\n  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));",
+    replacement: "  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));",
     suite: 'src/composition/portable-restore-activation.test.ts',
   },
   {
@@ -73,7 +73,8 @@ export const mutations = [
     name: 'portable restore performance gate cannot fall back to PATH Node',
     target: 'package.json',
     search: '"test:performance:p2-restore": "node scripts/p2-restore-gate.mjs performance",',
-    replacement: '"test:performance:p2-restore": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-portable-restore.test.ts",',
+    replacement:
+      '"test:performance:p2-restore": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-portable-restore.test.ts",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
 ];

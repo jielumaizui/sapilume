@@ -73,22 +73,24 @@ export class SqliteEvidenceQaQualificationRepository implements EvidenceQaQualif
       bindingDigest,
       retrievalMode,
     );
-    return row === undefined ? null : EvidenceQaQualificationReceiptSchema.parse({
-      qualificationId: row.qualification_id,
-      bindingDigest: row.binding_digest,
-      retrievalMode: row.retrieval_mode,
-      profileId: row.profile_id,
-      profileGeneration: row.profile_generation,
-      modelId: row.model_id,
-      modelIdentityKind: row.model_identity_kind,
-      providerFingerprint: row.provider_fingerprint,
-      benchmarkVersion: row.benchmark_version,
-      benchmarkDigest: row.benchmark_digest,
-      benchmarkThresholdPermille: row.benchmark_threshold_permille,
-      benchmarkCaseCount: row.benchmark_case_count,
-      benchmarkPassedCount: row.benchmark_passed_count,
-      qualifiedAtMs: row.qualified_at_ms,
-      expiresAtMs: row.expires_at_ms,
-    });
+    return row === undefined
+      ? null
+      : EvidenceQaQualificationReceiptSchema.parse({
+          qualificationId: row.qualification_id,
+          bindingDigest: row.binding_digest,
+          retrievalMode: row.retrieval_mode,
+          profileId: row.profile_id,
+          profileGeneration: row.profile_generation,
+          modelId: row.model_id,
+          modelIdentityKind: row.model_identity_kind,
+          providerFingerprint: row.provider_fingerprint,
+          benchmarkVersion: row.benchmark_version,
+          benchmarkDigest: row.benchmark_digest,
+          benchmarkThresholdPermille: row.benchmark_threshold_permille,
+          benchmarkCaseCount: row.benchmark_case_count,
+          benchmarkPassedCount: row.benchmark_passed_count,
+          qualifiedAtMs: row.qualified_at_ms,
+          expiresAtMs: row.expires_at_ms,
+        });
   }
 }

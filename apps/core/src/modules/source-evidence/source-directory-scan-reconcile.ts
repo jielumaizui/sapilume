@@ -33,9 +33,7 @@ type MutableCounts = { -readonly [K in keyof DirectoryScanCounts]: number };
 
 function formatForPath(relativePath: string) {
   const extension = /\.([a-z0-9]+)$/i.exec(relativePath.split('/').pop() ?? '')?.[1]?.toLowerCase();
-  return extension === undefined
-    ? undefined
-    : SOURCE_IMPORT_FORMATS.find((candidate) => candidate.fileExtension === extension);
+  return extension === undefined ? undefined : SOURCE_IMPORT_FORMATS.find((candidate) => candidate.fileExtension === extension);
 }
 
 export interface DirectoryReconcileContext {
@@ -87,7 +85,8 @@ export async function runDirectoryReconcile(
   // so nothing may be deleted.
   const rootStats = await lstat(binding.rootPath, { bigint: true }).catch(() => null);
   if (
-    rootStats === null || !rootStats.isDirectory() ||
+    rootStats === null ||
+    !rootStats.isDirectory() ||
     (operation.rootDev !== null && String(rootStats.dev) !== operation.rootDev) ||
     (operation.rootIno !== null && String(rootStats.ino) !== operation.rootIno)
   ) {
@@ -105,21 +104,13 @@ export async function runDirectoryReconcile(
     return;
   }
 
-  const observed = await enumerateDirectory(
-    binding.rootPath,
-    operation.deadlineAtMs,
-    String(rootStats.dev),
-    String(rootStats.ino),
-  );
+  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, String(rootStats.dev), String(rootStats.ino));
   const priors = repository.listDirectoryEntries(binding.bindingId);
   const priorByPath = new Map(priors.map((prior) => [prior.relativePath, prior] as const));
   const observedPaths = new Set(observed.files.map((file) => file.relativePath));
   const priorByInode = new Map<string, DirectoryEntryRecord>();
   for (const prior of priors) {
-    if (
-      !observedPaths.has(prior.relativePath) && prior.sourceId !== null &&
-      prior.entryDev !== null && prior.entryIno !== null
-    ) {
+    if (!observedPaths.has(prior.relativePath) && prior.sourceId !== null && prior.entryDev !== null && prior.entryIno !== null) {
       priorByInode.set(`${prior.entryDev}:${prior.entryIno}`, prior);
     }
   }
@@ -147,8 +138,7 @@ export async function runDirectoryReconcile(
     if (prior !== undefined && prior.sourceId !== null) {
       const source = repository.findSourceById(prior.sourceId);
       if (source?.lifecycleState === 'ACTIVE') {
-        const identityMatch = prior.entryIno !== null &&
-          file.ino === prior.entryIno && file.dev === prior.entryDev;
+        const identityMatch = prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
         const metadataSame = prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs;
         if (format === undefined || tooLarge) {
           unsupportedPaths.push(file.relativePath);
@@ -174,23 +164,21 @@ export async function runDirectoryReconcile(
       }
     }
     if (
-      prior !== undefined && prior.sourceId === null &&
+      prior !== undefined &&
+      prior.sourceId === null &&
       prior.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
       (format === undefined || tooLarge) &&
-      prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs
+      prior.byteLength === file.byteLength &&
+      prior.mtimeNs === file.mtimeNs
     ) {
       // Still terminally unsupported with identical metadata: counted, not rewritten.
       counts.unsupported += 1;
       continue;
     }
     const moveSource = priorByInode.get(`${file.dev}:${file.ino}`);
-    if (
-      moveSource !== undefined && !consumedPriors.has(moveSource.relativePath) &&
-      format !== undefined && !tooLarge
-    ) {
+    if (moveSource !== undefined && !consumedPriors.has(moveSource.relativePath) && format !== undefined && !tooLarge) {
       consumedPriors.add(moveSource.relativePath);
-      const metadataSame = moveSource.byteLength === file.byteLength &&
-        moveSource.mtimeNs === file.mtimeNs;
+      const metadataSame = moveSource.byteLength === file.byteLength && moveSource.mtimeNs === file.mtimeNs;
       if (metadataSame) {
         moves.push({ file, prior: moveSource });
       } else {
@@ -211,10 +199,7 @@ export async function runDirectoryReconcile(
   }
 
   for (const prior of priors) {
-    if (
-      observedPaths.has(prior.relativePath) || consumedPriors.has(prior.relativePath) ||
-      observedNonFilePaths.has(prior.relativePath)
-    ) continue;
+    if (observedPaths.has(prior.relativePath) || consumedPriors.has(prior.relativePath) || observedNonFilePaths.has(prior.relativePath)) continue;
     if (prior.sourceId === null) {
       // A stale unsupported/gap receipt whose path vanished carries no Source
       // semantics; the row is dropped with the path.
@@ -271,9 +256,7 @@ export async function runDirectoryReconcile(
     const file = observed.files.find((candidate) => candidate.relativePath === unsupportedPath);
     if (
       prior?.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
-      (file === undefined
-        ? prior.byteLength === null && prior.mtimeNs === null
-        : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
+      (file === undefined ? prior.byteLength === null && prior.mtimeNs === null : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
     ) {
       // Identical unsupported observation: counted, not rewritten.
       counts.unsupported += 1;
@@ -410,13 +393,13 @@ export async function runDirectoryReconcile(
           fileName: plan.file.relativePath,
           declaredMimeType: format.mediaTypes[0]!,
           originalBytes: bytes,
-          target: plan.sourceId === null
-            ? null
-            : {
-                sourceId: plan.sourceId,
-                expectedSourceRevisionId:
-                  repository.findLatestRevision(plan.sourceId)?.sourceRevisionId ?? '',
-              },
+          target:
+            plan.sourceId === null
+              ? null
+              : {
+                  sourceId: plan.sourceId,
+                  expectedSourceRevisionId: repository.findLatestRevision(plan.sourceId)?.sourceRevisionId ?? '',
+                },
           receivedAtMs: Date.now(),
         });
         const contentSha256 = sourceDigest(bytes);
@@ -507,7 +490,8 @@ export async function runDirectoryReconcile(
       // whole operation degrades without deleting further.
       const rootNow = await lstat(binding.rootPath, { bigint: true }).catch(() => null);
       if (
-        rootNow === null || !rootNow.isDirectory() ||
+        rootNow === null ||
+        !rootNow.isDirectory() ||
         (operation.rootDev !== null && String(rootNow.dev) !== operation.rootDev) ||
         (operation.rootIno !== null && String(rootNow.ino) !== operation.rootIno)
       ) {

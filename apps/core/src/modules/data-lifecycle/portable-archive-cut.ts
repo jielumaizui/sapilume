@@ -46,19 +46,32 @@ function exactObject(value: unknown, keys: readonly string[]): Record<string, un
 }
 
 function validDescriptor(value: PortableArchiveCutDescriptor): boolean {
-  return value.operationId.length >= 1 && Buffer.byteLength(value.operationId, 'utf8') <= 128
-    && validNonnegative(value.cutCreatedAtMs) && validSha256(value.snapshotSha256)
-    && validNonnegative(value.snapshotBytes) && validNonnegative(value.pinCount) && validSha256(value.pinDigest)
-    && value.databaseSchema.family === 'SAPILUME_GLOBAL_V1' && validNonnegative(value.databaseSchema.version)
-    && value.databaseSchema.version >= 1 && validNonnegative(value.restoreEpoch);
+  return (
+    value.operationId.length >= 1 &&
+    Buffer.byteLength(value.operationId, 'utf8') <= 128 &&
+    validNonnegative(value.cutCreatedAtMs) &&
+    validSha256(value.snapshotSha256) &&
+    validNonnegative(value.snapshotBytes) &&
+    validNonnegative(value.pinCount) &&
+    validSha256(value.pinDigest) &&
+    value.databaseSchema.family === 'SAPILUME_GLOBAL_V1' &&
+    validNonnegative(value.databaseSchema.version) &&
+    value.databaseSchema.version >= 1 &&
+    validNonnegative(value.restoreEpoch)
+  );
 }
 
 /** Canonical portable content pin digest shared by cut admission and semantic verification. */
 export function updatePortableContentPinDigest(hash: Hash, pin: PortableContentPin): void {
   if (
-    pin.contentId.length < 1 || Buffer.byteLength(pin.contentId, 'utf8') > 512 || !validSha256(pin.contentSha256)
-    || !validNonnegative(pin.expectedBytes) || !Number.isSafeInteger(pin.pinGeneration) || pin.pinGeneration < 1
-  ) invalid();
+    pin.contentId.length < 1 ||
+    Buffer.byteLength(pin.contentId, 'utf8') > 512 ||
+    !validSha256(pin.contentSha256) ||
+    !validNonnegative(pin.expectedBytes) ||
+    !Number.isSafeInteger(pin.pinGeneration) ||
+    pin.pinGeneration < 1
+  )
+    invalid();
   const tuple = Buffer.from(canonicalJsonScj1([pin.contentId, pin.contentSha256, pin.expectedBytes]), 'utf8');
   const length = Buffer.allocUnsafe(4);
   try {
@@ -85,16 +98,25 @@ export function portableContentPinDigest(pins: Iterable<PortableContentPin>): st
 }
 
 export function createPortableSnapshotIdentity(identity: PortableSnapshotIdentity): Buffer {
-  if (!validIdentityNumber(identity.dev) || !validIdentityNumber(identity.ino) || !validIdentityNumber(identity.mtimeNs)
-    || !validSha256(identity.sha256) || !validNonnegative(identity.bytes)) invalid();
-  return Buffer.from(canonicalJsonScj1({
-    bytes: identity.bytes,
-    dev: identity.dev,
-    ino: identity.ino,
-    mtimeNs: identity.mtimeNs,
-    schema: 'PORTABLE_SNAPSHOT_IDENTITY_V1',
-    sha256: identity.sha256,
-  }), 'utf8');
+  if (
+    !validIdentityNumber(identity.dev) ||
+    !validIdentityNumber(identity.ino) ||
+    !validIdentityNumber(identity.mtimeNs) ||
+    !validSha256(identity.sha256) ||
+    !validNonnegative(identity.bytes)
+  )
+    invalid();
+  return Buffer.from(
+    canonicalJsonScj1({
+      bytes: identity.bytes,
+      dev: identity.dev,
+      ino: identity.ino,
+      mtimeNs: identity.mtimeNs,
+      schema: 'PORTABLE_SNAPSHOT_IDENTITY_V1',
+      sha256: identity.sha256,
+    }),
+    'utf8',
+  );
 }
 
 export function parsePortableSnapshotIdentity(bytes: Buffer): PortableSnapshotIdentity {
@@ -105,25 +127,34 @@ export function parsePortableSnapshotIdentity(bytes: Buffer): PortableSnapshotId
     invalid();
   }
   const value = exactObject(decoded, ['bytes', 'dev', 'ino', 'mtimeNs', 'schema', 'sha256']);
-  if (value.schema !== 'PORTABLE_SNAPSHOT_IDENTITY_V1' || !validIdentityNumber(value.dev)
-    || !validIdentityNumber(value.ino) || !validIdentityNumber(value.mtimeNs)
-    || !validSha256(value.sha256) || !validNonnegative(value.bytes)) invalid();
+  if (
+    value.schema !== 'PORTABLE_SNAPSHOT_IDENTITY_V1' ||
+    !validIdentityNumber(value.dev) ||
+    !validIdentityNumber(value.ino) ||
+    !validIdentityNumber(value.mtimeNs) ||
+    !validSha256(value.sha256) ||
+    !validNonnegative(value.bytes)
+  )
+    invalid();
   return { dev: value.dev, ino: value.ino, mtimeNs: value.mtimeNs, sha256: value.sha256, bytes: value.bytes };
 }
 
 export function createPortableArchiveCutDescriptor(input: PortableArchiveCutDescriptor): Buffer {
   if (!validDescriptor(input)) invalid();
-  return Buffer.from(canonicalJsonScj1({
-    cutCreatedAtMs: input.cutCreatedAtMs,
-    databaseSchema: input.databaseSchema,
-    operationId: input.operationId,
-    pinCount: input.pinCount,
-    pinDigest: input.pinDigest,
-    restoreEpoch: input.restoreEpoch,
-    schema: 'PORTABLE_ARCHIVE_CUT_V1',
-    snapshotBytes: input.snapshotBytes,
-    snapshotSha256: input.snapshotSha256,
-  }), 'utf8');
+  return Buffer.from(
+    canonicalJsonScj1({
+      cutCreatedAtMs: input.cutCreatedAtMs,
+      databaseSchema: input.databaseSchema,
+      operationId: input.operationId,
+      pinCount: input.pinCount,
+      pinDigest: input.pinDigest,
+      restoreEpoch: input.restoreEpoch,
+      schema: 'PORTABLE_ARCHIVE_CUT_V1',
+      snapshotBytes: input.snapshotBytes,
+      snapshotSha256: input.snapshotSha256,
+    }),
+    'utf8',
+  );
 }
 
 export function parsePortableArchiveCutDescriptor(input: {
@@ -139,11 +170,19 @@ export function parsePortableArchiveCutDescriptor(input: {
     invalid();
   }
   const value = exactObject(decoded, [
-    'cutCreatedAtMs', 'databaseSchema', 'operationId', 'pinCount', 'pinDigest', 'restoreEpoch', 'schema', 'snapshotBytes', 'snapshotSha256',
+    'cutCreatedAtMs',
+    'databaseSchema',
+    'operationId',
+    'pinCount',
+    'pinDigest',
+    'restoreEpoch',
+    'schema',
+    'snapshotBytes',
+    'snapshotSha256',
   ]);
   const databaseSchema = exactObject(value.databaseSchema, ['family', 'version']);
-  if (value.schema !== 'PORTABLE_ARCHIVE_CUT_V1' || value.operationId !== input.expectedOperationId
-    || databaseSchema.family !== 'SAPILUME_GLOBAL_V1') invalid();
+  if (value.schema !== 'PORTABLE_ARCHIVE_CUT_V1' || value.operationId !== input.expectedOperationId || databaseSchema.family !== 'SAPILUME_GLOBAL_V1')
+    invalid();
   const cut: PortableArchiveCutDescriptor = {
     operationId: value.operationId as string,
     cutCreatedAtMs: value.cutCreatedAtMs as number,

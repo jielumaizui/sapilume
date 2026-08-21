@@ -32,15 +32,20 @@ function readCommands(): StoredCommands {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}');
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, ResumableCognitionCommand] => {
-      const command: unknown = entry[1];
-      return command !== null && typeof command === 'object'
-        && (Reflect.get(command, 'action') === 'CORRECT' || Reflect.get(command, 'action') === 'FORGET')
-        && typeof Reflect.get(command, 'commandText') === 'string'
-        && Reflect.get(command, 'cognitionId') === entry[0]
-        && typeof Reflect.get(command, 'expectedRevisionId') === 'string'
-        && typeof Reflect.get(command, 'idempotencyKey') === 'string';
-    }));
+    return Object.fromEntries(
+      Object.entries(value).filter((entry): entry is [string, ResumableCognitionCommand] => {
+        const command: unknown = entry[1];
+        return (
+          command !== null &&
+          typeof command === 'object' &&
+          (Reflect.get(command, 'action') === 'CORRECT' || Reflect.get(command, 'action') === 'FORGET') &&
+          typeof Reflect.get(command, 'commandText') === 'string' &&
+          Reflect.get(command, 'cognitionId') === entry[0] &&
+          typeof Reflect.get(command, 'expectedRevisionId') === 'string' &&
+          typeof Reflect.get(command, 'idempotencyKey') === 'string'
+        );
+      }),
+    );
   } catch {
     return {};
   }

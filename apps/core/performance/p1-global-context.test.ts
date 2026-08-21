@@ -13,19 +13,13 @@ import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-ev
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
-import {
-  AgentRuntime,
-  type TransientContextTimeout,
-  type TurnDelivery,
-} from '../src/modules/agent-runtime/agent-runtime.js';
+import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
 import type { CognitionReadPort } from '../src/modules/cognition/cognition-contract.js';
 import { ContextWorkerPool } from '../src/modules/context/context-worker-pool.js';
 import { EmbeddingQueryStage } from '../src/modules/context/embedding-query-stage.js';
 import { HybridRetrievalSelector } from '../src/modules/context/hybrid-retrieval-selector.js';
-import {
-  VectorGenerationUnavailable,
-} from '../src/modules/context/cognition-vector-generation.js';
+import { VectorGenerationUnavailable } from '../src/modules/context/cognition-vector-generation.js';
 import { RerankerStage } from '../src/modules/context/reranker-stage.js';
 import { Context } from '../src/modules/context/context.js';
 import { ContextEvidencePackager } from '../src/modules/context/context-evidence-packager.js';
@@ -59,8 +53,7 @@ const percentile = (values: readonly number[], fraction: number): number => {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]!;
 };
 
-const deliveryOutcome = (result: TurnDelivery | TransientContextTimeout) =>
-  'transient' in result ? result.outcome : result.delivery.outcome;
+const deliveryOutcome = (result: TurnDelivery | TransientContextTimeout) => ('transient' in result ? result.outcome : result.delivery.outcome);
 
 function requireCommitted(result: TurnDelivery | TransientContextTimeout): TurnDelivery {
   if ('transient' in result) throw new Error(`unexpected transient ${result.outcome}`);
@@ -124,10 +117,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     scope: exactDataUseScope({ agent: 'agent-1' }),
   });
   const cognitionRepository = new SqliteCognitionRepository(database, readModels);
-  const sourceEvidence = new SourceEvidence(
-    new SqliteSourceEvidenceRepository(database, readModels),
-    dataLifecycle,
-  );
+  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, readModels), dataLifecycle);
   const evidencePayload = Buffer.from('canonical evidence');
   const evidenceDigest = createHash('sha256').update(evidencePayload).digest('hex');
   database.run(
@@ -140,10 +130,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
        NULL, 1, 'ACTIVE', 1
      )`,
   );
-  database.run(
-    `INSERT INTO se_content_objects VALUES ('content-performance', ?, ?, ?, 1, NULL)`,
-    evidenceDigest, evidencePayload.byteLength, evidencePayload,
-  );
+  database.run(`INSERT INTO se_content_objects VALUES ('content-performance', ?, ?, ?, 1, NULL)`, evidenceDigest, evidencePayload.byteLength, evidencePayload);
   database.run(
     `INSERT INTO se_source_revisions (
        source_revision_id, source_id, parent_source_revision_id, revision_seq,
@@ -168,7 +155,8 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     `INSERT INTO se_evidence_spans VALUES (
        'span-performance', 'evidence-performance', 0, ?, ?, 1, 1, 1
      )`,
-    evidencePayload.byteLength, evidenceDigest,
+    evidencePayload.byteLength,
+    evidenceDigest,
   );
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   cognitionRepository.insertTrigger({
@@ -222,12 +210,14 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         uncertainty: (index % 1_000) / 1_000,
         assertion: 'USER_CONFIRMED',
         createdByOperationId: 'performance-operation',
-        basisSpanRefs: [{
-          evidenceSpanId: 'span-performance',
-          sourceRevisionId: 'source-revision-performance',
-          sourceId: 'source-performance',
-          ordinal: 0,
-        }],
+        basisSpanRefs: [
+          {
+            evidenceSpanId: 'span-performance',
+            sourceRevisionId: 'source-revision-performance',
+            sourceId: 'source-performance',
+            ordinal: 0,
+          },
+        ],
         createdAtMs: index + 2,
       });
       lexicalStore.recordProjectionWork({
@@ -238,9 +228,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       });
     });
   }
-  expect(database.get<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM cg_cognitions',
-  )?.count).toBe(CONTEXT_CORPUS_SIZE);
+  expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_cognitions')?.count).toBe(CONTEXT_CORPUS_SIZE);
 
   const lexicalOwner = {
     readLexicalProjection: (revisionId: string) => {
@@ -265,11 +253,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     retryPolicy: { maxAttempts: 1, delayMs: () => 0 },
     claimLeaseMs: 10_000,
   });
-  for (;;) {
-    const claims = lexicalIndex.claimDue(Date.now(), 100);
-    if (claims.length === 0) break;
-    for (const claim of claims) await lexicalIndex.executeClaim(claim, new AbortController().signal);
-  }
+  await lexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
   expect(lexicalIndex.projectionStatus().isCurrent).toBe(true);
 
   const contextReads = new CognitionContextReadFacade({
@@ -282,10 +266,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   const evidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
   const pool = new ContextWorkerPool({
     databasePath: dbPath,
-    workerEntryPath: fileURLToPath(new URL(
-      '../dist/modules/context/worker/context-worker-entry.js',
-      import.meta.url,
-    )),
+    workerEntryPath: fileURLToPath(new URL('../dist/modules/context/worker/context-worker-entry.js', import.meta.url)),
   });
   const selectorProbe = await pool.select({
     consumer: 'CONTEXT',
@@ -308,14 +289,18 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     worker: pool,
     embeddingQuery: new EmbeddingQueryStage({
       vectors: {
-        queryAdmission: () => { throw new VectorGenerationUnavailable(); },
+        queryAdmission: () => {
+          throw new VectorGenerationUnavailable();
+        },
       },
       dataLifecycle,
       profiles: () => [],
       userId: () => 'user-1',
       credentials,
       credentialService: 'performance-embedding',
-      adapterFactory: () => { throw new Error('disabled Embedding adapter was called'); },
+      adapterFactory: () => {
+        throw new Error('disabled Embedding adapter was called');
+      },
     }),
     reranker: new RerankerStage({
       cognition,
@@ -324,7 +309,9 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       userId: () => 'user-1',
       credentials,
       credentialService: 'performance-reranker',
-      adapterFactory: () => { throw new Error('disabled Reranker adapter was called'); },
+      adapterFactory: () => {
+        throw new Error('disabled Reranker adapter was called');
+      },
       deadlineNowMs: () => performance.now(),
       wallNowMs: () => Date.now(),
     }),
@@ -339,8 +326,11 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
       qualify: async () => undefined,
       status: () => ({
-        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-        modelIdentityKind: null, expiresAtMs: null,
+        state: 'UNQUALIFIED',
+        qualifiedModes: 0,
+        executableModes: 1,
+        modelIdentityKind: null,
+        expiresAtMs: null,
       }),
       isCurrent: () => true,
     },
@@ -350,26 +340,26 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
-  const runtime = new AgentRuntime(
-    new SqliteAgentRuntimeRepository(database),
-    context,
-    CONTEXT_DEADLINE_MS,
-  );
+  const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS);
   let ordinal = 0;
-  const deliver = () => runtime.beginTurnAndDeliverContext({
-    turnId: `performance-turn-${ordinal}`,
-    userId: 'user-1',
-    agentRegistrationId: 'agent-1',
-    connectorInstallationId: 'installation-1',
-    agentSessionGeneration: 1,
-    nativeSessionId: 'session-1',
-    nativeTurnId: `native-turn-${ordinal++}`,
-    contextPermissionGeneration: grant.generation,
-    deletionGenerationObserved: 0,
-    taskText: 'Review the deployment policy and canonical owner.',
-    currentCwd: '/synthetic/performance',
-    signal: new AbortController().signal,
-  }, () => 'ALLOWED');
+  const deliver = () =>
+    runtime.beginTurnAndDeliverContext(
+      {
+        turnId: `performance-turn-${ordinal}`,
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: `native-turn-${ordinal++}`,
+        contextPermissionGeneration: grant.generation,
+        deletionGenerationObserved: 0,
+        taskText: 'Review the deployment policy and canonical owner.',
+        currentCwd: '/synthetic/performance',
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
 
   for (let index = 0; index < NORMAL_WARMUPS; index += 1) {
     expect(requireCommitted(await deliver()).delivery.outcome).toBe('PREPARED');
@@ -396,17 +386,19 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   expect(normal.p99).toBeLessThanOrEqual(1_000);
   expect(normal.max).toBeLessThanOrEqual(1_500);
   expect(normal.lagP99Ms).toBeLessThanOrEqual(30);
-  expect(database.get<{ maxItems: number; maxChars: number }>(
-    `SELECT COALESCE(MAX(item_count), 0) AS maxItems,
+  expect(
+    database.get<{ maxItems: number; maxChars: number }>(
+      `SELECT COALESCE(MAX(item_count), 0) AS maxItems,
             COALESCE(MAX(length(rendered_content)), 0) AS maxChars
      FROM (SELECT pack.pack_id, pack.rendered_content, COUNT(item.ordinal) AS item_count
            FROM ct_context_packs AS pack
            LEFT JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
            GROUP BY pack.pack_id)`,
-  )).toEqual({ maxItems: 20, maxChars: expect.any(Number) });
-  expect(database.get<{ maxChars: number }>(
-    'SELECT COALESCE(MAX(length(rendered_content)), 0) AS maxChars FROM ct_context_packs',
-  )!.maxChars).toBeLessThanOrEqual(2_200);
+    ),
+  ).toEqual({ maxItems: 20, maxChars: expect.any(Number) });
+  expect(
+    database.get<{ maxChars: number }>('SELECT COALESCE(MAX(length(rendered_content)), 0) AS maxChars FROM ct_context_packs')!.maxChars,
+  ).toBeLessThanOrEqual(2_200);
 
   const burst = await Promise.all(Array.from({ length: CONCURRENCY }, () => deliver()));
   expect(burst.filter((result) => deliveryOutcome(result) === 'PREPARED')).toHaveLength(2);
@@ -417,12 +409,8 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   for (const worker of stoppedWorkers) process.kill(worker.pid, 'SIGSTOP');
   const rowsBeforeTimeout = {
     packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
-    runs: database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
-    )!.count,
-    deliveries: database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
-    )!.count,
+    runs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
+    deliveries: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
   };
   const timeoutStarted = performance.now();
   const timedOut = await Promise.all([deliver(), deliver()]);
@@ -431,12 +419,8 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   expect(timeoutMs).toBeLessThanOrEqual(1_750);
   expect({
     packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
-    runs: database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
-    )!.count,
-    deliveries: database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
-    )!.count,
+    runs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
+    deliveries: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
   }).toEqual(rowsBeforeTimeout);
   await waitForExit(stoppedWorkers.map((worker) => worker.pid));
 

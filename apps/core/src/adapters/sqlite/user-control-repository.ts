@@ -11,11 +11,7 @@ import {
   type OnboardingStep,
   type AgentTypeId,
 } from '../../modules/user-control/user-control-contract.js';
-import {
-  UserControlStateCorrupt,
-  type UserControlRepository,
-  type UserControlState,
-} from '../../modules/user-control/user-control.js';
+import { UserControlStateCorrupt, type UserControlRepository, type UserControlState } from '../../modules/user-control/user-control.js';
 import type { SqliteDatabase } from './database.js';
 
 interface UserRow {
@@ -69,43 +65,36 @@ export class SqliteUserControlRepository implements UserControlRepository {
       now,
       now,
     );
-    return this.toState(
-      this.db.get<UserRow>(`SELECT ${USER_COLUMNS} FROM uc_users WHERE user_id = ?`, userId),
-    );
+    return this.toState(this.db.get<UserRow>(`SELECT ${USER_COLUMNS} FROM uc_users WHERE user_id = ?`, userId));
   }
 
   chooseLocale(userId: string, locale: Locale): boolean {
-    return this.db.run(
-      'UPDATE uc_users SET locale = ?, updated_at_ms = ? WHERE user_id = ?',
-      locale,
-      Date.now(),
-      userId,
-    ).changes === 1;
+    return this.db.run('UPDATE uc_users SET locale = ?, updated_at_ms = ? WHERE user_id = ?', locale, Date.now(), userId).changes === 1;
   }
 
-  transitionOnboarding(
-    userId: string,
-    expectedStep: OnboardingStep,
-    nextStep: OnboardingStep,
-  ): boolean {
-    return this.db.run(
-      `UPDATE uc_users SET onboarding_step = ?, updated_at_ms = ?
+  transitionOnboarding(userId: string, expectedStep: OnboardingStep, nextStep: OnboardingStep): boolean {
+    return (
+      this.db.run(
+        `UPDATE uc_users SET onboarding_step = ?, updated_at_ms = ?
        WHERE user_id = ? AND onboarding_step = ?`,
-      nextStep,
-      Date.now(),
-      userId,
-      expectedStep,
-    ).changes === 1;
+        nextStep,
+        Date.now(),
+        userId,
+        expectedStep,
+      ).changes === 1
+    );
   }
 
   completeOnboarding(userId: string, locale: Locale): boolean {
-    return this.db.run(
-      `UPDATE uc_users SET locale = ?, onboarding_step = 'done', updated_at_ms = ?
+    return (
+      this.db.run(
+        `UPDATE uc_users SET locale = ?, onboarding_step = 'done', updated_at_ms = ?
        WHERE user_id = ? AND onboarding_step = 'language'`,
-      locale,
-      Date.now(),
-      userId,
-    ).changes === 1;
+        locale,
+        Date.now(),
+        userId,
+      ).changes === 1
+    );
   }
 
   listAgentConnections(): AgentConnection[] {
@@ -120,36 +109,36 @@ export class SqliteUserControlRepository implements UserControlRepository {
       .map((row) => this.toAgentConnection(row));
   }
 
-  findAgentConnection(
-    agentType: AgentTypeId,
-    agentInstanceKey: AgentInstanceKey,
-  ): AgentConnection | null {
-    const row = this.db.get<AgentConnectionRow>(`
+  findAgentConnection(agentType: AgentTypeId, agentInstanceKey: AgentInstanceKey): AgentConnection | null {
+    const row = this.db.get<AgentConnectionRow>(
+      `
       SELECT ${AGENT_CONNECTION_COLUMNS}
       FROM uc_agent_registrations AS r
       LEFT JOIN uc_agent_connection_preferences AS p
         ON p.agent_registration_id = r.agent_registration_id
       WHERE r.agent_type = ? AND r.agent_instance_key = ?
-    `, agentType, agentInstanceKey);
+    `,
+      agentType,
+      agentInstanceKey,
+    );
     return row === undefined ? null : this.toAgentConnection(row);
   }
 
   getAgentConnection(agentRegistrationId: string): AgentConnection | null {
-    const row = this.db.get<AgentConnectionRow>(`
+    const row = this.db.get<AgentConnectionRow>(
+      `
       SELECT ${AGENT_CONNECTION_COLUMNS}
       FROM uc_agent_registrations AS r
       LEFT JOIN uc_agent_connection_preferences AS p
         ON p.agent_registration_id = r.agent_registration_id
       WHERE r.agent_registration_id = ?
-    `, agentRegistrationId);
+    `,
+      agentRegistrationId,
+    );
     return row === undefined ? null : this.toAgentConnection(row);
   }
 
-  insertAgentRegistration(
-    agentType: AgentTypeId,
-    agentInstanceKey: AgentInstanceKey,
-    preference: AgentConnectionPreference,
-  ): AgentConnection {
+  insertAgentRegistration(agentType: AgentTypeId, agentInstanceKey: AgentInstanceKey, preference: AgentConnectionPreference): AgentConnection {
     const agentRegistrationId = randomUUID();
     const now = Date.now();
     return this.db.transaction(() => {
@@ -176,17 +165,16 @@ export class SqliteUserControlRepository implements UserControlRepository {
     });
   }
 
-  setAgentConnectionPreference(
-    agentRegistrationId: string,
-    preference: AgentConnectionPreference,
-  ): boolean {
-    return this.db.run(
-      `UPDATE uc_agent_connection_preferences SET preference = ?, updated_at_ms = ?
+  setAgentConnectionPreference(agentRegistrationId: string, preference: AgentConnectionPreference): boolean {
+    return (
+      this.db.run(
+        `UPDATE uc_agent_connection_preferences SET preference = ?, updated_at_ms = ?
        WHERE agent_registration_id = ?`,
-      preference,
-      Date.now(),
-      agentRegistrationId,
-    ).changes === 1;
+        preference,
+        Date.now(),
+        agentRegistrationId,
+      ).changes === 1
+    );
   }
 
   insertLocalAgentBinding(input: {
@@ -216,57 +204,63 @@ export class SqliteUserControlRepository implements UserControlRepository {
   }
 
   findActiveLocalAgentBinding(agentRegistrationId: string): LocalAgentBinding | null {
-    const row = this.db.get<LocalAgentBindingRow>(`
+    const row = this.db.get<LocalAgentBindingRow>(
+      `
       SELECT ${BINDING_COLUMNS} FROM uc_local_agent_bindings
       WHERE agent_registration_id = ? AND status = 'active'
-    `, agentRegistrationId);
+    `,
+      agentRegistrationId,
+    );
     return row === undefined ? null : this.toLocalAgentBinding(row);
   }
 
   getLocalAgentBinding(bindingId: string): LocalAgentBinding | null {
-    const row = this.db.get<LocalAgentBindingRow>(`
+    const row = this.db.get<LocalAgentBindingRow>(
+      `
       SELECT ${BINDING_COLUMNS} FROM uc_local_agent_bindings WHERE binding_id = ?
-    `, bindingId);
+    `,
+      bindingId,
+    );
     return row === undefined ? null : this.toLocalAgentBinding(row);
   }
 
   revokeLocalAgentBinding(bindingId: string): boolean {
-    return this.db.run(
-      `UPDATE uc_local_agent_bindings SET status = 'revoked', revoked_at_ms = ?
+    return (
+      this.db.run(
+        `UPDATE uc_local_agent_bindings SET status = 'revoked', revoked_at_ms = ?
        WHERE binding_id = ? AND status = 'active'`,
-      Date.now(),
-      bindingId,
-    ).changes === 1;
+        Date.now(),
+        bindingId,
+      ).changes === 1
+    );
   }
 
-  replaceLocalAgentBindingCredential(
-    bindingId: string,
-    keychainAccount: string,
-    secretHash: string,
-  ): boolean {
-    return this.db.run(
-      `UPDATE uc_local_agent_bindings SET keychain_account = ?, secret_hash = ?
+  replaceLocalAgentBindingCredential(bindingId: string, keychainAccount: string, secretHash: string): boolean {
+    return (
+      this.db.run(
+        `UPDATE uc_local_agent_bindings SET keychain_account = ?, secret_hash = ?
        WHERE binding_id = ? AND status = 'active'`,
-      keychainAccount,
-      secretHash,
-      bindingId,
-    ).changes === 1;
+        keychainAccount,
+        secretHash,
+        bindingId,
+      ).changes === 1
+    );
   }
 
   observeLocalAgentBindingPluginDefinition(bindingId: string, digest: string): boolean {
-    return this.db.run(
-      `UPDATE uc_local_agent_bindings SET observed_plugin_definition_digest = ?
+    return (
+      this.db.run(
+        `UPDATE uc_local_agent_bindings SET observed_plugin_definition_digest = ?
        WHERE binding_id = ? AND status = 'active'`,
-      digest,
-      bindingId,
-    ).changes === 1;
+        digest,
+        bindingId,
+      ).changes === 1
+    );
   }
 
   private toState(row: UserRow | undefined): UserControlState {
     const parsed = UserControlStateSchema.safeParse(
-      row === undefined
-        ? null
-        : { userId: row.user_id, locale: row.locale, onboardingStep: row.onboarding_step },
+      row === undefined ? null : { userId: row.user_id, locale: row.locale, onboardingStep: row.onboarding_step },
     );
     if (!parsed.success) throw new UserControlStateCorrupt();
     return parsed.data;

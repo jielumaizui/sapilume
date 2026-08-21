@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import { SqliteCognitionPortableExportRepository } from './cognition-portable-export-repository.js';
-import {
-  createGlobalCognitionTestHarness,
-  insertFinalRevision,
-} from './global-cognition-test-support.js';
+import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
@@ -28,35 +25,89 @@ describe('Cognition portable export snapshot port', () => {
     const subject = new SqliteCognitionPortableExportRepository(database);
 
     expect([...subject.originFacts()]).toEqual([
-      { originKind: 'REVISION', primaryId: 'revision-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null },
-      { originKind: 'TOPIC', primaryId: 'topic-1', provenance: 'NATIVE', operationId: 'operation-1', admissionDecisionId: null },
+      {
+        originKind: 'REVISION',
+        primaryId: 'revision-1',
+        provenance: 'NATIVE',
+        operationId: 'operation-1',
+        admissionDecisionId: null,
+      },
+      {
+        originKind: 'TOPIC',
+        primaryId: 'topic-1',
+        provenance: 'NATIVE',
+        operationId: 'operation-1',
+        admissionDecisionId: null,
+      },
     ]);
-    expect([...subject.cognitions()]).toEqual([expect.objectContaining({
-      cognitionId: 'cognition-1', currentRevisionId: 'revision-1', lifecycleState: 'ACTIVE', currentStatementUtf8Bytes: 20,
-    })]);
-    expect([...subject.revisions()]).toEqual([expect.objectContaining({
-      revisionId: 'revision-1', cognitionId: 'cognition-1', cognitionType: 'WorldClaim',
-      applicabilityJsonUtf8: expect.any(String), allowedInfluenceJsonUtf8: '["RETRIEVAL"]',
-      temporalValidity: 'STANDING', assertionStatus: 'AUTO_DERIVED', lifecycleState: 'ACTIVE',
-    })]);
+    expect([...subject.cognitions()]).toEqual([
+      expect.objectContaining({
+        cognitionId: 'cognition-1',
+        currentRevisionId: 'revision-1',
+        lifecycleState: 'ACTIVE',
+        currentStatementUtf8Bytes: 20,
+      }),
+    ]);
+    expect([...subject.revisions()]).toEqual([
+      expect.objectContaining({
+        revisionId: 'revision-1',
+        cognitionId: 'cognition-1',
+        cognitionType: 'WorldClaim',
+        applicabilityJsonUtf8: expect.any(String),
+        allowedInfluenceJsonUtf8: '["RETRIEVAL"]',
+        temporalValidity: 'STANDING',
+        assertionStatus: 'AUTO_DERIVED',
+        lifecycleState: 'ACTIVE',
+      }),
+    ]);
     expect([...subject.revisions()][0]).not.toHaveProperty('createdByOperationId');
     expect([...subject.revisionParents()]).toEqual([]);
-    expect([...subject.revisionEvidence()]).toEqual([expect.objectContaining({
-      revisionId: 'revision-1', evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', linkRole: 'BASIS', ordinal: 0,
-    })]);
+    expect([...subject.revisionEvidence()]).toEqual([
+      expect.objectContaining({
+        revisionId: 'revision-1',
+        evidenceSpanId: 'span-1',
+        sourceRevisionId: 'source-revision-1',
+        linkRole: 'BASIS',
+        ordinal: 0,
+      }),
+    ]);
     expect([...subject.relations()]).toEqual([]);
-    expect([...subject.topics()]).toEqual([{
-      topicId: 'topic-1', displayName: 'Architecture', state: 'SUGGESTED', requiresOriginAlias: true, authorizedByUserId: 'user-1', createdAtMs: 3, updatedAtMs: 4,
-    }]);
-    expect([...subject.topicMemberships()]).toEqual([{
-      membershipSeq: 1, topicId: 'topic-1', cognitionId: 'cognition-1', createdAtMs: 5,
-    }]);
-    expect([...subject.collections()]).toEqual([{
-      collectionId: 'collection-1', displayName: 'System', authorizedByUserId: 'user-1', createdAtMs: 6, updatedAtMs: 7,
-    }]);
-    expect([...subject.collectionItems()]).toEqual([{
-      itemSeq: 1, collectionId: 'collection-1', cognitionId: 'cognition-1', createdAtMs: 8,
-    }]);
+    expect([...subject.topics()]).toEqual([
+      {
+        topicId: 'topic-1',
+        displayName: 'Architecture',
+        state: 'SUGGESTED',
+        requiresOriginAlias: true,
+        authorizedByUserId: 'user-1',
+        createdAtMs: 3,
+        updatedAtMs: 4,
+      },
+    ]);
+    expect([...subject.topicMemberships()]).toEqual([
+      {
+        membershipSeq: 1,
+        topicId: 'topic-1',
+        cognitionId: 'cognition-1',
+        createdAtMs: 5,
+      },
+    ]);
+    expect([...subject.collections()]).toEqual([
+      {
+        collectionId: 'collection-1',
+        displayName: 'System',
+        authorizedByUserId: 'user-1',
+        createdAtMs: 6,
+        updatedAtMs: 7,
+      },
+    ]);
+    expect([...subject.collectionItems()]).toEqual([
+      {
+        itemSeq: 1,
+        collectionId: 'collection-1',
+        cognitionId: 'cognition-1',
+        createdAtMs: 8,
+      },
+    ]);
     expect([...subject.collectionEdges()]).toEqual([]);
   });
 

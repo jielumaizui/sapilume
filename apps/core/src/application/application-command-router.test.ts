@@ -64,18 +64,9 @@ describe('application command admission', () => {
       interactiveBudgetMs: 1_000,
     });
 
-    await Promise.all([
-      router.submitBrowserCommand(commandInput('request-1')),
-      router.submitBrowserCommand(commandInput('request-2')),
-    ]);
+    await Promise.all([router.submitBrowserCommand(commandInput('request-1')), router.submitBrowserCommand(commandInput('request-2'))]);
 
-    expect(events).toEqual([
-      'submit-1',
-      'drive-operation-1',
-      'event-loop-boundary',
-      'submit-2',
-      'drive-operation-2',
-    ]);
+    expect(events).toEqual(['submit-1', 'drive-operation-1', 'event-loop-boundary', 'submit-2', 'drive-operation-2']);
     expect(foregroundHolders).toBe(0);
   });
 });

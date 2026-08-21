@@ -7,7 +7,9 @@ import { installApplicationAdmissionTransport } from './application-admission.js
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolve = (): void => {};
-  const promise = new Promise<void>((resolvePromise) => { resolve = resolvePromise; });
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
   return { promise, resolve };
 }
 
@@ -35,7 +37,9 @@ describe('application admission transport', () => {
     const gate = new ApplicationAdmissionGate();
     const transport = installApplicationAdmissionTransport({ app, admissionGate: gate });
     let observeSignal!: (signal: AbortSignal) => void;
-    const observedSignal = new Promise<AbortSignal>((resolve) => { observeSignal = resolve; });
+    const observedSignal = new Promise<AbortSignal>((resolve) => {
+      observeSignal = resolve;
+    });
     app.get('/queued', async (request) => {
       observeSignal(transport.requestSignal(request));
       return { ok: true };
@@ -75,7 +79,10 @@ describe('application admission transport', () => {
     });
     installApplicationAdmissionTransport({ app, admissionGate: gate });
     let handled = false;
-    app.get('/queued', async () => { handled = true; return { ok: true }; });
+    app.get('/queued', async () => {
+      handled = true;
+      return { ok: true };
+    });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const port = (app.server.address() as AddressInfo).port;
 
@@ -85,7 +92,9 @@ describe('application admission transport', () => {
     let clientSocket: import('node:net').Socket | null = null;
     const aborted = new Promise<void>((resolve) => {
       const pending = httpRequest({ host: '127.0.0.1', port, path: '/queued', agent: false });
-      pending.on('socket', (socket) => { clientSocket = socket; });
+      pending.on('socket', (socket) => {
+        clientSocket = socket;
+      });
       pending.on('error', () => resolve());
       pending.end();
     });

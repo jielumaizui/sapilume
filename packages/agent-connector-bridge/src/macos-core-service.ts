@@ -1,11 +1,6 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
-import {
-  ensureNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-  removeUtf8RegularFileIfExact,
-  replaceUtf8RegularFileNoFollow,
-} from './safe-files.js';
+import { ensureNonSymlinkDirectory, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact, replaceUtf8RegularFileNoFollow } from './safe-files.js';
 import { dirname, join } from 'node:path';
 import { CORE_LAUNCH_AGENT_LABEL } from '@sapilume/contracts/runtime-descriptor';
 import type { CoreServiceController, CoreServiceDescriptor } from './core-service.js';
@@ -23,9 +18,7 @@ export interface MacosCoreServiceLocation {
 }
 
 /** One canonical current-user location for the macOS Core service. */
-export function defaultMacosCoreServiceLocation(
-  homeDir: string = homedir(),
-): MacosCoreServiceLocation {
+export function defaultMacosCoreServiceLocation(homeDir: string = homedir()): MacosCoreServiceLocation {
   return {
     definitionPath: join(homeDir, 'Library', 'LaunchAgents', `${CORE_LAUNCH_AGENT_LABEL}.plist`),
     serviceId: CORE_LAUNCH_AGENT_LABEL,
@@ -65,11 +58,7 @@ export class ProcessLaunchctlRunner implements LaunchctlRunner {
 }
 
 function xmlEscape(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 /**
@@ -96,9 +85,7 @@ export class MacosCoreService implements ExistingCoreServiceActivator {
   }
 
   renderDefinition(descriptor: CoreServiceDescriptor): string {
-    const args = descriptor.programArguments
-      .map((argument) => `      <string>${xmlEscape(argument)}</string>`)
-      .join('\n');
+    const args = descriptor.programArguments.map((argument) => `      <string>${xmlEscape(argument)}</string>`).join('\n');
     const environment = Object.entries(descriptor.environment)
       .map(([key, value]) => `      <key>${xmlEscape(key)}</key>\n      <string>${xmlEscape(value)}</string>`)
       .join('\n');

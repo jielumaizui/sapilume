@@ -1,9 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import {
   COGNITION_AUTOMATIC_PROCESSOR_VERSION,
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
@@ -39,12 +35,7 @@ import { exclusiveSourceDeletionSnapshot } from './cognition-source-deletion.js'
 import { CognitionOrganization } from './cognition-organization.js';
 import { CognitionWorkshop } from './cognition-workshop.js';
 import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
-import type {
-  CognitionCollection,
-  CognitionDeliveryException,
-  CognitionOrganizationView,
-  CognitionTopic,
-} from './cognition-organization-contract.js';
+import type { CognitionCollection, CognitionDeliveryException, CognitionOrganizationView, CognitionTopic } from './cognition-organization-contract.js';
 import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 
 export type { CognitionDependencies } from './cognition-dependencies.js';
@@ -129,38 +120,17 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   constructor(private readonly dependencies: CognitionDependencies) {
     const owner: CognitionOrchestrationOwnerPort = {
       ensureSubject: (ref) => this.ensureSubject(ref),
-      insertAutomaticOperation: (subjectKey, priority, sourceRevisionId) =>
-        this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId),
-      scheduleConsolidation: (episodeId, subjectKey, nowMs) => scheduleConsolidationCuts(
-        dependencies, episodeId, subjectKey, nowMs,
-      ),
+      insertAutomaticOperation: (subjectKey, priority, sourceRevisionId) => this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId),
+      scheduleConsolidation: (episodeId, subjectKey, nowMs) => scheduleConsolidationCuts(dependencies, episodeId, subjectKey, nowMs),
       readLexicalProjection: (revisionId) => this.readLexicalProjection(revisionId),
       renewClaim: (claim, leaseUntilMs) => this.renewClaim(claim, leaseUntilMs),
     };
     this.provenance = new CognitionSourceProvenancePolicy(dependencies);
     this.relations = new CognitionRelationPolicy(dependencies, owner, this.provenance);
-    this.admission = new CognitionAdmissionPolicy(
-      dependencies,
-      owner,
-      this.provenance,
-    );
-    this.automatic = new CognitionAutomaticWorker(
-      dependencies,
-      owner,
-      this.admission,
-      this.relations,
-      this.provenance,
-    );
-    this.consolidation = new CognitionConsolidationWorker(
-      dependencies,
-      this.admission,
-      this.relations,
-      this.provenance,
-    );
-    this.direct = new CognitionDirectCommandCoordinator(
-      dependencies,
-      this.admission,
-    );
+    this.admission = new CognitionAdmissionPolicy(dependencies, owner, this.provenance);
+    this.automatic = new CognitionAutomaticWorker(dependencies, owner, this.admission, this.relations, this.provenance);
+    this.consolidation = new CognitionConsolidationWorker(dependencies, this.admission, this.relations, this.provenance);
+    this.direct = new CognitionDirectCommandCoordinator(dependencies, this.admission);
     this.explicit = new CognitionExplicitCoordinator(
       dependencies,
       owner,
@@ -187,29 +157,18 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     this.organization.removeTopicMembership(topicId, cognitionId);
   }
 
-  createCollection(
-    displayName: string,
-    cognitionId: string | null,
-    idempotencyKey: string,
-  ): CognitionCollection {
+  createCollection(displayName: string, cognitionId: string | null, idempotencyKey: string): CognitionCollection {
     return this.organization.createCollection(displayName, cognitionId, idempotencyKey);
   }
   removeCollectionItem(collectionId: string, cognitionId: string): void {
     this.organization.removeCollectionItem(collectionId, cognitionId);
   }
 
-  setDeliveryException(
-    cognitionId: string,
-    agentRegistrationId: string,
-    decision: CognitionDeliveryException,
-  ): void {
+  setDeliveryException(cognitionId: string, agentRegistrationId: string, decision: CognitionDeliveryException): void {
     this.organization.setDeliveryException(cognitionId, agentRegistrationId, decision);
   }
 
-  cognitionOrganization(
-    cognitionId: string,
-    input?: { readonly cursor: string | null; readonly limit: number },
-  ): CognitionOrganizationView | null {
+  cognitionOrganization(cognitionId: string, input?: { readonly cursor: string | null; readonly limit: number }): CognitionOrganizationView | null {
     return this.organization.inspect(cognitionId, input);
   }
 
@@ -285,16 +244,11 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   submit(rawRequest: unknown): CognitionSubmitReceipt {
     const parsed = CognitionSubmitRequestSchema.safeParse(rawRequest);
     if (!parsed.success) {
-      throw new CognitionCommandInvalid(
-        parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '),
-      );
+      throw new CognitionCommandInvalid(parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '));
     }
     const input = parsed.data;
     return this.dependencies.repository.transact(() => {
-      const existing = this.dependencies.repository.findCommandByIdempotency(
-        input.channel,
-        input.callerIdempotencyKey,
-      );
+      const existing = this.dependencies.repository.findCommandByIdempotency(input.channel, input.callerIdempotencyKey);
       if (existing !== null) {
         return {
           commandId: existing.commandId,
@@ -303,13 +257,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         };
       }
       const targetHint = this.direct.captureDirectTargetHead(input);
-      const targetCognitionId = targetHint?.kind === 'COGNITION_ID'
-        ? targetHint.cognitionId
-        : null;
-      if (
-        targetCognitionId !== null
-        && this.dependencies.repository.findActiveCommandByTarget(targetCognitionId) !== null
-      ) {
+      const targetCognitionId = targetHint?.kind === 'COGNITION_ID' ? targetHint.cognitionId : null;
+      if (targetCognitionId !== null && this.dependencies.repository.findActiveCommandByTarget(targetCognitionId) !== null) {
         throw new CognitionTargetBusy(targetCognitionId);
       }
       const now = Date.now();
@@ -324,9 +273,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         processorVersion: COGNITION_PROCESSOR_VERSION,
         priority: COGNITION_EXPLICIT_COMMAND_PRIORITY,
         createdAtMs: now,
-        requestIdFingerprint: createHash('sha256')
-          .update(`${input.channel}\0${input.callerIdempotencyKey}`, 'utf8')
-          .digest('hex'),
+        requestIdFingerprint: createHash('sha256').update(`${input.channel}\0${input.callerIdempotencyKey}`, 'utf8').digest('hex'),
       });
       this.dependencies.repository.insertOperation({
         operationId,
@@ -389,14 +336,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return command === null ? null : this.toCommandView(command);
   }
 
-  commandViewByIdempotency(
-    channel: 'BROWSER' | 'MCP' | 'HOOK',
-    callerIdempotencyKey: string,
-  ): CognitionCommandView | null {
-    const command = this.dependencies.repository.findCommandByIdempotency(
-      channel,
-      callerIdempotencyKey,
-    );
+  commandViewByIdempotency(channel: 'BROWSER' | 'MCP' | 'HOOK', callerIdempotencyKey: string): CognitionCommandView | null {
+    const command = this.dependencies.repository.findCommandByIdempotency(channel, callerIdempotencyKey);
     return command === null ? null : this.toCommandView(command);
   }
 
@@ -436,9 +377,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   /** Narrow status-scoping read: which Agent registration owns this command. */
   commandAgentRegistrationId(commandId: string): string | null {
-    return (
-      this.dependencies.repository.findCommandById(commandId)?.agentRegistrationId ?? null
-    );
+    return this.dependencies.repository.findCommandById(commandId)?.agentRegistrationId ?? null;
   }
 
   /**
@@ -446,10 +385,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * boundary facts and final state; neither prompts nor private model traces
    * are part of this read surface.
    */
-  inspectOperation(
-    operationId: string,
-    input: { readonly cursor?: string | null; readonly limit?: number } = {},
-  ): CognitionWorkshopDetail | null {
+  inspectOperation(operationId: string, input: { readonly cursor?: string | null; readonly limit?: number } = {}): CognitionWorkshopDetail | null {
     return this.workshop.inspect(operationId, input);
   }
 
@@ -481,16 +417,20 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     const bySpanId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
     const basis = basisLinks.flatMap((reference) => {
       const span = bySpanId.get(reference.evidenceSpanId);
-      return span === undefined ? [] : [{
-        evidenceSpanId: reference.evidenceSpanId,
-        sourceRevisionId: reference.sourceRevisionId,
-        sourceId: span.sourceId,
-        startUtf8Byte: span.startUtf8Byte,
-        endUtf8Byte: span.endUtf8Byte,
-        lineStart: span.lineStart,
-        lineEnd: span.lineEnd,
-        quoteSha256: span.quoteSha256,
-      }];
+      return span === undefined
+        ? []
+        : [
+            {
+              evidenceSpanId: reference.evidenceSpanId,
+              sourceRevisionId: reference.sourceRevisionId,
+              sourceId: span.sourceId,
+              startUtf8Byte: span.startUtf8Byte,
+              endUtf8Byte: span.endUtf8Byte,
+              lineStart: span.lineStart,
+              lineEnd: span.lineEnd,
+              quoteSha256: span.quoteSha256,
+            },
+          ];
     });
     return { revision, createdByOperationId: head.createdByOperationId, basis };
   }
@@ -504,11 +444,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * owner-work handoff, there is no outbox. Only user prompts without a Stop
    * become an OPEN_TAIL; a committed Stop wakes the next window.
    */
-  noteStreamEventCommitted(input: {
-    readonly agentRegistrationId: string;
-    readonly connectorInstallationId: string;
-    readonly nativeSessionId: string;
-  }): void {
+  noteStreamEventCommitted(input: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void {
     const ref: DistillationSubjectRef = {
       kind: 'CONVERSATION_STREAM',
       agentRegistrationId: input.agentRegistrationId,
@@ -531,9 +467,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * first chunk operation at the manual-file priority. Large files reuse the
    * same DISTILL operation path — never a whole-file model request.
    */
-  enqueueFileDistillation(input: {
-    readonly sourceRevisionId: string;
-  }): string {
+  enqueueFileDistillation(input: { readonly sourceRevisionId: string }): string {
     const ref: DistillationSubjectRef = {
       kind: 'FILE_DISTILLATION',
       sourceRevisionId: input.sourceRevisionId,
@@ -565,11 +499,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   }
 
   /** Trigger + operation for the next automatic window, in the caller's transaction. */
-  protected insertAutomaticOperation(
-    subjectKey: string,
-    priority: number,
-    sourceRevisionId: string | null,
-  ): string {
+  protected insertAutomaticOperation(subjectKey: string, priority: number, sourceRevisionId: string | null): string {
     const now = Date.now();
     const triggerId = randomUUID();
     const operationId = randomUUID();
@@ -628,18 +558,13 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * The human-readable export enumeration (P2-01E): bounded keyset pages of
    * current heads with full revision fields and raw provenance refs.
    */
-  enumerateExportableRevisions(input: {
-    readonly afterRevisionId: string | null;
-    readonly limit: number;
-  }): CognitionExportRevisionPage {
+  enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage {
     return this.dependencies.repository.enumerateExportableRevisions(input);
   }
 
   /** Projection invalidation facts for revisions citing the Source. */
   revisionIdsWithEvidenceInSource(sourceId: string): readonly string[] {
-    return this.repository.revisionIdsWithEvidenceIn(
-      this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId),
-    );
+    return this.repository.revisionIdsWithEvidenceIn(this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId));
   }
 
   // ---- CognitionReadPort (F1-07; the F1-08 Context seam) ----
@@ -657,23 +582,18 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   // ---- OwnerWorkParticipant (MODEL lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
-    return this.dependencies.repository
-      .claimDue(nowMs, limit, this.dependencies.claimLeaseMs)
-      .map((claimed) => ({
-        ownerId: this.participantId,
-        workId: claimed.operationId,
-        claimToken: claimed.claimToken,
-        leaseUntilMs: claimed.leaseUntilMs,
-        deadlineMs: claimed.leaseUntilMs,
-      }));
+    return this.dependencies.repository.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => ({
+      ownerId: this.participantId,
+      workId: claimed.operationId,
+      claimToken: claimed.claimToken,
+      leaseUntilMs: claimed.leaseUntilMs,
+      deadlineMs: claimed.leaseUntilMs,
+    }));
   }
 
   /** The interactive-drive claim seam (same CAS as the lane claim). */
   claimSpecific(operationId: string): OwnerWorkClaim | null {
-    const claimed = this.dependencies.repository.claimSpecific(
-      operationId,
-      this.dependencies.claimLeaseMs,
-    );
+    const claimed = this.dependencies.repository.claimSpecific(operationId, this.dependencies.claimLeaseMs);
     if (claimed === null) {
       return null;
     }
@@ -693,10 +613,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
    * spent — never a transport shortcut that answers "saved" early. Whatever
    * remains is picked up later by the lane.
    */
-  async driveInteractive(
-    operationId: string,
-    deadlineMs: number,
-  ): Promise<CognitionCommandView | null> {
+  async driveInteractive(operationId: string, deadlineMs: number): Promise<CognitionCommandView | null> {
     for (;;) {
       const view = this.commandView(operationId);
       if (view === null || view.finalResult !== null || Date.now() >= deadlineMs) {
@@ -717,11 +634,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     const held = this.dependencies.repository.getOperation(claim.workId);
-    if (
-      held === null ||
-      held.claimToken !== claim.claimToken ||
-      COGNITION_TERMINAL_STATES.includes(held.state as never)
-    ) {
+    if (held === null || held.claimToken !== claim.claimToken || COGNITION_TERMINAL_STATES.includes(held.state as never)) {
       throw new CognitionWorkInvariantViolation(claim.workId);
     }
     await this.explicit.driveClaimed(claim, signal);
@@ -770,10 +683,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   /** Restart-only recovery: expired leases become claimable again. */
   recoverExpiredClaims(nowMs: number): number {
-    return this.dependencies.repository.recoverExpiredClaims(
-      nowMs,
-      'COGNITION_OPERATION_LEASE_EXPIRED',
-    );
+    return this.dependencies.repository.recoverExpiredClaims(nowMs, 'COGNITION_OPERATION_LEASE_EXPIRED');
   }
-
 }

@@ -1,18 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
@@ -105,9 +92,7 @@ function canonicalTarget(dataDir: string, defaultProductionDataDir: string): str
   }
   const target = realpathSync.native(dataDir);
   const home = realpathSync.native(homedir());
-  const production = existsSync(defaultProductionDataDir)
-    ? realpathSync.native(defaultProductionDataDir)
-    : resolve(defaultProductionDataDir);
+  const production = existsSync(defaultProductionDataDir) ? realpathSync.native(defaultProductionDataDir) : resolve(defaultProductionDataDir);
   if (target === '/' || target === home || target === production || basename(target).length === 0) {
     throw new ResetTestDataRefused('RESET_TARGET_REFUSED', 'root, home, and the default production data directory are forbidden');
   }
@@ -124,28 +109,19 @@ function retiredSchemaIdentity(dataDir: string): { family: 'retired-schema-test'
   }
   const db = openDatabase(dbPath, 1_000);
   try {
-    const global = db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='sl_schema_metadata'`,
-    )?.count ?? 0;
-    const retiredScopeTable = db.get<{ count: number }>(
-      `SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='uc_projects'`,
-    )?.count ?? 0;
+    const global = db.get<{ count: number }>(`SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='sl_schema_metadata'`)?.count ?? 0;
+    const retiredScopeTable = db.get<{ count: number }>(`SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='uc_projects'`)?.count ?? 0;
     if (global !== 0 || retiredScopeTable !== 1) {
       throw new ResetTestDataRefused('RESET_TARGET_REFUSED', 'only an explicit retired-schema test family can be reset');
     }
-    const installation = db.get<{ installation_id: string }>(
-      `SELECT installation_id FROM app_installations LIMIT 1`,
-    );
+    const installation = db.get<{ installation_id: string }>(`SELECT installation_id FROM app_installations LIMIT 1`);
     return { family: 'retired-schema-test', installationId: installation?.installation_id ?? null };
   } finally {
     db.close();
   }
 }
 
-export function planTestDataReset(input: {
-  dataDir: string;
-  defaultProductionDataDir: string;
-}): TestDataResetPlan {
+export function planTestDataReset(input: { dataDir: string; defaultProductionDataDir: string }): TestDataResetPlan {
   const dataDir = canonicalTarget(input.dataDir, input.defaultProductionDataDir);
   const identity = statSync(dataDir, { bigint: true });
   const retired = retiredSchemaIdentity(dataDir);
@@ -172,22 +148,18 @@ function fsyncDirectory(path: string): void {
   }
 }
 
-export function executeTestDataReset(input: {
+export function executeTestDataReset(input: { dataDir: string; planDigest: string; defaultProductionDataDir: string; migrationsDir: string }): {
+  recoveryDirectory: string;
   dataDir: string;
-  planDigest: string;
-  defaultProductionDataDir: string;
-  migrationsDir: string;
-}): { recoveryDirectory: string; dataDir: string; schemaFamily: 'sapilume-global-v1' } {
+  schemaFamily: 'sapilume-global-v1';
+} {
   const planned = planTestDataReset(input);
   if (planned.planDigest !== input.planDigest) {
     throw new ResetTestDataRefused('RESET_PLAN_STALE', 'filesystem identity or inventory changed after plan');
   }
   const lock = acquireCoreInstanceLock(planned.dataDir);
   let recoveryDirectory: string | null = null;
-  const stagingDirectory = join(
-    dirname(planned.dataDir),
-    `.${basename(planned.dataDir)}.global-staging-${randomUUID()}`,
-  );
+  const stagingDirectory = join(dirname(planned.dataDir), `.${basename(planned.dataDir)}.global-staging-${randomUUID()}`);
   let oldDirectoryMoved = false;
   let freshDirectoryPublished = false;
   try {
@@ -230,10 +202,7 @@ export function executeTestDataReset(input: {
           throw new Error(`another process created ${planned.dataDir}; original data remains at ${recoveryDirectory}`);
         }
       } catch (rollbackError) {
-        throw new ResetTestDataRefused(
-          'RESET_EXECUTION_FAILED',
-          `reset failed and recovery rollback also failed: ${String(rollbackError)}`,
-        );
+        throw new ResetTestDataRefused('RESET_EXECUTION_FAILED', `reset failed and recovery rollback also failed: ${String(rollbackError)}`);
       }
     }
     throw error;

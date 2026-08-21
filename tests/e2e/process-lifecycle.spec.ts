@@ -3,16 +3,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  runE2ECleanup,
-  spawnOwnedE2EProcess,
-  TestProcessResourceOwner,
-  waitForProcessMessage,
-} from './process-message';
+import { runE2ECleanup, spawnOwnedE2EProcess, TestProcessResourceOwner, waitForProcessMessage } from './process-message';
 
-const credentialBrokerScript = fileURLToPath(
-  new URL('./credential-broker.mjs', import.meta.url),
-);
+const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 
 test('credential broker exits when its owning IPC channel disappears', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-e2e-resource-owner-'));
@@ -29,10 +22,7 @@ test('credential broker exits when its owning IPC channel disappears', async () 
     await exited;
     expect(existsSync(socketPath)).toBe(false);
   } finally {
-    await runE2ECleanup('credential broker disconnect proof', [
-      () => owner.close(),
-      () => rmSync(dataDir, { recursive: true, force: true }),
-    ]);
+    await runE2ECleanup('credential broker disconnect proof', [() => owner.close(), () => rmSync(dataDir, { recursive: true, force: true })]);
   }
 });
 
@@ -43,9 +33,17 @@ test('cleanup runs every resource step and preserves every failure', async () =>
   let failure: unknown = null;
   try {
     await runE2ECleanup('aggregate proof', [
-      () => { executed.push(1); throw first; },
-      () => { executed.push(2); },
-      () => { executed.push(3); throw second; },
+      () => {
+        executed.push(1);
+        throw first;
+      },
+      () => {
+        executed.push(2);
+      },
+      () => {
+        executed.push(3);
+        throw second;
+      },
     ]);
   } catch (error) {
     failure = error;

@@ -28,30 +28,30 @@ import {
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import type { CognitionOperationStore } from './cognition-operation-store.js';
 import { temporalValidityFromRow } from './cognition-temporal-columns.js';
-import {
-  decodeCognitionInterpretationRow,
-  type CognitionInterpretationRow,
-} from './cognition-interpretation-row-codec.js';
+import { decodeCognitionInterpretationRow, type CognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
 
-type OperationReads = Pick<
-  CognitionOperationStore,
-  'getOperation'
->;
+type OperationReads = Pick<CognitionOperationStore, 'getOperation'>;
 
-const KIND_ORDER = new Map(
-  COGNITION_WORKSHOP_ARTIFACT_KINDS.map((kind, index) => [kind, index]),
-);
+const KIND_ORDER = new Map(COGNITION_WORKSHOP_ARTIFACT_KINDS.map((kind, index) => [kind, index]));
 
 function artifactId(artifact: CognitionWorkshopArtifactRecord): string {
   switch (artifact.kind) {
-    case 'EPISODE': return artifact.record.episodeId;
-    case 'COVERAGE_WINDOW': return artifact.record.segmentId;
-    case 'CONSOLIDATION_CUT': return artifact.record.cutId;
-    case 'MODEL_CALL': return artifact.record.modelCallId;
-    case 'INTERPRETATION': return artifact.record.interpretationId;
-    case 'PROPOSAL': return artifact.record.proposalId;
-    case 'RELATION_CANDIDATE': return artifact.record.candidateId;
-    case 'ADMISSION': return artifact.record.admissionId;
+    case 'EPISODE':
+      return artifact.record.episodeId;
+    case 'COVERAGE_WINDOW':
+      return artifact.record.segmentId;
+    case 'CONSOLIDATION_CUT':
+      return artifact.record.cutId;
+    case 'MODEL_CALL':
+      return artifact.record.modelCallId;
+    case 'INTERPRETATION':
+      return artifact.record.interpretationId;
+    case 'PROPOSAL':
+      return artifact.record.proposalId;
+    case 'RELATION_CANDIDATE':
+      return artifact.record.candidateId;
+    case 'ADMISSION':
+      return artifact.record.admissionId;
   }
 }
 
@@ -59,8 +59,7 @@ function createdAtMs(artifact: CognitionWorkshopArtifactRecord): number {
   return artifact.record.createdAtMs;
 }
 
-const compareSqliteText = (left: string, right: string): number =>
-  Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
+const compareSqliteText = (left: string, right: string): number => Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
 
 function admissionReasonCode(value: string): CognitionAdmissionReasonCode {
   const parsed = CognitionAdmissionReasonCodeSchema.safeParse(value);
@@ -96,11 +95,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
     private readonly operations: OperationReads,
   ) {}
 
-  readWorkshopProcess(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    limit: number,
-  ): CognitionWorkshopProcessPage | null {
+  readWorkshopProcess(operationId: string, cursor: CognitionWorkshopCursor | null, limit: number): CognitionWorkshopProcessPage | null {
     if (!Number.isInteger(limit) || limit < 1 || limit > COGNITION_WORKSHOP_PAGE_MAX) {
       throw new CognitionStateCorrupt();
     }
@@ -111,46 +106,38 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       const queryLimit = limit + 1;
       const artifacts: CognitionWorkshopArtifactRecord[] = [
         ...this.episodes(operationId, cursor, snapshot.episodeHighRowId, queryLimit),
-        ...this.coverageWindows(
-          operationId, cursor, snapshot.coverageWindowHighRowId, queryLimit,
-        ),
-        ...this.consolidationCuts(
-          operationId, cursor, snapshot.consolidationCutHighRowId, queryLimit,
-        ),
+        ...this.coverageWindows(operationId, cursor, snapshot.coverageWindowHighRowId, queryLimit),
+        ...this.consolidationCuts(operationId, cursor, snapshot.consolidationCutHighRowId, queryLimit),
         ...this.modelCalls(operationId, cursor, snapshot.modelCallHighRowId, queryLimit),
         ...this.interpretations(operationId, cursor, snapshot.interpretationHighRowId, queryLimit),
         ...this.proposals(operationId, cursor, snapshot.proposalHighRowId, queryLimit),
-        ...this.relationCandidates(
-          operationId,
-          cursor,
-          snapshot.relationCandidateHighRowId,
-          queryLimit,
-        ),
+        ...this.relationCandidates(operationId, cursor, snapshot.relationCandidateHighRowId, queryLimit),
         ...this.admissions(operationId, cursor, snapshot.admissionHighRowId, queryLimit),
-      ].sort((left, right) =>
-        createdAtMs(left) - createdAtMs(right) ||
-        KIND_ORDER.get(left.kind)! - KIND_ORDER.get(right.kind)! ||
-        compareSqliteText(artifactId(left), artifactId(right)),
+      ].sort(
+        (left, right) =>
+          createdAtMs(left) - createdAtMs(right) ||
+          KIND_ORDER.get(left.kind)! - KIND_ORDER.get(right.kind)! ||
+          compareSqliteText(artifactId(left), artifactId(right)),
       );
       const page = artifacts.slice(0, limit);
       const last = page.at(-1);
       return {
         operation,
-        finalDetailCode: this.db.get<{ final_detail_code: string | null }>(
-          'SELECT final_detail_code FROM cg_explicit_commands WHERE operation_id = ?',
-          operationId,
-        )?.final_detail_code ?? null,
+        finalDetailCode:
+          this.db.get<{ final_detail_code: string | null }>('SELECT final_detail_code FROM cg_explicit_commands WHERE operation_id = ?', operationId)
+            ?.final_detail_code ?? null,
         artifacts: page,
-        nextCursor: artifacts.length > limit && last !== undefined
-          ? {
-              version: 1,
-              operationId,
-              snapshot,
-              createdAtMs: createdAtMs(last),
-              artifactKind: last.kind,
-              artifactId: artifactId(last),
-            }
-          : null,
+        nextCursor:
+          artifacts.length > limit && last !== undefined
+            ? {
+                version: 1,
+                operationId,
+                snapshot,
+                createdAtMs: createdAtMs(last),
+                artifactKind: last.kind,
+                artifactId: artifactId(last),
+              }
+            : null,
       };
     });
   }
@@ -207,55 +194,69 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
     };
   }
 
-  private consolidationCuts(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private consolidationCuts(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'CONSOLIDATION_CUT', 'cut_id');
-    return this.db.all<{
-      cut_id: string; episode_id: string; cut_seq: number; input_revision_ids_json: string;
-      evidence_span_refs_json: string; allowed_influence_json: string;
-      denied_agent_ids_json: string; created_at_ms: number;
-    }>(
-      `SELECT cut_id, episode_id, cut_seq, input_revision_ids_json, evidence_span_refs_json,
+    return this.db
+      .all<{
+        cut_id: string;
+        episode_id: string;
+        cut_seq: number;
+        input_revision_ids_json: string;
+        evidence_span_refs_json: string;
+        allowed_influence_json: string;
+        denied_agent_ids_json: string;
+        created_at_ms: number;
+      }>(
+        `SELECT cut_id, episode_id, cut_seq, input_revision_ids_json, evidence_span_refs_json,
               allowed_influence_json, denied_agent_ids_json, created_at_ms
        FROM cg_consolidation_cuts
        WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, cut_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map((row) => {
-      const cut = ConsolidationCutJsonSchema.parse({
-        inputRevisionIds: JSON.parse(row.input_revision_ids_json),
-        evidenceSpanRefs: JSON.parse(row.evidence_span_refs_json),
-        allowedInfluence: JSON.parse(row.allowed_influence_json),
-        deniedAgentIds: JSON.parse(row.denied_agent_ids_json),
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => {
+        const cut = ConsolidationCutJsonSchema.parse({
+          inputRevisionIds: JSON.parse(row.input_revision_ids_json),
+          evidenceSpanRefs: JSON.parse(row.evidence_span_refs_json),
+          allowedInfluence: JSON.parse(row.allowed_influence_json),
+          deniedAgentIds: JSON.parse(row.denied_agent_ids_json),
+        });
+        return {
+          kind: 'CONSOLIDATION_CUT' as const,
+          record: {
+            cutId: row.cut_id,
+            episodeId: row.episode_id,
+            cutSeq: row.cut_seq,
+            inputRevisionIds: cut.inputRevisionIds,
+            evidenceSpanIds: cut.evidenceSpanRefs.map((ref) => ref.evidenceSpanId),
+            allowedInfluence: cut.allowedInfluence,
+            deniedAgentIds: cut.deniedAgentIds,
+            createdAtMs: row.created_at_ms,
+          } satisfies CognitionWorkshopConsolidationCutRecord,
+        };
       });
-      return { kind: 'CONSOLIDATION_CUT' as const, record: {
-        cutId: row.cut_id, episodeId: row.episode_id, cutSeq: row.cut_seq,
-        inputRevisionIds: cut.inputRevisionIds,
-        evidenceSpanIds: cut.evidenceSpanRefs.map((ref) => ref.evidenceSpanId),
-        allowedInfluence: cut.allowedInfluence, deniedAgentIds: cut.deniedAgentIds,
-        createdAtMs: row.created_at_ms,
-      } satisfies CognitionWorkshopConsolidationCutRecord };
-    });
   }
 
-  private episodes(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private episodes(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'EPISODE', 'episode.episode_id', 'episode.created_at_ms');
-    return this.db.all<{
-      episode_id: string; episode_seq: number; status: CognitionWorkshopEpisodeRecord['status'];
-      start_seq: number; end_seq: number; boundary_reason_code: string;
-      open_claim_span_refs_json: string; processor_version: string;
-      created_at_ms: number; updated_at_ms: number; closed_at_ms: number | null;
-    }>(
-      `SELECT DISTINCT episode.episode_id, episode.episode_seq, episode.status,
+    return this.db
+      .all<{
+        episode_id: string;
+        episode_seq: number;
+        status: CognitionWorkshopEpisodeRecord['status'];
+        start_seq: number;
+        end_seq: number;
+        boundary_reason_code: string;
+        open_claim_span_refs_json: string;
+        processor_version: string;
+        created_at_ms: number;
+        updated_at_ms: number;
+        closed_at_ms: number | null;
+      }>(
+        `SELECT DISTINCT episode.episode_id, episode.episode_seq, episode.status,
               episode.start_seq, episode.end_seq, episode.boundary_reason_code,
               episode.open_claim_span_refs_json, episode.processor_version,
               episode.created_at_ms, episode.updated_at_ms, episode.closed_at_ms
@@ -263,38 +264,53 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
        JOIN cg_coverage_segments AS segment USING (episode_id)
        WHERE segment.operation_id = ? AND episode.rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY episode.created_at_ms, episode.episode_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map((row) => ({ kind: 'EPISODE' as const, record: {
-      episodeId: row.episode_id, episodeSeq: row.episode_seq, status: row.status,
-      startSeq: row.start_seq, endSeq: row.end_seq,
-      boundaryReasonCode: row.boundary_reason_code,
-      openClaimSpanIds: z.array(z.string().min(1)).max(16)
-        .parse(JSON.parse(row.open_claim_span_refs_json)),
-      processorVersion: row.processor_version, createdAtMs: row.created_at_ms,
-      updatedAtMs: row.updated_at_ms, closedAtMs: row.closed_at_ms,
-    }}));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => ({
+        kind: 'EPISODE' as const,
+        record: {
+          episodeId: row.episode_id,
+          episodeSeq: row.episode_seq,
+          status: row.status,
+          startSeq: row.start_seq,
+          endSeq: row.end_seq,
+          boundaryReasonCode: row.boundary_reason_code,
+          openClaimSpanIds: z.array(z.string().min(1)).max(16).parse(JSON.parse(row.open_claim_span_refs_json)),
+          processorVersion: row.processor_version,
+          createdAtMs: row.created_at_ms,
+          updatedAtMs: row.updated_at_ms,
+          closedAtMs: row.closed_at_ms,
+        },
+      }));
   }
 
-  private coverageWindows(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private coverageWindows(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'COVERAGE_WINDOW', 'segment_id');
-    return this.db.all<{
-      segment_id: string; episode_id: string | null;
-      contract_version: CognitionWorkshopCoverageWindowRecord['contractVersion'];
-      channel: CognitionWorkshopCoverageWindowRecord['channel'];
-      kind: CognitionWorkshopCoverageWindowRecord['windowKind'];
-      start_seq: number; end_seq: number; scan_through_seq: number;
-      partial_through_ordinal: number; window_status: CognitionWorkshopCoverageWindowRecord['status'];
-      result_kind: string | null; result_reason_code: string | null;
-      boundary_decision: CognitionWorkshopCoverageWindowRecord['boundaryDecision'];
-      boundary_reason_code: string | null; open_claims_json: string | null;
-      revisit_trigger: string | null; gap_code: string | null; created_at_ms: number;
-    }>(
-      `SELECT segment_id, episode_id, contract_version, channel, kind, start_seq, end_seq,
+    return this.db
+      .all<{
+        segment_id: string;
+        episode_id: string | null;
+        contract_version: CognitionWorkshopCoverageWindowRecord['contractVersion'];
+        channel: CognitionWorkshopCoverageWindowRecord['channel'];
+        kind: CognitionWorkshopCoverageWindowRecord['windowKind'];
+        start_seq: number;
+        end_seq: number;
+        scan_through_seq: number;
+        partial_through_ordinal: number;
+        window_status: CognitionWorkshopCoverageWindowRecord['status'];
+        result_kind: string | null;
+        result_reason_code: string | null;
+        boundary_decision: CognitionWorkshopCoverageWindowRecord['boundaryDecision'];
+        boundary_reason_code: string | null;
+        open_claims_json: string | null;
+        revisit_trigger: string | null;
+        gap_code: string | null;
+        created_at_ms: number;
+      }>(
+        `SELECT segment_id, episode_id, contract_version, channel, kind, start_seq, end_seq,
               scan_through_seq, partial_through_ordinal, window_status,
               json_extract(window_result_json, '$.kind') AS result_kind,
               json_extract(window_result_json, '$.reasonCode') AS result_reason_code,
@@ -305,96 +321,138 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
        FROM cg_coverage_segments
        WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, segment_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map((row) => ({ kind: 'COVERAGE_WINDOW' as const, record: {
-      segmentId: row.segment_id, episodeId: row.episode_id,
-      contractVersion: row.contract_version, channel: row.channel, windowKind: row.kind,
-      startSeq: row.start_seq, endSeq: row.end_seq, scanThroughSeq: row.scan_through_seq,
-      partialThroughOrdinal: row.partial_through_ordinal, status: row.window_status,
-      resultKind: row.result_kind, resultReasonCode: row.result_reason_code,
-      boundaryDecision: row.boundary_decision, boundaryReasonCode: row.boundary_reason_code,
-      openClaimSpanIds: row.open_claims_json === null ? []
-        : z.array(z.string().min(1)).max(16).parse(JSON.parse(row.open_claims_json)),
-      revisitTrigger: row.revisit_trigger, gapCode: row.gap_code, createdAtMs: row.created_at_ms,
-    }}));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => ({
+        kind: 'COVERAGE_WINDOW' as const,
+        record: {
+          segmentId: row.segment_id,
+          episodeId: row.episode_id,
+          contractVersion: row.contract_version,
+          channel: row.channel,
+          windowKind: row.kind,
+          startSeq: row.start_seq,
+          endSeq: row.end_seq,
+          scanThroughSeq: row.scan_through_seq,
+          partialThroughOrdinal: row.partial_through_ordinal,
+          status: row.window_status,
+          resultKind: row.result_kind,
+          resultReasonCode: row.result_reason_code,
+          boundaryDecision: row.boundary_decision,
+          boundaryReasonCode: row.boundary_reason_code,
+          openClaimSpanIds: row.open_claims_json === null ? [] : z.array(z.string().min(1)).max(16).parse(JSON.parse(row.open_claims_json)),
+          revisitTrigger: row.revisit_trigger,
+          gapCode: row.gap_code,
+          createdAtMs: row.created_at_ms,
+        },
+      }));
   }
 
-  private modelCalls(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private modelCalls(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'MODEL_CALL', 'model_call_id');
-    return this.db.all<{
-      model_call_id: string; round_no: number; http_attempts: number; latency_ms: number;
-      status: CognitionWorkshopModelCallRecord['status']; call_kind: 'INTERPRETATION' | 'CONSOLIDATION';
-      consolidation_judgment_json: string | null;
-      model_profile_fingerprint: string | null; input_token_count: number | null;
-      output_token_count: number | null; cost_microunits: number | null; created_at_ms: number;
-    }>(
-      `SELECT model_call_id, round_no, http_attempts, latency_ms, status, call_kind,
+    return this.db
+      .all<{
+        model_call_id: string;
+        round_no: number;
+        http_attempts: number;
+        latency_ms: number;
+        status: CognitionWorkshopModelCallRecord['status'];
+        call_kind: 'INTERPRETATION' | 'CONSOLIDATION';
+        consolidation_judgment_json: string | null;
+        model_profile_fingerprint: string | null;
+        input_token_count: number | null;
+        output_token_count: number | null;
+        cost_microunits: number | null;
+        created_at_ms: number;
+      }>(
+        `SELECT model_call_id, round_no, http_attempts, latency_ms, status, call_kind,
               consolidation_judgment_json,
               model_profile_fingerprint, input_token_count, output_token_count,
               cost_microunits, created_at_ms
        FROM cg_model_calls WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, model_call_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map(({ model_call_id, round_no, http_attempts, latency_ms, status, call_kind,
-      consolidation_judgment_json,
-      model_profile_fingerprint, input_token_count, output_token_count, cost_microunits,
-      created_at_ms }) => ({ kind: 'MODEL_CALL' as const, record: {
-      modelCallId: model_call_id, roundNo: round_no, httpAttempts: http_attempts,
-      latencyMs: latency_ms, status, callKind: call_kind,
-      consolidationJudgment: consolidation_judgment_json === null ? null
-        : z.object({ decision: z.enum(['NO_CHANGE', 'PROPOSE']), reasonCode: z.string().min(1) })
-          .strict().parse(JSON.parse(consolidation_judgment_json)),
-      modelProfileFingerprint: model_profile_fingerprint, inputTokenCount: input_token_count,
-      outputTokenCount: output_token_count, costMicrounits: cost_microunits,
-      createdAtMs: created_at_ms,
-    }}));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map(
+        ({
+          model_call_id,
+          round_no,
+          http_attempts,
+          latency_ms,
+          status,
+          call_kind,
+          consolidation_judgment_json,
+          model_profile_fingerprint,
+          input_token_count,
+          output_token_count,
+          cost_microunits,
+          created_at_ms,
+        }) => ({
+          kind: 'MODEL_CALL' as const,
+          record: {
+            modelCallId: model_call_id,
+            roundNo: round_no,
+            httpAttempts: http_attempts,
+            latencyMs: latency_ms,
+            status,
+            callKind: call_kind,
+            consolidationJudgment:
+              consolidation_judgment_json === null
+                ? null
+                : z
+                    .object({ decision: z.enum(['NO_CHANGE', 'PROPOSE']), reasonCode: z.string().min(1) })
+                    .strict()
+                    .parse(JSON.parse(consolidation_judgment_json)),
+            modelProfileFingerprint: model_profile_fingerprint,
+            inputTokenCount: input_token_count,
+            outputTokenCount: output_token_count,
+            costMicrounits: cost_microunits,
+            createdAtMs: created_at_ms,
+          },
+        }),
+      );
   }
 
-  private interpretations(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private interpretations(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'INTERPRETATION', 'interpretation_id');
-    return this.db.all<CognitionInterpretationRow>(
-      `SELECT * FROM cg_interpretations
+    return this.db
+      .all<CognitionInterpretationRow>(
+        `SELECT * FROM cg_interpretations
        WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, interpretation_id LIMIT ?`,
-      operationId,
-      highRowId,
-      ...after.parameters,
-      limit,
-    ).map((row) => ({
-      kind: 'INTERPRETATION' as const,
-      record: decodeCognitionInterpretationRow(row),
-    }));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => ({
+        kind: 'INTERPRETATION' as const,
+        record: decodeCognitionInterpretationRow(row),
+      }));
   }
 
-  private proposals(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
-    const after = afterCursor(
-      cursor,
-      'PROPOSAL',
-      'proposal.proposal_id',
-      'proposal.created_at_ms',
-    );
+  private proposals(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
+    const after = afterCursor(cursor, 'PROPOSAL', 'proposal.proposal_id', 'proposal.created_at_ms');
     const rows = this.db.all<{
-      proposal_id: string; canonical_statement: string; cognition_type: string;
-      applicability_json: string; allowed_influence_json: string; temporal_validity: string;
-      effective_from_ms: number | null; expires_at_ms: number | null; uncertainty: number;
+      proposal_id: string;
+      canonical_statement: string;
+      cognition_type: string;
+      applicability_json: string;
+      allowed_influence_json: string;
+      temporal_validity: string;
+      effective_from_ms: number | null;
+      expires_at_ms: number | null;
+      uncertainty: number;
       assertion_status: CognitionWorkshopProposalRecord['assertionStatus'];
       disposition: CognitionWorkshopProposalRecord['disposition'];
-      target_span_refs_json: string | null; created_at_ms: number;
+      target_span_refs_json: string | null;
+      created_at_ms: number;
     }>(
       `SELECT proposal.proposal_id, proposal.canonical_statement, proposal.cognition_type,
               proposal.applicability_json, proposal.allowed_influence_json,
@@ -406,90 +464,124 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
          ON interpretation.interpretation_id = proposal.interpretation_id
        WHERE proposal.operation_id = ? AND proposal.rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY proposal.created_at_ms, proposal.proposal_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
+      operationId,
+      highRowId,
+      ...after.parameters,
+      limit,
     );
-    const spanIdsByProposal = new Map(rows.map((row) => [
-      row.proposal_id,
-      z.array(z.string().min(1).max(256)).max(16).parse(
-        JSON.parse(row.target_span_refs_json ?? '[]'),
-      ),
-    ]));
-    const sourceBySpan = this.sourceIdsForEvidenceSpans(
-      [...new Set([...spanIdsByProposal.values()].flat())],
+    const spanIdsByProposal = new Map(
+      rows.map((row) => [
+        row.proposal_id,
+        z
+          .array(z.string().min(1).max(256))
+          .max(16)
+          .parse(JSON.parse(row.target_span_refs_json ?? '[]')),
+      ]),
     );
-    return rows.map((row) => ({ kind: 'PROPOSAL' as const, record: {
-      proposalId: row.proposal_id, statement: row.canonical_statement,
-      type: ProposedCognitionTypeSchema.parse(row.cognition_type),
-      applicability: ApplicabilityProfileSchema.parse(JSON.parse(row.applicability_json)),
-      allowedInfluence: z.array(AllowedInfluenceSchema).parse(JSON.parse(row.allowed_influence_json)),
-      temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
-      uncertainty: row.uncertainty, assertionStatus: row.assertion_status,
-      evidenceSpans: spanIdsByProposal.get(row.proposal_id)!.map((evidenceSpanId) => ({
-        evidenceSpanId,
-        sourceId: sourceBySpan.get(evidenceSpanId) ?? null,
-      })),
-      disposition: row.disposition, createdAtMs: row.created_at_ms,
-    }}));
+    const sourceBySpan = this.sourceIdsForEvidenceSpans([...new Set([...spanIdsByProposal.values()].flat())]);
+    return rows.map((row) => ({
+      kind: 'PROPOSAL' as const,
+      record: {
+        proposalId: row.proposal_id,
+        statement: row.canonical_statement,
+        type: ProposedCognitionTypeSchema.parse(row.cognition_type),
+        applicability: ApplicabilityProfileSchema.parse(JSON.parse(row.applicability_json)),
+        allowedInfluence: z.array(AllowedInfluenceSchema).parse(JSON.parse(row.allowed_influence_json)),
+        temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
+        uncertainty: row.uncertainty,
+        assertionStatus: row.assertion_status,
+        evidenceSpans: spanIdsByProposal.get(row.proposal_id)!.map((evidenceSpanId) => ({
+          evidenceSpanId,
+          sourceId: sourceBySpan.get(evidenceSpanId) ?? null,
+        })),
+        disposition: row.disposition,
+        createdAtMs: row.created_at_ms,
+      },
+    }));
   }
 
-  private relationCandidates(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private relationCandidates(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'RELATION_CANDIDATE', 'candidate_id');
-    return this.db.all<{
-      candidate_id: string; from_cognition_id: string | null; from_revision_id: string | null;
-      to_cognition_id: string; to_revision_id: string;
-      relation_type: CognitionWorkshopRelationCandidateRecord['relationType']; confidence: number;
-      explanation: string | null; state: CognitionWorkshopRelationCandidateRecord['state'];
-      created_at_ms: number;
-    }>(
-      `SELECT candidate_id, from_cognition_id, from_revision_id, to_cognition_id,
+    return this.db
+      .all<{
+        candidate_id: string;
+        from_cognition_id: string | null;
+        from_revision_id: string | null;
+        to_cognition_id: string;
+        to_revision_id: string;
+        relation_type: CognitionWorkshopRelationCandidateRecord['relationType'];
+        confidence: number;
+        explanation: string | null;
+        state: CognitionWorkshopRelationCandidateRecord['state'];
+        created_at_ms: number;
+      }>(
+        `SELECT candidate_id, from_cognition_id, from_revision_id, to_cognition_id,
               to_revision_id, relation_type, confidence, explanation, state, created_at_ms
        FROM cg_relation_candidates WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, candidate_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map((row) => ({ kind: 'RELATION_CANDIDATE' as const, record: {
-      candidateId: row.candidate_id, fromCognitionId: row.from_cognition_id,
-      fromRevisionId: row.from_revision_id, toCognitionId: row.to_cognition_id,
-      toRevisionId: row.to_revision_id, relationType: row.relation_type,
-      confidence: row.confidence, explanation: row.explanation, state: row.state,
-      createdAtMs: row.created_at_ms,
-    }}));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => ({
+        kind: 'RELATION_CANDIDATE' as const,
+        record: {
+          candidateId: row.candidate_id,
+          fromCognitionId: row.from_cognition_id,
+          fromRevisionId: row.from_revision_id,
+          toCognitionId: row.to_cognition_id,
+          toRevisionId: row.to_revision_id,
+          relationType: row.relation_type,
+          confidence: row.confidence,
+          explanation: row.explanation,
+          state: row.state,
+          createdAtMs: row.created_at_ms,
+        },
+      }));
   }
 
-  private admissions(
-    operationId: string,
-    cursor: CognitionWorkshopCursor | null,
-    highRowId: string,
-    limit: number,
-  ) {
+  private admissions(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {
     const after = afterCursor(cursor, 'ADMISSION', 'admission_decision_id');
-    return this.db.all<{
-      admission_decision_id: string; decision: CognitionWorkshopAdmissionRecord['decision'];
-      reason_code: string; explanation: string | null; result_cognition_id: string | null;
-      result_revision_id: string | null; created_at_ms: number;
-    }>(
-      `SELECT admission_decision_id, decision, reason_code, explanation,
+    return this.db
+      .all<{
+        admission_decision_id: string;
+        decision: CognitionWorkshopAdmissionRecord['decision'];
+        reason_code: string;
+        explanation: string | null;
+        result_cognition_id: string | null;
+        result_revision_id: string | null;
+        created_at_ms: number;
+      }>(
+        `SELECT admission_decision_id, decision, reason_code, explanation,
               result_cognition_id, result_revision_id, created_at_ms
        FROM cg_admission_decisions WHERE operation_id = ? AND rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY created_at_ms, admission_decision_id LIMIT ?`,
-      operationId, highRowId, ...after.parameters, limit,
-    ).map((row) => ({ kind: 'ADMISSION' as const, record: {
-      admissionId: row.admission_decision_id, decision: row.decision,
-      reasonCode: admissionReasonCode(row.reason_code),
-      explanation: row.explanation,
-      resultCognitionId: row.result_cognition_id, resultRevisionId: row.result_revision_id,
-      createdAtMs: row.created_at_ms,
-    }}));
+        operationId,
+        highRowId,
+        ...after.parameters,
+        limit,
+      )
+      .map((row) => ({
+        kind: 'ADMISSION' as const,
+        record: {
+          admissionId: row.admission_decision_id,
+          decision: row.decision,
+          reasonCode: admissionReasonCode(row.reason_code),
+          explanation: row.explanation,
+          resultCognitionId: row.result_cognition_id,
+          resultRevisionId: row.result_revision_id,
+          createdAtMs: row.created_at_ms,
+        },
+      }));
   }
 
   private sourceIdsForEvidenceSpans(spanIds: readonly string[]): ReadonlyMap<string, string> {
     if (spanIds.length === 0) return new Map();
-    return new Map(this.db.all<{ evidence_span_id: string; source_id: string }>(
-      `SELECT requested.evidence_span_id, source_revision.source_id
+    return new Map(
+      this.db
+        .all<{ evidence_span_id: string; source_id: string }>(
+          `SELECT requested.evidence_span_id, source_revision.source_id
        FROM (
          SELECT CAST(value AS TEXT) AS evidence_span_id FROM json_each(?)
        ) AS requested
@@ -499,7 +591,9 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
          ON source_revision.source_revision_id = evidence.source_revision_id
        JOIN se_sources AS source ON source.source_id = source_revision.source_id
        WHERE source.lifecycle_state = 'ACTIVE' AND source_revision.content_id IS NOT NULL`,
-      JSON.stringify(spanIds),
-    ).map((row) => [row.evidence_span_id, row.source_id]));
+          JSON.stringify(spanIds),
+        )
+        .map((row) => [row.evidence_span_id, row.source_id]),
+    );
   }
 }

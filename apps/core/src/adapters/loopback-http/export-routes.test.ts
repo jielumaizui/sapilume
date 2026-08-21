@@ -7,10 +7,7 @@ import { startCore, type RunningCore } from '../../composition/root.js';
 import { seedCognitionFixture } from '../../test-support/cognition-fixture.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
-import {
-  freePort,
-  loopbackHttp as http,
-} from '../../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const tempDirectories: string[] = [];
@@ -64,14 +61,11 @@ async function fixture() {
     'content-type': 'application/json',
     'x-sapilume-csrf': session.csrfToken,
   };
-  const destinationRoot = realpathSync.native(
-    mkdtempSync(join(tmpdir(), 'sapilume-export-destination-')),
-  );
+  const destinationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-export-destination-')));
   tempDirectories.push(destinationRoot);
 
   // The fixture commits through the Cognition owner's canonical commit seam.
-  const seedCognition = (cognitionId: string, statement: string): void =>
-    seedCognitionFixture({ database: core.stack.db, cognitionId, statement });
+  const seedCognition = (cognitionId: string, statement: string): void => seedCognitionFixture({ database: core.stack.db, cognitionId, statement });
 
   return { core, readHeaders, commandHeaders, destinationRoot, seedCognition };
 }
@@ -92,18 +86,12 @@ async function postJson(
   return { status: response.status, json: JSON.parse(response.body) };
 }
 
-async function currentStatus(
-  core: RunningCore,
-  headers: Record<string, string>,
-): Promise<{ state: string; [key: string]: unknown }> {
+async function currentStatus(core: RunningCore, headers: Record<string, string>): Promise<{ state: string; [key: string]: unknown }> {
   const response = await http({ port: core.port, path: '/api/v1/exports/current', headers });
   return (JSON.parse(response.body) as { status: { state: string } }).status;
 }
 
-async function awaitTerminalStatus(
-  core: RunningCore,
-  headers: Record<string, string>,
-): Promise<{ state: string; [key: string]: unknown }> {
+async function awaitTerminalStatus(core: RunningCore, headers: Record<string, string>): Promise<{ state: string; [key: string]: unknown }> {
   for (let attempt = 0; attempt < 400; attempt += 1) {
     const status = await currentStatus(core, headers);
     if (status.state !== 'IDLE' && status.state !== 'RUNNING') return status;
@@ -148,9 +136,7 @@ describe('human-readable export routes', () => {
     expect((replay.json['preview'] as { previewId: string }).previewId).toBe(previewId);
 
     // A write without the CSRF token never reaches the owner.
-    const noCsrf = Object.fromEntries(
-      Object.entries(commandHeaders).filter(([name]) => name !== 'x-sapilume-csrf'),
-    );
+    const noCsrf = Object.fromEntries(Object.entries(commandHeaders).filter(([name]) => name !== 'x-sapilume-csrf'));
     const rejected = await postJson(core, noCsrf, '/api/v1/exports', {
       previewRequestId: 'request-1',
     });
@@ -177,8 +163,7 @@ describe('human-readable export routes', () => {
     };
     expect(manifest.cognitionCount).toBe(1);
     expect(manifest.files.map((file) => file.path)).toEqual(['cognitions/cognition-1.md']);
-    expect(readFileSync(join(destination, 'cognitions', 'cognition-1.md'), 'utf8'))
-      .toContain('route level cognition');
+    expect(readFileSync(join(destination, 'cognitions', 'cognition-1.md'), 'utf8')).toContain('route level cognition');
 
     // The confirmed preview is consumed for every later start.
     const consumed = await postJson(core, commandHeaders, '/api/v1/exports', {
@@ -208,11 +193,13 @@ describe('human-readable export routes', () => {
       database: core.stack.db,
       cognitionId: 'cognition-grounded',
       statement: 'grounded by evidence',
-      basisSpanRefs: [{
-        evidenceSpanId: file.evidenceSpanId,
-        sourceRevisionId: file.sourceRevisionId,
-        sourceId: file.sourceId,
-      }],
+      basisSpanRefs: [
+        {
+          evidenceSpanId: file.evidenceSpanId,
+          sourceRevisionId: file.sourceRevisionId,
+          sourceId: file.sourceId,
+        },
+      ],
     });
 
     const preview = await postJson(core, commandHeaders, '/api/v1/exports/preview', {
@@ -230,8 +217,7 @@ describe('human-readable export routes', () => {
     });
     const terminal = await awaitTerminalStatus(core, readHeaders);
     expect(terminal).toMatchObject({ state: 'COMPLETED', evidenceSpanCount: 1 });
-    expect(readFileSync(join(destination, 'evidence', `${file.sourceId}.md`), 'utf8'))
-      .toContain('route evidence body');
+    expect(readFileSync(join(destination, 'evidence', `${file.sourceId}.md`), 'utf8')).toContain('route evidence body');
   });
 
   it('maps drift, expiry, unknown previews and collisions to typed statuses', async () => {
@@ -264,10 +250,7 @@ describe('human-readable export routes', () => {
       includeEvidence: false,
     });
     const expiredId = (expiringPreview.json['preview'] as { previewId: string }).previewId;
-    core.stack.db.run(
-      `UPDATE dl_export_previews SET created_at_ms = 1, expires_at_ms = 2 WHERE preview_id = ?`,
-      expiredId,
-    );
+    core.stack.db.run(`UPDATE dl_export_previews SET created_at_ms = 1, expires_at_ms = 2 WHERE preview_id = ?`, expiredId);
     const expired = await postJson(core, commandHeaders, '/api/v1/exports', {
       previewRequestId: 'request-expired',
       destinationPath: join(destinationRoot, 'expired'),

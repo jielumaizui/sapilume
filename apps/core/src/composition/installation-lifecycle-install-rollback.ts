@@ -14,11 +14,7 @@ import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import {
-  readLifecycleActionPlan,
-  readLifecycleOperationFacts,
-  removeLifecycleOperationArtifact,
-} from './lifecycle-operation-artifact.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
 import { sha256Bytes } from './lifecycle-artifact-entry.js';
 import {
@@ -42,11 +38,14 @@ function sha256State(value: unknown): string {
 export class InstallationLifecycleInstallRollback {
   private readonly store: InstallationLifecycleStore;
 
-  constructor(private readonly layout: InstallLayout, private readonly dependencies: {
-    readonly launcher: CoreServiceController;
-    readonly credentials: SecureCredentialStore;
-    readonly externalEffects: LifecycleExternalEffectRegistry;
-  }) {
+  constructor(
+    private readonly layout: InstallLayout,
+    private readonly dependencies: {
+      readonly launcher: CoreServiceController;
+      readonly credentials: SecureCredentialStore;
+      readonly externalEffects: LifecycleExternalEffectRegistry;
+    },
+  ) {
     this.store = new InstallationLifecycleStore(layout.lifecycleStorePath);
   }
 
@@ -57,7 +56,7 @@ export class InstallationLifecycleInstallRollback {
     if (installed !== null && installed !== expectedDefinition) throw invalid('foreign service definition blocks rollback');
     if (installed !== null) {
       await this.dependencies.launcher.unload(descriptor);
-      if (await this.dependencies.launcher.loadedPid() !== null) throw invalid('stable Core remained loaded during rollback');
+      if ((await this.dependencies.launcher.loadedPid()) !== null) throw invalid('stable Core remained loaded during rollback');
       await this.dependencies.launcher.uninstall(descriptor);
       if (this.dependencies.launcher.readInstalledDefinition() !== null) throw invalid('stable service definition remained during rollback');
     }
@@ -103,35 +102,47 @@ export class InstallationLifecycleInstallRollback {
         operationsRoot: current.coordinatorPayload.roots.operationsRoot,
         planRef: facts['cleanupPlanRef'],
       });
-      const sourceActions = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'IDENTITY'
-        && objectRef === `${this.layout.lifecycleStorePath}#installationState`);
-      if (initialFresh !== (sourceActions.length === 0)
-        || (!initialFresh && (sourceActions.length !== 1 || sourceActions[0]!.before === null || sourceActions[0]!.after === null))) {
+      const sourceActions = actions.filter(
+        ({ ownerKind, objectRef }) => ownerKind === 'IDENTITY' && objectRef === `${this.layout.lifecycleStorePath}#installationState`,
+      );
+      if (
+        initialFresh !== (sourceActions.length === 0) ||
+        (!initialFresh && (sourceActions.length !== 1 || sourceActions[0]!.before === null || sourceActions[0]!.after === null))
+      ) {
         throw invalid('source installation state action is invalid');
       }
-      const sourceState = initialFresh ? null : InstallationStateSchema.parse(parseCanonicalJsonScj1(
-        Buffer.from(sourceActions[0]!.before!).toString('utf8'), invalid,
-      ));
-      const plannedTargetState = initialFresh ? null : InstallationStateSchema.parse(parseCanonicalJsonScj1(
-        Buffer.from(sourceActions[0]!.after!).toString('utf8'), invalid,
-      ));
-      if ((sourceState !== null && operation.phasePayload.sourceStateRef?.stateSha256 !== sha256State(sourceState))
-        || (plannedTargetState !== null && !same(plannedTargetState, {
-          mode: 'ACTIVE', activePair: pair, retainedDataGeneration: null,
-        }))
-        || (operation.phasePayload.installMode === 'RETAINED_REINSTALL'
+      const sourceState = initialFresh
+        ? null
+        : InstallationStateSchema.parse(parseCanonicalJsonScj1(Buffer.from(sourceActions[0]!.before!).toString('utf8'), invalid));
+      const plannedTargetState = initialFresh
+        ? null
+        : InstallationStateSchema.parse(parseCanonicalJsonScj1(Buffer.from(sourceActions[0]!.after!).toString('utf8'), invalid));
+      if (
+        (sourceState !== null && operation.phasePayload.sourceStateRef?.stateSha256 !== sha256State(sourceState)) ||
+        (plannedTargetState !== null &&
+          !same(plannedTargetState, {
+            mode: 'ACTIVE',
+            activePair: pair,
+            retainedDataGeneration: null,
+          })) ||
+        (operation.phasePayload.installMode === 'RETAINED_REINSTALL'
           ? sourceState?.mode !== 'UNINSTALLED_DATA_RETAINED'
           : operation.phasePayload.installMode === 'FRESH_REINSTALL'
             ? sourceState?.mode !== 'UNINSTALLED_DATA_DELETED'
-            : sourceState !== null)) {
+            : sourceState !== null)
+      ) {
         throw invalid('source installation state differs from the INSTALL phase');
       }
       const context = { installationId: current.launcherControl.installationId, pair };
-      const effects = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT').map((action) => {
-        if (action.actionKind !== 'REGISTER' || action.after === null) throw invalid('external effect cleanup action is invalid');
-        return parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid) as
-          InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
-      });
+      const effects = actions
+        .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
+        .map((action) => {
+          if (action.actionKind !== 'REGISTER' || action.after === null) throw invalid('external effect cleanup action is invalid');
+          return parseCanonicalJsonScj1(
+            Buffer.from(action.after).toString('utf8'),
+            invalid,
+          ) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
+        });
       await this.dependencies.externalEffects.remove(effects, context);
 
       const credentialRefs = facts['createdCredentialRefs'];
@@ -141,15 +152,16 @@ export class InstallationLifecycleInstallRollback {
         const ref = value as Record<string, unknown>;
         if (typeof ref['service'] !== 'string' || typeof ref['account'] !== 'string') throw invalid('created credential ref fields are invalid');
         await this.dependencies.credentials.delete(ref['service'], ref['account']);
-        if (await this.dependencies.credentials.read(ref['service'], ref['account']) !== null) throw invalid('created credential remained after rollback');
+        if ((await this.dependencies.credentials.read(ref['service'], ref['account'])) !== null) throw invalid('created credential remained after rollback');
       }
 
       const assets = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
       if (assets.length !== 1 || assets[0]!.actionKind !== 'CREATE' || assets[0]!.after === null) {
         throw invalid('external asset cleanup action is invalid');
       }
-      const assetDescriptor = parseCanonicalJsonScj1(Buffer.from(assets[0]!.after).toString('utf8'), invalid) as
-        NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
+      const assetDescriptor = parseCanonicalJsonScj1(Buffer.from(assets[0]!.after).toString('utf8'), invalid) as NonNullable<
+        InstallationLifecyclePayload['coordinatorPayload']['externalAssets']
+      >;
       removeExternalAssets(assetDescriptor, this.layout);
 
       const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
@@ -160,8 +172,7 @@ export class InstallationLifecycleInstallRollback {
       if (initialFresh) {
         if (runtime.length !== 1 || runtime[0]!.after === null) throw invalid('stable runtime cleanup action is invalid');
         removeLifecycleStableRuntime(current.launcherControl.stableRuntime, runtime[0]!.after);
-        const launcher = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE'
-          && objectRef === current!.launcherControl.stableLauncher.path);
+        const launcher = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === current!.launcherControl.stableLauncher.path);
         if (launcher.length !== 1 || launcher[0]!.after === null) throw invalid('stable launcher cleanup action is invalid');
         removeLifecycleStableLauncher(current.launcherControl.stableLauncher.path, launcher[0]!.after);
       } else if (runtime.length !== 0) {
@@ -182,12 +193,23 @@ export class InstallationLifecycleInstallRollback {
           ...value.launcherControl,
           storeRevision: value.launcherControl.storeRevision + 1,
           operationalHealth: 'HEALTHY',
-          applicationBarrier: { ...value.launcherControl.applicationBarrier, mode: 'CLOSED', reason: 'INSTALL_ROLLED_BACK', sinceMs: Date.now() },
-          activePairRevision: initialFresh ? value.launcherControl.activePairRevision
+          applicationBarrier: {
+            ...value.launcherControl.applicationBarrier,
+            mode: 'CLOSED',
+            reason: 'INSTALL_ROLLED_BACK',
+            sinceMs: Date.now(),
+          },
+          activePairRevision: initialFresh
+            ? value.launcherControl.activePairRevision
             : (value.launcherControl.launcherView?.baseActivePairRevision ?? value.launcherControl.activePairRevision - 1) + 2,
           installationState: sourceState ?? value.launcherControl.installationState,
           launcherView: null,
-          operationControl: { operationId: operation.operationId, kindToken: 'INSTALL', status: 'ROLLED_BACK', updatedAtMs: Date.now() },
+          operationControl: {
+            operationId: operation.operationId,
+            kindToken: 'INSTALL',
+            status: 'ROLLED_BACK',
+            updatedAtMs: Date.now(),
+          },
         },
         coordinatorPayload: {
           ...value.coordinatorPayload,
@@ -210,16 +232,16 @@ export class InstallationLifecycleInstallRollback {
     }
   }
 
-  private finalizeReinstall(
-    current: CurrentInstallationLifecyclePayload,
-    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
-  ): void {
+  private finalizeReinstall(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {
     const operation = current.coordinatorPayload.currentOperation;
-    if (operation?.kind !== 'INSTALL' || operation.phasePayload.installMode === 'FRESH'
-      || current.launcherControl.operationControl?.status !== 'ROLLED_BACK'
-      || (operation.phasePayload.installMode === 'RETAINED_REINSTALL'
+    if (
+      operation?.kind !== 'INSTALL' ||
+      operation.phasePayload.installMode === 'FRESH' ||
+      current.launcherControl.operationControl?.status !== 'ROLLED_BACK' ||
+      (operation.phasePayload.installMode === 'RETAINED_REINSTALL'
         ? current.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED'
-        : current.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED')) {
+        : current.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED')
+    ) {
       throw invalid('reinstall rollback finalization context is invalid');
     }
     this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
@@ -237,8 +259,7 @@ export class InstallationLifecycleInstallRollback {
             outcome: 'ROLLED_BACK',
             completedAtMs: Date.now(),
             finalStoreRevision,
-            summaryCode: operation.phasePayload.installMode === 'RETAINED_REINSTALL'
-              ? 'RETAINED_REINSTALL_ROLLED_BACK' : 'FRESH_REINSTALL_ROLLED_BACK',
+            summaryCode: operation.phasePayload.installMode === 'RETAINED_REINSTALL' ? 'RETAINED_REINSTALL_ROLLED_BACK' : 'FRESH_REINSTALL_ROLLED_BACK',
           }),
         },
       };

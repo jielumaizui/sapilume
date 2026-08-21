@@ -14,30 +14,16 @@ export interface ConfigurationRevisionRecord {
   readonly appliedRevision: number;
   readonly applyMode: string;
   readonly result: 'applied' | 'rejected';
-  readonly reasonCode:
-    | 'APPLIED'
-    | 'VALUE_INVALID'
-    | 'REVISION_CONFLICT'
-    | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
+  readonly reasonCode: 'APPLIED' | 'VALUE_INVALID' | 'REVISION_CONFLICT' | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
   readonly createdAtMs: number;
 }
 
 export interface ConfigurationStore {
   transact<T>(operation: () => T): T;
   readValue(key: string): StoredConfigurationValue | null;
-  saveValue(input: {
-    key: string;
-    valueJson: string;
-    expectedRevision: number;
-    applyMode: string;
-  }): number;
+  saveValue(input: { key: string; valueJson: string; expectedRevision: number; applyMode: string }): number;
   resetValue(input: { key: string; expectedRevision: number; applyMode: string }): number;
-  recordRejectedRevision(input: {
-    key: string;
-    expectedRevision: number;
-    applyMode: string;
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT';
-  }): void;
+  recordRejectedRevision(input: { key: string; expectedRevision: number; applyMode: string; reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT' }): void;
   listRevisions(key: string): ConfigurationRevisionRecord[];
 }
 
@@ -53,7 +39,10 @@ export class ConfigurationRevisionConflict extends Error {
 export class ConfigurationValueInvalid extends Error {
   readonly code = 'CONFIGURATION_VALUE_INVALID';
 
-  constructor(readonly key: string, detail: string) {
+  constructor(
+    readonly key: string,
+    detail: string,
+  ) {
     super(`Configuration value for ${key} is invalid: ${detail}`);
     this.name = 'ConfigurationValueInvalid';
   }

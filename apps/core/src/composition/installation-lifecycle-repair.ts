@@ -62,7 +62,7 @@ export class InstallationLifecycleRepairEngine {
     if (installedBefore !== null) {
       await this.dependencies.launcher.unload(descriptor);
       const deadline = Date.now() + (this.dependencies.stopTimeoutMs ?? 30_000);
-      while (await this.dependencies.launcher.loadedPid() !== null) {
+      while ((await this.dependencies.launcher.loadedPid()) !== null) {
         if (Date.now() >= deadline) throw invalid('Core service did not stop');
         await new Promise((resolve) => setTimeout(resolve, this.dependencies.pollIntervalMs ?? 50));
       }
@@ -96,8 +96,7 @@ export class InstallationLifecycleRepairEngine {
       const plan = this.readPlan(current, expectedDefinition);
       await this.verifyPlan(current, plan, expectedDefinition);
       if (operation.phasePayload.phase === 'APPLYING') current = this.advance(current, baton, 'VERIFYING');
-      if (current.coordinatorPayload.currentOperation?.kind === 'REPAIR'
-        && current.coordinatorPayload.currentOperation.phasePayload.phase === 'VERIFYING') {
+      if (current.coordinatorPayload.currentOperation?.kind === 'REPAIR' && current.coordinatorPayload.currentOperation.phasePayload.phase === 'VERIFYING') {
         current = this.advance(current, baton, 'FINALIZING');
       }
       this.finalize(current, baton);
@@ -108,9 +107,16 @@ export class InstallationLifecycleRepairEngine {
     await this.dependencies.verifyHealthy();
   }
 
-  private beginRepair(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): CurrentInstallationLifecyclePayload {
-    if (current.launcherControl.installationState.mode !== 'ACTIVE' || current.launcherControl.launcherView !== null
-      || current.launcherControl.operationControl !== null || current.launcherControl.applicationBarrier.mode !== 'OPEN') {
+  private beginRepair(
+    current: CurrentInstallationLifecyclePayload,
+    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
+  ): CurrentInstallationLifecyclePayload {
+    if (
+      current.launcherControl.installationState.mode !== 'ACTIVE' ||
+      current.launcherControl.launcherView !== null ||
+      current.launcherControl.operationControl !== null ||
+      current.launcherControl.applicationBarrier.mode !== 'OPEN'
+    ) {
       throw invalid('repair requires one normal active installation');
     }
     attestInstalledArtifacts(this.layout, current);
@@ -135,7 +141,12 @@ export class InstallationLifecycleRepairEngine {
       launcherControl: {
         ...value.launcherControl,
         storeRevision: value.launcherControl.storeRevision + 1,
-        applicationBarrier: { mode: 'CLOSED', revision: value.launcherControl.applicationBarrier.revision + 1, reason: 'REPAIR', sinceMs: Date.now() },
+        applicationBarrier: {
+          mode: 'CLOSED',
+          revision: value.launcherControl.applicationBarrier.revision + 1,
+          reason: 'REPAIR',
+          sinceMs: Date.now(),
+        },
         operationControl: { operationId, kindToken: 'REPAIR', status: 'RUNNING', updatedAtMs: Date.now() },
       },
       coordinatorPayload: {
@@ -144,7 +155,8 @@ export class InstallationLifecycleRepairEngine {
           operationId,
           kind: 'REPAIR',
           phasePayload: {
-            schema: 'REPAIR_PHASE_V1', phase: 'PREPARING',
+            schema: 'REPAIR_PHASE_V1',
+            phase: 'PREPARING',
             baseStoreRevision: current.launcherControl.storeRevision,
             operationArtifact: null,
             repairScope: ['SERVICE'],
@@ -163,33 +175,56 @@ export class InstallationLifecycleRepairEngine {
   ): Promise<CurrentInstallationLifecyclePayload> {
     let operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR') throw invalid('repair operation is absent');
-    if (operation.phasePayload.phase === 'FINALIZING' || operation.phasePayload.phase === 'VERIFYING' || operation.phasePayload.phase === 'APPLYING') return current;
+    if (operation.phasePayload.phase === 'FINALIZING' || operation.phasePayload.phase === 'VERIFYING' || operation.phasePayload.phase === 'APPLYING')
+      return current;
     const plan = await this.diagnose(current, expectedDefinition, serviceWasPresent);
     if (operation.phasePayload.phase === 'PREPARING') {
       current = this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
         const live = value.coordinatorPayload.currentOperation;
-        if (live?.kind !== 'REPAIR' || live.operationId !== plan.operationId || live.phasePayload.phase !== 'PREPARING') throw invalid('repair changed during diagnosis');
+        if (live?.kind !== 'REPAIR' || live.operationId !== plan.operationId || live.phasePayload.phase !== 'PREPARING')
+          throw invalid('repair changed during diagnosis');
         return {
           ...value,
           launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
-          coordinatorPayload: { ...value.coordinatorPayload, currentOperation: { ...live, phasePayload: { ...live.phasePayload, phase: 'DIAGNOSED', repairScope: [...plan.repairScope] } } },
+          coordinatorPayload: {
+            ...value.coordinatorPayload,
+            currentOperation: {
+              ...live,
+              phasePayload: { ...live.phasePayload, phase: 'DIAGNOSED', repairScope: [...plan.repairScope] },
+            },
+          },
         };
       });
       operation = current.coordinatorPayload.currentOperation;
     }
     if (operation?.kind !== 'REPAIR' || operation.phasePayload.phase !== 'DIAGNOSED') throw invalid('repair cannot publish its artifact from this phase');
     const operationsRoot = current.coordinatorPayload.roots.operationsRoot;
-    const artifact = discoverRepairOperationArtifact({ operationsRoot, platform: plan.expectedPair.platform, operationId: plan.operationId })
-      ?? publishRepairOperationArtifact({ operationsRoot, platform: plan.expectedPair.platform, plan });
+    const artifact =
+      discoverRepairOperationArtifact({
+        operationsRoot,
+        platform: plan.expectedPair.platform,
+        operationId: plan.operationId,
+      }) ?? publishRepairOperationArtifact({ operationsRoot, platform: plan.expectedPair.platform, plan });
     readRepairOperationArtifact({ descriptor: artifact, operationsRoot, plan });
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const live = value.coordinatorPayload.currentOperation;
-      if (live?.kind !== 'REPAIR' || live.operationId !== plan.operationId || live.phasePayload.phase !== 'DIAGNOSED'
-        || live.phasePayload.operationArtifact !== null) throw invalid('repair changed before artifact binding');
+      if (
+        live?.kind !== 'REPAIR' ||
+        live.operationId !== plan.operationId ||
+        live.phasePayload.phase !== 'DIAGNOSED' ||
+        live.phasePayload.operationArtifact !== null
+      )
+        throw invalid('repair changed before artifact binding');
       return {
         ...value,
         launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
-        coordinatorPayload: { ...value.coordinatorPayload, currentOperation: { ...live, phasePayload: { ...live.phasePayload, phase: 'APPLYING', operationArtifact: artifact } } },
+        coordinatorPayload: {
+          ...value.coordinatorPayload,
+          currentOperation: {
+            ...live,
+            phasePayload: { ...live.phasePayload, phase: 'APPLYING', operationArtifact: artifact },
+          },
+        },
       };
     });
   }
@@ -207,8 +242,7 @@ export class InstallationLifecycleRepairEngine {
     for (const ref of current.coordinatorPayload.credentialRefs) {
       const secret = await this.dependencies.credentials.read(ref.service, ref.account);
       if (secret === null) {
-        const bootstrap = ref.account === bootstrapAccount
-          && (ref.service === CONTROL_CENTER_BOOTSTRAP_SERVICE || ref.service === CONNECTOR_BOOTSTRAP_SERVICE);
+        const bootstrap = ref.account === bootstrapAccount && (ref.service === CONTROL_CENTER_BOOTSTRAP_SERVICE || ref.service === CONNECTOR_BOOTSTRAP_SERVICE);
         if (!bootstrap) throw invalid(`credential ${ref.service} cannot be reconstructed by repair`);
         missing.push(ref);
       } else if (secret.length < 1) {
@@ -218,7 +252,10 @@ export class InstallationLifecycleRepairEngine {
     const repairScope: RepairScope[] = ['SERVICE'];
     if (!effectsComplete) repairScope.push('EXTERNAL_EFFECTS');
     if (missing.length > 0) repairScope.push('CREDENTIAL_REFS');
-    const stateRef = { storeRevision: operation.phasePayload.baseStoreRevision, stateSha256: stateDigest(current.launcherControl.installationState) };
+    const stateRef = {
+      storeRevision: operation.phasePayload.baseStoreRevision,
+      stateSha256: stateDigest(current.launcherControl.installationState),
+    };
     return {
       operationId: operation.operationId,
       repairScope,
@@ -235,25 +272,46 @@ export class InstallationLifecycleRepairEngine {
 
   private readPlan(current: CurrentInstallationLifecyclePayload, expectedDefinition: string): RepairArtifactPlan {
     const operation = current.coordinatorPayload.currentOperation;
-    if (operation?.kind !== 'REPAIR' || operation.phasePayload.operationArtifact === null
-      || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('repair artifact is unavailable');
+    if (operation?.kind !== 'REPAIR' || operation.phasePayload.operationArtifact === null || current.launcherControl.installationState.mode !== 'ACTIVE')
+      throw invalid('repair artifact is unavailable');
     const operationsRoot = current.coordinatorPayload.roots.operationsRoot;
-    const facts = readLifecycleOperationFacts({ descriptor: operation.phasePayload.operationArtifact, operationId: operation.operationId, kind: 'REPAIR', operationsRoot });
-    const actions = readLifecycleActionPlan({ descriptor: operation.phasePayload.operationArtifact, operationId: operation.operationId, kind: 'REPAIR', operationsRoot, planRef: facts['actionPlanRef'] });
-    const service = actions.filter(({ ownerKind }) => ownerKind === 'SERVICE');
-    if (service.length !== 1 || service[0]!.objectRef !== this.dependencies.launcher.serviceId
-      || service[0]!.after === null || !Buffer.from(service[0]!.after).equals(Buffer.from(expectedDefinition, 'utf8'))
-      || !['CREATE', 'REPLACE'].includes(service[0]!.actionKind)) throw invalid('repair service action differs');
-    const credentialRefsToCreate = actions.filter(({ ownerKind }) => ownerKind === 'CREDENTIAL').map(({ objectRef }) => {
-      const [serviceName, account, ...extra] = objectRef.split('\u0000');
-      if (serviceName === undefined || account === undefined || extra.length > 0
-        || !current.coordinatorPayload.credentialRefs.some((ref) => ref.service === serviceName && ref.account === account)) {
-        throw invalid('repair credential action differs from the store');
-      }
-      return { service: serviceName, account };
+    const facts = readLifecycleOperationFacts({
+      descriptor: operation.phasePayload.operationArtifact,
+      operationId: operation.operationId,
+      kind: 'REPAIR',
+      operationsRoot,
     });
-    const externalEffects = actions.some(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
-      ? current.coordinatorPayload.externalEffects : [];
+    const actions = readLifecycleActionPlan({
+      descriptor: operation.phasePayload.operationArtifact,
+      operationId: operation.operationId,
+      kind: 'REPAIR',
+      operationsRoot,
+      planRef: facts['actionPlanRef'],
+    });
+    const service = actions.filter(({ ownerKind }) => ownerKind === 'SERVICE');
+    if (
+      service.length !== 1 ||
+      service[0]!.objectRef !== this.dependencies.launcher.serviceId ||
+      service[0]!.after === null ||
+      !Buffer.from(service[0]!.after).equals(Buffer.from(expectedDefinition, 'utf8')) ||
+      !['CREATE', 'REPLACE'].includes(service[0]!.actionKind)
+    )
+      throw invalid('repair service action differs');
+    const credentialRefsToCreate = actions
+      .filter(({ ownerKind }) => ownerKind === 'CREDENTIAL')
+      .map(({ objectRef }) => {
+        const [serviceName, account, ...extra] = objectRef.split('\u0000');
+        if (
+          serviceName === undefined ||
+          account === undefined ||
+          extra.length > 0 ||
+          !current.coordinatorPayload.credentialRefs.some((ref) => ref.service === serviceName && ref.account === account)
+        ) {
+          throw invalid('repair credential action differs from the store');
+        }
+        return { service: serviceName, account };
+      });
+    const externalEffects = actions.some(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT') ? current.coordinatorPayload.externalEffects : [];
     const plan: RepairArtifactPlan = {
       operationId: operation.operationId,
       repairScope: operation.phasePayload.repairScope,
@@ -267,8 +325,8 @@ export class InstallationLifecycleRepairEngine {
       credentialRefsToCreate,
     };
     readRepairOperationArtifact({ descriptor: operation.phasePayload.operationArtifact, operationsRoot, plan });
-    if (!same(facts['expectedPair'], plan.expectedPair)
-      || operation.phasePayload.expectedPairRef.pairSha256 !== stateDigest(plan.expectedPair)) throw invalid('repair expected pair differs');
+    if (!same(facts['expectedPair'], plan.expectedPair) || operation.phasePayload.expectedPairRef.pairSha256 !== stateDigest(plan.expectedPair))
+      throw invalid('repair expected pair differs');
     return plan;
   }
 
@@ -276,7 +334,7 @@ export class InstallationLifecycleRepairEngine {
     const context = { installationId: current.launcherControl.installationId, pair: plan.expectedPair };
     if (plan.externalEffects.length > 0) await this.dependencies.externalEffects.apply(plan.externalEffects, context);
     for (const ref of plan.credentialRefsToCreate) {
-      if (await this.dependencies.credentials.read(ref.service, ref.account) === null) {
+      if ((await this.dependencies.credentials.read(ref.service, ref.account)) === null) {
         await this.dependencies.credentials.create(ref.service, ref.account, randomBytes(32).toString('base64url'));
       }
     }
@@ -288,33 +346,52 @@ export class InstallationLifecycleRepairEngine {
     if (current.coordinatorPayload.externalAssets === null) throw invalid('external assets disappeared during repair');
     attestExternalAssets(current.coordinatorPayload.externalAssets, this.layout);
     const context = { installationId: current.launcherControl.installationId, pair: plan.expectedPair };
-    if (!await this.dependencies.externalEffects.query(current.coordinatorPayload.externalEffects, context)) throw invalid('external effects did not repair exactly');
+    if (!(await this.dependencies.externalEffects.query(current.coordinatorPayload.externalEffects, context)))
+      throw invalid('external effects did not repair exactly');
     for (const ref of current.coordinatorPayload.credentialRefs) {
       if ((await this.dependencies.credentials.read(ref.service, ref.account)) === null) throw invalid('credential remained absent after repair');
     }
   }
 
-  private advance(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>, phase: 'VERIFYING' | 'FINALIZING'): CurrentInstallationLifecyclePayload {
+  private advance(
+    current: CurrentInstallationLifecyclePayload,
+    baton: ReturnType<typeof acquireInstallationLifecycleLock>,
+    phase: 'VERIFYING' | 'FINALIZING',
+  ): CurrentInstallationLifecyclePayload {
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const operation = value.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'REPAIR') throw invalid('repair operation disappeared');
       return {
         ...value,
         launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
-        coordinatorPayload: { ...value.coordinatorPayload, currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase } } },
+        coordinatorPayload: {
+          ...value.coordinatorPayload,
+          currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase } },
+        },
       };
     });
   }
 
   private finalize(current: CurrentInstallationLifecyclePayload, baton: ReturnType<typeof acquireInstallationLifecycleLock>): void {
     const operation = current.coordinatorPayload.currentOperation;
-    if (operation?.kind !== 'REPAIR' || operation.phasePayload.phase !== 'FINALIZING' || operation.phasePayload.operationArtifact === null) throw invalid('repair is not finalizing');
-    removeLifecycleOperationArtifact({ descriptor: operation.phasePayload.operationArtifact, operationId: operation.operationId, kind: 'REPAIR', operationsRoot: current.coordinatorPayload.roots.operationsRoot });
+    if (operation?.kind !== 'REPAIR' || operation.phasePayload.phase !== 'FINALIZING' || operation.phasePayload.operationArtifact === null)
+      throw invalid('repair is not finalizing');
+    removeLifecycleOperationArtifact({
+      descriptor: operation.phasePayload.operationArtifact,
+      operationId: operation.operationId,
+      kind: 'REPAIR',
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+    });
     this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const finalStoreRevision = value.launcherControl.storeRevision + 1;
       const terminal: LifecycleTerminalReceipt = {
-        schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1', operationId: operation.operationId, kind: 'REPAIR', outcome: 'COMPLETED',
-        completedAtMs: Date.now(), finalStoreRevision, summaryCode: 'REPAIR_COMPLETED',
+        schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1',
+        operationId: operation.operationId,
+        kind: 'REPAIR',
+        outcome: 'COMPLETED',
+        completedAtMs: Date.now(),
+        finalStoreRevision,
+        summaryCode: 'REPAIR_COMPLETED',
       };
       return {
         ...value,
@@ -322,7 +399,12 @@ export class InstallationLifecycleRepairEngine {
           ...value.launcherControl,
           storeRevision: finalStoreRevision,
           operationalHealth: 'HEALTHY',
-          applicationBarrier: { mode: 'OPEN', revision: value.launcherControl.applicationBarrier.revision + 1, reason: 'REPAIR_COMPLETED', sinceMs: Date.now() },
+          applicationBarrier: {
+            mode: 'OPEN',
+            revision: value.launcherControl.applicationBarrier.revision + 1,
+            reason: 'REPAIR_COMPLETED',
+            sinceMs: Date.now(),
+          },
           operationControl: null,
         },
         coordinatorPayload: {

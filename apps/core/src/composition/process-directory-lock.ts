@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
-  readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
   type Stats,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -68,8 +78,13 @@ function parseOwner(path: string, policy: ProcessDirectoryLockPolicy): LockOwner
   let descriptor: number | null = null;
   try {
     const pathStat = lstatSync(path);
-    if (pathStat.isSymbolicLink() || !pathStat.isFile() || pathStat.size < 1 || pathStat.size > 512
-      || (process.platform !== 'win32' && (pathStat.mode & 0o7777) !== 0o600)) {
+    if (
+      pathStat.isSymbolicLink() ||
+      !pathStat.isFile() ||
+      pathStat.size < 1 ||
+      pathStat.size > 512 ||
+      (process.platform !== 'win32' && (pathStat.mode & 0o7777) !== 0o600)
+    ) {
       throw policy.invalid(path, 'owner record is not one owner-only bounded regular file');
     }
     descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -79,10 +94,15 @@ function parseOwner(path: string, policy: ProcessDirectoryLockPolicy): LockOwner
     }
     const raw = readFileSync(descriptor, 'utf8');
     const value = JSON.parse(raw) as Partial<LockOwner>;
-    if (!Number.isSafeInteger(value.pid) || value.pid! <= 0
-      || typeof value.token !== 'string' || !/^[0-9a-f-]{36}$/u.test(value.token)
-      || !Number.isSafeInteger(value.acquiredAtMs) || value.acquiredAtMs! < 0
-      || raw !== JSON.stringify({ pid: value.pid, token: value.token, acquiredAtMs: value.acquiredAtMs })) {
+    if (
+      !Number.isSafeInteger(value.pid) ||
+      value.pid! <= 0 ||
+      typeof value.token !== 'string' ||
+      !/^[0-9a-f-]{36}$/u.test(value.token) ||
+      !Number.isSafeInteger(value.acquiredAtMs) ||
+      value.acquiredAtMs! < 0 ||
+      raw !== JSON.stringify({ pid: value.pid, token: value.token, acquiredAtMs: value.acquiredAtMs })
+    ) {
       throw policy.invalid(path, 'owner record is not the exact lock-owner contract');
     }
     return value as LockOwner;
@@ -104,10 +124,7 @@ function processIsAlive(pid: number): boolean {
 }
 
 function removeExactLockDirectory(path: string): void {
-  runAllCleanups('process lock directory could not be removed cleanly', [
-    () => unlinkSync(join(path, 'owner.json')),
-    () => rmdirSync(path),
-  ]);
+  runAllCleanups('process lock directory could not be removed cleanly', [() => unlinkSync(join(path, 'owner.json')), () => rmdirSync(path)]);
 }
 
 function publishCandidate(
@@ -123,8 +140,7 @@ function publishCandidate(
   try {
     mkdirSync(candidate, { mode: 0o700 });
     candidateExists = true;
-    const descriptor = openSync(join(candidate, 'owner.json'),
-      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
+    const descriptor = openSync(join(candidate, 'owner.json'), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
     try {
       writeFileSync(descriptor, JSON.stringify(owner), 'utf8');
     } finally {
@@ -185,8 +201,7 @@ function buildLease(
       const releasing = `${currentLockDir}.releasing-${owner.token}`;
       renameSync(currentLockDir, releasing);
       const moved = directoryStat(releasing, policy);
-      if (moved === null || !sameIdentity(moved, ownedStat)
-        || parseOwner(join(releasing, 'owner.json'), policy).token !== owner.token) {
+      if (moved === null || !sameIdentity(moved, ownedStat) || parseOwner(join(releasing, 'owner.json'), policy).token !== owner.token) {
         throw policy.invalid(releasing, 'lock identity changed while releasing');
       }
       released = true;

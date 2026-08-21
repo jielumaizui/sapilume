@@ -1,8 +1,5 @@
 import { config } from '../config.js';
-import {
-  acquireProcessDirectoryLock,
-  type ProcessDirectoryLock,
-} from './process-directory-lock.js';
+import { acquireProcessDirectoryLock, type ProcessDirectoryLock } from './process-directory-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 export class CoreAlreadyRunning extends Error {
@@ -12,11 +9,7 @@ export class CoreAlreadyRunning extends Error {
     readonly dataDir: string,
     readonly ownerPid: number | null,
   ) {
-    super(
-      ownerPid === null
-        ? `another Sapilume core owns ${dataDir}`
-        : `Sapilume core process ${ownerPid} already owns ${dataDir}`,
-    );
+    super(ownerPid === null ? `another Sapilume core owns ${dataDir}` : `Sapilume core process ${ownerPid} already owns ${dataDir}`);
     this.name = 'CoreAlreadyRunning';
   }
 }
@@ -42,10 +35,14 @@ export interface CoreInstanceLock extends ProcessDirectoryLock {}
 
 /** Owns one canonical data directory before SQLite is opened. */
 export function acquireCoreInstanceLock(requestedDataDir: string): CoreInstanceLock {
-  return acquireProcessDirectoryLock(requestedDataDir, {
-    lockDirectoryName: '.sapilume-core.lock',
-    publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
-    inProgress: (dataDir, ownerPid) => new CoreAlreadyRunning(dataDir, ownerPid),
-    invalid: (path, detail, cause) => new CoreInstanceLockInvalid(path, detail, cause),
-  }, nativeLockDurability);
+  return acquireProcessDirectoryLock(
+    requestedDataDir,
+    {
+      lockDirectoryName: '.sapilume-core.lock',
+      publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
+      inProgress: (dataDir, ownerPid) => new CoreAlreadyRunning(dataDir, ownerPid),
+      invalid: (path, detail, cause) => new CoreInstanceLockInvalid(path, detail, cause),
+    },
+    nativeLockDurability,
+  );
 }

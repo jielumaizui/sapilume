@@ -14,10 +14,7 @@ import { ActivePairSchema, type CurrentInstallationLifecyclePayload, type Instal
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import {
-  readLifecycleActionPlan,
-  readLifecycleOperationFacts,
-} from './lifecycle-operation-artifact.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { attestExternalAssets } from './external-asset-inventory.js';
 import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import type { LifecycleExternalEffectContext } from './lifecycle-external-effects.js';
@@ -72,12 +69,18 @@ export class InstallationLifecycleCoordinator {
   }
 
   async adoptLegacy(): Promise<void> {
-    const { launcher, credentials, materializer, externalEffects, legacyExternalEffects, migrationsDir,
-      terminalTimeoutMs, terminalPollIntervalMs } = this.dependencies;
+    const { launcher, credentials, materializer, externalEffects, legacyExternalEffects, migrationsDir, terminalTimeoutMs, terminalPollIntervalMs } =
+      this.dependencies;
     if (legacyExternalEffects === undefined || migrationsDir === undefined) throw invalid('baseline adoption dependencies are absent');
     await new InstallationLifecycleBaselineEngine(this.layout, {
-      launcher, credentials, materializer, legacyExternalEffects, migrationsDir,
-      managedExternalEffects: externalEffects, timeoutMs: terminalTimeoutMs, pollMs: terminalPollIntervalMs,
+      launcher,
+      credentials,
+      materializer,
+      legacyExternalEffects,
+      migrationsDir,
+      managedExternalEffects: externalEffects,
+      timeoutMs: terminalTimeoutMs,
+      pollMs: terminalPollIntervalMs,
     }).execute();
   }
 
@@ -86,9 +89,11 @@ export class InstallationLifecycleCoordinator {
       launcher: this.dependencies.launcher,
       credentials: this.dependencies.credentials,
       externalEffects: this.dependencies.externalEffects,
-      verifyHealthy: this.dependencies.verifyHealthy ?? (async () => {
-        if (!await this.dependencies.launcher.isLoaded()) throw invalid('Core service is not loaded after repair');
-      }),
+      verifyHealthy:
+        this.dependencies.verifyHealthy ??
+        (async () => {
+          if (!(await this.dependencies.launcher.isLoaded())) throw invalid('Core service is not loaded after repair');
+        }),
       stopTimeoutMs: this.dependencies.terminalTimeoutMs,
       pollIntervalMs: this.dependencies.terminalPollIntervalMs,
     }).execute();
@@ -147,9 +152,12 @@ export class InstallationLifecycleCoordinator {
     try {
       let current = this.store.read();
       let operation = current?.coordinatorPayload.currentOperation;
-      if (current === null || operation?.kind !== 'INSTALL'
-        || current.launcherControl.operationControl?.operationId !== operation.operationId
-        || current.launcherControl.operationControl.status !== 'RUNNING') {
+      if (
+        current === null ||
+        operation?.kind !== 'INSTALL' ||
+        current.launcherControl.operationControl?.operationId !== operation.operationId ||
+        current.launcherControl.operationControl.status !== 'RUNNING'
+      ) {
         throw invalid('no recoverable install operation exists');
       }
       operationId = operation.operationId;
@@ -181,8 +189,7 @@ export class InstallationLifecycleCoordinator {
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
         });
         const pair = ActivePairSchema.parse(facts['targetPair']);
-        if (operation.phasePayload.targetPairRef?.pairId !== pair.pairId
-          || operation.phasePayload.targetPairRef.pairSha256 !== digest(scj1(pair))) {
+        if (operation.phasePayload.targetPairRef?.pairId !== pair.pairId || operation.phasePayload.targetPairRef.pairSha256 !== digest(scj1(pair))) {
           throw invalid('recoverable install target pair differs from its phase ref');
         }
         const actions = readLifecycleActionPlan({
@@ -192,15 +199,20 @@ export class InstallationLifecycleCoordinator {
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
           planRef: facts['cleanupPlanRef'],
         });
-        const plannedEffects = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT').map(({ after }) => {
-          if (after === null) throw invalid('recoverable external effect has no after state');
-          return parseCanonicalJsonScj1(Buffer.from(after).toString('utf8'), invalid) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
-        });
+        const plannedEffects = actions
+          .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
+          .map(({ after }) => {
+            if (after === null) throw invalid('recoverable external effect has no after state');
+            return parseCanonicalJsonScj1(
+              Buffer.from(after).toString('utf8'),
+              invalid,
+            ) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
+          });
         const assetsAction = actions.find(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
         if (assetsAction?.after === null || assetsAction === undefined) throw invalid('recoverable install has no external asset state');
-        const externalAssets = parseCanonicalJsonScj1(
-          Buffer.from(assetsAction.after).toString('utf8'), invalid,
-        ) as NonNullable<InstallationLifecyclePayload['coordinatorPayload']['externalAssets']>;
+        const externalAssets = parseCanonicalJsonScj1(Buffer.from(assetsAction.after).toString('utf8'), invalid) as NonNullable<
+          InstallationLifecyclePayload['coordinatorPayload']['externalAssets']
+        >;
         attestExternalAssets(externalAssets, this.layout);
         const context = this.effectContext(current);
         const plannedNow = await this.dependencies.externalEffects.plan(context);
@@ -228,8 +240,12 @@ export class InstallationLifecycleCoordinator {
             activePairRevision: value.launcherControl.activePairRevision + 1,
             installationState: { mode: 'ACTIVE', activePair: pair, retainedDataGeneration: null },
             launcherView: {
-              targetPair: pair, previousPair: null, activationPhase: 'RESTART_VERIFYING',
-              operationId, baseActivePairRevision: value.launcherControl.activePairRevision, launchAttempt: null,
+              targetPair: pair,
+              previousPair: null,
+              activationPhase: 'RESTART_VERIFYING',
+              operationId,
+              baseActivePairRevision: value.launcherControl.activePairRevision,
+              launchAttempt: null,
             },
           },
           coordinatorPayload: {
@@ -295,11 +311,17 @@ export class InstallationLifecycleCoordinator {
     let transition: ReturnType<InstallationLifecycleInstallPreparation['beginRetained']>;
     try {
       const initial = this.store.read();
-      if (initial === null || initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED'
-        || initial.launcherControl.launcherView !== null || initial.launcherControl.operationControl !== null
-        || initial.coordinatorPayload.currentOperation !== null
-        || initial.coordinatorPayload.serviceRef !== null || initial.coordinatorPayload.credentialRefs.length !== 0
-        || initial.coordinatorPayload.externalAssets !== null || initial.coordinatorPayload.externalEffects.length !== 0) {
+      if (
+        initial === null ||
+        initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_RETAINED' ||
+        initial.launcherControl.launcherView !== null ||
+        initial.launcherControl.operationControl !== null ||
+        initial.coordinatorPayload.currentOperation !== null ||
+        initial.coordinatorPayload.serviceRef !== null ||
+        initial.coordinatorPayload.credentialRefs.length !== 0 ||
+        initial.coordinatorPayload.externalAssets !== null ||
+        initial.coordinatorPayload.externalEffects.length !== 0
+      ) {
         throw invalid('retained reinstall requires one clean retained state');
       }
       const retained = initial.launcherControl.installationState.retainedDataGeneration;
@@ -345,11 +367,17 @@ export class InstallationLifecycleCoordinator {
     let transition: ReturnType<InstallationLifecycleInstallPreparation['beginFreshReinstall']>;
     try {
       const initial = this.store.read();
-      if (initial === null || initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED'
-        || initial.launcherControl.launcherView !== null || initial.launcherControl.operationControl !== null
-        || initial.coordinatorPayload.currentOperation !== null || initial.coordinatorPayload.serviceRef !== null
-        || initial.coordinatorPayload.credentialRefs.length !== 0 || initial.coordinatorPayload.externalAssets !== null
-        || initial.coordinatorPayload.externalEffects.length !== 0) {
+      if (
+        initial === null ||
+        initial.launcherControl.installationState.mode !== 'UNINSTALLED_DATA_DELETED' ||
+        initial.launcherControl.launcherView !== null ||
+        initial.launcherControl.operationControl !== null ||
+        initial.coordinatorPayload.currentOperation !== null ||
+        initial.coordinatorPayload.serviceRef !== null ||
+        initial.coordinatorPayload.credentialRefs.length !== 0 ||
+        initial.coordinatorPayload.externalAssets !== null ||
+        initial.coordinatorPayload.externalEffects.length !== 0
+      ) {
         throw invalid('fresh reinstall requires one clean deleted-data state');
       }
       transition = new InstallationLifecycleInstallPreparation(this.layout, {
@@ -385,7 +413,7 @@ export class InstallationLifecycleCoordinator {
     const context = { installationId: this.store.read()!.launcherControl.installationId, pair: input.prepared.pair };
     const plannedEffects = await this.dependencies.externalEffects.plan(context);
     for (const { service, account } of input.credentialRefs) {
-      if (await this.dependencies.credentials.read(service, account) !== null) throw invalid('install credential account already exists');
+      if ((await this.dependencies.credentials.read(service, account)) !== null) throw invalid('install credential account already exists');
     }
     const artifact = publishInstallOperationArtifact({
       layout: this.layout,
@@ -404,8 +432,12 @@ export class InstallationLifecycleCoordinator {
     if (materialized === null) throw invalid('materialized install store disappeared');
     const artifactBound = this.store.compareAndSwap(materialized.launcherControl.storeRevision, input.baton, (current) => {
       const operation = current.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'INSTALL' || operation.operationId !== input.operationId
-        || operation.phasePayload.phase !== 'MATERIALIZED' || operation.phasePayload.operationArtifact !== null) {
+      if (
+        operation?.kind !== 'INSTALL' ||
+        operation.operationId !== input.operationId ||
+        operation.phasePayload.phase !== 'MATERIALIZED' ||
+        operation.phasePayload.operationArtifact !== null
+      ) {
         throw invalid('install operation changed before artifact binding');
       }
       return {
@@ -427,34 +459,36 @@ export class InstallationLifecycleCoordinator {
       if (reopened === null || reopened.length < 32) throw invalid('created credential did not reopen');
     }
     const existingStoreInstall = input.installMode !== 'FRESH';
-    const quarantined = existingStoreInstall ? artifactBound : this.store.compareAndSwap(artifactBound.launcherControl.storeRevision, input.baton, (current) => {
-      const operation = current.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'INSTALL' || operation.operationId !== input.operationId
-        || operation.phasePayload.phase !== 'QUARANTINE_READY') throw invalid('install operation changed before quarantine');
-      return {
-        ...current,
-        launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
-        coordinatorPayload: {
-          ...current.coordinatorPayload,
-          serviceRef: {
-            serviceKind: this.dependencies.launcher.serviceKind,
-            serviceId: this.dependencies.launcher.serviceId,
-            definitionPath: this.dependencies.launcher.definitionPath,
-            definitionDigest: input.definitionDigest,
-          },
-          credentialRefs: [...input.credentialRefs],
-          currentOperation: {
-            ...operation,
-            phasePayload: operation.phasePayload,
-          },
-          externalEffects: [...plannedEffects],
-        },
-      };
-    });
+    const quarantined = existingStoreInstall
+      ? artifactBound
+      : this.store.compareAndSwap(artifactBound.launcherControl.storeRevision, input.baton, (current) => {
+          const operation = current.coordinatorPayload.currentOperation;
+          if (operation?.kind !== 'INSTALL' || operation.operationId !== input.operationId || operation.phasePayload.phase !== 'QUARANTINE_READY')
+            throw invalid('install operation changed before quarantine');
+          return {
+            ...current,
+            launcherControl: { ...current.launcherControl, storeRevision: current.launcherControl.storeRevision + 1 },
+            coordinatorPayload: {
+              ...current.coordinatorPayload,
+              serviceRef: {
+                serviceKind: this.dependencies.launcher.serviceKind,
+                serviceId: this.dependencies.launcher.serviceId,
+                definitionPath: this.dependencies.launcher.definitionPath,
+                definitionDigest: input.definitionDigest,
+              },
+              credentialRefs: [...input.credentialRefs],
+              currentOperation: {
+                ...operation,
+                phasePayload: operation.phasePayload,
+              },
+              externalEffects: [...plannedEffects],
+            },
+          };
+        });
     this.store.compareAndSwap(quarantined.launcherControl.storeRevision, input.baton, (current) => {
       const operation = current.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'INSTALL' || operation.operationId !== input.operationId
-        || operation.phasePayload.phase !== 'QUARANTINE_READY') throw invalid('install operation changed before activation');
+      if (operation?.kind !== 'INSTALL' || operation.operationId !== input.operationId || operation.phasePayload.phase !== 'QUARANTINE_READY')
+        throw invalid('install operation changed before activation');
       return {
         ...current,
         launcherControl: {
@@ -470,7 +504,12 @@ export class InstallationLifecycleCoordinator {
             baseActivePairRevision: current.launcherControl.activePairRevision,
             launchAttempt: null,
           },
-          operationControl: { operationId: input.operationId, kindToken: 'INSTALL', status: 'RUNNING', updatedAtMs: Date.now() },
+          operationControl: {
+            operationId: input.operationId,
+            kindToken: 'INSTALL',
+            status: 'RUNNING',
+            updatedAtMs: Date.now(),
+          },
         },
         coordinatorPayload: {
           ...current.coordinatorPayload,
@@ -488,5 +527,4 @@ export class InstallationLifecycleCoordinator {
       };
     });
   }
-
 }

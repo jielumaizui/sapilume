@@ -6,11 +6,7 @@ import {
   type ConversationHistoryStreamRecord,
   type HistoryImportOperationRecord,
 } from './source-conversation-history-contract.js';
-import {
-  SourceEvidenceEventConflict,
-  SourceEvidenceStateCorrupt,
-  sourceDigest,
-} from './source-evidence-values.js';
+import { SourceEvidenceEventConflict, SourceEvidenceStateCorrupt, sourceDigest } from './source-evidence-values.js';
 
 /**
  * Accepts one already-authorized history event through the canonical live
@@ -39,21 +35,26 @@ export function importConversationHistoryEvent(input: {
     throw new SourceEvidenceEventConflict();
   }
   if (existing?.sourceRevisionId != null) return 'imported';
-  const inboxId = existing?.inboxId ?? capture.accept({
-    ...identity,
-    origin: 'HISTORY_BACKFILL',
-    bridgeRequestId: `history-import:${operation.operationId}`,
-    agentSessionGeneration: 1,
-    permissionGeneration,
-    deletionGenerationObserved: 0,
-    stopCycle: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? event.stopCycle ?? 1 : null,
-    stopHookActive: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? false : null,
-    payloadSha256,
-    payload: event.payload,
-    cwdHint: null,
-    occurredAtMs: event.occurredAtMs,
-    capturedAtMs: Date.now(),
-  }, ports.inboxLimits).inboxId;
+  const inboxId =
+    existing?.inboxId ??
+    capture.accept(
+      {
+        ...identity,
+        origin: 'HISTORY_BACKFILL',
+        bridgeRequestId: `history-import:${operation.operationId}`,
+        agentSessionGeneration: 1,
+        permissionGeneration,
+        deletionGenerationObserved: 0,
+        stopCycle: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? (event.stopCycle ?? 1) : null,
+        stopHookActive: event.eventKind === 'ASSISTANT_STOP_OBSERVED' ? false : null,
+        payloadSha256,
+        payload: event.payload,
+        cwdHint: null,
+        occurredAtMs: event.occurredAtMs,
+        capturedAtMs: Date.now(),
+      },
+      ports.inboxLimits,
+    ).inboxId;
   if (inboxId === null) throw new SourceEvidenceStateCorrupt();
   const claim = capture.claim(inboxId, ports.claimLeaseMs);
   if (claim === null) throw new ConversationHistoryImportDeferred();

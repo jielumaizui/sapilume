@@ -1,16 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import {
-  CognitionStateCorrupt,
-  CognitionSubmitRequestSchema,
-  normalizeStatementText,
-  type CognitionTargetHint,
-} from './cognition-contract.js';
+import { CognitionStateCorrupt, type CognitionSubmitRequestSchema, normalizeStatementText, type CognitionTargetHint } from './cognition-contract.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
-import {
-  CognitionHeadConflict,
-  isDirectCognitionCommand,
-} from './cognition-orchestration-internals.js';
+import { CognitionHeadConflict, isDirectCognitionCommand } from './cognition-orchestration-internals.js';
 import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 
 export class CognitionDirectCommandCoordinator {
@@ -23,13 +15,8 @@ export class CognitionDirectCommandCoordinator {
     return this.dependencies.repository;
   }
 
-  captureDirectTargetHead(
-    input: ReturnType<typeof CognitionSubmitRequestSchema.parse>,
-  ): CognitionTargetHint | null {
-    if (
-      !isDirectCognitionCommand(input.kind) ||
-      input.targetHint?.kind !== 'COGNITION_ID'
-    ) {
+  captureDirectTargetHead(input: ReturnType<typeof CognitionSubmitRequestSchema.parse>): CognitionTargetHint | null {
+    if (!isDirectCognitionCommand(input.kind) || input.targetHint?.kind !== 'COGNITION_ID') {
       return input.targetHint;
     }
     const head = this.dependencies.repository.getCurrentHead(input.targetHint.cognitionId);
@@ -46,10 +33,7 @@ export class CognitionDirectCommandCoordinator {
    * CAS at commit, deliberately without the semantic rebase used for model
    * reinforcement.
    */
-  applyDirectCommandPhase(
-    claimToken: string,
-    operation: CognitionOperationRecord,
-  ): void {
+  applyDirectCommandPhase(claimToken: string, operation: CognitionOperationRecord): void {
     const command = this.admission.requireCommand(operation.operationId);
     if (!isDirectCognitionCommand(command.kind)) {
       throw new CognitionStateCorrupt();
@@ -66,20 +50,11 @@ export class CognitionDirectCommandCoordinator {
     try {
       this.repository.transact(() => {
         const current = this.repository.getOperation(operation.operationId);
-        if (
-          current === null ||
-          current.claimToken !== claimToken ||
-          (current.state !== 'received' && current.state !== 'waiting_for_evidence')
-        ) {
+        if (current === null || current.claimToken !== claimToken || (current.state !== 'received' && current.state !== 'waiting_for_evidence')) {
           return;
         }
         const head = this.repository.getCurrentHead(target.cognitionId);
-        if (
-          head === null ||
-          !head.isCurrentHead ||
-          head.deleted ||
-          !this.admission.headVisible(head)
-        ) {
+        if (head === null || !head.isCurrentHead || head.deleted || !this.admission.headVisible(head)) {
           this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: 'needs_target',
             finalResult: 'NEEDS_TARGET',
@@ -99,10 +74,7 @@ export class CognitionDirectCommandCoordinator {
           this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
             state: command.kind === 'FORGET' ? 'completed' : 'needs_target',
             finalResult: command.kind === 'FORGET' ? 'NO_CHANGE' : 'NEEDS_TARGET',
-            detailCode:
-              command.kind === 'FORGET'
-                ? 'COGNITION_ALREADY_WITHDRAWN'
-                : 'COGNITION_TARGET_WITHDRAWN',
+            detailCode: command.kind === 'FORGET' ? 'COGNITION_ALREADY_WITHDRAWN' : 'COGNITION_TARGET_WITHDRAWN',
             cognitionId: command.kind === 'FORGET' ? head.cognitionId : null,
           });
           return;
@@ -115,8 +87,7 @@ export class CognitionDirectCommandCoordinator {
         }>;
         const supportSpanRefs = [] as typeof basisSpanRefs;
         for (const evidenceRef of evidence) {
-          const destination =
-            evidenceRef.linkRole === 'BASIS' ? basisSpanRefs : supportSpanRefs;
+          const destination = evidenceRef.linkRole === 'BASIS' ? basisSpanRefs : supportSpanRefs;
           destination.push({
             evidenceSpanId: evidenceRef.evidenceSpanId,
             sourceRevisionId: evidenceRef.sourceRevisionId,
@@ -165,14 +136,7 @@ export class CognitionDirectCommandCoordinator {
           supportSpanRefs,
           createdAtMs: now,
         });
-        if (
-          !this.repository.compareAndSwapHead(
-            head.cognitionId,
-            target.expectedRevisionId,
-            successorRevisionId,
-            nextLifecycle,
-          )
-        ) {
+        if (!this.repository.compareAndSwapHead(head.cognitionId, target.expectedRevisionId, successorRevisionId, nextLifecycle)) {
           throw new CognitionHeadConflict();
         }
         this.dependencies.lexicalReceipts.recordProjectionWork({
@@ -184,10 +148,7 @@ export class CognitionDirectCommandCoordinator {
         this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'completed',
           finalResult: 'SAVED',
-          detailCode:
-            command.kind === 'CORRECT'
-              ? 'COGNITION_CORRECTED'
-              : 'COGNITION_WITHDRAWN',
+          detailCode: command.kind === 'CORRECT' ? 'COGNITION_CORRECTED' : 'COGNITION_WITHDRAWN',
           cognitionId: head.cognitionId,
           resultRevisionId: successorRevisionId,
         });

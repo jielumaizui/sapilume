@@ -108,16 +108,8 @@ describe('Control Center API client', () => {
     await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
     await expect(restartCommand).resolves.toMatchObject({ onboardingStep: 'bookmark' });
     expect(request).toHaveBeenCalledTimes(2);
-    expect(request).toHaveBeenNthCalledWith(
-      1,
-      '/api/v1/user-control/locale',
-      expect.objectContaining({ method: 'POST' }),
-    );
-    expect(request).toHaveBeenNthCalledWith(
-      2,
-      '/api/v1/user-control/onboarding/restart',
-      expect.objectContaining({ method: 'POST' }),
-    );
+    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/user-control/locale', expect.objectContaining({ method: 'POST' }));
+    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/user-control/onboarding/restart', expect.objectContaining({ method: 'POST' }));
   });
 
   it('preserves the server reason code on failed user-control commands', async () => {
@@ -131,38 +123,64 @@ describe('Control Center API client', () => {
       ),
     );
 
-    const failure = await makeClients().userControl
-      .restartOnboarding()
+    const failure = await makeClients()
+      .userControl.restartOnboarding()
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
     expect((failure as ApiCommandError).code).toBe('USER_CONTROL_TRANSITION_INVALID');
   });
 
   it('keeps evidence-answer qualification on one typed read and command surface', async () => {
-    const request = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 1,
-        modelIdentityKind: null, expiresAtMs: null,
-      }), { status: 200, headers: { 'content-type': 'application/json' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1,
-        modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null,
-      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            state: 'UNQUALIFIED',
+            qualifiedModes: 0,
+            executableModes: 1,
+            modelIdentityKind: null,
+            expiresAtMs: null,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            state: 'QUALIFIED',
+            qualifiedModes: 1,
+            executableModes: 1,
+            modelIdentityKind: 'IMMUTABLE_REVISION',
+            expiresAtMs: null,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
     vi.stubGlobal('fetch', request);
     const client = makeClients().userControl;
 
     await expect(client.evidenceAnswerQualificationStatus()).resolves.toMatchObject({
-      state: 'UNQUALIFIED', qualifiedModes: 0,
+      state: 'UNQUALIFIED',
+      qualifiedModes: 0,
     });
     await expect(client.qualifyEvidenceAnswer('IMMUTABLE_REVISION')).resolves.toMatchObject({
-      state: 'QUALIFIED', qualifiedModes: 1,
+      state: 'QUALIFIED',
+      qualifiedModes: 1,
     });
-    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/evidence-answer/qualification',
-      expect.objectContaining({ headers: expect.any(Object), signal: expect.any(AbortSignal) }));
-    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/evidence-answer/qualification',
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/evidence-answer/qualification',
+      expect.objectContaining({ headers: expect.any(Object), signal: expect.any(AbortSignal) }),
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/evidence-answer/qualification',
       expect.objectContaining({
-        method: 'POST', body: JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }),
-      }));
+        method: 'POST',
+        body: JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }),
+      }),
+    );
   });
 
   it('preserves the stable SAPBK02 authentication error', async () => {
@@ -179,9 +197,7 @@ describe('Control Center API client', () => {
     );
 
     const client = makeClients().system;
-    const failure = await client
-      .restoreBackup('/tmp/a.sapbk')
-      .catch((error: unknown) => error);
+    const failure = await client.restoreBackup('/tmp/a.sapbk').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
     expect((failure as ApiCommandError).code).toBe('BACKUP_AUTHENTICATION_FAILED');
   });
@@ -202,9 +218,7 @@ describe('Control Center API client', () => {
     );
 
     const client = makeClients().system;
-    const failure = await client
-      .restoreBackup('/tmp/a.sapbk')
-      .catch((error: unknown) => error);
+    const failure = await client.restoreBackup('/tmp/a.sapbk').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiCommandError);
     expect((failure as ApiCommandError).code).toBe('BACKUP_RESOURCE_LIMIT_EXCEEDED');
   });

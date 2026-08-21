@@ -1,14 +1,6 @@
-import type {
-  CognitionOperationState,
-  ExplicitCommandResult,
-} from '../../modules/cognition/cognition-contract.js';
-import type {
-  CognitionRelationType,
-  CognitionType,
-} from '../../modules/cognition/cognition-domain-contract.js';
-import type {
-  CognitionWorkshopOperationReasonCode,
-} from '../../modules/cognition/cognition-workshop-contract.js';
+import type { CognitionOperationState, ExplicitCommandResult } from '../../modules/cognition/cognition-contract.js';
+import type { CognitionRelationType, CognitionType } from '../../modules/cognition/cognition-domain-contract.js';
+import type { CognitionWorkshopOperationReasonCode } from '../../modules/cognition/cognition-workshop-contract.js';
 
 /** Support-owned contracts for the rebuildable global reading surfaces. */
 

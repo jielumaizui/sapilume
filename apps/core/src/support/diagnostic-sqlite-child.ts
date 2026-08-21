@@ -9,48 +9,59 @@ import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_RESPONSE_BYTES = 256 * 1024;
-const challenge = z.string().length(43).regex(/^[A-Za-z0-9_-]+$/u);
+const challenge = z
+  .string()
+  .length(43)
+  .regex(/^[A-Za-z0-9_-]+$/u);
 
-export const DiagnosticSqliteCheckIdSchema = z.enum([
-  'QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS',
-]);
+export const DiagnosticSqliteCheckIdSchema = z.enum(['QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS']);
 export type DiagnosticSqliteCheckId = z.infer<typeof DiagnosticSqliteCheckIdSchema>;
 
-export const DiagnosticSqliteCheckRequestSchema = z.object({
-  schema: z.literal('DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1'),
-  challenge,
-  checkId: DiagnosticSqliteCheckIdSchema,
-  dataRoot: z.string().min(1).max(4_096),
-  dataRootIdentity: RootIdentityV1Schema,
-  databaseRelative: z.literal('sapilume.db'),
-  activePairBindingId: z.string().min(1).max(256),
-  storeRevision: z.number().int().nonnegative(),
-  activePairRevision: z.number().int().nonnegative(),
-  ownerWatermark: z.number().int().nonnegative(),
-  maxRows: z.number().int().min(1).max(10_000),
-}).strict();
+export const DiagnosticSqliteCheckRequestSchema = z
+  .object({
+    schema: z.literal('DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1'),
+    challenge,
+    checkId: DiagnosticSqliteCheckIdSchema,
+    dataRoot: z.string().min(1).max(4_096),
+    dataRootIdentity: RootIdentityV1Schema,
+    databaseRelative: z.literal('sapilume.db'),
+    activePairBindingId: z.string().min(1).max(256),
+    storeRevision: z.number().int().nonnegative(),
+    activePairRevision: z.number().int().nonnegative(),
+    ownerWatermark: z.number().int().nonnegative(),
+    maxRows: z.number().int().min(1).max(10_000),
+  })
+  .strict();
 export type DiagnosticSqliteCheckRequest = z.infer<typeof DiagnosticSqliteCheckRequestSchema>;
 
 export const DiagnosticQuickFactsSchema = z.object({ resultRows: z.number().int().min(1).max(10_000), issueCount: z.number().int().nonnegative() }).strict();
-export const DiagnosticForeignKeyFactsSchema = z.object({ resultRows: z.number().int().nonnegative().max(10_000), violationCount: z.number().int().nonnegative() }).strict();
-export const DiagnosticOwnerFactsSchema = z.object({
-  installationRows: z.number().int().nonnegative().max(2),
-  bindingMismatchCount: z.number().int().nonnegative().max(1),
-  watermarkRegressionCount: z.number().int().nonnegative().max(4),
-  projectionRowCount: z.number().int().nonnegative().max(10_000),
-  missingProjectionKindCount: z.number().int().nonnegative().max(4),
-  readModelLagCount: z.number().int().nonnegative().max(4),
-  failedProjectionCount: z.number().int().nonnegative().max(10_000),
-  portableArchiveInconsistentCount: z.number().int().nonnegative().max(10_000),
-  portablePinInconsistentCount: z.number().int().nonnegative().max(10_000),
-  portableRestoreInconsistentCount: z.number().int().nonnegative().max(10_000),
-}).strict();
+export const DiagnosticForeignKeyFactsSchema = z
+  .object({ resultRows: z.number().int().nonnegative().max(10_000), violationCount: z.number().int().nonnegative() })
+  .strict();
+export const DiagnosticOwnerFactsSchema = z
+  .object({
+    installationRows: z.number().int().nonnegative().max(2),
+    bindingMismatchCount: z.number().int().nonnegative().max(1),
+    watermarkRegressionCount: z.number().int().nonnegative().max(4),
+    projectionRowCount: z.number().int().nonnegative().max(10_000),
+    missingProjectionKindCount: z.number().int().nonnegative().max(4),
+    readModelLagCount: z.number().int().nonnegative().max(4),
+    failedProjectionCount: z.number().int().nonnegative().max(10_000),
+    portableArchiveInconsistentCount: z.number().int().nonnegative().max(10_000),
+    portablePinInconsistentCount: z.number().int().nonnegative().max(10_000),
+    portableRestoreInconsistentCount: z.number().int().nonnegative().max(10_000),
+  })
+  .strict();
 
 const responseBase = {
   schema: z.literal('DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1'),
   challenge,
   status: z.enum(['PASS', 'WARN', 'FAIL']),
-  reasonCode: z.string().min(1).max(128).regex(/^[A-Z0-9_]+$/u),
+  reasonCode: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[A-Z0-9_]+$/u),
   observedWatermark: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
 } as const;
@@ -66,9 +77,7 @@ function invalid(detail: string): Error {
 }
 
 function observedWatermark(db: ReturnType<typeof openDiagnosticReadonlyDatabase>): number {
-  return db.get<{ watermark: number }>(
-    'SELECT COALESCE(MAX(latest_written_owner_watermark), 0) AS watermark FROM app_projection_watermarks',
-  )?.watermark ?? 0;
+  return db.get<{ watermark: number }>('SELECT COALESCE(MAX(latest_written_owner_watermark), 0) AS watermark FROM app_projection_watermarks')?.watermark ?? 0;
 }
 
 function assertBoundCut(
@@ -81,9 +90,7 @@ function assertBoundCut(
   if (!link.isFile() || link.isSymbolicLink() || realpathSync.native(databasePath) !== databasePath) {
     throw invalid('database is not the exact regular file');
   }
-  const installation = db.all<{ active_pair_binding_id: string | null }>(
-    'SELECT active_pair_binding_id FROM app_installations LIMIT 2',
-  );
+  const installation = db.all<{ active_pair_binding_id: string | null }>('SELECT active_pair_binding_id FROM app_installations LIMIT 2');
   const watermark = observedWatermark(db);
   if (installation.length !== 1 || installation[0]?.active_pair_binding_id !== request.activePairBindingId) {
     throw new Error('DIAGNOSTIC_ACTIVE_PAIR_BINDING_MISMATCH');
@@ -113,30 +120,49 @@ export function executeDiagnosticSqliteCheck(requestValue: unknown): DiagnosticS
       const rows = db.all<Record<string, unknown>>('PRAGMA quick_check');
       if (rows.length > request.maxRows) throw new Error('DIAGNOSTIC_ROW_LIMIT_EXCEEDED');
       const issues = rows.filter((row) => Object.values(row)[0] !== 'ok').length;
-      if (rows.length !== 1 || issues !== 0) { status = 'FAIL'; reasonCode = 'SQLITE_QUICK_CHECK_FAILED'; }
+      if (rows.length !== 1 || issues !== 0) {
+        status = 'FAIL';
+        reasonCode = 'SQLITE_QUICK_CHECK_FAILED';
+      }
       const after = assertBoundCut(db, request);
       return DiagnosticSqliteCheckResponseSchema.parse({
-        schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1', challenge: request.challenge,
-        checkId: request.checkId, status, reasonCode, observedWatermark: after.watermark,
+        schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1',
+        challenge: request.challenge,
+        checkId: request.checkId,
+        status,
+        reasonCode,
+        observedWatermark: after.watermark,
         durationMs: Math.max(0, Math.ceil(performance.now() - started)),
         facts: { resultRows: rows.length, issueCount: issues },
       });
     } else if (request.checkId === 'FOREIGN_KEY_CHECK') {
       const rows = db.all<Record<string, unknown>>('PRAGMA foreign_key_check');
       if (rows.length > request.maxRows) throw new Error('DIAGNOSTIC_ROW_LIMIT_EXCEEDED');
-      if (rows.length !== 0) { status = 'FAIL'; reasonCode = 'SQLITE_FOREIGN_KEY_CHECK_FAILED'; }
+      if (rows.length !== 0) {
+        status = 'FAIL';
+        reasonCode = 'SQLITE_FOREIGN_KEY_CHECK_FAILED';
+      }
       const after = assertBoundCut(db, request);
       return DiagnosticSqliteCheckResponseSchema.parse({
-        schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1', challenge: request.challenge,
-        checkId: request.checkId, status, reasonCode, observedWatermark: after.watermark,
+        schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1',
+        challenge: request.challenge,
+        checkId: request.checkId,
+        status,
+        reasonCode,
+        observedWatermark: after.watermark,
         durationMs: Math.max(0, Math.ceil(performance.now() - started)),
         facts: { resultRows: rows.length, violationCount: rows.length },
       });
     }
     const owner = db.get<{
-      projection_rows: number; missing_projection_kinds: number; watermark_regressions: number;
-      read_model_lag: number; failed_projections: number; portable_archive_inconsistent: number;
-      portable_pin_inconsistent: number; portable_restore_inconsistent: number;
+      projection_rows: number;
+      missing_projection_kinds: number;
+      watermark_regressions: number;
+      read_model_lag: number;
+      failed_projections: number;
+      portable_archive_inconsistent: number;
+      portable_pin_inconsistent: number;
+      portable_restore_inconsistent: number;
     }>(`SELECT
       (SELECT COUNT(*) FROM app_projection_watermarks) AS projection_rows,
       (SELECT
@@ -174,18 +200,32 @@ export function executeDiagnosticSqliteCheck(requestValue: unknown): DiagnosticS
         OR ((state IN ('FAILED', 'CLEANUP_PENDING')) <> (failure_code IS NOT NULL)))
         AS portable_restore_inconsistent`);
     if (owner === undefined) throw new Error('OWNER_INVARIANT_QUERY_EMPTY');
-    const issueCount = owner.missing_projection_kinds + owner.watermark_regressions
-      + owner.failed_projections + owner.portable_archive_inconsistent
-      + owner.portable_pin_inconsistent + owner.portable_restore_inconsistent;
-    if (issueCount !== 0) { status = 'FAIL'; reasonCode = 'OWNER_INVARIANT_FAILED'; }
-    else if (owner.read_model_lag !== 0) { status = 'WARN'; reasonCode = 'READ_MODEL_LAGGING'; }
+    const issueCount =
+      owner.missing_projection_kinds +
+      owner.watermark_regressions +
+      owner.failed_projections +
+      owner.portable_archive_inconsistent +
+      owner.portable_pin_inconsistent +
+      owner.portable_restore_inconsistent;
+    if (issueCount !== 0) {
+      status = 'FAIL';
+      reasonCode = 'OWNER_INVARIANT_FAILED';
+    } else if (owner.read_model_lag !== 0) {
+      status = 'WARN';
+      reasonCode = 'READ_MODEL_LAGGING';
+    }
     const after = assertBoundCut(db, request);
     return DiagnosticSqliteCheckResponseSchema.parse({
-      schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1', challenge: request.challenge,
-      checkId: request.checkId, status, reasonCode, observedWatermark: after.watermark,
+      schema: 'DIAGNOSTIC_SQLITE_CHECK_RESPONSE_V1',
+      challenge: request.challenge,
+      checkId: request.checkId,
+      status,
+      reasonCode,
+      observedWatermark: after.watermark,
       durationMs: Math.max(0, Math.ceil(performance.now() - started)),
       facts: {
-        installationRows: before.installationRows, bindingMismatchCount: 0,
+        installationRows: before.installationRows,
+        bindingMismatchCount: 0,
         watermarkRegressionCount: owner.watermark_regressions,
         projectionRowCount: owner.projection_rows,
         missingProjectionKindCount: owner.missing_projection_kinds,
@@ -221,12 +261,11 @@ export async function diagnosticSqliteChildMain(): Promise<void> {
     if (response.length > MAX_RESPONSE_BYTES) throw invalid('response exceeds 256 KiB');
     process.stdout.write(response);
   } catch (error) {
-    const errorCode = typeof error === 'object' && error !== null && 'code' in error
-      && typeof error.code === 'string' && /^[A-Z0-9_]{1,128}$/u.test(error.code)
-      ? error.code : null;
-    const code = error instanceof Error && /^[A-Z0-9_]{1,128}$/u.test(error.message)
-      ? error.message
-      : errorCode ?? 'DIAGNOSTIC_SQLITE_CHILD_FAILED';
+    const errorCode =
+      typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && /^[A-Z0-9_]{1,128}$/u.test(error.code)
+        ? error.code
+        : null;
+    const code = error instanceof Error && /^[A-Z0-9_]{1,128}$/u.test(error.message) ? error.message : (errorCode ?? 'DIAGNOSTIC_SQLITE_CHILD_FAILED');
     process.stderr.write(`${code}\n`);
     process.exitCode = 1;
   }

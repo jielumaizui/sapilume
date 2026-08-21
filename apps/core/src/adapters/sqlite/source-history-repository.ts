@@ -5,10 +5,7 @@ import type {
   HistoryImportOperationRecord,
   HistoryImportPreviewRecord,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
-import type {
-  HistoryImportClaim,
-  SourceHistoryRepository,
-} from '../../modules/source-evidence/source-evidence-persistence-contract.js';
+import type { HistoryImportClaim, SourceHistoryRepository } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import { SqliteSourceDirectoryRepository } from './source-directory-repository.js';
 
@@ -139,7 +136,8 @@ function rangeFromRow(row: RangeRow | undefined): ConversationHistoryRangeRecord
   if (
     !['ORIGINAL_COMPLETE', 'ORIGINAL_PARTIAL', 'COMPRESSED', 'UNAVAILABLE'].includes(row.fidelity) ||
     !['PENDING', 'AWAITING_CONFIRMATION', 'IMPORTED', 'SKIPPED_UNAVAILABLE'].includes(row.import_state)
-  ) throw new SourceEvidenceStateCorrupt();
+  )
+    throw new SourceEvidenceStateCorrupt();
   return {
     historyRangeId: row.history_range_id,
     historyStreamId: row.history_stream_id,
@@ -211,14 +209,9 @@ function previewFromRow(row: PreviewRow | undefined): HistoryImportPreviewRecord
 }
 
 /** SQLite SourceEvidence leaf for history streams, ranges, import operations and previews. */
-export abstract class SqliteSourceHistoryRepository
-  extends SqliteSourceDirectoryRepository
-  implements SourceHistoryRepository {
+export abstract class SqliteSourceHistoryRepository extends SqliteSourceDirectoryRepository implements SourceHistoryRepository {
   findHistoryStream(historyStreamId: string): ConversationHistoryStreamRecord | null {
-    return streamFromRow(this.db.get<StreamRow>(
-      `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams WHERE history_stream_id = ?`,
-      historyStreamId,
-    ));
+    return streamFromRow(this.db.get<StreamRow>(`SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams WHERE history_stream_id = ?`, historyStreamId));
   }
 
   findHistoryStreamByIdentity(input: {
@@ -227,15 +220,17 @@ export abstract class SqliteSourceHistoryRepository
     surfaceId: string;
     nativeSessionId: string;
   }): ConversationHistoryStreamRecord | null {
-    return streamFromRow(this.db.get<StreamRow>(
-      `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams
+    return streamFromRow(
+      this.db.get<StreamRow>(
+        `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams
        WHERE agent_registration_id = ? AND connector_installation_id = ?
          AND surface_id = ? AND native_session_id = ?`,
-      input.agentRegistrationId,
-      input.connectorInstallationId,
-      input.surfaceId,
-      input.nativeSessionId,
-    ));
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.surfaceId,
+        input.nativeSessionId,
+      ),
+    );
   }
 
   listHistoryStreams(userId: string): ConversationHistoryStreamRecord[] {
@@ -270,16 +265,18 @@ export abstract class SqliteSourceHistoryRepository
       values.push(input.afterCreatedAtMs, input.afterCreatedAtMs, input.afterHistoryStreamId);
     }
     values.push(input.limit);
-    return this.db.all<StreamRow>(
-      `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams
+    return this.db
+      .all<StreamRow>(
+        `SELECT ${STREAM_COLUMNS} FROM se_conversation_history_streams
        WHERE ${filters.join(' AND ')}
        ORDER BY created_at_ms, history_stream_id LIMIT ?`,
-      ...values,
-    ).map((row) => {
-      const stream = streamFromRow(row);
-      if (stream === null) throw new SourceEvidenceStateCorrupt();
-      return stream;
-    });
+        ...values,
+      )
+      .map((row) => {
+        const stream = streamFromRow(row);
+        if (stream === null) throw new SourceEvidenceStateCorrupt();
+        return stream;
+      });
   }
 
   insertHistoryStream(record: ConversationHistoryStreamRecord): void {
@@ -303,14 +300,17 @@ export abstract class SqliteSourceHistoryRepository
   }
 
   restartHistoryStreamDiscovery(historyStreamId: string, nowMs: number): void {
-    if (this.db.run(
-      `UPDATE se_conversation_history_streams
+    if (
+      this.db.run(
+        `UPDATE se_conversation_history_streams
        SET cursor_json = NULL, state = 'ACTIVE',
            discovery_generation = discovery_generation + 1, updated_at_ms = ?
        WHERE history_stream_id = ?`,
-      nowMs,
-      historyStreamId,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        nowMs,
+        historyStreamId,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   updateHistoryStreamDiscovery(input: {
@@ -344,19 +344,13 @@ export abstract class SqliteSourceHistoryRepository
       });
   }
 
-  listHistoryRangesPage(input: {
-    historyStreamId: string;
-    afterRangeSeq: number | null;
-    limit: number;
-  }): ConversationHistoryRangeRecord[] {
+  listHistoryRangesPage(input: { historyStreamId: string; afterRangeSeq: number | null; limit: number }): ConversationHistoryRangeRecord[] {
     return this.db
       .all<RangeRow>(
         `SELECT ${RANGE_COLUMNS} FROM se_conversation_history_ranges
          WHERE history_stream_id = ?${input.afterRangeSeq === null ? '' : ' AND range_seq > ?'}
          ORDER BY range_seq LIMIT ?`,
-        ...(input.afterRangeSeq === null
-          ? [input.historyStreamId, input.limit]
-          : [input.historyStreamId, input.afterRangeSeq, input.limit]),
+        ...(input.afterRangeSeq === null ? [input.historyStreamId, input.limit] : [input.historyStreamId, input.afterRangeSeq, input.limit]),
       )
       .map((row) => {
         const range = rangeFromRow(row);
@@ -365,23 +359,22 @@ export abstract class SqliteSourceHistoryRepository
       });
   }
 
-  findHistoryRangesByNativeKeys(input: {
-    historyStreamId: string;
-    nativeRangeKeys: readonly string[];
-  }): ConversationHistoryRangeRecord[] {
+  findHistoryRangesByNativeKeys(input: { historyStreamId: string; nativeRangeKeys: readonly string[] }): ConversationHistoryRangeRecord[] {
     if (input.nativeRangeKeys.length === 0) return [];
     const keys = [...new Set(input.nativeRangeKeys)];
     const placeholders = keys.map(() => '?').join(', ');
-    return this.db.all<RangeRow>(
-      `SELECT ${RANGE_COLUMNS} FROM se_conversation_history_ranges
+    return this.db
+      .all<RangeRow>(
+        `SELECT ${RANGE_COLUMNS} FROM se_conversation_history_ranges
        WHERE history_stream_id = ? AND native_range_key IN (${placeholders})`,
-      input.historyStreamId,
-      ...keys,
-    ).map((row) => {
-      const range = rangeFromRow(row);
-      if (range === null) throw new SourceEvidenceStateCorrupt();
-      return range;
-    });
+        input.historyStreamId,
+        ...keys,
+      )
+      .map((row) => {
+        const range = rangeFromRow(row);
+        if (range === null) throw new SourceEvidenceStateCorrupt();
+        return range;
+      });
   }
 
   nextHistoryRangeSequence(historyStreamId: string): number {
@@ -450,20 +443,22 @@ export abstract class SqliteSourceHistoryRepository
     contentByteLength: number;
     nowMs: number;
   }): boolean {
-    return this.db.run(
-      `UPDATE se_conversation_history_ranges
+    return (
+      this.db.run(
+        `UPDATE se_conversation_history_ranges
        SET last_observed_generation = ?,
            content_sha256 = COALESCE(content_sha256, ?),
            content_byte_length = CASE WHEN content_sha256 IS NULL THEN ? ELSE content_byte_length END,
            updated_at_ms = ?
        WHERE history_range_id = ? AND last_observed_generation = ?`,
-      input.discoveryGeneration,
-      input.contentSha256,
-      input.contentByteLength,
-      input.nowMs,
-      input.historyRangeId,
-      input.expectedPriorGeneration,
-    ).changes === 1;
+        input.discoveryGeneration,
+        input.contentSha256,
+        input.contentByteLength,
+        input.nowMs,
+        input.historyRangeId,
+        input.expectedPriorGeneration,
+      ).changes === 1
+    );
   }
 
   countHistoryRangesNotObserved(historyStreamId: string, discoveryGeneration: number): number {
@@ -477,12 +472,7 @@ export abstract class SqliteSourceHistoryRepository
     return count;
   }
 
-  bindHistoryRangesToOperation(input: {
-    operationId: string;
-    historyRangeIds: readonly string[];
-    releaseConfirmationGate: boolean;
-    nowMs: number;
-  }): number {
+  bindHistoryRangesToOperation(input: { operationId: string; historyRangeIds: readonly string[]; releaseConfirmationGate: boolean; nowMs: number }): number {
     if (input.historyRangeIds.length === 0) return 0;
     const fromState = input.releaseConfirmationGate ? 'AWAITING_CONFIRMATION' : 'PENDING';
     let bound = 0;
@@ -501,14 +491,17 @@ export abstract class SqliteSourceHistoryRepository
   }
 
   completeHistoryRange(historyRangeId: string, importedEventCount: number, nowMs: number): void {
-    if (this.db.run(
-      `UPDATE se_conversation_history_ranges
+    if (
+      this.db.run(
+        `UPDATE se_conversation_history_ranges
        SET import_state = 'IMPORTED', imported_event_count = ?, updated_at_ms = ?
        WHERE history_range_id = ? AND import_state = 'PENDING' AND import_operation_id IS NOT NULL`,
-      importedEventCount,
-      nowMs,
-      historyRangeId,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        importedEventCount,
+        nowMs,
+        historyRangeId,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   releaseHistoryImportOperationRanges(operationId: string, nowMs: number): number {
@@ -565,14 +558,12 @@ export abstract class SqliteSourceHistoryRepository
   }
 
   findHistoryImportOperation(operationId: string): HistoryImportOperationRecord | null {
-    return operationFromRow(this.db.get<OperationRow>(
-      `SELECT ${OPERATION_COLUMNS} FROM se_history_import_operations WHERE operation_id = ?`,
-      operationId,
-    ));
+    return operationFromRow(this.db.get<OperationRow>(`SELECT ${OPERATION_COLUMNS} FROM se_history_import_operations WHERE operation_id = ?`, operationId));
   }
 
   claimDueHistoryImportOperations(nowMs: number, limit: number, leaseMs: number): HistoryImportClaim[] {
-    return this.db.transaction(() => {const due = this.db.all<{ operation_id: string }>(
+    return this.db.transaction(() => {
+      const due = this.db.all<{ operation_id: string }>(
         `SELECT operation_id FROM se_history_import_operations
          WHERE state = 'PENDING' AND (next_retry_at_ms IS NULL OR next_retry_at_ms <= ?)
            AND claim_token IS NULL
@@ -611,21 +602,25 @@ export abstract class SqliteSourceHistoryRepository
   }
 
   claimedHistoryImportOperation(claimToken: string): HistoryImportOperationRecord | null {
-    return operationFromRow(this.db.get<OperationRow>(
-      `SELECT ${OPERATION_COLUMNS} FROM se_history_import_operations
+    return operationFromRow(
+      this.db.get<OperationRow>(
+        `SELECT ${OPERATION_COLUMNS} FROM se_history_import_operations
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      claimToken,
-    ));
+        claimToken,
+      ),
+    );
   }
 
   renewHistoryImportClaim(claimToken: string, leaseUntilMs: number, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE se_history_import_operations SET lease_until_ms = ?, updated_at_ms = ?
+    return (
+      this.db.run(
+        `UPDATE se_history_import_operations SET lease_until_ms = ?, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      leaseUntilMs,
-      nowMs,
-      claimToken,
-    ).changes === 1;
+        leaseUntilMs,
+        nowMs,
+        claimToken,
+      ).changes === 1
+    );
   }
 
   beginHistoryImportExecution(operationId: string, nowMs: number): void {
@@ -648,18 +643,21 @@ export abstract class SqliteSourceHistoryRepository
       finishedAtMs: number;
     },
   ): void {
-    if (this.db.run(
-      `UPDATE se_history_import_operations
+    if (
+      this.db.run(
+        `UPDATE se_history_import_operations
        SET state = ?, imported_event_count = ?, last_error_code = ?, finished_at_ms = ?,
            claim_token = NULL, lease_until_ms = NULL, next_retry_at_ms = NULL, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      input.state,
-      input.importedEventCount,
-      input.lastErrorCode,
-      input.finishedAtMs,
-      input.finishedAtMs,
-      claimToken,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        input.state,
+        input.importedEventCount,
+        input.lastErrorCode,
+        input.finishedAtMs,
+        input.finishedAtMs,
+        claimToken,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   failHistoryImportClaim(
@@ -671,19 +669,22 @@ export abstract class SqliteSourceHistoryRepository
       failedAtMs: number;
     },
   ): void {
-    if (this.db.run(
-      `UPDATE se_history_import_operations
+    if (
+      this.db.run(
+        `UPDATE se_history_import_operations
        SET state = ?, last_error_code = ?, next_retry_at_ms = ?, finished_at_ms = ?,
            attempt_count = attempt_count + 1,
            claim_token = NULL, lease_until_ms = NULL, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
-      input.terminal ? 'FAILED' : 'PENDING',
-      input.errorCode,
-      input.nextRetryAtMs,
-      input.terminal ? input.failedAtMs : null,
-      input.failedAtMs,
-      claimToken,
-    ).changes !== 1) throw new SourceEvidenceStateCorrupt();
+        input.terminal ? 'FAILED' : 'PENDING',
+        input.errorCode,
+        input.nextRetryAtMs,
+        input.terminal ? input.failedAtMs : null,
+        input.failedAtMs,
+        claimToken,
+      ).changes !== 1
+    )
+      throw new SourceEvidenceStateCorrupt();
   }
 
   recoverExpiredHistoryImportClaims(nowMs: number): number {
@@ -719,34 +720,32 @@ export abstract class SqliteSourceHistoryRepository
   }
 
   findHistoryImportPreview(previewId: string): HistoryImportPreviewRecord | null {
-    return previewFromRow(this.db.get<PreviewRow>(
-      `SELECT ${PREVIEW_COLUMNS} FROM se_history_import_previews WHERE preview_id = ?`,
-      previewId,
-    ));
+    return previewFromRow(this.db.get<PreviewRow>(`SELECT ${PREVIEW_COLUMNS} FROM se_history_import_previews WHERE preview_id = ?`, previewId));
   }
 
-  findHistoryImportPreviewByRequest(
-    userId: string,
-    requestId: string,
-  ): HistoryImportPreviewRecord | null {
-    return previewFromRow(this.db.get<PreviewRow>(
-      `SELECT ${PREVIEW_COLUMNS} FROM se_history_import_previews
+  findHistoryImportPreviewByRequest(userId: string, requestId: string): HistoryImportPreviewRecord | null {
+    return previewFromRow(
+      this.db.get<PreviewRow>(
+        `SELECT ${PREVIEW_COLUMNS} FROM se_history_import_previews
        WHERE user_id = ? AND request_id = ?`,
-      userId,
-      requestId,
-    ));
+        userId,
+        requestId,
+      ),
+    );
   }
 
   confirmHistoryImportPreview(previewId: string, operationId: string, nowMs: number): boolean {
-    return this.db.run(
-      `UPDATE se_history_import_previews
+    return (
+      this.db.run(
+        `UPDATE se_history_import_previews
        SET status = 'CONFIRMED', confirmed_at_ms = ?, import_operation_id = ?
        WHERE preview_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`,
-      nowMs,
-      operationId,
-      previewId,
-      nowMs,
-    ).changes === 1;
+        nowMs,
+        operationId,
+        previewId,
+        nowMs,
+      ).changes === 1
+    );
   }
 
   expireHistoryImportPreviews(nowMs: number, limit: number): number {

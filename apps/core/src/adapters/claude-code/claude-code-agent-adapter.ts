@@ -1,25 +1,12 @@
-import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
-  type AgentConnectorStatusResponse,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
 import type { SqliteDatabase } from '../sqlite/database.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import {
-  AgentAdapterDescriptorSchema,
-  CLAUDE_CODE_AGENT_TYPE,
-  type AgentAdapterDescriptor,
-} from '../../modules/user-control/agent-catalog.js';
+import { AgentAdapterDescriptorSchema, CLAUDE_CODE_AGENT_TYPE, type AgentAdapterDescriptor } from '../../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type {
-  AgentProvider,
-  AgentProviderObservation,
-} from '../../gateway/local-agent-gateway/agent-provider-registry.js';
-import type {
-  AgentSessionStore,
-  GatewayDataLifecyclePort,
-} from '../../gateway/local-agent-gateway/gateway-ports.js';
+import type { AgentProvider, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 import { AgentConnectorService } from '../agent-connector/agent-connector-service.js';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
@@ -110,21 +97,14 @@ export class ClaudeCodeAgentAdapter implements AgentProvider {
       this.probeInstallation(this.dependencies.probes.installation),
       this.probeHooks(this.dependencies.probes.hooks),
     ]);
-    const usable = detection.installationIdError === null &&
-      detection.cli.version !== null &&
-      detection.cli.error === null;
+    const usable = detection.installationIdError === null && detection.cli.version !== null && detection.cli.error === null;
     const observation: AgentProviderObservation = {
       usable,
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: hooks.definitionDigest,
       integration: { kind: 'claude-code-vnext', detection, hooks },
-      connection: (link) => claudeCodeObservedState(
-        detection,
-        hooks,
-        CLAUDE_CODE_COMPATIBILITY_POLICY,
-        link,
-      ),
+      connection: (link) => claudeCodeObservedState(detection, hooks, CLAUDE_CODE_COMPATIBILITY_POLICY, link),
     };
     claudeCodeProviderIntegration(observation);
     return observation;
@@ -154,27 +134,27 @@ export class ClaudeCodeAgentAdapter implements AgentProvider {
   private statusResponse(): AgentConnectorStatusResponse {
     const observation = this.requireObservation();
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(CLAUDE_CODE_AGENT_TYPE);
-    const binding = connection === null
-      ? null
-      : this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
-    const session = connection === null
-      ? null
-      : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const binding = connection === null ? null : this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
+    const session = connection === null ? null : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     const observed = observation.connection({ binding, session });
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       agentType: CLAUDE_CODE_AGENT_TYPE,
-      registration: connection === null ? null : {
-        agentRegistrationId: connection.agentRegistrationId,
-        preference: connection.preference,
-      },
+      registration:
+        connection === null
+          ? null
+          : {
+              agentRegistrationId: connection.agentRegistrationId,
+              preference: connection.preference,
+            },
       state: observed.state,
       reasonCode: observed.reason?.code ?? null,
-      binding: binding === null
-        ? 'missing'
-        : observation.installationId !== null && binding.agentInstallationId !== observation.installationId
-          ? 'conflict'
-          : 'active',
+      binding:
+        binding === null
+          ? 'missing'
+          : observation.installationId !== null && binding.agentInstallationId !== observation.installationId
+            ? 'conflict'
+            : 'active',
       sessionGeneration: session?.generation ?? null,
     };
   }

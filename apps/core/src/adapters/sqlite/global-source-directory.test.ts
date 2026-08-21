@@ -1,4 +1,17 @@
-import { appendFileSync, chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,16 +19,11 @@ import { SourceDeletionCommandCoordinator } from '../../application/source-delet
 import { SourceDirectorySyncService } from '../../application/source-directory-sync.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { SourceDirectorySync } from '../../modules/source-evidence/source-directory-bindings.js';
-import {
-  DirectoryBindingInvalid,
-  DirectorySyncNotAuthorized,
-} from '../../modules/source-evidence/source-directory-contract.js';
+import type { SourceDirectorySync } from '../../modules/source-evidence/source-directory-bindings.js';
+import { DirectoryBindingInvalid, DirectorySyncNotAuthorized } from '../../modules/source-evidence/source-directory-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { readDirectoryFileAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
-import {
-  SourceFileParseTimeout,
-} from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceFileParseTimeout } from '../../modules/source-evidence/source-evidence-values.js';
 import type { OfficeParsePort } from '../../modules/source-evidence/source-parsers.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
@@ -42,46 +50,42 @@ function write(root: string, relativePath: string, content: string | Buffer): vo
   writeFileSync(absolute, content);
 }
 
-function harness(options: {
-  claimLeaseMs?: number;
-  maxAttempts?: number;
-  officeParser?: OfficeParsePort | null;
-  /** Runs inside the eligibility port on every check (request + per-commit rechecks). */
-  eligibilityHook?: (call: number) => void;
-  /** Wraps the repository with a listDirectoryEntries call counter. */
-  countEntryRowScans?: boolean;
-  /** Deterministic filesystem fault injection after an fd read chunk. */
-  fileReadAfterChunk?: (absolutePath: string, chunkIndex: number) => void;
-} = {}) {
+function harness(
+  options: {
+    claimLeaseMs?: number;
+    maxAttempts?: number;
+    officeParser?: OfficeParsePort | null;
+    /** Runs inside the eligibility port on every check (request + per-commit rechecks). */
+    eligibilityHook?: (call: number) => void;
+    /** Wraps the repository with a listDirectoryEntries call counter. */
+    countEntryRowScans?: boolean;
+    /** Deterministic filesystem fault injection after an fd read chunk. */
+    fileReadAfterChunk?: (absolutePath: string, chunkIndex: number) => void;
+  } = {},
+) {
   const database = openDatabase(join(temporaryDirectory('sapilume-directory-db-'), 'sapilume.db'), 1_000);
   databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
-  const dataLifecycle = new DataLifecycle(
-    new SqliteDataLifecycleRepository(database, new ReadModelStore(database)),
-  );
+  const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
   const rawRepository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   let entryRowScans = 0;
-  const sourceEvidenceRepository = options.countEntryRowScans === true
-    ? new Proxy(rawRepository, {
-        get(target, property, receiver) {
-          const value = Reflect.get(target, property, receiver) as unknown;
-          if (property === 'listDirectoryEntries') {
-            return (...args: unknown[]) => {
-              entryRowScans += 1;
-              return (value as (...parameters: unknown[]) => unknown).apply(target, args);
-            };
-          }
-          return value;
-        },
-      })
-    : rawRepository;
-  const sourceEvidence = new SourceEvidence(
-    sourceEvidenceRepository,
-    dataLifecycle,
-    new SqliteConfigurationRepository(database),
-    options.officeParser ?? null,
-  );
+  const sourceEvidenceRepository =
+    options.countEntryRowScans === true
+      ? new Proxy(rawRepository, {
+          get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver) as unknown;
+            if (property === 'listDirectoryEntries') {
+              return (...args: unknown[]) => {
+                entryRowScans += 1;
+                return (value as (...parameters: unknown[]) => unknown).apply(target, args);
+              };
+            }
+            return value;
+          },
+        })
+      : rawRepository;
+  const sourceEvidence = new SourceEvidence(sourceEvidenceRepository, dataLifecycle, new SqliteConfigurationRepository(database), options.officeParser ?? null);
   dataLifecycle.attachSourceDeletion({
     participants: [sourceEvidence],
     retryPolicy: { maxAttempts: options.maxAttempts ?? 3, delayMs: () => 1 },
@@ -96,20 +100,21 @@ function harness(options: {
         currentHeadDigest: '0'.repeat(64),
         activeHeadCount: 0,
       }),
-      exclusiveSourceDeletionSnapshot: () => Promise.resolve({
-        watermark: 0,
-        overflow: false,
-        currentHeadDigest: '0'.repeat(64),
-        deleteCount: 0,
-        degradeCount: 0,
-        keepCount: 0,
-        items: [],
-      }),
+      exclusiveSourceDeletionSnapshot: () =>
+        Promise.resolve({
+          watermark: 0,
+          overflow: false,
+          currentHeadDigest: '0'.repeat(64),
+          deleteCount: 0,
+          degradeCount: 0,
+          keepCount: 0,
+          items: [],
+        }),
       retractExclusiveSourceCognitions: () => undefined,
     },
     sourceEvidence,
     activitySupport: {
-      transact: <T>(operation: () => T) => database.transaction(operation),
+      transaction: <T>(operation: () => T) => database.transaction(operation),
       activityLog: new ActivityLog(database),
       needsAttention: new NeedsAttention(database),
     },
@@ -134,10 +139,7 @@ function harness(options: {
       },
     },
     fileRead: {
-      read: (input) => readDirectoryFileAtCut(
-        input,
-        (chunkIndex) => options.fileReadAfterChunk?.(input.absolutePath, chunkIndex),
-      ),
+      read: (input) => readDirectoryFileAtCut(input, (chunkIndex) => options.fileReadAfterChunk?.(input.absolutePath, chunkIndex)),
     },
     retryPolicy: { maxAttempts: options.maxAttempts ?? 2, delayMs: () => 1 },
     claimLeaseMs: options.claimLeaseMs ?? 60_000,
@@ -190,16 +192,16 @@ describe('global SourceEvidence directory owner', () => {
 
     const linkRoot = join(temporaryDirectory('sapilume-directory-link-'), 'link');
     symlinkSync(root, linkRoot);
-    expect(() => sourceEvidence.directorySync.bindDirectory({ userId: 'user-1', rootPath: linkRoot }))
-      .toThrowError(DirectoryBindingInvalid);
+    expect(() => sourceEvidence.directorySync.bindDirectory({ userId: 'user-1', rootPath: linkRoot })).toThrowError(DirectoryBindingInvalid);
     const fileRoot = join(root, 'plain.md');
     write(root, 'plain.md', 'not a directory');
-    expect(() => sourceEvidence.directorySync.bindDirectory({ userId: 'user-1', rootPath: fileRoot }))
-      .toThrowError(DirectoryBindingInvalid);
-    expect(() => sourceEvidence.directorySync.bindDirectory({
-      userId: 'user-1',
-      rootPath: join(root, 'missing'),
-    })).toThrowError(DirectoryBindingInvalid);
+    expect(() => sourceEvidence.directorySync.bindDirectory({ userId: 'user-1', rootPath: fileRoot })).toThrowError(DirectoryBindingInvalid);
+    expect(() =>
+      sourceEvidence.directorySync.bindDirectory({
+        userId: 'user-1',
+        rootPath: join(root, 'missing'),
+      }),
+    ).toThrowError(DirectoryBindingInvalid);
   });
 
   it('commits every supported entry as NEW_COMMITTED on the first complete scan', async () => {
@@ -229,24 +231,20 @@ describe('global SourceEvidence directory owner', () => {
       lastErrorCode: null,
     });
     const entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
-    expect(entries.map((entry) => [entry.relativePath, entry.lastOutcome, entry.identityQuality]))
-      .toEqual([
-        ['a.md', 'NEW_COMMITTED', 'STABLE'],
-        ['b.txt', 'NEW_COMMITTED', 'STABLE'],
-        ['sub/c.md', 'NEW_COMMITTED', 'STABLE'],
-      ]);
+    expect(entries.map((entry) => [entry.relativePath, entry.lastOutcome, entry.identityQuality])).toEqual([
+      ['a.md', 'NEW_COMMITTED', 'STABLE'],
+      ['b.txt', 'NEW_COMMITTED', 'STABLE'],
+      ['sub/c.md', 'NEW_COMMITTED', 'STABLE'],
+    ]);
     for (const entry of entries) {
       expect(entry.sourceId).not.toBeNull();
       expect(entry.contentSha256).toMatch(/^[a-f0-9]{64}$/);
       const detail = sourceEvidence.inspectSource(entry.sourceId!);
       expect(detail?.source.sourceKind).toBe('FILE');
       expect(detail?.latestRevision?.revisionSeq).toBe(1);
-      expect(detail?.spans.map((span) => span.quote).join('')).toContain(
-        entry.relativePath === 'b.txt' ? 'bravo text' : '#',
-      );
+      expect(detail?.spans.map((span) => span.quote).join('')).toContain(entry.relativePath === 'b.txt' ? 'bravo text' : '#');
     }
-    expect(database.get(`SELECT COUNT(*) AS count FROM se_source_representations`))
-      .toEqual({ count: 3 });
+    expect(database.get(`SELECT COUNT(*) AS count FROM se_source_representations`)).toEqual({ count: 3 });
   });
 
   it('writes nothing when a second complete scan observes an unchanged tree', async () => {
@@ -393,19 +391,18 @@ describe('global SourceEvidence directory owner', () => {
       state: 'COMPLETED',
       counts: { new: 0, changed: 0, moved: 0, missing: 1, unsupported: 0, gap: 0 },
     });
-    const entry = sourceEvidence.directorySync.directoryEntries(binding.bindingId)
-      .find((candidate) => candidate.relativePath === 'gone.md')!;
+    const entry = sourceEvidence.directorySync.directoryEntries(binding.bindingId).find((candidate) => candidate.relativePath === 'gone.md')!;
     expect(entry).toMatchObject({ lastOutcome: 'MISSING_OBSERVED', sourceId: gone.sourceId });
     expect(sourceEvidence.inspectSource(gone.sourceId!)).toMatchObject({
       source: { lifecycleState: 'CONTENT_REMOVED' },
     });
-    expect(database.get(
-      `SELECT target_key FROM dl_deletion_tombstones WHERE target_key = ?`,
-      gone.sourceId!,
-    )).toEqual({ target_key: gone.sourceId });
+    expect(database.get(`SELECT target_key FROM dl_deletion_tombstones WHERE target_key = ?`, gone.sourceId!)).toEqual({
+      target_key: gone.sourceId,
+    });
     // Default deletion keeps Cognition untouched (provenance degrades by read).
-    expect(database.get(`SELECT lifecycle_state FROM cg_cognitions WHERE cognition_id = 'cognition-1'`))
-      .toEqual({ lifecycle_state: 'ACTIVE' });
+    expect(database.get(`SELECT lifecycle_state FROM cg_cognitions WHERE cognition_id = 'cognition-1'`)).toEqual({
+      lifecycle_state: 'ACTIVE',
+    });
   });
 
   it('turns an unreadable subtree into BLOCKING_GAP, holds the cursor and deletes nothing', async () => {
@@ -429,14 +426,12 @@ describe('global SourceEvidence directory owner', () => {
         state: 'COMPLETED_WITH_GAPS',
         lastErrorCode: 'DIRECTORY_ENUMERATION_FAILED',
       });
-      expect(sourceEvidence.directorySync.scanOperation(second.operationId)?.counts.gap)
-        .toBeGreaterThan(0);
+      expect(sourceEvidence.directorySync.scanOperation(second.operationId)?.counts.gap).toBeGreaterThan(0);
       // The incomplete ScanCut suppresses every MISSING deletion.
       expect(sourceEvidence.inspectSource(removed.sourceId!)).toMatchObject({
         source: { lifecycleState: 'ACTIVE' },
       });
-      const sealed = sourceEvidence.directorySync.directoryEntries(binding.bindingId)
-        .find((entry) => entry.relativePath === 'sealed');
+      const sealed = sourceEvidence.directorySync.directoryEntries(binding.bindingId).find((entry) => entry.relativePath === 'sealed');
       expect(sealed).toMatchObject({ lastOutcome: 'BLOCKING_GAP' });
     } finally {
       chmodSync(join(root, 'sealed'), 0o755);
@@ -459,12 +454,15 @@ describe('global SourceEvidence directory owner', () => {
       counts: { new: 1, changed: 0, moved: 0, missing: 0, unsupported: 2, gap: 0 },
     });
     const entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
-    expect(entries.find((entry) => entry.relativePath === 'notes.exe'))
-      .toMatchObject({ lastOutcome: 'TERMINAL_UNSUPPORTED', sourceId: null });
-    expect(entries.find((entry) => entry.relativePath === 'big.md'))
-      .toMatchObject({ lastOutcome: 'TERMINAL_UNSUPPORTED', sourceId: null });
-    expect(entries.find((entry) => entry.relativePath === 'small.md'))
-      .toMatchObject({ lastOutcome: 'NEW_COMMITTED' });
+    expect(entries.find((entry) => entry.relativePath === 'notes.exe')).toMatchObject({
+      lastOutcome: 'TERMINAL_UNSUPPORTED',
+      sourceId: null,
+    });
+    expect(entries.find((entry) => entry.relativePath === 'big.md')).toMatchObject({
+      lastOutcome: 'TERMINAL_UNSUPPORTED',
+      sourceId: null,
+    });
+    expect(entries.find((entry) => entry.relativePath === 'small.md')).toMatchObject({ lastOutcome: 'NEW_COMMITTED' });
   });
 
   it('rejects new scans after revocation and ends an in-flight scan as REVOKED', async () => {
@@ -484,8 +482,7 @@ describe('global SourceEvidence directory owner', () => {
     });
     expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toEqual([]);
 
-    expect(() => service.requestDirectoryScan({ bindingId: binding.bindingId }))
-      .toThrowError(DirectorySyncNotAuthorized);
+    expect(() => service.requestDirectoryScan({ bindingId: binding.bindingId })).toThrowError(DirectorySyncNotAuthorized);
 
     // Re-granting restarts the flow under the new authorization generation.
     const reGranted = dataLifecycle.grantUse({
@@ -542,10 +539,9 @@ describe('global SourceEvidence directory owner', () => {
     const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
     expect(second.operationId).toBe(first.operationId);
     expect(second.scanGeneration).toBe(1);
-    expect(database.get<{ count: number }>(
-      `SELECT COUNT(*) AS count FROM se_directory_scan_operations WHERE binding_id = ?`,
-      binding.bindingId,
-    )).toEqual({ count: 1 });
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_directory_scan_operations WHERE binding_id = ?`, binding.bindingId)).toEqual({
+      count: 1,
+    });
     await driveScans(sourceEvidence.directorySync);
     const third = service.requestDirectoryScan({ bindingId: binding.bindingId });
     expect(third.operationId).not.toBe(first.operationId);
@@ -589,8 +585,7 @@ describe('global SourceEvidence directory owner', () => {
     const entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
     expect(entries.filter((entry) => entry.lastOutcome === 'MOVED_COMMITTED')).toHaveLength(1);
     // The second move never committed: its old-path receipt survives untouched.
-    expect(entries.some((entry) => entry.relativePath.startsWith('moved/') &&
-      entry.lastOutcome === 'MOVED_COMMITTED')).toBe(true);
+    expect(entries.some((entry) => entry.relativePath.startsWith('moved/') && entry.lastOutcome === 'MOVED_COMMITTED')).toBe(true);
     expect(entries.some((entry) => !entry.relativePath.startsWith('moved/'))).toBe(true);
   });
 
@@ -674,8 +669,7 @@ describe('global SourceEvidence directory owner', () => {
     expect(sourceEvidence.inspectSource(committed.sourceId!)).toMatchObject({
       source: { lifecycleState: 'ACTIVE' },
     });
-    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId))
-      .toMatchObject({ state: 'SUSPENDED' });
+    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId)).toMatchObject({ state: 'SUSPENDED' });
   });
 
   it('marks an entry replaced between enumeration and read as BLOCKING_GAP', async () => {
@@ -720,45 +714,44 @@ describe('global SourceEvidence directory owner', () => {
     ['overwrite', (path: string) => writeFileSync(path, Buffer.alloc(192 * 1024, 0x62))],
     ['truncate', (path: string) => truncateSync(path, 96 * 1024)],
     ['append', (path: string) => appendFileSync(path, Buffer.alloc(64 * 1024, 0x63))],
-  ] as const)(
-    'rejects an in-place %s after the first fd read chunk with zero Source revision',
-    async (_mutationName, mutate) => {
-      const root = temporaryDirectory('sapilume-directory-root-');
-      let armed = false;
-      let mutated = false;
-      let inodeBeforeMutation: bigint | null = null;
-      const { sourceEvidence, service } = harness({
-        fileReadAfterChunk: (absolutePath, chunkIndex) => {
-          if (!armed || mutated || chunkIndex !== 0) return;
-          mutated = true;
-          inodeBeforeMutation = lstatSync(absolutePath, { bigint: true }).ino;
-          mutate(absolutePath);
-          expect(lstatSync(absolutePath, { bigint: true }).ino).toBe(inodeBeforeMutation);
-        },
-      });
-      write(root, 'x.md', '# original\n');
-      const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
-      service.requestDirectoryScan({ bindingId: binding.bindingId });
-      await driveScans(sourceEvidence.directorySync);
-      const committed = sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]!;
+  ] as const)('rejects an in-place %s after the first fd read chunk with zero Source revision', async (_mutationName, mutate) => {
+    const root = temporaryDirectory('sapilume-directory-root-');
+    let armed = false;
+    let mutated = false;
+    let inodeBeforeMutation: bigint | null = null;
+    const { sourceEvidence, service } = harness({
+      fileReadAfterChunk: (absolutePath, chunkIndex) => {
+        if (!armed || mutated || chunkIndex !== 0) return;
+        mutated = true;
+        inodeBeforeMutation = lstatSync(absolutePath, { bigint: true }).ino;
+        mutate(absolutePath);
+        expect(lstatSync(absolutePath, { bigint: true }).ino).toBe(inodeBeforeMutation);
+      },
+    });
+    write(root, 'x.md', '# original\n');
+    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+    service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(sourceEvidence.directorySync);
+    const committed = sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]!;
 
-      write(root, 'x.md', Buffer.alloc(192 * 1024, 0x61));
-      armed = true;
-      const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
-      await driveScans(sourceEvidence.directorySync);
+    write(root, 'x.md', Buffer.alloc(192 * 1024, 0x61));
+    armed = true;
+    const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(sourceEvidence.directorySync);
 
-      expect(mutated).toBe(true);
-      expect(inodeBeforeMutation).not.toBeNull();
-      expect(sourceEvidence.directorySync.scanOperation(second.operationId)).toMatchObject({
-        state: 'COMPLETED_WITH_GAPS',
-        lastErrorCode: 'DIRECTORY_ENTRY_CHANGED_MID_SCAN',
-        counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 1 },
-      });
-      expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0])
-        .toMatchObject({ lastOutcome: 'BLOCKING_GAP', sourceId: committed.sourceId });
-      expect(sourceEvidence.inspectSource(committed.sourceId!)?.latestRevision?.revisionSeq).toBe(1);
-    },
-  );
+    expect(mutated).toBe(true);
+    expect(inodeBeforeMutation).not.toBeNull();
+    expect(sourceEvidence.directorySync.scanOperation(second.operationId)).toMatchObject({
+      state: 'COMPLETED_WITH_GAPS',
+      lastErrorCode: 'DIRECTORY_ENTRY_CHANGED_MID_SCAN',
+      counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 1 },
+    });
+    expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]).toMatchObject({
+      lastOutcome: 'BLOCKING_GAP',
+      sourceId: committed.sourceId,
+    });
+    expect(sourceEvidence.inspectSource(committed.sourceId!)?.latestRevision?.revisionSeq).toBe(1);
+  });
 
   it('never follows an in-tree symlink and never rewrites its identical receipt', async () => {
     const { sourceEvidence, service } = harness();
@@ -772,8 +765,10 @@ describe('global SourceEvidence directory owner', () => {
     await driveScans(sourceEvidence.directorySync);
 
     let entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
-    expect(entries.find((entry) => entry.relativePath === 'linked.md'))
-      .toMatchObject({ lastOutcome: 'TERMINAL_UNSUPPORTED', sourceId: null });
+    expect(entries.find((entry) => entry.relativePath === 'linked.md')).toMatchObject({
+      lastOutcome: 'TERMINAL_UNSUPPORTED',
+      sourceId: null,
+    });
     expect(entries).toHaveLength(2);
     const linkedReceipt = entries.find((entry) => entry.relativePath === 'linked.md')!;
 
@@ -786,8 +781,7 @@ describe('global SourceEvidence directory owner', () => {
     entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
     expect(entries.find((entry) => entry.relativePath === 'linked.md')).toEqual(linkedReceipt);
     // No out-of-tree content ever entered the owner.
-    expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)
-      .some((entry) => entry.relativePath.includes('secret'))).toBe(false);
+    expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId).some((entry) => entry.relativePath.includes('secret'))).toBe(false);
   });
 
   it('records the second path of a hardlink pair as TERMINAL_UNSUPPORTED', async () => {
@@ -803,8 +797,7 @@ describe('global SourceEvidence directory owner', () => {
       state: 'COMPLETED',
       counts: { new: 1, changed: 0, moved: 0, missing: 0, unsupported: 1, gap: 0 },
     });
-    const outcomes = sourceEvidence.directorySync.directoryEntries(binding.bindingId)
-      .map((entry) => [entry.relativePath, entry.lastOutcome]);
+    const outcomes = sourceEvidence.directorySync.directoryEntries(binding.bindingId).map((entry) => [entry.relativePath, entry.lastOutcome]);
     expect(outcomes).toEqual([
       ['h1.md', 'NEW_COMMITTED'],
       ['h2.md', 'TERMINAL_UNSUPPORTED'],
@@ -841,8 +834,12 @@ describe('global SourceEvidence directory owner', () => {
     const revived = sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]!;
     expect(revived).toMatchObject({ relativePath: 'f.md', lastOutcome: 'NEW_COMMITTED' });
     expect(revived.sourceId).not.toBe(first.sourceId);
-    expect(sourceEvidence.inspectSource(revived.sourceId!)?.spans.map((span) => span.quote).join(''))
-      .toContain('# revived');
+    expect(
+      sourceEvidence
+        .inspectSource(revived.sourceId!)
+        ?.spans.map((span) => span.quote)
+        .join(''),
+    ).toContain('# revived');
     expect(sourceEvidence.inspectSource(first.sourceId!)).toMatchObject({
       source: { lifecycleState: 'CONTENT_REMOVED' },
     });
@@ -867,10 +864,8 @@ describe('global SourceEvidence directory owner', () => {
       state: 'COMPLETED_WITH_GAPS',
       lastErrorCode: 'DIRECTORY_ROOT_UNAVAILABLE',
     });
-    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId))
-      .toMatchObject({ state: 'SUSPENDED' });
-    expect(() => service.requestDirectoryScan({ bindingId: binding.bindingId }))
-      .toThrowError();
+    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId)).toMatchObject({ state: 'SUSPENDED' });
+    expect(() => service.requestDirectoryScan({ bindingId: binding.bindingId })).toThrowError();
 
     const retired = sourceEvidence.directorySync.retireDirectoryBinding({
       bindingId: binding.bindingId,
@@ -879,13 +874,9 @@ describe('global SourceEvidence directory owner', () => {
     expect(sourceEvidence.inspectSource(committed.sourceId!)).toMatchObject({
       source: { lifecycleState: 'CONTENT_REMOVED' },
     });
-    expect(database.get(
-      `SELECT target_key FROM dl_deletion_tombstones WHERE target_key = ?`,
-      committed.sourceId!,
-    )).toEqual({ target_key: committed.sourceId });
+    expect(database.get(`SELECT target_key FROM dl_deletion_tombstones WHERE target_key = ?`, committed.sourceId!)).toEqual({ target_key: committed.sourceId });
     // Retire is idempotent.
-    expect(sourceEvidence.directorySync.retireDirectoryBinding({ bindingId: binding.bindingId })
-      .state).toBe('RETIRED');
+    expect(sourceEvidence.directorySync.retireDirectoryBinding({ bindingId: binding.bindingId }).state).toBe('RETIRED');
 
     const rebound = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
     expect(rebound.binding.bindingId).not.toBe(binding.bindingId);
@@ -896,8 +887,10 @@ describe('global SourceEvidence directory owner', () => {
       state: 'COMPLETED',
       counts: { new: 1, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 0 },
     });
-    expect(sourceEvidence.directorySync.directoryEntries(rebound.binding.bindingId)[0])
-      .toMatchObject({ relativePath: 'r2.md', lastOutcome: 'NEW_COMMITTED' });
+    expect(sourceEvidence.directorySync.directoryEntries(rebound.binding.bindingId)[0]).toMatchObject({
+      relativePath: 'r2.md',
+      lastOutcome: 'NEW_COMMITTED',
+    });
   });
 
   it('stores one NFC receipt for an NFD-named file and stays stable across scans', async () => {
@@ -914,8 +907,12 @@ describe('global SourceEvidence directory owner', () => {
       relativePath: 'café.md'.normalize('NFC'),
       lastOutcome: 'NEW_COMMITTED',
     });
-    expect(sourceEvidence.inspectSource(entries[0]!.sourceId!)?.spans.map((span) => span.quote).join(''))
-      .toContain('# café');
+    expect(
+      sourceEvidence
+        .inspectSource(entries[0]!.sourceId!)
+        ?.spans.map((span) => span.quote)
+        .join(''),
+    ).toContain('# café');
 
     const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
     await driveScans(sourceEvidence.directorySync);
@@ -944,10 +941,11 @@ describe('global SourceEvidence directory owner', () => {
       counts: { new: 1, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 1 },
     });
     const entries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
-    expect(entries.find((entry) => entry.relativePath === 'slow.pdf'))
-      .toMatchObject({ lastOutcome: 'BLOCKING_GAP', sourceId: null });
-    expect(entries.find((entry) => entry.relativePath === 'ok.md'))
-      .toMatchObject({ lastOutcome: 'NEW_COMMITTED' });
+    expect(entries.find((entry) => entry.relativePath === 'slow.pdf')).toMatchObject({
+      lastOutcome: 'BLOCKING_GAP',
+      sourceId: null,
+    });
+    expect(entries.find((entry) => entry.relativePath === 'ok.md')).toMatchObject({ lastOutcome: 'NEW_COMMITTED' });
   });
 
   it('fences the whole scan when the frozen parser fingerprint drifted', async () => {
@@ -969,8 +967,7 @@ describe('global SourceEvidence directory owner', () => {
       counts: { new: 0, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 1 },
     });
     expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toEqual([]);
-    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId))
-      .toMatchObject({ state: 'ACTIVE' });
+    expect(sourceEvidence.directorySync.directoryBinding(binding.bindingId)).toMatchObject({ state: 'ACTIVE' });
   });
 
   it('does not rewrite or recount an already-settled MISSING receipt', async () => {
@@ -995,7 +992,8 @@ describe('global SourceEvidence directory owner', () => {
     expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)[0]).toEqual(settled);
   });
 
-  it('commits a rename with changed content as CHANGED on the same Source', async () => {    const { sourceEvidence, service } = harness();
+  it('commits a rename with changed content as CHANGED on the same Source', async () => {
+    const { sourceEvidence, service } = harness();
     const root = temporaryDirectory('sapilume-directory-root-');
     write(root, 'c.md', '# carried\n');
     const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });

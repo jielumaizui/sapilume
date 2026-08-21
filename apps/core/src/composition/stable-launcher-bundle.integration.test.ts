@@ -14,7 +14,9 @@ import { stableRuntimeContract } from './stable-runtime-contract.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('bundled stable launcher', () => {
   const invalid = (detail: string): Error => new Error(detail);
@@ -23,13 +25,17 @@ describe('bundled stable launcher', () => {
     mkdirSync(join(pair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(join(pair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
     mkdirSync(pair.dataDir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(pair.executableRoot, pair.entrypointRelative), `
+    writeFileSync(
+      join(pair.executableRoot, pair.entrypointRelative),
+      `
       import { writeFileSync } from 'node:fs';
       export async function startStableCore(context, baton) {
         if (!baton.isHeld()) throw new Error('BATON_NOT_HELD');
         writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pairId: context.pair.pairId, attempt: context.launchAttemptToken }));
       }
-    `, { mode: 0o700 });
+    `,
+      { mode: 0o700 },
+    );
     chmodSync(join(pair.executableRoot, pair.entrypointRelative), 0o700);
     writeFileSync(join(pair.executableRoot, 'control-center', 'index.html'), '<div id="root"></div>', { mode: 0o600 });
     const files = walkArtifactFilesV1({
@@ -48,7 +54,10 @@ describe('bundled stable launcher', () => {
     };
   }
 
-  function prepareStableAssets(payload: InstallationLifecyclePayload, installationRoot: string): {
+  function prepareStableAssets(
+    payload: InstallationLifecyclePayload,
+    installationRoot: string,
+  ): {
     payload: InstallationLifecyclePayload;
     launcher: string;
     runtimeNode: string;
@@ -126,7 +135,10 @@ describe('bundled stable launcher', () => {
     const activePair = writeCoreEntry(payload.launcherControl.installationState.activePair, marker);
     payload = {
       ...payload,
-      launcherControl: { ...payload.launcherControl, installationState: { mode: 'ACTIVE', activePair, retainedDataGeneration: null } },
+      launcherControl: {
+        ...payload.launcherControl,
+        installationState: { mode: 'ACTIVE', activePair, retainedDataGeneration: null },
+      },
     };
     const stableAssets = prepareStableAssets(payload, installationRoot);
     payload = stableAssets.payload;
@@ -135,7 +147,9 @@ describe('bundled stable launcher', () => {
     writeFileSync(join(installationRoot, 'control', 'installation-lifecycle.json'), installationLifecycleStoreCodec.encode(payload), { mode: 0o600 });
 
     const result = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], {
-      cwd: installationRoot, env: { PATH: '', NODE_PATH: '', HOME: installationRoot }, encoding: 'utf8',
+      cwd: installationRoot,
+      env: { PATH: '', NODE_PATH: '', HOME: installationRoot },
+      encoding: 'utf8',
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
     expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ pairId: activePair.pairId, attempt: null });
@@ -151,9 +165,13 @@ describe('bundled stable launcher', () => {
     const executableGenerationId = randomUUID();
     const dataGenerationId = randomUUID();
     let targetPair: ActivePair = {
-      ...previousPair, pairId: randomUUID(), executableGenerationId, dataGenerationId,
+      ...previousPair,
+      pairId: randomUUID(),
+      executableGenerationId,
+      dataGenerationId,
       executableRoot: join(installationRoot, 'generations', 'executable', executableGenerationId),
-      dataDir: join(installationRoot, 'generations', 'data', dataGenerationId), activePairBindingId: 'target-binding',
+      dataDir: join(installationRoot, 'generations', 'data', dataGenerationId),
+      activePairBindingId: 'target-binding',
     };
     const targetMarker = join(installationRoot, 'target-started.json');
     const previousMarker = join(installationRoot, 'previous-started.json');
@@ -161,13 +179,18 @@ describe('bundled stable launcher', () => {
     previousPair = writeCoreEntry(previousPair, previousMarker);
     payload = {
       ...payload,
-      launcherControl: { ...payload.launcherControl, installationState: { mode: 'ACTIVE', activePair: previousPair, retainedDataGeneration: null } },
+      launcherControl: {
+        ...payload.launcherControl,
+        installationState: { mode: 'ACTIVE', activePair: previousPair, retainedDataGeneration: null },
+      },
     };
     const stableAssets = prepareStableAssets(payload, installationRoot);
     payload = stableAssets.payload;
     const { launcher, runtimeNode } = stableAssets;
     const operationId = randomUUID();
-    const targetPairSha256 = createHash('sha256').update(Buffer.from(canonicalJsonScj1(targetPair), 'utf8')).digest('hex');
+    const targetPairSha256 = createHash('sha256')
+      .update(Buffer.from(canonicalJsonScj1(targetPair), 'utf8'))
+      .digest('hex');
     const operationRoot = join(installationRoot, 'control', 'operations', operationId);
     const rootIdentity = previousPair.executableRootIdentity;
     const prepared = {
@@ -176,7 +199,14 @@ describe('bundled stable launcher', () => {
         ...payload.launcherControl,
         applicationBarrier: { ...payload.launcherControl.applicationBarrier, mode: 'CLOSED' as const },
         operationControl: { operationId, kindToken: 'INSTALL', status: 'RUNNING' as const, updatedAtMs: 1 },
-        launcherView: { targetPair, previousPair, activationPhase: 'PREPARED' as const, operationId, baseActivePairRevision: 0, launchAttempt: null },
+        launcherView: {
+          targetPair,
+          previousPair,
+          activationPhase: 'PREPARED' as const,
+          operationId,
+          baseActivePairRevision: 0,
+          launchAttempt: null,
+        },
       },
       coordinatorPayload: {
         ...payload.coordinatorPayload,
@@ -189,8 +219,11 @@ describe('bundled stable launcher', () => {
             installMode: 'FRESH' as const,
             baseStoreRevision: 0,
             operationArtifact: {
-              root: operationRoot, rootIdentity,
-              manifestPath: join(operationRoot, 'manifest.scj1'), manifestBytes: 1, manifestSha256: 'f'.repeat(64),
+              root: operationRoot,
+              rootIdentity,
+              manifestPath: join(operationRoot, 'manifest.scj1'),
+              manifestBytes: 1,
+              manifestSha256: 'f'.repeat(64),
             },
             sourceStateRef: null,
             targetPairRef: { pairId: targetPair.pairId, pairSha256: targetPairSha256 },
@@ -211,15 +244,29 @@ describe('bundled stable launcher', () => {
     writeFileSync(storePath, installationLifecycleStoreCodec.encode(prepared), { mode: 0o600 });
     const environment = { PATH: '', NODE_PATH: '', HOME: installationRoot };
 
-    const targetRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], { cwd: installationRoot, env: environment, encoding: 'utf8' });
+    const targetRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], {
+      cwd: installationRoot,
+      env: environment,
+      encoding: 'utf8',
+    });
     expect({ status: targetRun.status, stderr: targetRun.stderr }).toEqual({ status: 0, stderr: '' });
     const targetReceipt = JSON.parse(readFileSync(targetMarker, 'utf8')) as { pairId: string; attempt: string | null };
     expect(targetReceipt).toEqual({ pairId: targetPair.pairId, attempt: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
 
-    const rollbackRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], { cwd: installationRoot, env: environment, encoding: 'utf8' });
+    const rollbackRun = spawnSync(runtimeNode, [launcher, '--installation-root', installationRoot], {
+      cwd: installationRoot,
+      env: environment,
+      encoding: 'utf8',
+    });
     expect({ status: rollbackRun.status, stderr: rollbackRun.stderr }).toEqual({ status: 0, stderr: '' });
-    const previousReceipt = JSON.parse(readFileSync(previousMarker, 'utf8')) as { pairId: string; attempt: string | null };
-    expect(previousReceipt).toEqual({ pairId: previousPair.pairId, attempt: expect.stringMatching(/^[0-9a-f-]{36}$/u) });
+    const previousReceipt = JSON.parse(readFileSync(previousMarker, 'utf8')) as {
+      pairId: string;
+      attempt: string | null;
+    };
+    expect(previousReceipt).toEqual({
+      pairId: previousPair.pairId,
+      attempt: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    });
     const final = installationLifecycleStoreCodec.decode(readFileSync(storePath, 'utf8'));
     expect(final.launcherControl).toMatchObject({
       storeRevision: 6,

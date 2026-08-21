@@ -1,9 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import {
-  NEEDS_ATTENTION_REGISTRY,
-  type NeedsAttentionReasonEntry,
-} from '@sapilume/core/needs-attention-contract';
+import { NEEDS_ATTENTION_REGISTRY, type NeedsAttentionReasonEntry } from '@sapilume/core/needs-attention-contract';
 import type { NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { ApiCommandError } from '../../api/transport';
@@ -18,27 +15,18 @@ import { useInspector } from '../../inspector/InspectorProvider';
 import { useSession } from '../../session/SessionProvider';
 import styles from './needs-attention.module.css';
 
-export function NeedsAttentionInspectorContent({
-  issue,
-  locale,
-  onDismissed,
-}: {
-  issue: NeedsAttentionIssue;
-  locale: Locale;
-  onDismissed: () => void;
-}) {
+export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: { issue: NeedsAttentionIssue; locale: Locale; onDismissed: () => void }) {
   const { refresh } = useSession();
   const { openInspector } = useInspector();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown | null>(null);
-  const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[issue.code]?.[
-    locale
-  ];
+  const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[issue.code]?.[locale];
   const quality = issue.target?.kind === 'COGNITION_QUALITY_FINDING' ? issue.target : null;
-  const qualityReason = quality === null
-    ? null
-    : `${QUALITY_FINDING_LABELS[quality.findingKind][locale]} · ${QUALITY_OBJECT_LABELS[quality.objectKind][locale]} ${quality.objectId}`;
+  const qualityReason =
+    quality === null
+      ? null
+      : `${QUALITY_FINDING_LABELS[quality.findingKind][locale]} · ${QUALITY_OBJECT_LABELS[quality.objectKind][locale]} ${quality.objectId}`;
 
   const openQualityTarget = (target: HTMLButtonElement) => {
     const cognitionId = quality?.cognitionIds[0];
@@ -91,11 +79,27 @@ export function NeedsAttentionInspectorContent({
       <section>
         <p className={primitives.eyebrow}>{t('technicalDetailsTitle', locale)}</p>
         <dl className={inspector.factList}>
-          <div><dt>{t('issueCodeLabel', locale)}</dt><dd><code>{issue.code}</code></dd></div>
-          <div><dt>{t('issueObjectLabel', locale)}</dt><dd><code>{issue.objectKey}</code></dd></div>
-          <div><dt>{t('issueUpdatedLabel', locale)}</dt><dd>{new Date(issue.updatedAtMs).toLocaleString(locale)}</dd></div>
+          <div>
+            <dt>{t('issueCodeLabel', locale)}</dt>
+            <dd>
+              <code>{issue.code}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('issueObjectLabel', locale)}</dt>
+            <dd>
+              <code>{issue.objectKey}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('issueUpdatedLabel', locale)}</dt>
+            <dd>{new Date(issue.updatedAtMs).toLocaleString(locale)}</dd>
+          </div>
           {quality === null ? null : (
-            <div><dt>{t('qualityFindingVersionLabel', locale)}</dt><dd>{quality.findingVersion}</dd></div>
+            <div>
+              <dt>{t('qualityFindingVersionLabel', locale)}</dt>
+              <dd>{quality.findingVersion}</dd>
+            </div>
           )}
         </dl>
       </section>

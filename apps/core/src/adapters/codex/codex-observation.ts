@@ -1,13 +1,6 @@
 import { z } from 'zod';
-import type {
-  AgentConnectionReason,
-  AgentConnectionState,
-  AgentObservedState,
-} from '../../gateway/local-agent-gateway/agent-connection-contract.js';
-import type {
-  AgentProviderLink,
-  AgentProviderObservation,
-} from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import type { AgentConnectionReason, AgentConnectionState, AgentObservedState } from '../../gateway/local-agent-gateway/agent-connection-contract.js';
+import type { AgentProviderLink, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
 export interface CodexCompatibilityPolicy {
   readonly minSupportedVersion: string;
@@ -146,38 +139,44 @@ function codexReason(code: keyof typeof CODEX_CONNECTION_REASONS): AgentConnecti
   return { code, ...CODEX_CONNECTION_REASONS[code] };
 }
 
-export const CodexSurfaceProbeSchema = z.object({
-  version: z.string().min(1).nullable(),
-  error: z.string().nullable(),
-}).strict();
+export const CodexSurfaceProbeSchema = z
+  .object({
+    version: z.string().min(1).nullable(),
+    error: z.string().nullable(),
+  })
+  .strict();
 export type CodexSurfaceProbe = z.infer<typeof CodexSurfaceProbeSchema>;
 
-export const CodexProbeResultSchema = z.object({
-  cli: CodexSurfaceProbeSchema,
-  desktop: CodexSurfaceProbeSchema,
-  ideExtensionDetected: z.boolean(),
-  ideExtensionError: z.string().nullable(),
-  codexInstallationId: z.string().min(1).nullable(),
-  codexInstallationIdError: z.string().nullable(),
-}).strict();
+export const CodexProbeResultSchema = z
+  .object({
+    cli: CodexSurfaceProbeSchema,
+    desktop: CodexSurfaceProbeSchema,
+    ideExtensionDetected: z.boolean(),
+    ideExtensionError: z.string().nullable(),
+    codexInstallationId: z.string().min(1).nullable(),
+    codexInstallationIdError: z.string().nullable(),
+  })
+  .strict();
 export type CodexProbeResult = z.infer<typeof CodexProbeResultSchema>;
 
 export interface CodexInstallationProbe {
   probeCodex(): Promise<CodexProbeResult>;
 }
 
-export const CodexPluginStatusSchema = z.object({
-  marketplaceRegistered: z.boolean(),
-  marketplaceSource: z.string().nullable(),
-  pluginRegistered: z.boolean(),
-  cachePresent: z.boolean(),
-  pluginInstalled: z.boolean(),
-  pluginEnabled: z.boolean(),
-  installedVersion: z.string().min(1).nullable(),
-  mcpServerConfigured: z.boolean(),
-  definitionDigest: z.string().min(1).nullable(),
-  error: z.string().nullable(),
-}).strict();
+export const CodexPluginStatusSchema = z
+  .object({
+    marketplaceRegistered: z.boolean(),
+    marketplaceSource: z.string().nullable(),
+    pluginRegistered: z.boolean(),
+    cachePresent: z.boolean(),
+    pluginInstalled: z.boolean(),
+    pluginEnabled: z.boolean(),
+    installedVersion: z.string().min(1).nullable(),
+    mcpServerConfigured: z.boolean(),
+    definitionDigest: z.string().min(1).nullable(),
+    error: z.string().nullable(),
+  })
+  .strict();
 export type CodexPluginStatus = z.infer<typeof CodexPluginStatusSchema>;
 
 export interface CodexPluginProbe {
@@ -195,15 +194,15 @@ export interface CodexProviderIntegration {
   readonly plugin: CodexPluginStatus;
 }
 
-const CodexProviderIntegrationSchema = z.object({
-  kind: z.literal('codex-vnext'),
-  detection: CodexProbeResultSchema,
-  plugin: CodexPluginStatusSchema,
-}).strict();
+const CodexProviderIntegrationSchema = z
+  .object({
+    kind: z.literal('codex-vnext'),
+    detection: CodexProbeResultSchema,
+    plugin: CodexPluginStatusSchema,
+  })
+  .strict();
 
-export function codexProviderIntegration(
-  observation: AgentProviderObservation,
-): CodexProviderIntegration {
+export function codexProviderIntegration(observation: AgentProviderObservation): CodexProviderIntegration {
   const parsed = CodexProviderIntegrationSchema.safeParse(observation.integration);
   if (!parsed.success) throw new Error('CODEX_PROVIDER_OBSERVATION_INVALID');
   return parsed.data;
@@ -227,10 +226,7 @@ type SurfaceStatus =
   | { readonly kind: 'probe-error' }
   | { readonly kind: 'absent' };
 
-function classifySurface(
-  surface: CodexSurfaceProbe,
-  policy: CodexCompatibilityPolicy,
-): SurfaceStatus {
+function classifySurface(surface: CodexSurfaceProbe, policy: CodexCompatibilityPolicy): SurfaceStatus {
   if (surface.error !== null) return { kind: 'probe-error' };
   if (surface.version === null) return { kind: 'absent' };
   if (!VERSION_PATTERN.test(surface.version)) return { kind: 'probe-error' };
@@ -300,10 +296,7 @@ export function codexObservedState(
       configured: plugin.mcpServerConfigured,
     },
   };
-  const result = (
-    state: AgentConnectionState,
-    reasonCode: keyof typeof CODEX_CONNECTION_REASONS | null,
-  ): AgentObservedState => ({
+  const result = (state: AgentConnectionState, reasonCode: keyof typeof CODEX_CONNECTION_REASONS | null): AgentObservedState => ({
     ...base,
     state,
     reason: reasonCode === null ? null : codexReason(reasonCode),
@@ -323,18 +316,13 @@ export function codexObservedState(
       return result('ERROR', 'CODEX_PLUGIN_DAMAGED');
     }
     if (link.binding === null) return result('CONNECTING', 'CODEX_HOOK_TRUST_REQUIRED');
-    if (
-      detection.codexInstallationId !== null &&
-      link.binding.agentInstallationId !== detection.codexInstallationId
-    ) {
+    if (detection.codexInstallationId !== null && link.binding.agentInstallationId !== detection.codexInstallationId) {
       return result('REBIND_REQUIRED', 'BINDING_CONFLICT');
     }
     if (link.binding.observedPluginDefinitionDigest !== plugin.definitionDigest) {
       return result('CONNECTING', 'CODEX_HOOK_TRUST_REQUIRED');
     }
-    return (link.session?.activeNativeSessionIds.length ?? 0) > 0
-      ? result('CONNECTED', null)
-      : result('DETACHED', null);
+    return (link.session?.activeNativeSessionIds.length ?? 0) > 0 ? result('CONNECTED', null) : result('DETACHED', null);
   }
   if (cli.kind === 'outdated') {
     return result('INCOMPATIBLE', 'CODEX_VERSION_UNSUPPORTED');

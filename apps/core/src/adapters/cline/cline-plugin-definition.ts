@@ -22,7 +22,13 @@ export function clinePluginSource(expectation: ClinePluginExpectation): string {
   return [
     SAPILUME_CLINE_PLUGIN_HEADER,
     `import { createSapilumeClinePlugin } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
-    `export default createSapilumeClinePlugin({ bridgeEnvironment: { dataDir: ${quoted(expectation.dataDir)}, installationIdPath: ${quoted(expectation.installationIdPath)} } });`,
+    [
+      'export default createSapilumeClinePlugin({ bridgeEnvironment: { dataDir: ',
+      quoted(expectation.dataDir),
+      ', installationIdPath: ',
+      quoted(expectation.installationIdPath),
+      ' } });',
+    ].join(''),
     '',
   ].join('\n');
 }
@@ -32,20 +38,26 @@ export function clineSessionShutdownHookSource(expectation: ClinePluginExpectati
   return [
     '// Sapilume-owned Cline SessionShutdown hook',
     `import { CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES, handleClineSessionShutdownPayload } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
-    'let raw = \"\";',
+    'let raw = "";',
     'let bytes = 0;',
     'let overflow = false;',
-    'process.stdin.setEncoding(\"utf8\");',
-    'process.stdin.on(\"data\", (chunk) => {',
-    '  const chunkBytes = Buffer.byteLength(chunk, \"utf8\");',
-    '  if (overflow || bytes + chunkBytes > CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES) { overflow = true; raw = \"\"; return; }',
+    'process.stdin.setEncoding("utf8");',
+    'process.stdin.on("data", (chunk) => {',
+    '  const chunkBytes = Buffer.byteLength(chunk, "utf8");',
+    '  if (overflow || bytes + chunkBytes > CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES) { overflow = true; raw = ""; return; }',
     '  bytes += chunkBytes;',
     '  raw += chunk;',
     '});',
-    'process.stdin.on(\"end\", async () => {',
+    'process.stdin.on("end", async () => {',
     '  try {',
     '    if (overflow) { process.exitCode = 1; return; }',
-    `    await handleClineSessionShutdownPayload(raw, { dataDir: ${quoted(expectation.dataDir)}, installationIdPath: ${quoted(expectation.installationIdPath)}, bridgeRequestId: () => \"cline-session-shutdown\" });`,
+    [
+      '    await handleClineSessionShutdownPayload(raw, { dataDir: ',
+      quoted(expectation.dataDir),
+      ', installationIdPath: ',
+      quoted(expectation.installationIdPath),
+      ', bridgeRequestId: () => "cline-session-shutdown" });',
+    ].join(''),
     '  } catch {',
     '    process.exitCode = 1;',
     '  }',
@@ -55,10 +67,12 @@ export function clineSessionShutdownHookSource(expectation: ClinePluginExpectati
 }
 
 export function isClinePluginExpectationAbsolute(expectation: ClinePluginExpectation): boolean {
-  return isAbsolute(expectation.bridgePluginPath) &&
+  return (
+    isAbsolute(expectation.bridgePluginPath) &&
     isAbsolute(expectation.dataDir) &&
     isAbsolute(expectation.installationIdPath) &&
-    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId);
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(expectation.installationId)
+  );
 }
 
 export function clineInstallationIdForDataDir(dataDir: string): string {
@@ -67,5 +81,7 @@ export function clineInstallationIdForDataDir(dataDir: string): string {
 }
 
 export function clinePluginDefinitionDigest(expectation: ClinePluginExpectation): string {
-  return `sha256:${createHash('sha256').update(`${clinePluginSource(expectation)}\0${clineSessionShutdownHookSource(expectation)}`, 'utf8').digest('hex')}`;
+  return `sha256:${createHash('sha256')
+    .update(`${clinePluginSource(expectation)}\0${clineSessionShutdownHookSource(expectation)}`, 'utf8')
+    .digest('hex')}`;
 }

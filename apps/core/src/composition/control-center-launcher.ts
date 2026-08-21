@@ -4,10 +4,7 @@ import { config } from '../config.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
 import { CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { isCoreLivenessPayload } from '../support/core-liveness.js';
-import {
-  ControlCenterRuntimeFiles,
-  type ControlCenterRuntimeDescriptor,
-} from './control-center-runtime.js';
+import { ControlCenterRuntimeFiles, type ControlCenterRuntimeDescriptor } from './control-center-runtime.js';
 
 export interface OpenControlCenterOptions {
   /** Exact directory containing the lifecycle-owned runtime descriptor. */
@@ -125,10 +122,7 @@ function readBoundedJson(response: IncomingMessage): Promise<unknown> {
 function verifyRuntimeIdentity(runtime: ControlCenterRuntimeDescriptor): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const deadline = setTimeout(
-      () => request.destroy(new Error('CORE_OPEN_DEADLINE_EXCEEDED')),
-      config.controlCenterOpenTimeoutMs.value,
-    );
+    const deadline = setTimeout(() => request.destroy(new Error('CORE_OPEN_DEADLINE_EXCEEDED')), config.controlCenterOpenTimeoutMs.value);
     const resolveOnce = (): void => {
       if (!settled) {
         settled = true;
@@ -172,24 +166,16 @@ function verifyRuntimeIdentity(runtime: ControlCenterRuntimeDescriptor): Promise
       },
     );
     request.on('timeout', () => request.destroy(new Error('CORE_OPEN_TIMEOUT')));
-    request.on('error', (error) =>
-      rejectOnce(new ControlCenterCoreUnavailable(runtime.canonicalUrl, error)),
-    );
+    request.on('error', (error) => rejectOnce(new ControlCenterCoreUnavailable(runtime.canonicalUrl, error)));
     request.end();
   });
 }
 
-function requestBrowserOpenUrl(
-  runtime: ControlCenterRuntimeDescriptor,
-  bootstrapCredential: string,
-): Promise<string> {
+function requestBrowserOpenUrl(runtime: ControlCenterRuntimeDescriptor, bootstrapCredential: string): Promise<string> {
   const canonical = new URL(runtime.canonicalUrl);
   return new Promise((resolve, reject) => {
     let settled = false;
-    const deadline = setTimeout(
-      () => request.destroy(new Error('CORE_OPEN_DEADLINE_EXCEEDED')),
-      config.controlCenterOpenTimeoutMs.value,
-    );
+    const deadline = setTimeout(() => request.destroy(new Error('CORE_OPEN_DEADLINE_EXCEEDED')), config.controlCenterOpenTimeoutMs.value);
     const resolveOnce = (openUrl: string): void => {
       if (!settled) {
         settled = true;
@@ -236,10 +222,7 @@ function requestBrowserOpenUrl(
               return;
             }
             const openUrl = new URL(parsed.data.openUrl);
-            if (
-              openUrl.origin !== canonical.origin ||
-              !openUrl.hash.startsWith('#sapilume-bootstrap=')
-            ) {
+            if (openUrl.origin !== canonical.origin || !openUrl.hash.startsWith('#sapilume-bootstrap=')) {
               rejectOnce(new ControlCenterOpenTicketResponseInvalid());
               return;
             }
@@ -250,18 +233,13 @@ function requestBrowserOpenUrl(
       },
     );
     request.on('timeout', () => request.destroy(new Error('CORE_OPEN_TIMEOUT')));
-    request.on('error', (error) =>
-      rejectOnce(new ControlCenterCoreUnavailable(runtime.canonicalUrl, error)),
-    );
+    request.on('error', (error) => rejectOnce(new ControlCenterCoreUnavailable(runtime.canonicalUrl, error)));
     request.end();
   });
 }
 
 /** Uses only runtime metadata plus the platform credential boundary; never opens SQLite. */
-export async function openControlCenter(
-  options: OpenControlCenterOptions,
-  platform: PlatformAdapter,
-): Promise<OpenedControlCenter> {
+export async function openControlCenter(options: OpenControlCenterOptions, platform: PlatformAdapter): Promise<OpenedControlCenter> {
   const runtime = new ControlCenterRuntimeFiles(options.runtimeRoot).read();
   if (!runtime) {
     throw new ControlCenterRuntimeMissing();
@@ -269,10 +247,7 @@ export async function openControlCenter(
   // A stale descriptor may point at an unrelated process after port reuse.
   // Prove the exact runtime before any bearer credential leaves its native store.
   await verifyRuntimeIdentity(runtime);
-  const bootstrapCredential = await platform.credentials.read(
-    CONTROL_CENTER_BOOTSTRAP_SERVICE,
-    runtime.bootstrapCredentialAccount,
-  );
+  const bootstrapCredential = await platform.credentials.read(CONTROL_CENTER_BOOTSTRAP_SERVICE, runtime.bootstrapCredentialAccount);
   if (!bootstrapCredential) {
     throw new ControlCenterBootstrapCredentialMissing();
   }

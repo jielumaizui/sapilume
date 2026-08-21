@@ -10,44 +10,66 @@ import { classifyLegacyInstallationRoot } from './legacy-installation-snapshot.j
 import { bindLegacyDataGeneration, materializeLegacyDataGeneration } from './legacy-data-generation-materializer.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 describe('legacy data generation materializer', () => {
   it('backs up and validates before the durable store intent permits DB binding', async () => {
-    const legacyRoot = mkdtempSync(join(tmpdir(), 'sapilume-legacy-data-')); roots.push(legacyRoot); chmodSync(legacyRoot, 0o700);
+    const legacyRoot = mkdtempSync(join(tmpdir(), 'sapilume-legacy-data-'));
+    roots.push(legacyRoot);
+    chmodSync(legacyRoot, 0o700);
     const source = openDatabase(join(legacyRoot, 'sapilume.db'), 5_000);
     const installationId = randomUUID();
     try {
       runMigrations(source, defaultMigrationsDir);
       source.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43123, 1)', installationId);
-    } finally { source.close(); }
+    } finally {
+      source.close();
+    }
     chmodSync(join(legacyRoot, 'sapilume.db'), 0o600);
     const snapshot = classifyLegacyInstallationRoot(legacyRoot)!;
-    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e-data-')); roots.push(installationRoot); chmodSync(installationRoot, 0o700);
+    const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e-data-'));
+    roots.push(installationRoot);
+    chmodSync(installationRoot, 0o700);
     const dataGenerationId = randomUUID();
 
     const generated = await materializeLegacyDataGeneration({
-      generationsRoot: join(installationRoot, 'generations'), legacyDatabase: snapshot.database,
-      dataGenerationId, activePairBindingId: 'binding-1', installationId, controlCenterPort: 43123,
-      migrationsDir: defaultMigrationsDir, platform: 'darwin',
+      generationsRoot: join(installationRoot, 'generations'),
+      legacyDatabase: snapshot.database,
+      dataGenerationId,
+      activePairBindingId: 'binding-1',
+      installationId,
+      controlCenterPort: 43123,
+      migrationsDir: defaultMigrationsDir,
+      platform: 'darwin',
     });
 
     expect(generated.dataDir).toBe(join(installationRoot, 'generations', 'data', dataGenerationId));
     let reopened = openDatabase(join(generated.dataDir, 'sapilume.db'), 5_000);
     try {
       expect(reopened.get('SELECT data_generation_id, active_pair_binding_id FROM app_installations')).toEqual({
-        data_generation_id: null, active_pair_binding_id: null,
+        data_generation_id: null,
+        active_pair_binding_id: null,
       });
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
     bindLegacyDataGeneration({
-      dataDir: generated.dataDir, dataGenerationId, activePairBindingId: 'binding-1', installationId,
+      dataDir: generated.dataDir,
+      dataGenerationId,
+      activePairBindingId: 'binding-1',
+      installationId,
       controlCenterPort: 43123,
     });
     reopened = openDatabase(join(generated.dataDir, 'sapilume.db'), 5_000);
     try {
       expect(reopened.get('SELECT data_generation_id, active_pair_binding_id FROM app_installations')).toEqual({
-        data_generation_id: dataGenerationId, active_pair_binding_id: 'binding-1',
+        data_generation_id: dataGenerationId,
+        active_pair_binding_id: 'binding-1',
       });
-    } finally { reopened.close(); }
+    } finally {
+      reopened.close();
+    }
   });
 });

@@ -29,15 +29,8 @@ export interface NormalizedConversationHistorySource<
   TTurn extends NormalizedConversationHistoryTurn,
   TSnapshot extends NormalizedConversationHistorySnapshot<TTurn>,
 > {
-  listSessions(input: {
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<readonly TSession[]>;
-  read(input: {
-    readonly nativeSessionId: string;
-    readonly signal: AbortSignal;
-    readonly deadlineAtMs: number;
-  }): Promise<TSnapshot>;
+  listSessions(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<readonly TSession[]>;
+  read(input: { readonly nativeSessionId: string; readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<TSnapshot>;
 }
 
 export interface NormalizedConversationHistoryReaderOptions<TTurn extends NormalizedConversationHistoryTurn> {
@@ -59,7 +52,8 @@ export class NormalizedConversationHistoryReader<
   TSession extends NormalizedConversationHistorySession,
   TTurn extends NormalizedConversationHistoryTurn,
   TSnapshot extends NormalizedConversationHistorySnapshot<TTurn>,
-> implements ConversationHistoryReader {
+> implements ConversationHistoryReader
+{
   readonly readerId: string;
   readonly readerVersion: number;
   private readonly snapshots = new Map<string, { readonly snapshot: TSnapshot; readonly byteLength: number }>();
@@ -88,7 +82,12 @@ export class NormalizedConversationHistoryReader<
     maxBytes: number;
   }): Promise<ConversationHistoryRangePage> {
     const snapshot = await this.snapshot(input, input.cursor === null);
-    const result = this.page(snapshot.turns.map((turn) => this.report(turn)), this.offset(input.cursor), input.maxRanges, input.maxBytes);
+    const result = this.page(
+      snapshot.turns.map((turn) => this.report(turn)),
+      this.offset(input.cursor),
+      input.maxRanges,
+      input.maxBytes,
+    );
     return { ranges: result.values, nextCursor: result.nextCursor, complete: result.complete };
   }
 
@@ -117,7 +116,12 @@ export class NormalizedConversationHistoryReader<
     return value;
   }
 
-  private page<T>(items: readonly T[], start: number, maxItems: number, maxBytes: number): {
+  private page<T>(
+    items: readonly T[],
+    start: number,
+    maxItems: number,
+    maxBytes: number,
+  ): {
     readonly values: T[];
     readonly nextCursor: string | null;
     readonly complete: boolean;
@@ -165,11 +169,14 @@ export class NormalizedConversationHistoryReader<
     };
   }
 
-  private async snapshot(input: {
-    nativeSessionId: string;
-    signal: AbortSignal;
-    deadlineAtMs: number;
-  }, refresh: boolean): Promise<TSnapshot> {
+  private async snapshot(
+    input: {
+      nativeSessionId: string;
+      signal: AbortSignal;
+      deadlineAtMs: number;
+    },
+    refresh: boolean,
+  ): Promise<TSnapshot> {
     if (input.signal.aborted) this.fail('CANCELLED');
     if (Date.now() >= input.deadlineAtMs) this.fail('DEADLINE');
     const cached = refresh ? undefined : this.snapshots.get(input.nativeSessionId);
@@ -177,7 +184,7 @@ export class NormalizedConversationHistoryReader<
       this.snapshots.delete(input.nativeSessionId);
       this.snapshots.set(input.nativeSessionId, cached);
     }
-    const snapshot = cached?.snapshot ?? await this.source.read(input);
+    const snapshot = cached?.snapshot ?? (await this.source.read(input));
     if (snapshot.nativeSessionId !== input.nativeSessionId) this.fail('SESSION_MISMATCH');
     if (cached === undefined) this.cache(snapshot);
     return snapshot;

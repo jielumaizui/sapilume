@@ -54,7 +54,9 @@ function response(query: string, title: string): GlobalSearchResponse {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => { resolve = complete; });
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
   return { promise, resolve };
 }
 
@@ -85,16 +87,18 @@ describe('AppShell global search concurrency', () => {
   it('keeps the newest snapshot when an aborted older request resolves last', async () => {
     const oldRequest = deferred<GlobalSearchResponse>();
     const newRequest = deferred<GlobalSearchResponse>();
-    vi.spyOn(discoveryClient, 'search').mockImplementation((query) => (
-      query === 'old' ? oldRequest.promise : newRequest.promise
-    ));
-    await act(async () => root.render(
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<AppShell />}><Route index element={<p>Garden</p>} /></Route>
-        </Routes>
-      </MemoryRouter>,
-    ));
+    vi.spyOn(discoveryClient, 'search').mockImplementation((query) => (query === 'old' ? oldRequest.promise : newRequest.promise));
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<AppShell />}>
+              <Route index element={<p>Garden</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      ),
+    );
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
 
     await act(async () => {

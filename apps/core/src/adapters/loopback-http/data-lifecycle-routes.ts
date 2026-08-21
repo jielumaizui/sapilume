@@ -12,19 +12,13 @@ import { dataUseOverviews } from './browser-view-mappers.js';
 import type { VerticalRouteContext } from './route-context.js';
 import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
-import {
-  ModelProfileGenerationConflict,
-  ModelProfileStateInvalid,
-  modelPurposesForProfileRole,
-} from '../../application/model-profiles.js';
-import {
-  AgentRegistrationUnknown,
-  ModelProfileUnknown,
-} from '../../modules/user-control/user-control.js';
+import { ModelProfileGenerationConflict, ModelProfileStateInvalid, modelPurposesForProfileRole } from '../../application/model-profiles.js';
+import { AgentRegistrationUnknown, ModelProfileUnknown } from '../../modules/user-control/user-control.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 
 type DataLifecycleRouteContext = VerticalRouteContext<
-  'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'transaction' | 'userControl',
+  'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl',
   'requireWebSession'
 >;
 
@@ -36,45 +30,33 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
     if (!parsed.success) return sendError(reply, 400, 'DATA_USE_COMMAND_INVALID');
     try {
       options.transaction(() => {
-        if (
-          parsed.data.agent.mode === 'EXACT'
-          && options.userControl.getAgentConnection(parsed.data.agent.value) === null
-        ) {
+        if (parsed.data.agent.mode === 'EXACT' && options.userControl.getAgentConnection(parsed.data.agent.value) === null) {
           throw new AgentRegistrationUnknown(parsed.data.agent.value);
         }
         if (parsed.data.useKind === 'MODEL_PROCESSING') {
           // The command schema already proved the full EXACT provider scope.
-          const {
-            processingLocation,
-            provider,
-            profileGeneration,
-            modelRole,
-            modelPurpose,
-            destinationFingerprint,
-          } = parsed.data;
+          const { processingLocation, provider, profileGeneration, modelRole, modelPurpose, destinationFingerprint } = parsed.data;
           if (
-            processingLocation.mode !== 'EXACT'
-            || provider.mode !== 'EXACT'
-            || profileGeneration.mode !== 'EXACT'
-            || modelRole.mode !== 'EXACT'
-            || modelPurpose.mode !== 'EXACT'
-            || destinationFingerprint.mode !== 'EXACT'
+            processingLocation.mode !== 'EXACT' ||
+            provider.mode !== 'EXACT' ||
+            profileGeneration.mode !== 'EXACT' ||
+            modelRole.mode !== 'EXACT' ||
+            modelPurpose.mode !== 'EXACT' ||
+            destinationFingerprint.mode !== 'EXACT'
           ) {
             throw new Error('model processing grant lost its exact remote scope');
           }
-          const profile = options.userControl
-            .listCognitionModelProfiles()
-            .find((candidate) => candidate.profileId === provider.value);
+          const profile = options.userControl.listCognitionModelProfiles().find((candidate) => candidate.profileId === provider.value);
           if (profile === undefined) throw new ModelProfileUnknown(provider.value);
           if (profile.state !== 'active' || profile.capabilityFingerprint === null) {
             throw new ModelProfileStateInvalid('model processing grants require an active verified profile');
           }
           const expectedPurposes = modelPurposesForProfileRole(profile.role);
           if (
-            profile.generation !== profileGeneration.value
-            || profile.role !== modelRole.value
-            || !expectedPurposes.some((purpose) => purpose === modelPurpose.value)
-            || modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
+            profile.generation !== profileGeneration.value ||
+            profile.role !== modelRole.value ||
+            !expectedPurposes.some((purpose) => purpose === modelPurpose.value) ||
+            modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
           ) {
             throw new ModelProfileGenerationConflict(profile.profileId);
           }
@@ -96,12 +78,7 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
           },
           retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
         });
-        options.activityLog.record(
-          'DATA_USE_GRANTED',
-          'data_use_grant',
-          created.permissionId,
-          `${created.useKind} granted (generation ${created.generation})`,
-        );
+        options.activityLog.record('DATA_USE_GRANTED', 'data_use_grant', created.permissionId, `${created.useKind} granted (generation ${created.generation})`);
       });
     } catch (error) {
       if (error instanceof AgentRegistrationUnknown || error instanceof ModelProfileUnknown) {
@@ -121,12 +98,7 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
     try {
       options.transaction(() => {
         const revoked = options.dataLifecycle.revokeGrant(parsed.data.permissionId);
-        options.activityLog.record(
-          'DATA_USE_REVOKED',
-          'data_use_grant',
-          revoked.permissionId,
-          `${revoked.useKind} revoked (generation ${revoked.generation})`,
-        );
+        options.activityLog.record('DATA_USE_REVOKED', 'data_use_grant', revoked.permissionId, `${revoked.useKind} revoked (generation ${revoked.generation})`);
       });
     } catch (error) {
       if (error instanceof DataUseGrantUnknown) return sendError(reply, 404, error.code);
@@ -137,29 +109,33 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
 
   app.get('/api/v1/agent-runs', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const parsed = z.object({
-      limit: z.coerce.number().int().min(1).max(100).default(50),
-    }).strict().safeParse(request.query);
+    const parsed = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+      })
+      .strict()
+      .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
     return AgentRunsResponseSchema.parse({
       runs: options.agentRuntime.listOpenRuns(parsed.data.limit).map((run) => ({
         runId: run.runId,
         agentRegistrationId: run.agentRegistrationId,
         state: run.state,
-        runStopResult: run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR'
-          ? 'UNSUPPORTED_BY_CONNECTOR'
-          : null,
+        runStopResult: run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR' ? 'UNSUPPORTED_BY_CONNECTOR' : null,
       })),
     });
   });
 
   app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
-    const params = z.object({ runId: z.string().min(1) }).strict().safeParse(request.params);
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
     const parsed = AgentRunStopCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
     try {
       const result = options.agentRuntime.requestRunStop(params.data.runId);
-      options.activityLog.record('RUN_STOP_REQUESTED', 'agent_run', params.data.runId, result.outcome);
+      await recordActivityAfterCommit(options, 'RUN_STOP_REQUESTED', 'agent_run', params.data.runId, result.outcome);
       return AgentRunStopResponseSchema.parse({ runId: params.data.runId, ...result });
     } catch (error) {
       if (error instanceof AgentRuntimeRunUnknown) return sendError(reply, 404, error.code);

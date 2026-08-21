@@ -19,15 +19,9 @@ describe('OwnerWorkRegistry', () => {
     registry.register(participant('capture-owner', 'CAPTURE'));
     registry.register(participant('maintenance-owner', 'MAINTENANCE'));
 
-    expect(registry.participantsForLane('CAPTURE').map((entry) => entry.participantId)).toEqual([
-      'capture-owner',
-    ]);
-    expect(registry.participantsForLane('MAINTENANCE').map((entry) => entry.participantId)).toEqual([
-      'maintenance-owner',
-    ]);
-    expect(() => registry.register(participant('capture-owner', 'MAINTENANCE'))).toThrow(
-      /non-empty and unique/,
-    );
+    expect(registry.participantsForLane('CAPTURE').map((entry) => entry.participantId)).toEqual(['capture-owner']);
+    expect(registry.participantsForLane('MAINTENANCE').map((entry) => entry.participantId)).toEqual(['maintenance-owner']);
+    expect(() => registry.register(participant('capture-owner', 'MAINTENANCE'))).toThrow(/non-empty and unique/);
     expect(() => registry.register(participant('', 'CAPTURE'))).toThrow(/non-empty and unique/);
   });
 

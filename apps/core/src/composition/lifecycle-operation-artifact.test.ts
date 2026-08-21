@@ -26,22 +26,31 @@ function installEntries(operationId: string, marker: string) {
   const service = Buffer.from(marker, 'utf8');
   const plan = Buffer.from(canonicalJsonScj1({ schema: 'LIFECYCLE_ACTION_PLAN_V1', actions: [] }, Error));
   const serviceRef = {
-    path: 'service.bin', contentSchema: 'LIFECYCLE_ACTION_STATE_BYTES_V1',
-    bytes: service.length, sha256: createHash('sha256').update(service).digest('hex'),
+    path: 'service.bin',
+    contentSchema: 'LIFECYCLE_ACTION_STATE_BYTES_V1',
+    bytes: service.length,
+    sha256: createHash('sha256').update(service).digest('hex'),
   };
   const planRef = {
-    path: 'cleanup.scj1', contentSchema: 'LIFECYCLE_ACTION_PLAN_V1',
-    bytes: plan.length, sha256: createHash('sha256').update(plan).digest('hex'),
+    path: 'cleanup.scj1',
+    contentSchema: 'LIFECYCLE_ACTION_PLAN_V1',
+    bytes: plan.length,
+    sha256: createHash('sha256').update(plan).digest('hex'),
   };
-  const facts = Buffer.from(canonicalJsonScj1({
-    schema: 'INSTALL_FACTS_V1',
-    operationId,
-    installMode: 'FRESH',
-    targetPair: { marker },
-    serviceDefinitionRef: serviceRef,
-    createdCredentialRefs: [],
-    cleanupPlanRef: planRef,
-  }, Error));
+  const facts = Buffer.from(
+    canonicalJsonScj1(
+      {
+        schema: 'INSTALL_FACTS_V1',
+        operationId,
+        installMode: 'FRESH',
+        targetPair: { marker },
+        serviceDefinitionRef: serviceRef,
+        createdCredentialRefs: [],
+        cleanupPlanRef: planRef,
+      },
+      Error,
+    ),
+  );
   return [
     { path: 'cleanup.scj1', contentSchema: 'LIFECYCLE_ACTION_PLAN_V1', content: plan },
     { path: 'facts.scj1', contentSchema: 'INSTALL_FACTS_V1', content: facts },
@@ -60,15 +69,20 @@ function fixture() {
   chmodSync(root, 0o700);
   const contents = installEntries(operationId, 'fixed');
   for (const item of contents) writeFileSync(join(root, item.path), item.content, { mode: 0o600 });
-  const manifest = canonicalJsonScj1({
-    schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1',
-    operationId,
-    kind: 'INSTALL',
-    entries: contents.map(({ path, contentSchema, content }) => ({
-      path, contentSchema, bytes: content.length,
-      sha256: createHash('sha256').update(content).digest('hex'),
-    })),
-  }, Error);
+  const manifest = canonicalJsonScj1(
+    {
+      schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1',
+      operationId,
+      kind: 'INSTALL',
+      entries: contents.map(({ path, contentSchema, content }) => ({
+        path,
+        contentSchema,
+        bytes: content.length,
+        sha256: createHash('sha256').update(content).digest('hex'),
+      })),
+    },
+    Error,
+  );
   const manifestPath = join(root, 'manifest.scj1');
   writeFileSync(manifestPath, manifest, { mode: 0o600 });
   return {
@@ -101,19 +115,25 @@ describe('lifecycle operation artifact', () => {
       entries,
     });
     expect(attestLifecycleOperationArtifact({ descriptor, operationId, kind: 'INSTALL', operationsRoot })).toHaveLength(3);
-    expect(discoverLifecycleOperationArtifact({ operationId, kind: 'INSTALL', operationsRoot, platform: 'darwin' }))
-      .toEqual(descriptor);
-    expect(publishLifecycleOperationArtifact({
-      operationId,
-      kind: 'INSTALL',
-      operationsRoot,
-      platform: 'darwin',
-      entries,
-    })).toEqual(descriptor);
-    expect(() => publishLifecycleOperationArtifact({
-      operationId, kind: 'INSTALL', operationsRoot, platform: 'darwin',
-      entries: installEntries(operationId, 'different'),
-    })).toThrow(/different bytes/u);
+    expect(discoverLifecycleOperationArtifact({ operationId, kind: 'INSTALL', operationsRoot, platform: 'darwin' })).toEqual(descriptor);
+    expect(
+      publishLifecycleOperationArtifact({
+        operationId,
+        kind: 'INSTALL',
+        operationsRoot,
+        platform: 'darwin',
+        entries,
+      }),
+    ).toEqual(descriptor);
+    expect(() =>
+      publishLifecycleOperationArtifact({
+        operationId,
+        kind: 'INSTALL',
+        operationsRoot,
+        platform: 'darwin',
+        entries: installEntries(operationId, 'different'),
+      }),
+    ).toThrow(/different bytes/u);
   });
 
   it('attests the exhaustive immutable tree and removes it', () => {
@@ -126,8 +146,7 @@ describe('lifecycle operation artifact', () => {
   it('rejects changed or foreign entries before cleanup', () => {
     const value = fixture();
     writeFileSync(join(value.root, 'facts.scj1'), 'changed', { mode: 0o600 });
-    expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' }))
-      .toThrow(LifecycleOperationArtifactInvalid);
+    expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' })).toThrow(LifecycleOperationArtifactInvalid);
   });
 
   it('continues after entry deletion and after the manifest-last crash edge', () => {
@@ -146,24 +165,27 @@ describe('lifecycle operation artifact', () => {
   it('refuses a manifest-less root that still contains any object', () => {
     const value = fixture();
     unlinkSync(value.manifestPath);
-    expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' }))
-      .toThrow(/lost its manifest before all entries/u);
+    expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' })).toThrow(/lost its manifest before all entries/u);
   });
 
   it('rejects placeholder facts even when their tree and digest are internally consistent', () => {
     const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-operation-placeholder-'));
     roots.push(installationRoot);
     const operationId = randomUUID();
-    expect(() => publishLifecycleOperationArtifact({
-      operationId,
-      kind: 'INSTALL',
-      operationsRoot: join(installationRoot, 'operations'),
-      platform: 'darwin',
-      entries: [{
-        path: 'facts.scj1',
-        contentSchema: 'INSTALL_FACTS_V1',
-        content: Buffer.from(canonicalJsonScj1({ schema: 'INSTALL_FACTS_V1', value: 'fake-green' }, Error)),
-      }],
-    })).toThrow(/exact operation contract/u);
+    expect(() =>
+      publishLifecycleOperationArtifact({
+        operationId,
+        kind: 'INSTALL',
+        operationsRoot: join(installationRoot, 'operations'),
+        platform: 'darwin',
+        entries: [
+          {
+            path: 'facts.scj1',
+            contentSchema: 'INSTALL_FACTS_V1',
+            content: Buffer.from(canonicalJsonScj1({ schema: 'INSTALL_FACTS_V1', value: 'fake-green' }, Error)),
+          },
+        ],
+      }),
+    ).toThrow(/exact operation contract/u);
   });
 });

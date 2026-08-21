@@ -17,11 +17,7 @@ export const DIRECTORY_RECONCILIATION_OUTCOMES = [
 export type DirectoryReconciliationOutcome = (typeof DIRECTORY_RECONCILIATION_OUTCOMES)[number];
 
 export type DirectoryEntryIdentityQuality = 'STABLE' | 'PATH_SCOPED' | 'UNAVAILABLE';
-export const DIRECTORY_ENTRY_IDENTITY_QUALITIES: readonly DirectoryEntryIdentityQuality[] = [
-  'STABLE',
-  'PATH_SCOPED',
-  'UNAVAILABLE',
-];
+export const DIRECTORY_ENTRY_IDENTITY_QUALITIES: readonly DirectoryEntryIdentityQuality[] = ['STABLE', 'PATH_SCOPED', 'UNAVAILABLE'];
 
 export interface DirectoryBindingRecord {
   readonly bindingId: string;
@@ -50,13 +46,7 @@ export interface DirectoryEntryRecord {
   readonly updatedAtMs: number;
 }
 
-export type DirectoryScanOperationState =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'COMPLETED'
-  | 'COMPLETED_WITH_GAPS'
-  | 'REVOKED'
-  | 'FAILED';
+export type DirectoryScanOperationState = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'COMPLETED_WITH_GAPS' | 'REVOKED' | 'FAILED';
 
 export interface DirectoryScanCounts {
   readonly new: number;
@@ -111,9 +101,7 @@ export interface DirectorySourceDeletionPort {
 
 /** The owner-side two-phase FILE commit seam the reconcile loop reuses. */
 export interface DirectoryFileCommitPort {
-  prepareFile(command: import('./source-evidence-contract.js').IngestFileCommand): Promise<
-    import('./source-evidence-contract.js').PreparedFileIngestion
-  >;
+  prepareFile(command: import('./source-evidence-contract.js').IngestFileCommand): Promise<import('./source-evidence-contract.js').PreparedFileIngestion>;
   commitFile(prepared: import('./source-evidence-contract.js').PreparedFileIngestion): import('./source-evidence-contract.js').SourceFileImportCommit;
   /** The current effective file.max_size_mib as bytes. */
   fileMaxSizeBytes(): number;

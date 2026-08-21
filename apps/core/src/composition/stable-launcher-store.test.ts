@@ -3,12 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
-import {
-  applyStableLauncherTransition,
-  decideStableLaunch,
-  encodeStableLauncherStore,
-  readStableLauncherStore,
-} from './stable-launcher-store.js';
+import { applyStableLauncherTransition, decideStableLaunch, encodeStableLauncherStore, readStableLauncherStore } from './stable-launcher-store.js';
 
 function futureStore(root: string): string {
   const current = lifecyclePayloadFixture(root, 'ACTIVE');
@@ -32,7 +27,9 @@ function futureStore(root: string): string {
   };
   const payloadBytes = canonicalJsonScj1(payload);
   return canonicalJsonScj1({
-    schema: 'INSTALLATION_LIFECYCLE_FILE_V1', schemaVersion: 1, payload,
+    schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+    schemaVersion: 1,
+    payload,
     payloadSha256: createHash('sha256').update(Buffer.from(payloadBytes, 'utf8')).digest('hex'),
   });
 }
@@ -45,9 +42,7 @@ describe('stable launcher store projection', () => {
     expect(view.storeVersion).toBe(2);
     expect(decideStableLaunch(view.launcherControl)).toEqual({
       action: 'START_ACTIVE',
-      pair: payload.launcherControl.installationState.mode === 'ACTIVE'
-        ? payload.launcherControl.installationState.activePair
-        : null,
+      pair: payload.launcherControl.installationState.mode === 'ACTIVE' ? payload.launcherControl.installationState.activePair : null,
     });
   });
 
@@ -55,30 +50,35 @@ describe('stable launcher store projection', () => {
     const retained = lifecyclePayloadFixture('/tmp/lifecycle');
     const retainedView = readStableLauncherStore(installationLifecycleStoreCodec.encode(retained));
     expect(decideStableLaunch(retainedView.launcherControl)).toEqual({ action: 'NOT_INSTALLED_DATA_RETAINED' });
-    const deletedView = readStableLauncherStore(installationLifecycleStoreCodec.encode({
-      ...retained,
-      launcherControl: {
-        ...retained.launcherControl,
-        installationState: { mode: 'UNINSTALLED_DATA_DELETED', activePair: null, retainedDataGeneration: null },
-      },
-    }));
+    const deletedView = readStableLauncherStore(
+      installationLifecycleStoreCodec.encode({
+        ...retained,
+        launcherControl: {
+          ...retained.launcherControl,
+          installationState: { mode: 'UNINSTALLED_DATA_DELETED', activePair: null, retainedDataGeneration: null },
+        },
+      }),
+    );
     expect(decideStableLaunch(deletedView.launcherControl)).toEqual({ action: 'NOT_INSTALLED_DATA_DELETED' });
 
     const active = lifecyclePayloadFixture('/tmp/lifecycle', 'ACTIVE');
-    const activeView = readStableLauncherStore(installationLifecycleStoreCodec.encode({
-      ...active,
-      launcherControl: {
-        ...active.launcherControl,
-        applicationBarrier: { ...active.launcherControl.applicationBarrier, mode: 'CLOSED' },
-      },
-    }));
+    const activeView = readStableLauncherStore(
+      installationLifecycleStoreCodec.encode({
+        ...active,
+        launcherControl: {
+          ...active.launcherControl,
+          applicationBarrier: { ...active.launcherControl.applicationBarrier, mode: 'CLOSED' },
+        },
+      }),
+    );
     expect(decideStableLaunch(activeView.launcherControl)).toEqual({ action: 'BARRIER_CLOSED_NO_ACTIVATION' });
   });
 
   it('holds every launch path after the canonical store requires repair', () => {
     const active = lifecyclePayloadFixture('/tmp/lifecycle', 'ACTIVE');
-    expect(decideStableLaunch({ ...active.launcherControl, operationalHealth: 'REPAIR_REQUIRED' }))
-      .toEqual({ action: 'REPAIR_REQUIRED_HOLD' });
+    expect(decideStableLaunch({ ...active.launcherControl, operationalHealth: 'REPAIR_REQUIRED' })).toEqual({
+      action: 'REPAIR_REQUIRED_HOLD',
+    });
   });
 
   it('accepts a future coordinator only as bounded opaque canonical bytes', () => {
@@ -86,11 +86,13 @@ describe('stable launcher store projection', () => {
     expect(view.storeVersion).toBe(3);
     expect(view.coordinatorPayloadScj1).toContain('INSTALLATION_LIFECYCLE_COORDINATOR_V3');
     expect(view.coordinatorPayloadScj1).toContain('trustHighwater');
-    const rewritten = readStableLauncherStore(encodeStableLauncherStore(view, {
-      ...view.launcherControl,
-      storeRevision: 1,
-      operationalHealth: 'REPAIR_REQUIRED',
-    }));
+    const rewritten = readStableLauncherStore(
+      encodeStableLauncherStore(view, {
+        ...view.launcherControl,
+        storeRevision: 1,
+        operationalHealth: 'REPAIR_REQUIRED',
+      }),
+    );
     expect(rewritten.coordinatorPayloadScj1).toBe(view.coordinatorPayloadScj1);
   });
 
@@ -102,7 +104,9 @@ describe('stable launcher store projection', () => {
     const dataGenerationId = randomUUID();
     const targetPair = {
       ...previousPair,
-      pairId: randomUUID(), executableGenerationId, dataGenerationId,
+      pairId: randomUUID(),
+      executableGenerationId,
+      dataGenerationId,
       executableRoot: `/tmp/lifecycle/generations/executable/${executableGenerationId}`,
       dataDir: `/tmp/lifecycle/generations/data/${dataGenerationId}`,
       activePairBindingId: 'target-binding',
@@ -112,15 +116,40 @@ describe('stable launcher store projection', () => {
       ...payload.launcherControl,
       applicationBarrier: { ...payload.launcherControl.applicationBarrier, mode: 'CLOSED' as const },
       operationControl: { operationId, kindToken: 'INSTALL', status: 'RUNNING' as const, updatedAtMs: 1 },
-      launcherView: { targetPair, previousPair, activationPhase: 'PREPARED' as const, operationId, baseActivePairRevision: 0, launchAttempt: null },
+      launcherView: {
+        targetPair,
+        previousPair,
+        activationPhase: 'PREPARED' as const,
+        operationId,
+        baseActivePairRevision: 0,
+        launchAttempt: null,
+      },
     };
     const activating = applyStableLauncherTransition({ control: prepared, transition: 'ADVANCE_PREPARED', nowMs: 2 });
     const target = applyStableLauncherTransition({ control: activating, transition: 'ACTIVATE_TARGET', nowMs: 3 });
-    const attempted = applyStableLauncherTransition({ control: target, transition: 'WRITE_TARGET_INTENT', nowMs: 4, attemptId: randomUUID() });
-    const rollingBack = applyStableLauncherTransition({ control: attempted, transition: 'HANDLE_TARGET_HARD_CRASH', nowMs: 5 });
-    const previous = applyStableLauncherTransition({ control: rollingBack, transition: 'SWITCH_TO_PREVIOUS', nowMs: 6 });
+    const attempted = applyStableLauncherTransition({
+      control: target,
+      transition: 'WRITE_TARGET_INTENT',
+      nowMs: 4,
+      attemptId: randomUUID(),
+    });
+    const rollingBack = applyStableLauncherTransition({
+      control: attempted,
+      transition: 'HANDLE_TARGET_HARD_CRASH',
+      nowMs: 5,
+    });
+    const previous = applyStableLauncherTransition({
+      control: rollingBack,
+      transition: 'SWITCH_TO_PREVIOUS',
+      nowMs: 6,
+    });
 
-    expect(previous).toMatchObject({ storeRevision: 5, activePairRevision: 2, installationState: { mode: 'ACTIVE', activePair: { pairId: previousPair.pairId } }, launcherView: { activationPhase: 'ROLLING_BACK' } });
+    expect(previous).toMatchObject({
+      storeRevision: 5,
+      activePairRevision: 2,
+      installationState: { mode: 'ACTIVE', activePair: { pairId: previousPair.pairId } },
+      launcherView: { activationPhase: 'ROLLING_BACK' },
+    });
     expect(() => applyStableLauncherTransition({ control: previous, transition: 'ACTIVATE_TARGET', nowMs: 7 })).toThrow('source is invalid');
   });
 
@@ -129,7 +158,9 @@ describe('stable launcher store projection', () => {
     const payload = { ...current, launcherControl: { ...current.launcherControl, fallbackDataDir: '/tmp/legacy' } };
     const payloadBytes = canonicalJsonScj1(payload);
     const bytes = canonicalJsonScj1({
-      schema: 'INSTALLATION_LIFECYCLE_FILE_V1', schemaVersion: 1, payload,
+      schema: 'INSTALLATION_LIFECYCLE_FILE_V1',
+      schemaVersion: 1,
+      payload,
       payloadSha256: createHash('sha256').update(Buffer.from(payloadBytes, 'utf8')).digest('hex'),
     });
     expect(() => readStableLauncherStore(bytes)).toThrow('launcherControl keys are not exact');

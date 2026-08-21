@@ -6,21 +6,11 @@ import {
 import type { SqliteDatabase } from '../sqlite/database.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import {
-  AgentAdapterDescriptorSchema,
-  CODEX_AGENT_TYPE,
-  type AgentAdapterDescriptor,
-} from '../../modules/user-control/agent-catalog.js';
+import { AgentAdapterDescriptorSchema, CODEX_AGENT_TYPE, type AgentAdapterDescriptor } from '../../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type {
-  AgentProvider,
-  AgentProviderObservation,
-} from '../../gateway/local-agent-gateway/agent-provider-registry.js';
-import type {
-  AgentSessionStore,
-  GatewayDataLifecyclePort,
-} from '../../gateway/local-agent-gateway/gateway-ports.js';
+import type { AgentProvider, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 import {
   CODEX_PLUGIN_NOT_PROBED,
@@ -129,17 +119,14 @@ export class CodexAgentAdapter implements AgentProvider {
       this.probeInstallation(this.dependencies.probes.installation),
       this.probePlugin(this.dependencies.probes.plugin),
     ]);
-    const usable =
-      detection.codexInstallationIdError === null &&
-      classifyCodexDetection(detection, CODEX_COMPATIBILITY_POLICY).usable;
+    const usable = detection.codexInstallationIdError === null && classifyCodexDetection(detection, CODEX_COMPATIBILITY_POLICY).usable;
     const observation: AgentProviderObservation = {
       usable,
       installationId: detection.codexInstallationId,
       installationIdError: detection.codexInstallationIdError,
       definitionDigest: plugin.definitionDigest,
       integration: { kind: 'codex-vnext', detection, plugin },
-      connection: (link) =>
-        codexObservedState(detection, plugin, CODEX_COMPATIBILITY_POLICY, link),
+      connection: (link) => codexObservedState(detection, plugin, CODEX_COMPATIBILITY_POLICY, link),
     };
     codexProviderIntegration(observation);
     return observation;
@@ -162,11 +149,7 @@ export class CodexAgentAdapter implements AgentProvider {
   }
 
   /** Codex-only host-exit observer delegates closure to the shared protocol owner. */
-  handleExtensionSessionEnded(input: {
-    readonly connectorInstallationId: string;
-    readonly nativeSessionId: string;
-    readonly reason: string;
-  }) {
+  handleExtensionSessionEnded(input: { readonly connectorInstallationId: string; readonly nativeSessionId: string; readonly reason: string }) {
     return this.vNextConnector.sessionEnded({
       ...this.vNextIdentity(input.connectorInstallationId),
       nativeSessionId: input.nativeSessionId,
@@ -174,10 +157,7 @@ export class CodexAgentAdapter implements AgentProvider {
     });
   }
 
-  isExtensionNativeSessionActive(input: {
-    readonly connectorInstallationId: string;
-    readonly nativeSessionId: string;
-  }): boolean {
+  isExtensionNativeSessionActive(input: { readonly connectorInstallationId: string; readonly nativeSessionId: string }): boolean {
     return this.vNextConnector.isNativeSessionActive({
       ...this.vNextIdentity(input.connectorInstallationId),
       nativeSessionId: input.nativeSessionId,
@@ -188,10 +168,7 @@ export class CodexAgentAdapter implements AgentProvider {
     connectorInstallationId: string,
     presentedSecret: string | undefined,
   ): { agentRegistrationId: string; preference: 'enabled' | 'disabled' } {
-    return this.vNextConnector.authenticateCurrentBinding(
-      this.vNextIdentity(connectorInstallationId),
-      presentedSecret,
-    );
+    return this.vNextConnector.authenticateCurrentBinding(this.vNextIdentity(connectorInstallationId), presentedSecret);
   }
 
   private requireObservation(): AgentProviderObservation {
@@ -202,29 +179,27 @@ export class CodexAgentAdapter implements AgentProvider {
   private vNextStatus(): AgentConnectorStatusResponse {
     const observation = this.requireObservation();
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
-    const binding = connection === null
-      ? null
-      : this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
-    const session = connection === null
-      ? null
-      : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    const binding = connection === null ? null : this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
+    const session = connection === null ? null : this.dependencies.sessions.findOpen(connection.agentRegistrationId);
     const observed = observation.connection({ binding, session });
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       agentType: CODEX_AGENT_TYPE,
-      registration: connection === null
-        ? null
-        : {
-            agentRegistrationId: connection.agentRegistrationId,
-            preference: connection.preference,
-          },
+      registration:
+        connection === null
+          ? null
+          : {
+              agentRegistrationId: connection.agentRegistrationId,
+              preference: connection.preference,
+            },
       state: observed.state,
       reasonCode: observed.reason?.code ?? null,
-      binding: binding === null
-        ? 'missing'
-        : observation.installationId !== null && binding.agentInstallationId !== observation.installationId
-          ? 'conflict'
-          : 'active',
+      binding:
+        binding === null
+          ? 'missing'
+          : observation.installationId !== null && binding.agentInstallationId !== observation.installationId
+            ? 'conflict'
+            : 'active',
       sessionGeneration: session?.generation ?? null,
     };
   }
@@ -241,9 +216,7 @@ export class CodexAgentAdapter implements AgentProvider {
     } as const;
   }
 
-  private async probeInstallation(
-    probe: CodexInstallationProbe | undefined,
-  ): Promise<CodexProbeResult> {
+  private async probeInstallation(probe: CodexInstallationProbe | undefined): Promise<CodexProbeResult> {
     if (probe === undefined) {
       return failedDetection('no installation probe registered for codex');
     }
@@ -254,9 +227,7 @@ export class CodexAgentAdapter implements AgentProvider {
     }
   }
 
-  private async probePlugin(
-    probe: CodexPluginProbe | undefined,
-  ): Promise<CodexPluginStatus> {
+  private async probePlugin(probe: CodexPluginProbe | undefined): Promise<CodexPluginStatus> {
     if (probe === undefined) {
       return { ...CODEX_PLUGIN_NOT_PROBED, error: 'no plugin probe registered for codex' };
     }

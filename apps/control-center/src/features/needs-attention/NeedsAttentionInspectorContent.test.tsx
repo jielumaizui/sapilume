@@ -34,43 +34,43 @@ describe('NeedsAttentionInspectorContent', () => {
   });
 
   it('renders the typed reason and opens the first related cognition without raw JSON', async () => {
-    await act(async () => root.render(
-      <MemoryRouter initialEntries={['/system?inspect=needs-attention&issueId=issue-1']}>
-        <InspectorProvider>
-          <NeedsAttentionInspectorContent
-            issue={{
-              issueId: 'issue-1',
-              code: 'COGNITION_QUALITY_FINDING',
-              objectKey: 'finding-1',
-              detail: '1:condition-digest-must-not-render',
-              target: {
-                kind: 'COGNITION_QUALITY_FINDING',
-                findingVersion: 1,
-                findingKind: 'UNRESOLVED_CONFLICT',
-                objectKind: 'RELATION',
-                objectId: 'relation-1',
-                cognitionIds: ['cognition-1'],
-              },
-              activeFromMs: 0,
-              updatedAtMs: 1,
-            }}
-            locale="en"
-            onDismissed={vi.fn()}
-          />
-          <CurrentLocation />
-        </InspectorProvider>
-      </MemoryRouter>,
-    ));
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/system?inspect=needs-attention&issueId=issue-1']}>
+          <InspectorProvider>
+            <NeedsAttentionInspectorContent
+              issue={{
+                issueId: 'issue-1',
+                code: 'COGNITION_QUALITY_FINDING',
+                objectKey: 'finding-1',
+                detail: '1:condition-digest-must-not-render',
+                target: {
+                  kind: 'COGNITION_QUALITY_FINDING',
+                  findingVersion: 1,
+                  findingKind: 'UNRESOLVED_CONFLICT',
+                  objectKind: 'RELATION',
+                  objectId: 'relation-1',
+                  cognitionIds: ['cognition-1'],
+                },
+                activeFromMs: 0,
+                updatedAtMs: 1,
+              }}
+              locale="en"
+              onDismissed={vi.fn()}
+            />
+            <CurrentLocation />
+          </InspectorProvider>
+        </MemoryRouter>,
+      ),
+    );
 
     expect(container.textContent).toContain('Unresolved cognition conflict');
     expect(container.textContent).toContain('Cognition relation relation-1');
     expect(container.textContent).not.toContain('condition-digest');
-    const open = [...container.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Open related cognition');
+    const open = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Open related cognition');
     expect(open).toBeDefined();
 
     await act(async () => open?.click());
-    expect(container.querySelector('output')?.getAttribute('data-location'))
-      .toBe('/hive?inspect=cognition&cognitionId=cognition-1');
+    expect(container.querySelector('output')?.getAttribute('data-location')).toBe('/hive?inspect=cognition&cognitionId=cognition-1');
   });
 });

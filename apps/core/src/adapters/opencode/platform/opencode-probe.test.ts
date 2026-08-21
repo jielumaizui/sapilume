@@ -23,10 +23,12 @@ describe('OpenCodeInstallationProbe', () => {
     mkdirSync(plugins);
     writeFileSync(join(plugins, OPENCODE_INSTALLATION_ID_FILENAME), '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
 
-    await expect(new OpenCodeInstallationProbe(1_000, {
-      pluginDir: plugins,
-      versionRunner: async () => ({ output: 'OpenCode 1.18.18\n', error: null }),
-    }).probeOpenCode()).resolves.toEqual({
+    await expect(
+      new OpenCodeInstallationProbe(1_000, {
+        pluginDir: plugins,
+        versionRunner: async () => ({ output: 'OpenCode 1.18.18\n', error: null }),
+      }).probeOpenCode(),
+    ).resolves.toEqual({
       cli: { version: '1.18.18', error: null },
       installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
       installationIdError: null,
@@ -55,10 +57,12 @@ describe('OpenCodeInstallationProbe', () => {
     writeFileSync(outside, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
     symlinkSync(outside, join(plugins, OPENCODE_INSTALLATION_ID_FILENAME));
 
-    await expect(new OpenCodeInstallationProbe(1_000, {
-      pluginDir: plugins,
-      versionRunner: async () => ({ output: '1.18.18\n', error: null }),
-    }).probeOpenCode()).resolves.toMatchObject({
+    await expect(
+      new OpenCodeInstallationProbe(1_000, {
+        pluginDir: plugins,
+        versionRunner: async () => ({ output: '1.18.18\n', error: null }),
+      }).probeOpenCode(),
+    ).resolves.toMatchObject({
       installationId: null,
       installationIdError: 'Sapilume OpenCode installation identity is not a regular file',
     });
@@ -73,10 +77,12 @@ describe('OpenCodeInstallationProbe', () => {
     const linkedConfig = join(container, 'opencode-link');
     symlinkSync(realConfig, linkedConfig, process.platform === 'win32' ? 'junction' : 'dir');
 
-    await expect(new OpenCodeInstallationProbe(1_000, {
-      pluginDir: join(linkedConfig, 'plugins'),
-      versionRunner: async () => ({ output: '1.18.18\n', error: null }),
-    }).probeOpenCode()).resolves.toMatchObject({
+    await expect(
+      new OpenCodeInstallationProbe(1_000, {
+        pluginDir: join(linkedConfig, 'plugins'),
+        versionRunner: async () => ({ output: '1.18.18\n', error: null }),
+      }).probeOpenCode(),
+    ).resolves.toMatchObject({
       installationId: null,
       installationIdError: 'OpenCode plugin directory is not a real directory',
     });

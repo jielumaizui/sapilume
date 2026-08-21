@@ -7,11 +7,7 @@ import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteAgentRuntimeRepository } from './agent-runtime-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import {
-  ContextDeadlineExceeded,
-  ContextSelectionUnavailable,
-  type ContextPort,
-} from '../../modules/context/context-contract.js';
+import { ContextDeadlineExceeded, ContextSelectionUnavailable, type ContextPort } from '../../modules/context/context-contract.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
 const directories: string[] = [];
@@ -33,81 +29,86 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
 
-    const delivered = repository.insertRunWithDelivery({
-      runId: 'run-1',
-      turnId: 'turn-1',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      contextPermissionGeneration: 2,
-      deletionGenerationObserved: 0,
-      observability: 'OBSERVABLE',
-      state: 'OPEN',
-    }, {
-      outcome: 'INDEX_STALE',
-      contextPackIdentity: null,
-      durationMs: 7,
-      content: null,
-    }, () => undefined);
+    const delivered = repository.insertRunWithDelivery(
+      {
+        runId: 'run-1',
+        turnId: 'turn-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        contextPermissionGeneration: 2,
+        deletionGenerationObserved: 0,
+        observability: 'OBSERVABLE',
+        state: 'OPEN',
+      },
+      {
+        outcome: 'INDEX_STALE',
+        contextPackIdentity: null,
+        durationMs: 7,
+        content: null,
+      },
+      () => undefined,
+    );
 
     expect(delivered).toMatchObject({
       record: { runId: 'run-1', turnId: 'turn-1' },
       delivery: { outcome: 'INDEX_STALE', contextPackIdentity: null },
     });
-    expect(new AgentRuntime(
-      repository,
-      new DeterministicContextPort('context'),
-      1_500,
-    ).requestRunStop('run-1')).toEqual({
+    expect(new AgentRuntime(repository, new DeterministicContextPort('context'), 1_500).requestRunStop('run-1')).toEqual({
       outcome: 'UNSUPPORTED_BY_CONNECTOR',
-      detail:
-        "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
+      detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     });
     expect(repository.findRunById('run-1')?.runStopResult).toBe('UNSUPPORTED_BY_CONNECTOR');
-    expect(repository.listOpenRuns(10)).toEqual([{
-      ...delivered.record,
-      runStopResult: 'UNSUPPORTED_BY_CONNECTOR',
-    }]);
+    expect(repository.listOpenRuns(10)).toEqual([
+      {
+        ...delivered.record,
+        runStopResult: 'UNSUPPORTED_BY_CONNECTOR',
+      },
+    ]);
     for (let index = 2; index <= 102; index += 1) {
-      repository.insertRunWithDelivery({
-        runId: `run-${index}`,
-        turnId: `turn-${index}`,
+      repository.insertRunWithDelivery(
+        {
+          runId: `run-${index}`,
+          turnId: `turn-${index}`,
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          agentSessionGeneration: 1,
+          nativeSessionId: index === 102 ? 'session-current' : `session-${index}`,
+          nativeTurnId: `native-turn-${index}`,
+          contextPermissionGeneration: 2,
+          deletionGenerationObserved: 0,
+          observability: 'OBSERVABLE',
+          state: 'OPEN',
+        },
+        {
+          outcome: 'INDEX_STALE',
+          contextPackIdentity: null,
+          durationMs: 1,
+          content: null,
+        },
+        () => undefined,
+      );
+    }
+    expect(
+      repository.findLatestOpenRunForSession({
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         agentSessionGeneration: 1,
-        nativeSessionId: index === 102 ? 'session-current' : `session-${index}`,
-        nativeTurnId: `native-turn-${index}`,
-        contextPermissionGeneration: 2,
-        deletionGenerationObserved: 0,
-        observability: 'OBSERVABLE',
-        state: 'OPEN',
-      }, {
-        outcome: 'INDEX_STALE',
-        contextPackIdentity: null,
-        durationMs: 1,
-        content: null,
-      }, () => undefined);
-    }
-    expect(repository.findLatestOpenRunForSession({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-current',
-    })?.runId).toBe('run-102');
-    expect(repository.deleteRunsForAgentOutsideSession({
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      activeNativeSessionIds: ['session-current'],
-    })).toBe(101);
-    expect(database.get<{ count: number }>(
-      'SELECT count(*) AS count FROM ar_run_coordination_records',
-    )?.count).toBe(1);
-    expect(database.get<{ count: number }>(
-      'SELECT count(*) AS count FROM ar_context_delivery_results',
-    )?.count).toBe(1);
+        nativeSessionId: 'session-current',
+      })?.runId,
+    ).toBe('run-102');
+    expect(
+      repository.deleteRunsForAgentOutsideSession({
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        activeNativeSessionIds: ['session-current'],
+      }),
+    ).toBe(101);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_context_delivery_results')?.count).toBe(1);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
   });
 
@@ -121,32 +122,34 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
 
-    repository.insertRunWithDelivery({
-      runId: 'context-run-1',
-      turnId: 'context-turn-without-source-capture',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      contextPermissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      observability: 'OBSERVABLE',
-      state: 'OPEN',
-    }, {
-      outcome: 'INDEX_STALE',
-      contextPackIdentity: null,
-      durationMs: 1,
-      content: null,
-    }, () => undefined);
+    repository.insertRunWithDelivery(
+      {
+        runId: 'context-run-1',
+        turnId: 'context-turn-without-source-capture',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        observability: 'OBSERVABLE',
+        state: 'OPEN',
+      },
+      {
+        outcome: 'INDEX_STALE',
+        contextPackIdentity: null,
+        durationMs: 1,
+        content: null,
+      },
+      () => undefined,
+    );
 
     expect(repository.findRunByTurnId('context-turn-without-source-capture')).toMatchObject({
       runId: 'context-run-1',
       turnId: 'context-turn-without-source-capture',
     });
-    expect(database.get<{ count: number }>(
-      'SELECT count(*) AS count FROM se_connector_turns',
-    )?.count).toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_connector_turns')?.count).toBe(0);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
   });
 
@@ -160,33 +163,35 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const repository = new SqliteAgentRuntimeRepository(database);
 
-    expect(() => repository.insertRunWithDelivery({
-      runId: 'rejected-run',
-      turnId: 'rejected-turn',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      contextPermissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      observability: 'OBSERVABLE',
-      state: 'OPEN',
-    }, {
-      outcome: 'UNAVAILABLE',
-      contextPackIdentity: null,
-      durationMs: 1,
-      content: null,
-    }, () => {
-      throw new Error('SESSION_CLOSED');
-    })).toThrow('SESSION_CLOSED');
+    expect(() =>
+      repository.insertRunWithDelivery(
+        {
+          runId: 'rejected-run',
+          turnId: 'rejected-turn',
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          agentSessionGeneration: 1,
+          nativeSessionId: 'session-1',
+          nativeTurnId: 'native-turn-1',
+          contextPermissionGeneration: 1,
+          deletionGenerationObserved: 0,
+          observability: 'OBSERVABLE',
+          state: 'OPEN',
+        },
+        {
+          outcome: 'UNAVAILABLE',
+          contextPackIdentity: null,
+          durationMs: 1,
+          content: null,
+        },
+        () => {
+          throw new Error('SESSION_CLOSED');
+        },
+      ),
+    ).toThrow('SESSION_CLOSED');
 
-    expect(database.get<{ count: number }>(
-      'SELECT count(*) AS count FROM ar_run_coordination_records',
-    )?.count).toBe(0);
-    expect(database.get<{ count: number }>(
-      'SELECT count(*) AS count FROM ar_context_delivery_results',
-    )?.count).toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_context_delivery_results')?.count).toBe(0);
   });
 
   it('keeps worker failure as UNAVAILABLE and true deadline as transient TIMEOUT', async () => {
@@ -204,7 +209,9 @@ describe('global AgentRuntime repository', () => {
         preparedSignal = request.signal;
         return deterministic.prepare(request);
       },
-      commit: () => { throw new ContextDeadlineExceeded(); },
+      commit: () => {
+        throw new ContextDeadlineExceeded();
+      },
       readFrozen: (input) => deterministic.readFrozen(input),
       explanationSummary: (input) => deterministic.explanationSummary(input),
       explain: () => null,
@@ -213,27 +220,26 @@ describe('global AgentRuntime repository', () => {
       evidenceAnswerQualificationStatus: () => deterministic.evidenceAnswerQualificationStatus(),
       close: () => Promise.resolve(),
     };
-    const runtime = new AgentRuntime(
-      new SqliteAgentRuntimeRepository(database),
-      deadlineContext,
-      1_500,
-    );
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), deadlineContext, 1_500);
 
     const signal = new AbortController().signal;
-    const result = await runtime.beginTurnAndDeliverContext({
-      turnId: 'timeout-turn',
-      userId: 'user-1',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-1',
-      contextPermissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      taskText: 'deadline test',
-      currentCwd: null,
-      signal,
-    }, () => 'ALLOWED');
+    const result = await runtime.beginTurnAndDeliverContext(
+      {
+        turnId: 'timeout-turn',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        taskText: 'deadline test',
+        currentCwd: null,
+        signal,
+      },
+      () => 'ALLOWED',
+    );
 
     expect(result).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
     expect(preparedSignal).toBe(signal);
@@ -242,58 +248,49 @@ describe('global AgentRuntime repository', () => {
       prepare: () => Promise.reject(new ContextSelectionUnavailable()),
       commit: (prepared, committer) => committer(prepared),
     };
-    const unavailableResult = await new AgentRuntime(
-      new SqliteAgentRuntimeRepository(database),
-      unavailableContext,
-      1_500,
-    ).beginTurnAndDeliverContext({
-      turnId: 'unavailable-turn',
-      userId: 'user-1',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-unavailable',
-      contextPermissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      taskText: 'worker fault test',
-      currentCwd: null,
-      signal: new AbortController().signal,
-    }, () => 'ALLOWED');
+    const unavailableResult = await new AgentRuntime(new SqliteAgentRuntimeRepository(database), unavailableContext, 1_500).beginTurnAndDeliverContext(
+      {
+        turnId: 'unavailable-turn',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-unavailable',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        taskText: 'worker fault test',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
     expect(unavailableResult).toMatchObject({
       delivery: { outcome: 'UNAVAILABLE', contextPackIdentity: null },
     });
-    const noPackResult = await new AgentRuntime(
-      new SqliteAgentRuntimeRepository(database),
-      unavailableContext,
-      0,
-    ).beginTurnAndDeliverContext({
-      turnId: 'timeout-no-pack-turn',
-      userId: 'user-1',
-      agentRegistrationId: 'agent-1',
-      connectorInstallationId: 'installation-1',
-      agentSessionGeneration: 1,
-      nativeSessionId: 'session-1',
-      nativeTurnId: 'native-turn-2',
-      contextPermissionGeneration: 1,
-      deletionGenerationObserved: 0,
-      taskText: 'no-pack deadline test',
-      currentCwd: null,
-      signal: new AbortController().signal,
-    }, () => 'ALLOWED');
+    const noPackResult = await new AgentRuntime(new SqliteAgentRuntimeRepository(database), unavailableContext, 0).beginTurnAndDeliverContext(
+      {
+        turnId: 'timeout-no-pack-turn',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-2',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        taskText: 'no-pack deadline test',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
     expect(noPackResult).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
-    for (const table of [
-      'ct_context_packs',
-    ]) {
-      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count)
-        .toBe(0);
+    for (const table of ['ct_context_packs']) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
     }
-    expect(database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
-    )?.count).toBe(1);
-    expect(database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_context_delivery_results',
-    )?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')?.count).toBe(1);
   });
 
   it('shares one terminal resolution for concurrent requests of the same turn', async () => {
@@ -306,7 +303,9 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const deterministic = new DeterministicContextPort('shared context');
     let releasePrepare!: () => void;
-    const gate = new Promise<void>((resolve) => { releasePrepare = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
     let prepareCalls = 0;
     const context: ContextPort = {
       prepare: async (request) => {
@@ -346,8 +345,6 @@ describe('global AgentRuntime repository', () => {
 
     expect(prepareCalls).toBe(1);
     expect(replay).toEqual(winner);
-    expect(database.get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM ar_run_coordination_records',
-    )?.count).toBe(1);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
   });
 });

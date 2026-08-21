@@ -25,13 +25,7 @@ import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-
  * F1-05.
  */
 
-export const CognitionModelSpanRoleSchema = z.enum([
-  'USER',
-  'AGENT_GENERATED',
-  'DOCUMENT',
-  'OBSERVATION',
-  'COMMAND',
-]);
+export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']);
 export type CognitionModelSpanRole = z.infer<typeof CognitionModelSpanRoleSchema>;
 
 /**
@@ -49,13 +43,7 @@ export const CognitionModelEvidenceTimeSchema = z
   .strict();
 export type CognitionModelEvidenceTime = z.infer<typeof CognitionModelEvidenceTimeSchema>;
 
-export const CognitionModelTriggerKindSchema = z.enum([
-  'EXPLICIT_COMMAND',
-  'AUTOMATIC_WINDOW',
-  'CONSOLIDATION',
-  'USER_REVISION',
-  'PROFILE_SMOKE',
-]);
+export const CognitionModelTriggerKindSchema = z.enum(['EXPLICIT_COMMAND', 'AUTOMATIC_WINDOW', 'CONSOLIDATION', 'USER_REVISION', 'PROFILE_SMOKE']);
 export type CognitionModelTriggerKind = z.infer<typeof CognitionModelTriggerKindSchema>;
 
 /** One explicitly listed EvidenceSpan the model may reference. */
@@ -118,9 +106,7 @@ export const COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS = 8;
 export const COGNITION_MODEL_OUTPUT_MAX_REFERENCES = 16;
 export const COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS = 2000;
 export const COGNITION_WINDOW_REASON_CODE_PATTERN = '^[A-Z][A-Z0-9_]{0,127}$';
-export const CognitionWindowReasonCodeSchema = z.string().regex(
-  new RegExp(COGNITION_WINDOW_REASON_CODE_PATTERN),
-);
+export const CognitionWindowReasonCodeSchema = z.string().regex(new RegExp(COGNITION_WINDOW_REASON_CODE_PATTERN));
 
 export const COGNITION_WINDOW_REVISIT_TRIGGERS = [
   'NEXT_COMPLETE_TURN',
@@ -130,44 +116,44 @@ export const COGNITION_WINDOW_REVISIT_TRIGGERS = [
   'PROCESSOR_CHANGE',
   'USER_REQUEST',
 ] as const;
-export const CognitionWindowRevisitTriggerSchema = z.enum(
-  COGNITION_WINDOW_REVISIT_TRIGGERS,
-);
-export type CognitionWindowRevisitTrigger = z.infer<
-  typeof CognitionWindowRevisitTriggerSchema
->;
+export const CognitionWindowRevisitTriggerSchema = z.enum(COGNITION_WINDOW_REVISIT_TRIGGERS);
+export type CognitionWindowRevisitTrigger = z.infer<typeof CognitionWindowRevisitTriggerSchema>;
 
 export const CognitionWindowContentResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('PROPOSED') }).strict(),
-  z.object({
-    kind: z.literal('EVIDENCE_ONLY'),
-    reasonCode: CognitionWindowReasonCodeSchema,
-  }).strict(),
-  z.object({
-    kind: z.literal('NO_DURABLE_VALUE'),
-    reasonCode: CognitionWindowReasonCodeSchema,
-  }).strict(),
-  z.object({
-    kind: z.literal('DEFERRED'),
-    reasonCode: CognitionWindowReasonCodeSchema,
-    revisitTrigger: CognitionWindowRevisitTriggerSchema,
-  }).strict(),
-  z.object({
-    kind: z.literal('COVERED_NO_CANDIDATE'),
-    reasonCode: CognitionWindowReasonCodeSchema,
-  }).strict(),
+  z
+    .object({
+      kind: z.literal('EVIDENCE_ONLY'),
+      reasonCode: CognitionWindowReasonCodeSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('NO_DURABLE_VALUE'),
+      reasonCode: CognitionWindowReasonCodeSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('DEFERRED'),
+      reasonCode: CognitionWindowReasonCodeSchema,
+      revisitTrigger: CognitionWindowRevisitTriggerSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('COVERED_NO_CANDIDATE'),
+      reasonCode: CognitionWindowReasonCodeSchema,
+    })
+    .strict(),
 ]);
-export type CognitionWindowContentResult = z.infer<
-  typeof CognitionWindowContentResultSchema
->;
+export type CognitionWindowContentResult = z.infer<typeof CognitionWindowContentResultSchema>;
 
 export const CognitionWindowBoundaryReviewSchema = z
   .object({
     decision: z.enum(['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT']),
     reasonCode: CognitionWindowReasonCodeSchema,
-    openClaimSpanIds: z
-      .array(z.string().min(1))
-      .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
+    openClaimSpanIds: z.array(z.string().min(1)).max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
     revisitTrigger: CognitionWindowRevisitTriggerSchema.nullable(),
   })
   .strict()
@@ -179,7 +165,7 @@ export const CognitionWindowBoundaryReviewSchema = z
         message: 'WAIT_FOR_CONTEXT must carry exactly one revisit trigger',
       });
     }
-    if (waiting !== (review.openClaimSpanIds.length > 0)) {
+    if (waiting !== review.openClaimSpanIds.length > 0) {
       context.addIssue({
         code: 'custom',
         message: 'WAIT_FOR_CONTEXT must name one or more open claim spans',
@@ -192,9 +178,7 @@ export const CognitionWindowBoundaryReviewSchema = z
       });
     }
   });
-export type CognitionWindowBoundaryReview = z.infer<
-  typeof CognitionWindowBoundaryReviewSchema
->;
+export type CognitionWindowBoundaryReview = z.infer<typeof CognitionWindowBoundaryReviewSchema>;
 
 /**
  * One structured candidate the model returned. Applicability and
@@ -207,10 +191,7 @@ export const CognitionInterpretationSchema = z
   .object({
     statement: z.string().min(1).max(COGNITION_MODEL_OUTPUT_MAX_STATEMENT_CHARS),
     type: ProposedCognitionTypeSchema,
-    targetSpanIds: z
-      .array(z.string().min(1))
-      .min(1)
-      .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
+    targetSpanIds: z.array(z.string().min(1)).min(1).max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
     sourceRevisionIds: z.array(z.string().min(1)).max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES),
     applicability: ApplicabilityProfileSchema,
     allowedInfluence: z.array(AllowedInfluenceSchema).min(1).max(ALLOWED_INFLUENCES.length),
@@ -218,21 +199,22 @@ export const CognitionInterpretationSchema = z
     assertionStatus: CognitionAssertionStatusSchema,
     confidence: z.number().min(0).max(1),
     rationaleSummary: z.string().max(512),
-    relations: z.array(CognitionRelationJudgmentSchema).max(8).superRefine((relations, context) => {
-      const ids = relations.map((relation) => relation.revisionId);
-      if (new Set(ids).size !== ids.length) {
-        context.addIssue({ code: 'custom', message: 'relation revision references must be unique' });
-      }
-    }),
+    relations: z
+      .array(CognitionRelationJudgmentSchema)
+      .max(8)
+      .superRefine((relations, context) => {
+        const ids = relations.map((relation) => relation.revisionId);
+        if (new Set(ids).size !== ids.length) {
+          context.addIssue({ code: 'custom', message: 'relation revision references must be unique' });
+        }
+      }),
   })
   .strict();
 export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSchema>;
 
 export const CognitionInterpretationBatchSchema = z
   .object({
-    interpretations: z
-      .array(CognitionInterpretationSchema)
-      .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
+    interpretations: z.array(CognitionInterpretationSchema).max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
     windowContentResult: CognitionWindowContentResultSchema.nullable().optional(),
     windowBoundaryReview: CognitionWindowBoundaryReviewSchema.nullable().optional(),
     consolidationJudgment: CognitionConsolidationJudgmentSchema.nullable().optional(),
@@ -252,10 +234,7 @@ export interface CognitionModelResult {
 }
 
 export interface CognitionModelPort {
-  interpret(
-    request: CognitionModelRequest,
-    options: CognitionModelCallOptions,
-  ): Promise<CognitionModelResult>;
+  interpret(request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<CognitionModelResult>;
 }
 
 /**
@@ -268,11 +247,7 @@ export interface CognitionModelPort {
 export const COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET = 3;
 export const COGNITION_MODEL_MAX_STRUCTURED_REPAIRS = 1;
 
-export type CognitionModelTransientCode =
-  | 'MODEL_REQUEST_TIMEOUT'
-  | 'MODEL_NETWORK_TRANSIENT'
-  | 'MODEL_HTTP_TRANSIENT'
-  | 'MODEL_CREDENTIAL_UNAVAILABLE';
+export type CognitionModelTransientCode = 'MODEL_REQUEST_TIMEOUT' | 'MODEL_NETWORK_TRANSIENT' | 'MODEL_HTTP_TRANSIENT' | 'MODEL_CREDENTIAL_UNAVAILABLE';
 
 /** Bounded transient failure (429/408/5xx/network/timeout): the operation owner may retry later. */
 export class CognitionModelTransientFailure extends Error {
@@ -345,8 +320,7 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
           capturedAtMs: 1_700_000_000_000,
           receivedAtMs: 1_700_000_000_000,
         },
-        bodyText:
-          'Sapilume synthetic smoke marker alpha: remember that the test orchard has three trees.',
+        bodyText: 'Sapilume synthetic smoke marker alpha: remember that the test orchard has three trees.',
       },
       {
         spanId: PROFILE_SMOKE_SPAN_IDS[1],
@@ -357,8 +331,7 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
           capturedAtMs: 1_700_000_000_000,
           receivedAtMs: 1_700_000_000_000,
         },
-        bodyText:
-          'Sapilume synthetic smoke marker beta: noted, the orchard count will be treated as a candidate fact.',
+        bodyText: 'Sapilume synthetic smoke marker beta: noted, the orchard count will be treated as a candidate fact.',
       },
     ],
     candidateRevisions: [],

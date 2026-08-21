@@ -1,10 +1,6 @@
 import { type RefObject, useEffect, useRef } from 'react';
 import type { GardenGrowthKey } from './garden-growth';
-import {
-  mountGardenCanvas,
-  type GardenCanvasController,
-  type GardenCanvasState,
-} from './garden-canvas-renderer';
+import { mountGardenCanvas, type GardenCanvasController, type GardenCanvasState } from './garden-canvas-renderer';
 import styles from './garden.module.css';
 
 export function GardenCanvas({

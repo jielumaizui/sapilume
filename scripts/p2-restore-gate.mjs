@@ -36,9 +36,16 @@ function runTests(runtime) {
     () => checked('--test', 'scripts/check-p2-restore-schema-classification.test.mjs'),
     () => checked('scripts/check-p2-restore-schema-classification.mjs'),
     () => pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...RESTORE_TEST_FILES),
-    () => pnpm('--filter', '@sapilume/control-center', 'exec', 'vitest', 'run',
-      'src/features/portable-archive/PortableArchivePanel.test.tsx',
-      'src/features/portable-archive/PortableArchivePanel.restore.test.tsx'),
+    () =>
+      pnpm(
+        '--filter',
+        '@sapilume/control-center',
+        'exec',
+        'vitest',
+        'run',
+        'src/features/portable-archive/PortableArchivePanel.test.tsx',
+        'src/features/portable-archive/PortableArchivePanel.restore.test.tsx',
+      ),
     () => pnpm('exec', 'playwright', 'test', 'tests/e2e/p2-portable-restore.spec.ts', '--workers=1'),
     () => checked(join(REPOSITORY_ROOT, 'scripts', 'check-p2-restore-mutations.mjs')),
   ].every((step) => step());
@@ -46,9 +53,10 @@ function runTests(runtime) {
 
 function runPerformance(runtime) {
   const { pnpm } = runtime;
-  return pnpm('--filter', '@sapilume/core', 'build')
-    && pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run',
-      '--config', 'vitest.performance.config.ts', 'performance/p2-portable-restore.test.ts');
+  return (
+    pnpm('build') &&
+    pnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.performance.config.ts', 'performance/p2-portable-restore.test.ts')
+  );
 }
 
 function main() {

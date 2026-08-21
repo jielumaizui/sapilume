@@ -22,14 +22,7 @@ describe('FileCodexPluginProbe', () => {
   }
 
   function writeCache(version: string): string {
-    const pluginDir = join(
-      codexHome,
-      'plugins',
-      'cache',
-      'sapilume-local',
-      'sapilume',
-      version,
-    );
+    const pluginDir = join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume', version);
     mkdirSync(join(pluginDir, '.codex-plugin'), { recursive: true });
     writeFileSync(
       join(pluginDir, '.codex-plugin', 'plugin.json'),
@@ -160,10 +153,7 @@ enabled = true
   });
 
   it('reports an empty or malformed cache directory as a present leftover', async () => {
-    mkdirSync(
-      join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'),
-      { recursive: true },
-    );
+    mkdirSync(join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume'), { recursive: true });
 
     const status = await probe();
     expect(status).toMatchObject({
@@ -199,10 +189,7 @@ enabled = true
   it('treats a missing or changed Hook definition as a damaged installation', async () => {
     writeConfig(CONFIG_INSTALLED);
     const pluginDir = writeCache('0.1.0');
-    writeFileSync(
-      join(pluginDir, 'hooks', 'hooks.json'),
-      JSON.stringify({ hooks: { SessionStart: [] } }),
-    );
+    writeFileSync(join(pluginDir, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { SessionStart: [] } }));
 
     const status = await probe();
 
@@ -233,14 +220,10 @@ enabled = true
   });
 
   it('fails closed on malformed or duplicate keys in the owned TOML sections', async () => {
-    writeConfig(
-      `${CONFIG_INSTALLED}\n[plugins."sapilume@sapilume-local"]\nenabled = true\n`,
-    );
+    writeConfig(`${CONFIG_INSTALLED}\n[plugins."sapilume@sapilume-local"]\nenabled = true\n`);
     expect((await probe()).error).toContain('duplicate Codex TOML section');
 
-    writeConfig(
-      CONFIG_INSTALLED.replace('enabled = true', 'enabled = true\nenabled = false'),
-    );
+    writeConfig(CONFIG_INSTALLED.replace('enabled = true', 'enabled = true\nenabled = false'));
     expect((await probe()).error).toContain('duplicate Codex TOML key');
 
     writeConfig(CONFIG_INSTALLED.replace('enabled = true', 'enabled = [true]'));

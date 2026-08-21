@@ -1,13 +1,5 @@
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
-import type {
-  CognitionQualityClaim,
-  CognitionQualityRepository,
-  CognitionQualityView,
-} from './cognition-quality-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import type { CognitionQualityClaim, CognitionQualityRepository, CognitionQualityView } from './cognition-quality-contract.js';
 import { cognitionFreshness } from './cognition-quality-contract.js';
 
 const QUALITY_VIEW_FINDING_LIMIT = 100;
@@ -25,10 +17,12 @@ export class CognitionQuality implements OwnerWorkParticipant {
   readonly participantId = 'cognition-quality';
   readonly lane = 'MAINTENANCE' as const;
 
-  constructor(private readonly dependencies: {
-    repository: CognitionQualityRepository;
-    claimLeaseMs: number;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      repository: CognitionQualityRepository;
+      claimLeaseMs: number;
+    },
+  ) {}
 
   claimDue(nowMs: number, limit: number): readonly CognitionQualityClaim[] {
     if (limit < 1) return [];
@@ -49,11 +43,7 @@ export class CognitionQuality implements OwnerWorkParticipant {
 
   failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {
     this.requireClaim(claim);
-    if (!this.dependencies.repository.fail(
-      claim.claimToken,
-      Date.now(),
-      failure.errorCode,
-    )) throw new CognitionQualityWorkInvariantViolation();
+    if (!this.dependencies.repository.fail(claim.claimToken, Date.now(), failure.errorCode)) throw new CognitionQualityWorkInvariantViolation();
   }
 
   recoverExpiredClaims(nowMs: number): number {
@@ -61,10 +51,7 @@ export class CognitionQuality implements OwnerWorkParticipant {
   }
 
   inspectCognition(cognitionId: string, evaluatedAtMs = Date.now()): CognitionQualityView {
-    const summary = this.dependencies.repository.inspectCognition(
-      cognitionId,
-      QUALITY_VIEW_FINDING_LIMIT,
-    );
+    const summary = this.dependencies.repository.inspectCognition(cognitionId, QUALITY_VIEW_FINDING_LIMIT);
     return {
       freshness: cognitionFreshness(summary, evaluatedAtMs),
       findings: summary.findings,

@@ -16,11 +16,7 @@ import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../user-control/user-control.js';
 import { CODEX_AGENT_TYPE } from '../user-control/agent-catalog.js';
 import { SourceEvidence } from './source-evidence.js';
-import {
-  SourceConnectorCaptureWork,
-  SourceConnectorWorkInvariantViolation,
-  type SourceConnectorTerminalFailure,
-} from './source-connector-capture-work.js';
+import { SourceConnectorCaptureWork, SourceConnectorWorkInvariantViolation, type SourceConnectorTerminalFailure } from './source-connector-capture-work.js';
 
 describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
   let directory: string;
@@ -47,32 +43,34 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
 
   function accept(label: string) {
     const payload = `payload-${label}`;
-    const accepted = sourceEvidence.connectorCapture.accept({
-      agentRegistrationId,
-      connectorInstallationId: 'installation-1',
-      nativeSessionId: 'session-1',
-      nativeTurnId: `native-turn-${label}`,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: `bridge-${label}`,
-      agentSessionGeneration: 1,
-      permissionGeneration: 2,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256: `sha256:${createHash('sha256').update(payload).digest('hex')}`,
-      payload,
-      cwdHint: null,
-      occurredAtMs: null,
-      capturedAtMs: 1,
-    }, { maxPendingEvents: 100, maxPendingPayloadBytes: 100_000 });
+    const accepted = sourceEvidence.connectorCapture.accept(
+      {
+        agentRegistrationId,
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: `native-turn-${label}`,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        origin: 'LIVE',
+        bridgeRequestId: `bridge-${label}`,
+        agentSessionGeneration: 1,
+        permissionGeneration: 2,
+        deletionGenerationObserved: 0,
+        stopCycle: null,
+        stopHookActive: null,
+        payloadSha256: `sha256:${createHash('sha256').update(payload).digest('hex')}`,
+        payload,
+        cwdHint: null,
+        occurredAtMs: null,
+        capturedAtMs: 1,
+      },
+      { maxPendingEvents: 100, maxPendingPayloadBytes: 100_000 },
+    );
     if (accepted.inboxId === null) throw new Error('accepted work has no inbox id');
     return { inboxId: accepted.inboxId, payload };
   }
 
   function participant(
-    drain: (input: { inboxId: string; claimToken: string }) =>
-      'committed' | 'discarded' | 'failed-corrupt',
+    drain: (input: { inboxId: string; claimToken: string }) => 'committed' | 'discarded' | 'failed-corrupt',
     onTerminalFailure: (failure: SourceConnectorTerminalFailure) => void = () => undefined,
     onTerminalPurge: () => void = () => undefined,
     terminalReceiptRetentionMs = 24 * 60 * 60 * 1_000,
@@ -95,9 +93,7 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const claims = work.claimDue(Date.now(), 10);
 
     expect(claims).toHaveLength(1);
-    expect(Object.keys(claims[0] as object).sort()).toEqual(
-      ['claimToken', 'deadlineMs', 'leaseUntilMs', 'ownerId', 'workId'].sort(),
-    );
+    expect(Object.keys(claims[0] as object).sort()).toEqual(['claimToken', 'deadlineMs', 'leaseUntilMs', 'ownerId', 'workId'].sort());
     expect(claims[0]).toMatchObject({ ownerId: 'source-connector-capture', workId: row.inboxId });
     expect(sourceEvidence.connectorCapture.inbox(row.inboxId)?.status).toBe('running');
   });
@@ -126,16 +122,16 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
     const work = participant(() => 'committed');
     const [claim] = work.claimDue(Date.now(), 10);
 
-    await expect(
-      work.executeClaim(claim as OwnerWorkClaim, new AbortController().signal),
-    ).rejects.toBeInstanceOf(SourceConnectorWorkInvariantViolation);
+    await expect(work.executeClaim(claim as OwnerWorkClaim, new AbortController().signal)).rejects.toBeInstanceOf(SourceConnectorWorkInvariantViolation);
   });
 
   it('retries once, then terminally fails and clears the only durable payload', async () => {
     const row = accept('four');
     const terminal: SourceConnectorTerminalFailure[] = [];
     const work = participant(
-      () => { throw new Error('simulated persistent drain failure'); },
+      () => {
+        throw new Error('simulated persistent drain failure');
+      },
       (failure) => terminal.push(failure),
     );
     const signal = new AbortController().signal;
@@ -158,23 +154,21 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
       payload: null,
       lastErrorCode: 'Error',
     });
-    expect(terminal).toEqual([{
-      inboxId: row.inboxId,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      errorCode: 'Error',
-      attempts: 2,
-    }]);
+    expect(terminal).toEqual([
+      {
+        inboxId: row.inboxId,
+        eventKind: 'USER_PROMPT_SUBMITTED',
+        errorCode: 'Error',
+        attempts: 2,
+      },
+    ]);
   });
 
   it('does not let a stale failure overwrite a terminal owner transition', () => {
     const row = accept('five');
     const work = participant(() => 'committed');
     const [claim] = work.claimDue(Date.now(), 10);
-    sourceEvidence.connectorCapture.discard(
-      row.inboxId,
-      (claim as OwnerWorkClaim).claimToken,
-      'DELETED_GENERATION',
-    );
+    sourceEvidence.connectorCapture.discard(row.inboxId, (claim as OwnerWorkClaim).claimToken, 'DELETED_GENERATION');
 
     expect(() => work.failClaim(claim as OwnerWorkClaim, { errorCode: 'Error' })).not.toThrow();
     expect(sourceEvidence.connectorCapture.inbox(row.inboxId)).toMatchObject({
@@ -192,7 +186,9 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
         return 'discarded';
       },
       () => undefined,
-      () => { purges += 1; },
+      () => {
+        purges += 1;
+      },
       1,
     );
     const [claim] = work.claimDue(Date.now(), 10);

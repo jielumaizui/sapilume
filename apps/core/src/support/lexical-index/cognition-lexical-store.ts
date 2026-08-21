@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import type {
-  CognitionLexicalReceiptSink,
-  CognitionLexicalCandidateRef,
-  CognitionLexicalCandidateQuery,
-} from '../../modules/cognition/cognition-contract.js';
+import type { CognitionLexicalReceiptSink, CognitionLexicalCandidateRef, CognitionLexicalCandidateQuery } from '../../modules/cognition/cognition-contract.js';
 
 /** Rebuildable global FTS projection. It never decides cognition eligibility. */
 export class CognitionLexicalStoreCorrupt extends Error {
@@ -37,9 +33,7 @@ export interface LexicalProjectionStatus {
   readonly isCurrent: boolean;
 }
 
-const CandidateRowSchema = z
-  .object({ revision_id: z.string().min(1), cognition_id: z.string().min(1) })
-  .strict();
+const CandidateRowSchema = z.object({ revision_id: z.string().min(1), cognition_id: z.string().min(1) }).strict();
 
 function phraseQuery(text: string): string {
   return `"${text.replaceAll('"', '""')}"`;
@@ -80,35 +74,42 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): LexicalReceiptClaim[] {
-    const due = this.db.all<{ receipt_id: string }>(
-      `SELECT receipt_id FROM app_cognition_fts_work_receipts
-       WHERE status = 'pending' AND due_at_ms <= ?
-       ORDER BY owner_watermark, receipt_id LIMIT ?`,
-      nowMs,
-      limit,
-    );
-    const claims: LexicalReceiptClaim[] = [];
-    for (const { receipt_id: receiptId } of due) {
-      const claimToken = randomUUID();
+    return this.db.transaction(() => {
+      const due = this.db.all<{
+        receipt_id: string;
+        owner_object_id: string;
+        owner_watermark: number;
+        supersedes_revision_id: string | null;
+        attempt_count: number;
+      }>(
+        `SELECT receipt_id, owner_object_id, owner_watermark,
+                supersedes_revision_id, attempt_count
+         FROM app_cognition_fts_work_receipts
+         WHERE status = 'pending' AND due_at_ms <= ?
+         ORDER BY owner_watermark, receipt_id LIMIT ?`,
+        nowMs,
+        limit,
+      );
       const leaseUntilMs = nowMs + leaseMs;
-      const claimed = this.db.transaction(() => {
-        const changed = this.db.run(
-          `UPDATE app_cognition_fts_work_receipts
-           SET status = 'processing', claim_token = ?, lease_until_ms = ?
-           WHERE receipt_id = ? AND status = 'pending'`,
-          claimToken,
-          leaseUntilMs,
-          receiptId,
-        ).changes;
-        if (changed === 1) this.updateWatermark(nowMs, { pending: -1, processing: 1 });
-        return changed === 1;
-      });
-      if (!claimed) continue;
-      const claim = this.claimedReceipt(receiptId);
-      if (claim === null) throw new CognitionLexicalStoreCorrupt();
-      claims.push(claim);
-    }
-    return claims;
+      const claims = due.map((row) => ({
+        receiptId: row.receipt_id,
+        ownerWatermark: row.owner_watermark,
+        revisionId: row.owner_object_id,
+        supersedesRevisionId: row.supersedes_revision_id,
+        claimToken: randomUUID(),
+        leaseUntilMs,
+        attemptCount: row.attempt_count,
+      }));
+      const changed = this.db.runMany(
+        `UPDATE app_cognition_fts_work_receipts
+         SET status = 'processing', claim_token = ?, lease_until_ms = ?
+         WHERE receipt_id = ? AND status = 'pending'`,
+        claims.map((claim) => [claim.claimToken, claim.leaseUntilMs, claim.receiptId]),
+      );
+      if (changed !== claims.length) throw new CognitionLexicalStoreCorrupt();
+      if (changed > 0) this.updateWatermark(nowMs, { pending: -changed, processing: changed });
+      return claims;
+    });
   }
 
   claimedReceipt(receiptId: string): LexicalReceiptClaim | null {
@@ -143,13 +144,15 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   }
 
   renewClaim(receiptId: string, claimToken: string, leaseUntilMs: number): boolean {
-    return this.db.run(
-      `UPDATE app_cognition_fts_work_receipts SET lease_until_ms = ?
+    return (
+      this.db.run(
+        `UPDATE app_cognition_fts_work_receipts SET lease_until_ms = ?
        WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'`,
-      leaseUntilMs,
-      receiptId,
-      claimToken,
-    ).changes === 1;
+        leaseUntilMs,
+        receiptId,
+        claimToken,
+      ).changes === 1
+    );
   }
 
   completeClaim(
@@ -157,34 +160,43 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     entry: { readonly statement: string; readonly type: string; readonly cognitionId: string } | null,
     appliedAtMs: number,
   ): void {
+    this.completeClaims([{ claim, entry }], appliedAtMs);
+  }
+
+  completeClaims(
+    completions: readonly {
+      readonly claim: LexicalReceiptClaim;
+      readonly entry: { readonly statement: string; readonly type: string; readonly cognitionId: string } | null;
+    }[],
+    appliedAtMs: number,
+  ): void {
+    if (completions.length === 0) return;
     this.db.transaction(() => {
-      if (claim.supersedesRevisionId !== null) this.deleteEntry(claim.supersedesRevisionId);
-      this.deleteEntry(claim.revisionId);
-      if (entry !== null) {
-        this.db.run(
-          `INSERT INTO app_cognition_fts
-             (statement, revision_id, cognition_id, cognition_type)
-           VALUES (?, ?, ?, ?)`,
-          entry.statement,
-          claim.revisionId,
-          entry.cognitionId,
-          entry.type,
-        );
+      for (const { claim, entry } of completions) {
+        if (claim.supersedesRevisionId !== null) this.deleteEntry(claim.supersedesRevisionId);
+        this.deleteEntry(claim.revisionId);
+        if (entry !== null) {
+          this.db.run(
+            `INSERT INTO app_cognition_fts
+               (rowid, statement, revision_id, cognition_id, cognition_type)
+             VALUES (?, ?, ?, ?, ?)`,
+            claim.ownerWatermark,
+            entry.statement,
+            claim.revisionId,
+            entry.cognitionId,
+            entry.type,
+          );
+        }
       }
-      if (
-        this.db.run(
-          `UPDATE app_cognition_fts_work_receipts
+      const completed = this.db.runMany(
+        `UPDATE app_cognition_fts_work_receipts
            SET status = 'done', applied_at_ms = ?, claim_token = NULL,
                lease_until_ms = NULL, last_error_code = NULL
            WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'`,
-          appliedAtMs,
-          claim.receiptId,
-          claim.claimToken,
-        ).changes !== 1
-      ) {
-        throw new CognitionLexicalStoreCorrupt();
-      }
-      this.updateWatermark(appliedAtMs, { processing: -1 });
+        completions.map(({ claim }) => [appliedAtMs, claim.receiptId, claim.claimToken]),
+      );
+      if (completed !== completions.length) throw new CognitionLexicalStoreCorrupt();
+      this.updateWatermark(appliedAtMs, { processing: -completed });
     });
   }
 
@@ -194,32 +206,38 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     input: { readonly errorCode: string; readonly nextRunAtMs: number; readonly attemptCount: number },
   ): void {
     this.db.transaction(() => {
-      if (this.db.run(
-        `UPDATE app_cognition_fts_work_receipts
+      if (
+        this.db.run(
+          `UPDATE app_cognition_fts_work_receipts
          SET status = 'pending', claim_token = NULL, lease_until_ms = NULL,
              attempt_count = ?, due_at_ms = ?, last_error_code = ?
          WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'`,
-        input.attemptCount,
-        input.nextRunAtMs,
-        input.errorCode,
-        receiptId,
-        claimToken,
-      ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
+          input.attemptCount,
+          input.nextRunAtMs,
+          input.errorCode,
+          receiptId,
+          claimToken,
+        ).changes !== 1
+      )
+        throw new CognitionLexicalStoreCorrupt();
       this.updateWatermark(Date.now(), { pending: 1, processing: -1 });
     });
   }
 
   failClaimTerminal(receiptId: string, claimToken: string, errorCode: string): void {
     this.db.transaction(() => {
-      if (this.db.run(
-        `UPDATE app_cognition_fts_work_receipts
+      if (
+        this.db.run(
+          `UPDATE app_cognition_fts_work_receipts
          SET status = 'failed', claim_token = NULL, lease_until_ms = NULL,
              last_error_code = ?
          WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'`,
-        errorCode,
-        receiptId,
-        claimToken,
-      ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
+          errorCode,
+          receiptId,
+          claimToken,
+        ).changes !== 1
+      )
+        throw new CognitionLexicalStoreCorrupt();
       this.updateWatermark(Date.now(), { processing: -1, failed: 1 }, true);
     });
   }
@@ -301,17 +319,11 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     for (const revisionId of revisionIds) this.deleteEntry(revisionId);
   }
 
-  rebuild(
-    revisions: Iterable<{ readonly revisionId: string; readonly cognitionId: string }>,
-    startedAtMs: number,
-  ): number {
+  rebuild(revisions: Iterable<{ readonly revisionId: string; readonly cognitionId: string }>, startedAtMs: number): number {
     return this.rebuildPages(() => [revisions], startedAtMs);
   }
 
-  rebuildPages(
-    pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>,
-    startedAtMs: number,
-  ): number {
+  rebuildPages(pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>, startedAtMs: number): number {
     return this.db.transaction(() => {
       this.db.run('DELETE FROM app_cognition_fts');
       this.db.run('DELETE FROM app_cognition_fts_work_receipts');
@@ -325,16 +337,30 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       );
       let count = 0;
       for (const page of pages()) {
-        for (const revision of page) {
-          this.recordProjectionWork({
-            revisionId: revision.revisionId,
-            cognitionId: revision.cognitionId,
-            supersedesRevisionId: null,
-            createdAtMs: startedAtMs,
-          });
-          count += 1;
-        }
+        const rows = Array.from(
+          page,
+          (revision, index) => [`cognition-revision:${revision.revisionId}`, revision.revisionId, count + index + 1, startedAtMs, startedAtMs] as const,
+        );
+        this.db.runMany(
+          `INSERT INTO app_cognition_fts_work_receipts (
+             receipt_id, owner_kind, owner_object_id, owner_watermark,
+             supersedes_revision_id, status, due_at_ms, created_at_ms
+           ) VALUES (?, 'COGNITION_REVISION', ?, ?, NULL, 'pending', ?, ?)`,
+          rows,
+        );
+        count += rows.length;
       }
+      this.db.run(
+        `UPDATE app_cognition_fts_watermark
+         SET readiness = ?, backlog_count = ?, pending_count = ?,
+             latest_written_owner_watermark = ?, updated_at_ms = ?
+         WHERE metadata_id = 1`,
+        count === 0 ? 'CURRENT' : 'UPDATING',
+        count,
+        count,
+        count,
+        startedAtMs,
+      );
       return count;
     });
   }
@@ -360,7 +386,14 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   }
 
   private deleteEntry(revisionId: string): void {
-    this.db.run('DELETE FROM app_cognition_fts WHERE revision_id = ?', revisionId);
+    this.db.run(
+      `DELETE FROM app_cognition_fts
+       WHERE rowid = (
+         SELECT owner_watermark FROM app_cognition_fts_work_receipts
+         WHERE receipt_id = ?
+       )`,
+      `cognition-revision:${revisionId}`,
+    );
   }
 
   private updateWatermark(
@@ -378,8 +411,9 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     const failed = deltas.failed ?? 0;
     const latestWritten = deltas.latestWritten ?? 0;
     const backlog = pending + processing + failed;
-    if (this.db.run(
-      `UPDATE app_cognition_fts_watermark
+    if (
+      this.db.run(
+        `UPDATE app_cognition_fts_watermark
        SET pending_count = pending_count + ?,
            processing_count = processing_count + ?,
            failed_count = failed_count + ?,
@@ -399,16 +433,18 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
            END,
            updated_at_ms = ?
        WHERE metadata_id = 1`,
-      pending,
-      processing,
-      failed,
-      backlog,
-      latestWritten,
-      latestWritten,
-      forceFailed ? 1 : 0,
-      failed,
-      backlog,
-      nowMs,
-    ).changes !== 1) throw new CognitionLexicalStoreCorrupt();
+        pending,
+        processing,
+        failed,
+        backlog,
+        latestWritten,
+        latestWritten,
+        forceFailed ? 1 : 0,
+        failed,
+        backlog,
+        nowMs,
+      ).changes !== 1
+    )
+      throw new CognitionLexicalStoreCorrupt();
   }
 }

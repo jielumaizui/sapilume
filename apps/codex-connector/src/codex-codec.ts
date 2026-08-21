@@ -96,10 +96,7 @@ export type CodexHookMetadata =
       readonly stopHookActive: boolean;
     };
 
-export type CodexContentHookMetadata = Extract<
-  CodexHookMetadata,
-  { kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' }
->;
+export type CodexContentHookMetadata = Extract<CodexHookMetadata, { kind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' }>;
 
 /** Raw stdin stays transient; this function is the post-preflight content boundary. */
 export type DeferredCodexContentHook = CodexContentHookMetadata & {
@@ -173,10 +170,7 @@ export function parseCodexHookMetadata(raw: string): CodexHookMetadata {
 }
 
 /** Validates and extracts content only after core authorizes its use. */
-export function parseCodexHookContent(
-  raw: string,
-  event: CodexContentHookMetadata,
-): string | null {
+export function parseCodexHookContent(raw: string, event: CodexContentHookMetadata): string | null {
   const parsedJson = parseJson(raw);
   if (event.kind === 'USER_PROMPT_SUBMITTED') {
     const result = userPromptSubmitContentSchema.safeParse(parsedJson);
@@ -192,9 +186,6 @@ export function parseCodexHookContent(
   return result.data.last_assistant_message;
 }
 
-export function deferCodexHookContent(
-  raw: string,
-  event: CodexContentHookMetadata,
-): DeferredCodexContentHook {
+export function deferCodexHookContent(raw: string, event: CodexContentHookMetadata): DeferredCodexContentHook {
   return { ...event, readPayload: () => parseCodexHookContent(raw, event) };
 }

@@ -3,7 +3,8 @@ export const mutations = [
     name: 'offline doctor Agent-profile isolation',
     target: 'apps/core/src/composition/doctor.ts',
     search: "import { config } from '../config.js';",
-    replacement: "import { config } from '../config.js';\nimport { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';\nvoid FileCodexPluginProbe;",
+    replacement:
+      "import { config } from '../config.js';\nimport { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';\nvoid FileCodexPluginProbe;",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
   },
   {
@@ -37,14 +38,14 @@ export const mutations = [
   {
     name: 'diagnostic child fixed check enum',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
-    search: "export const DiagnosticSqliteCheckIdSchema = z.enum([\n  'QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS',\n]);",
+    search: "export const DiagnosticSqliteCheckIdSchema = z.enum(['QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS']);",
     replacement: 'export const DiagnosticSqliteCheckIdSchema = z.string();',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
   },
   {
     name: 'diagnostic active-pair binding',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
-    search: "  if (installation.length !== 1 || installation[0]?.active_pair_binding_id !== request.activePairBindingId) {",
+    search: '  if (installation.length !== 1 || installation[0]?.active_pair_binding_id !== request.activePairBindingId) {',
     replacement: '  if (installation.length !== 1 || false) {',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
   },
@@ -93,8 +94,10 @@ export const mutations = [
   {
     name: 'support bundle hard byte limit',
     target: 'apps/core/src/composition/support-redaction.ts',
-    search: "  if (bytes.length > 4 * 1024 * 1024) throw new SupportBundleRedactionRejected('size limit');\n  const parsed = parseCanonicalJsonScj1(bytes, (detail) => new SupportBundleRedactionRejected(detail), {\n    maximumBytes: 4 * 1024 * 1024,",
-    replacement: "  if (bytes.length > 8 * 1024 * 1024) throw new SupportBundleRedactionRejected('size limit');\n  const parsed = parseCanonicalJsonScj1(bytes, (detail) => new SupportBundleRedactionRejected(detail), {\n    maximumBytes: 8 * 1024 * 1024,",
+    search:
+      "  if (bytes.length > 4 * 1024 * 1024) throw new SupportBundleRedactionRejected('size limit');\n  const parsed = parseCanonicalJsonScj1(bytes, (detail) => new SupportBundleRedactionRejected(detail), {\n    maximumBytes: 4 * 1024 * 1024,",
+    replacement:
+      "  if (bytes.length > 8 * 1024 * 1024) throw new SupportBundleRedactionRejected('size limit');\n  const parsed = parseCanonicalJsonScj1(bytes, (detail) => new SupportBundleRedactionRejected(detail), {\n    maximumBytes: 8 * 1024 * 1024,",
     suite: 'src/composition/support-bundle.test.ts',
   },
   {
@@ -164,7 +167,7 @@ export const mutations = [
     name: 'owner invariant names every canonical projection',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
     search: "+ (NOT EXISTS (SELECT 1 FROM app_projection_watermarks WHERE projection_kind = 'GARDEN')))",
-    replacement: "+ 0)",
+    replacement: '+ 0)',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
   },
   {
@@ -177,14 +180,14 @@ export const mutations = [
   {
     name: 'owner invariant binds portable pins to operation state',
     target: 'apps/core/src/support/diagnostic-sqlite-child.ts',
-    search: "+ owner.portable_pin_inconsistent + owner.portable_restore_inconsistent;",
+    search: '+ owner.portable_pin_inconsistent + owner.portable_restore_inconsistent;',
     replacement: '+ owner.portable_restore_inconsistent;',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
   },
   {
     name: 'support event kind remains content-free',
     target: 'apps/core/src/composition/support-redaction.ts',
-    search: "events: z.array(z.object({ kind: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),",
+    search: 'events: z.array(z.object({ kind: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),',
     replacement: 'events: z.array(z.object({ kind: z.string().min(1).max(128),',
     suite: 'src/composition/support-bundle.test.ts',
   },

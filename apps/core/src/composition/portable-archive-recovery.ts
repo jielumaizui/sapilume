@@ -1,14 +1,8 @@
 import { join } from 'node:path';
 
-import type {
-  PortableArchiveOperationStore,
-  PortableArchiveOperationView,
-} from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
-import {
-  ApplicationAdmissionCancelled,
-  type ApplicationAdmissionGate,
-} from '../support/request-quiescence.js';
+import { ApplicationAdmissionCancelled, type ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import {
   findOwnerOnlyRegularFile,
   publishRegularFileNoFollow,
@@ -48,12 +42,14 @@ export class PortableArchiveRecovery {
   private maintenanceController: AbortController | null = null;
   private maintenanceRun: Promise<void> | null = null;
 
-  constructor(private readonly dependencies: {
-    readonly operationStore: PortableArchiveOperationStore;
-    readonly admissionGate: ApplicationAdmissionGate;
-    readonly dataDir: string;
-    readonly isOperationActive: (operationId: string) => boolean;
-  }) {}
+  constructor(
+    private readonly dependencies: {
+      readonly operationStore: PortableArchiveOperationStore;
+      readonly admissionGate: ApplicationAdmissionGate;
+      readonly dataDir: string;
+      readonly isOperationActive: (operationId: string) => boolean;
+    },
+  ) {}
 
   /**
    * Drains one immutable startup window in 128-operation quanta. Each page
@@ -130,9 +126,11 @@ export class PortableArchiveRecovery {
       }
     })();
     this.maintenanceRun = run;
-    void run.catch(() => undefined).finally(() => {
-      if (this.maintenanceRun === run) this.maintenanceRun = null;
-    });
+    void run
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.maintenanceRun === run) this.maintenanceRun = null;
+      });
   }
 
   private async recoverUntilIdle(nowMs: number, signal?: AbortSignal): Promise<void> {
@@ -214,39 +212,59 @@ export class PortableArchiveRecovery {
     const published = findOwnerOnlyRegularFile(destination.path, invalid, { ownerOnly: true });
 
     if (operation.state === 'PUBLISH_INTENT') {
-      if (published !== null || staging === null || staging.size !== intent.expectedBytes
-        || await portableArchiveFileSha256(staging) !== intent.expectedSha256
-        || !this.dependencies.operationStore.beginPublishing(operation.operationId, nowMs)) throw invalid('publish');
+      if (
+        published !== null ||
+        staging === null ||
+        staging.size !== intent.expectedBytes ||
+        (await portableArchiveFileSha256(staging)) !== intent.expectedSha256 ||
+        !this.dependencies.operationStore.beginPublishing(operation.operationId, nowMs)
+      )
+        throw invalid('publish');
       const created = publishRegularFileNoFollow({ stagingPath, stagingIdentity: staging, destination, invalid });
-      if (created.size !== intent.expectedBytes || await portableArchiveFileSha256(created, false) !== intent.expectedSha256) throw invalid('publish');
+      if (created.size !== intent.expectedBytes || (await portableArchiveFileSha256(created, false)) !== intent.expectedSha256) throw invalid('publish');
       this.recordRecoveredPublication(operation.operationId, created, intent.expectedSha256, nowMs);
     } else {
-      const publishedOrRecovered = published ?? (() => {
-        if (operation.state !== 'PUBLISHING' || staging === null || staging.size !== intent.expectedBytes) throw invalid('publish');
-        return publishRegularFileNoFollow({ stagingPath, stagingIdentity: staging, destination, invalid });
-      })();
-      if (publishedOrRecovered.size !== intent.expectedBytes
-        || !matchesPortableArchiveFileIdentity(intent.stagingIdentityScj1, publishedOrRecovered)
-        || await portableArchiveFileSha256(publishedOrRecovered, false) !== intent.expectedSha256) throw invalid('publish');
+      const publishedOrRecovered =
+        published ??
+        (() => {
+          if (operation.state !== 'PUBLISHING' || staging === null || staging.size !== intent.expectedBytes) throw invalid('publish');
+          return publishRegularFileNoFollow({ stagingPath, stagingIdentity: staging, destination, invalid });
+        })();
+      if (
+        publishedOrRecovered.size !== intent.expectedBytes ||
+        !matchesPortableArchiveFileIdentity(intent.stagingIdentityScj1, publishedOrRecovered) ||
+        (await portableArchiveFileSha256(publishedOrRecovered, false)) !== intent.expectedSha256
+      )
+        throw invalid('publish');
       if (operation.publishedFile === null) this.recordRecoveredPublication(operation.operationId, publishedOrRecovered, intent.expectedSha256, nowMs);
-      else if (!matchesPortableArchiveFileIdentity(operation.publishedFile.publishedIdentityScj1, publishedOrRecovered)
-        || operation.publishedFile.publishedBytes !== publishedOrRecovered.size || operation.publishedFile.publishedSha256 !== intent.expectedSha256) {
+      else if (
+        !matchesPortableArchiveFileIdentity(operation.publishedFile.publishedIdentityScj1, publishedOrRecovered) ||
+        operation.publishedFile.publishedBytes !== publishedOrRecovered.size ||
+        operation.publishedFile.publishedSha256 !== intent.expectedSha256
+      ) {
         throw invalid('publish');
       }
     }
     const current = this.dependencies.operationStore.find(operation.operationId);
-    if (current === null || !this.releaseResources(current, nowMs)
-      || !this.dependencies.operationStore.complete(operation.operationId, nowMs)) throw invalid('cleanup');
+    if (current === null || !this.releaseResources(current, nowMs) || !this.dependencies.operationStore.complete(operation.operationId, nowMs))
+      throw invalid('cleanup');
   }
 
   private recordRecoveredPublication(operationId: string, file: RegularFileIdentity, sha256: string, nowMs: number): void {
     const identity = portableArchiveFileIdentityScj1(file);
     try {
-      if (!this.dependencies.operationStore.recordPublishedFile(operationId, {
-        publishedIdentityScj1: identity,
-        publishedSha256: sha256,
-        publishedBytes: file.size,
-      }, nowMs)) throw invalid('conflict');
+      if (
+        !this.dependencies.operationStore.recordPublishedFile(
+          operationId,
+          {
+            publishedIdentityScj1: identity,
+            publishedSha256: sha256,
+            publishedBytes: file.size,
+          },
+          nowMs,
+        )
+      )
+        throw invalid('conflict');
     } finally {
       identity.fill(0);
     }
@@ -317,8 +335,7 @@ export class PortableArchiveRecovery {
         reportScratchRepair('a released operation still has a scratch entry');
         continue;
       }
-      if (operation.state === 'CLEANUP_PENDING' || operation.state === 'CANCELLED'
-        || operation.state === 'FAILED' || operation.state === 'EXPIRED') {
+      if (operation.state === 'CLEANUP_PENDING' || operation.state === 'CANCELLED' || operation.state === 'FAILED' || operation.state === 'EXPIRED') {
         if (!this.releaseResources(operation, nowMs)) {
           reportScratchRepair('an operation-owned scratch entry could not be released');
         }
@@ -345,5 +362,4 @@ export class PortableArchiveRecovery {
       this.dependencies.operationStore.markCleanupPending(operationId, nowMs);
     }
   }
-
 }

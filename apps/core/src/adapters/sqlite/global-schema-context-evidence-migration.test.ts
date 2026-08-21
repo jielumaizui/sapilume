@@ -1,12 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  copyFileSync,
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { copyFileSync, createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteContextRepository } from './context-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -16,8 +10,7 @@ afterEach(harness.cleanup);
 describe('migration 0025 Context exact EvidenceSpan packaging', () => {
   it('keeps historical packs explicit and opens one normalized exact-ref receipt', () => {
     const v23Directory = temporaryDirectory();
-    for (const name of readdirSync(defaultMigrationsDir)
-      .filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
+    for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
       copyFileSync(join(defaultMigrationsDir, name), join(v23Directory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
@@ -78,20 +71,22 @@ describe('migration 0025 Context exact EvidenceSpan packaging', () => {
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26, 27, 28, 29, 30, 31]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 31 });
     expect(database.all('SELECT * FROM ct_context_pack_evidence_spans')).toEqual([]);
-    expect(database.get(
-      `SELECT evidence_state FROM ct_context_pack_items WHERE pack_id = 'pack-old'`,
-    )).toEqual({ evidence_state: 'UNAVAILABLE_HISTORICAL' });
-    expect(database.get(
-      `SELECT evidence_answer_state FROM ct_context_packs WHERE pack_id = 'pack-old'`,
-    )).toEqual({ evidence_answer_state: 'UNAVAILABLE_HISTORICAL' });
+    expect(database.get(`SELECT evidence_state FROM ct_context_pack_items WHERE pack_id = 'pack-old'`)).toEqual({
+      evidence_state: 'UNAVAILABLE_HISTORICAL',
+    });
+    expect(database.get(`SELECT evidence_answer_state FROM ct_context_packs WHERE pack_id = 'pack-old'`)).toEqual({
+      evidence_answer_state: 'UNAVAILABLE_HISTORICAL',
+    });
     expect(new SqliteContextRepository(database).readExplanation('pack-old')).toMatchObject({
       evidenceAnswer: { kind: 'UNAVAILABLE_HISTORICAL' },
       retrievalTrace: { vectorState: 'USED', vectorReceipt: null },
     });
-    expect(database.get<{ sql: string }>(
-      `SELECT sql FROM sqlite_schema WHERE type = 'table'
+    expect(
+      database.get<{ sql: string }>(
+        `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ct_context_pack_evidence_spans'`,
-    )?.sql).not.toContain('quote TEXT');
+      )?.sql,
+    ).not.toContain('quote TEXT');
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

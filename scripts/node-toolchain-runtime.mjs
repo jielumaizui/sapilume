@@ -7,11 +7,7 @@ import { runtimeNodeRelativePath, toolchainDirectoryName } from './node-toolchai
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function requirePublishedNodeRuntime() {
-  const toolchainRoot = realpathSync.native(join(
-    REPO_ROOT,
-    '.sapilume-toolchains',
-    toolchainDirectoryName(process.platform, process.arch),
-  ));
+  const toolchainRoot = realpathSync.native(join(REPO_ROOT, '.sapilume-toolchains', toolchainDirectoryName(process.platform, process.arch)));
   const nodeExecutable = join(toolchainRoot, runtimeNodeRelativePath(process.platform));
   if (realpathSync.native(process.execPath) !== realpathSync.native(nodeExecutable)) {
     throw new Error('NODE_TOOLCHAIN_RUNTIME_FAILED: must be executed by the published Node runtime, never a system or PATH runtime');

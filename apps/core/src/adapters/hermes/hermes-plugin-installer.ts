@@ -115,7 +115,8 @@ export class HermesPluginInstaller {
       if (current !== null && current !== content) throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${path}`);
     }
     if (!present) return false;
-    if (this.pluginDefinition().files.some(({ path }) => optionalRegularFile(path, 256 * 1024) === null)) throw new HermesPluginInstallFailed('plugin files are incomplete');
+    if (this.pluginDefinition().files.some(({ path }) => optionalRegularFile(path, 256 * 1024) === null))
+      throw new HermesPluginInstallFailed('plugin files are incomplete');
     const result = await this.run(['plugins', 'list', '--enabled', '--user', '--json']);
     if (result.error !== null) throw new HermesPluginInstallFailed(result.error);
     return result.output !== null && enabledPluginNames(result.output).includes(HERMES_SAPILUME_PLUGIN_NAME);

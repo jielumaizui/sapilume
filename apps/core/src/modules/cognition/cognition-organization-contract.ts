@@ -68,11 +68,7 @@ export interface CognitionOrganizationRepository {
   insertCreateReceipt(receipt: CognitionOrganizationCreateReceipt, createdAtMs: number): void;
   cognitionExists(cognitionId: string): boolean;
   agentRegistrationExists(agentRegistrationId: string): boolean;
-  readOrganization(
-    cognitionId: string,
-    position: CognitionOrganizationReadPosition | null,
-    pageSize: number,
-  ): CognitionOrganizationReadSlice | null;
+  readOrganization(cognitionId: string, position: CognitionOrganizationReadPosition | null, pageSize: number): CognitionOrganizationReadSlice | null;
   findTopic(topicId: string): CognitionTopic | null;
   insertTopic(topic: CognitionTopic, initialCognitionId: string | null): void;
   confirmOrCorrectTopic(input: {

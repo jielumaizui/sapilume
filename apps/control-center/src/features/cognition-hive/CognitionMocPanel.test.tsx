@@ -10,7 +10,9 @@ import { CognitionMocPanel } from './CognitionMocPanel';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => { resolve = next; });
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
   return { promise, resolve };
 }
 
@@ -71,12 +73,14 @@ describe('CognitionMocPanel', () => {
         updatedAtMs: 1,
       },
       memberships: {
-        rows: [{
-          cognitionId: 'cognition-1',
-          title: 'The mapped cognition',
-          cognitionType: 'UserDecision',
-          freshnessStatus: 'FRESH',
-        }],
+        rows: [
+          {
+            cognitionId: 'cognition-1',
+            title: 'The mapped cognition',
+            cognitionType: 'UserDecision',
+            freshnessStatus: 'FRESH',
+          },
+        ],
         nextCursor: null,
       },
       collectionRelations: {
@@ -98,21 +102,17 @@ describe('CognitionMocPanel', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(container.querySelectorAll('[aria-label="Topics and collections"] [role="listitem"]'))
-      .toHaveLength(9);
-    const firstNode = [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('Collection 0'));
+    expect(container.querySelectorAll('[aria-label="Topics and collections"] [role="listitem"]')).toHaveLength(9);
+    const firstNode = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Collection 0'));
     await act(async () => {
       firstNode?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(container.textContent).toContain('The mapped cognition');
     expect(container.textContent).toContain('Child collection · Child');
-    const cognition = [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('The mapped cognition'));
+    const cognition = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('The mapped cognition'));
     await act(async () => cognition?.click());
-    expect(container.querySelector('output')?.getAttribute('data-location'))
-      .toBe('/hive?inspect=cognition&cognitionId=cognition-1');
+    expect(container.querySelector('output')?.getAttribute('data-location')).toBe('/hive?inspect=cognition&cognitionId=cognition-1');
   });
 
   it('lets one request owner reject late details after selection and revision changes', async () => {
@@ -128,36 +128,40 @@ describe('CognitionMocPanel', () => {
       nextCursor: null,
       readModel,
     });
-    vi.spyOn(hiveClient, 'cognitionMoc')
-      .mockResolvedValueOnce(nodes('first'))
-      .mockResolvedValueOnce(nodes('second'));
+    vi.spyOn(hiveClient, 'cognitionMoc').mockResolvedValueOnce(nodes('first')).mockResolvedValueOnce(nodes('second'));
     const lateA = deferred<Awaited<ReturnType<typeof hiveClient.cognitionMocNode>>>();
     vi.spyOn(hiveClient, 'cognitionMocNode').mockImplementation(async (_kind, nodeId) => {
       if (nodeId === 'first-A') return lateA.promise;
       return {
         node: nodes('first').nodes[1]!,
         memberships: {
-          rows: [{
-            cognitionId: 'current-b', title: 'Current B', cognitionType: 'UserDecision',
-            freshnessStatus: 'FRESH',
-          }],
+          rows: [
+            {
+              cognitionId: 'current-b',
+              title: 'Current B',
+              cognitionType: 'UserDecision',
+              freshnessStatus: 'FRESH',
+            },
+          ],
           nextCursor: null,
         },
         collectionRelations: { rows: [], nextCursor: null },
         readModel,
       };
     });
-    const render = (revision: string) => root.render(
-      <MemoryRouter initialEntries={['/hive']}>
-        <InspectorProvider><CognitionMocPanel locale="en" revision={revision} /></InspectorProvider>
-      </MemoryRouter>,
-    );
+    const render = (revision: string) =>
+      root.render(
+        <MemoryRouter initialEntries={['/hive']}>
+          <InspectorProvider>
+            <CognitionMocPanel locale="en" revision={revision} />
+          </InspectorProvider>
+        </MemoryRouter>,
+      );
     await act(async () => {
       render('one');
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    const button = (label: string) => [...container.querySelectorAll('button')]
-      .find((candidate) => candidate.textContent?.includes(label));
+    const button = (label: string) => [...container.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes(label));
     await act(async () => {
       button('first A')?.click();
       button('first B')?.click();
@@ -168,10 +172,14 @@ describe('CognitionMocPanel', () => {
       lateA.resolve({
         node: nodes('first').nodes[0]!,
         memberships: {
-          rows: [{
-            cognitionId: 'stale-a', title: 'Stale A', cognitionType: 'WorldClaim',
-            freshnessStatus: 'NEEDS_ATTENTION',
-          }],
+          rows: [
+            {
+              cognitionId: 'stale-a',
+              title: 'Stale A',
+              cognitionType: 'WorldClaim',
+              freshnessStatus: 'NEEDS_ATTENTION',
+            },
+          ],
           nextCursor: null,
         },
         collectionRelations: { rows: [], nextCursor: null },

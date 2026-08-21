@@ -1,14 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import {
-  dataUseGrantCovers,
-  exactDataUseScope,
-  parseDataUseScopeJson,
-} from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
-import {
-  CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX,
-  retrievalExecutionReceiptsAreConsistent,
-} from '../../modules/context/context-contract.js';
+import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX, retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
@@ -27,33 +20,18 @@ import {
   type EvidenceAnswer,
 } from '../../modules/context/evidence-answer-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
-import {
-  canonicalRetrievalRerankReceiptJson,
-  parseRetrievalRerankReceiptJson,
-} from '../../modules/context/retrieval-rerank-receipt.js';
-import {
-  canonicalRetrievalVectorReceiptJson,
-  parseRetrievalVectorReceiptJson,
-} from '../../modules/context/retrieval-vector-receipt.js';
+import { canonicalRetrievalRerankReceiptJson, parseRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
+import { canonicalRetrievalVectorReceiptJson, parseRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 
-function evidenceReceiptShapeIsValid(
-  state: ContextPackItem['evidenceState'],
-  spans: ContextPackItem['evidenceSpans'],
-): boolean {
-  return state === 'PACKAGED'
-    ? spans.length >= 1 && spans.length <= CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX
-    : spans.length === 0;
+function evidenceReceiptShapeIsValid(state: ContextPackItem['evidenceState'], spans: ContextPackItem['evidenceSpans']): boolean {
+  return state === 'PACKAGED' ? spans.length >= 1 && spans.length <= CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX : spans.length === 0;
 }
 
 function hasZeroBasedOrdinals(rows: readonly { readonly ordinal: number }[]): boolean {
   return rows.every((row, index) => row.ordinal === index);
 }
 
-function validateEvidenceAnswer(
-  value: unknown,
-  retrievalTrace: RetrievalTrace,
-  items: readonly ContextPackItem[],
-): EvidenceAnswer {
+function validateEvidenceAnswer(value: unknown, retrievalTrace: RetrievalTrace, items: readonly ContextPackItem[]): EvidenceAnswer {
   const parsed = EvidenceAnswerSchema.safeParse(value);
   if (!parsed.success) throw new ContextStateCorrupt();
   const answer = parsed.data;
@@ -62,10 +40,8 @@ function validateEvidenceAnswer(
     throw new ContextStateCorrupt();
   }
   if (answer.kind === 'ANSWER') {
-    const evidenceSpanIds = new Set(items.flatMap(({ evidenceSpans }) =>
-      evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId)));
-    if (answer.claims.some(({ evidenceSpanIds: citations }) =>
-      citations.some((evidenceSpanId) => !evidenceSpanIds.has(evidenceSpanId)))) {
+    const evidenceSpanIds = new Set(items.flatMap(({ evidenceSpans }) => evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId)));
+    if (answer.claims.some(({ evidenceSpanIds: citations }) => citations.some((evidenceSpanId) => !evidenceSpanIds.has(evidenceSpanId)))) {
       throw new ContextStateCorrupt();
     }
   }
@@ -80,10 +56,7 @@ export class SqliteContextRepository implements ContextRepository {
     return this.db.transaction(operation);
   }
 
-  finalRecheck(
-    prepared: PreparedContextPack,
-    committedAtMs: number,
-  ): 'OK' | 'INDEX_STALE' | 'REJECTED' {
+  finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED' {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
     const deletionGeneration = this.db.get<{ deletion_generation: number }>(
       `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
@@ -104,22 +77,22 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.request.userId,
     );
     const requestScope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });
-    if (!grants.some((row) => dataUseGrantCovers(
-      'CONTEXT_DELIVERY',
-      parseDataUseScopeJson(row.scope_json),
-      requestScope,
-    ))) return 'REJECTED';
-    const owner = this.db.get<{ watermark: number; context_watermark: number }>(
-      `SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`,
-    );
-    if (owner === undefined || !Number.isSafeInteger(cognitionWatermark)
-      || owner.watermark !== cognitionWatermark
-      || owner.context_watermark !== prepared.contextWatermark) return 'INDEX_STALE';
+    if (!grants.some((row) => dataUseGrantCovers('CONTEXT_DELIVERY', parseDataUseScopeJson(row.scope_json), requestScope))) return 'REJECTED';
+    const owner = this.db.get<{ watermark: number; context_watermark: number }>(`SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`);
+    if (
+      owner === undefined ||
+      !Number.isSafeInteger(cognitionWatermark) ||
+      owner.watermark !== cognitionWatermark ||
+      owner.context_watermark !== prepared.contextWatermark
+    )
+      return 'INDEX_STALE';
     if (prepared.items.length === 0) return 'OK';
-    const refs = JSON.stringify(prepared.items.map((item) => ({
-      cognitionId: item.cognitionId,
-      revisionId: item.revisionId,
-    })));
+    const refs = JSON.stringify(
+      prepared.items.map((item) => ({
+        cognitionId: item.cognitionId,
+        revisionId: item.revisionId,
+      })),
+    );
     const counts = this.db.get<{ current_count: number; eligible_count: number }>(
       `SELECT
          COALESCE(SUM(CASE WHEN
@@ -149,7 +122,8 @@ export class SqliteContextRepository implements ContextRepository {
   persist(prepared: PreparedContextPack): void {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
     if (
-      !Number.isSafeInteger(cognitionWatermark) || cognitionWatermark < 0 ||
+      !Number.isSafeInteger(cognitionWatermark) ||
+      cognitionWatermark < 0 ||
       prepared.retrievalTrace.cognitionWatermark !== prepared.cognitionWatermark ||
       prepared.retrievalTrace.contextWatermark !== prepared.contextWatermark ||
       prepared.retrievalTrace.evaluatedAtMs !== prepared.evaluatedAtMs ||
@@ -161,16 +135,10 @@ export class SqliteContextRepository implements ContextRepository {
     ) {
       throw new ContextStateCorrupt();
     }
-    if (prepared.items.some((item) =>
-      item.evidenceState !== 'PACKAGED' ||
-      !evidenceReceiptShapeIsValid(item.evidenceState, item.evidenceSpans))) {
+    if (prepared.items.some((item) => item.evidenceState !== 'PACKAGED' || !evidenceReceiptShapeIsValid(item.evidenceState, item.evidenceSpans))) {
       throw new ContextStateCorrupt();
     }
-    const evidenceAnswer = validateEvidenceAnswer(
-      prepared.evidenceAnswer,
-      prepared.retrievalTrace,
-      prepared.items,
-    );
+    const evidenceAnswer = validateEvidenceAnswer(prepared.evidenceAnswer, prepared.retrievalTrace, prepared.items);
     this.db.run(
       `INSERT INTO ct_context_packs (
          pack_id, pack_identity, request_identity, run_id, agent_registration_id,
@@ -228,16 +196,12 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.retrievalTrace.lexicalState,
       prepared.retrievalTrace.vectorCandidateCount,
       prepared.retrievalTrace.vectorState,
-      prepared.retrievalTrace.vectorReceipt === null
-        ? null
-        : canonicalRetrievalVectorReceiptJson(prepared.retrievalTrace.vectorReceipt),
+      prepared.retrievalTrace.vectorReceipt === null ? null : canonicalRetrievalVectorReceiptJson(prepared.retrievalTrace.vectorReceipt),
       prepared.retrievalTrace.relationCandidateCount,
       prepared.retrievalTrace.relationState,
       prepared.retrievalTrace.rerankCandidateCount,
       prepared.retrievalTrace.rerankState,
-      prepared.retrievalTrace.rerankReceipt === null
-        ? null
-        : canonicalRetrievalRerankReceiptJson(prepared.retrievalTrace.rerankReceipt),
+      prepared.retrievalTrace.rerankReceipt === null ? null : canonicalRetrievalRerankReceiptJson(prepared.retrievalTrace.rerankReceipt),
     );
     for (const [ordinal, item] of prepared.items.entries()) {
       this.db.run(
@@ -312,14 +276,9 @@ export class SqliteContextRepository implements ContextRepository {
         }
       }
     }
-    const sourceIds = new Set(prepared.items.flatMap(({ evidenceSpans }) =>
-      evidenceSpans.map(({ sourceId }) => sourceId)));
+    const sourceIds = new Set(prepared.items.flatMap(({ evidenceSpans }) => evidenceSpans.map(({ sourceId }) => sourceId)));
     for (const sourceId of [...sourceIds].sort()) {
-      this.db.run(
-        `INSERT INTO ct_context_pack_sources (pack_id, source_id) VALUES (?, ?)`,
-        prepared.packId,
-        sourceId,
-      );
+      this.db.run(`INSERT INTO ct_context_pack_sources (pack_id, source_id) VALUES (?, ?)`, prepared.packId, sourceId);
     }
     for (const decision of prepared.decisions) {
       this.db.run(
@@ -346,11 +305,13 @@ export class SqliteContextRepository implements ContextRepository {
       input.nativeTurnId,
       input.packIdentity,
     );
-    return row === undefined ? null : {
-      packIdentity: row.pack_identity,
-      content: row.rendered_content,
-      truncated: row.truncated === 1,
-    };
+    return row === undefined
+      ? null
+      : {
+          packIdentity: row.pack_identity,
+          content: row.rendered_content,
+          truncated: row.truncated === 1,
+        };
   }
 
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
@@ -369,11 +330,13 @@ export class SqliteContextRepository implements ContextRepository {
        FROM ct_context_decisions WHERE pack_id = ?`,
       pack.pack_id,
     );
-    const reasons = this.db.all<{ reason_codes_json: string }>(
-      `SELECT reason_codes_json FROM ct_context_decisions
+    const reasons = this.db
+      .all<{ reason_codes_json: string }>(
+        `SELECT reason_codes_json FROM ct_context_decisions
        WHERE pack_id = ? ORDER BY created_at_ms, decision_id LIMIT 16`,
-      pack.pack_id,
-    ).flatMap((row) => JSON.parse(row.reason_codes_json) as string[]);
+        pack.pack_id,
+      )
+      .flatMap((row) => JSON.parse(row.reason_codes_json) as string[]);
     return {
       includedCount: counts?.included ?? 0,
       excludedCount: counts?.excluded ?? 0,
@@ -505,45 +468,46 @@ export class SqliteContextRepository implements ContextRepository {
       evidenceByItem.set(row.item_ordinal, spans);
     }
     for (const row of itemRows) {
-      if (!evidenceReceiptShapeIsValid(
-        row.evidence_state,
-        evidenceByItem.get(row.ordinal) ?? [],
-      )) throw new ContextStateCorrupt();
+      if (!evidenceReceiptShapeIsValid(row.evidence_state, evidenceByItem.get(row.ordinal) ?? [])) throw new ContextStateCorrupt();
     }
-    const items = new Map<string, ContextPackItem>(itemRows.map((row) => [
-      row.cognitive_revision_id,
-      {
+    const items = new Map<string, ContextPackItem>(
+      itemRows.map((row) => [
+        row.cognitive_revision_id,
+        {
+          cognitionId: row.cognition_id,
+          revisionId: row.cognitive_revision_id,
+          type: row.cognition_type as ContextPackItem['type'],
+          applicabilitySummary: row.applicability_summary,
+          statement: row.statement,
+          allowedInfluence: JSON.parse(row.allowed_influence_json) as ContextPackItem['allowedInfluence'],
+          temporalSummary: row.temporal_summary,
+          uncertainty: row.uncertainty,
+          conflictNotice: row.conflict_notice,
+          provenanceHealth: row.provenance_health,
+          evidenceState: row.evidence_state,
+          evidenceSpans: evidenceByItem.get(row.ordinal) ?? [],
+          inclusionCodes: JSON.parse(row.inclusion_codes_json) as ContextPackItem['inclusionCodes'],
+        },
+      ]),
+    );
+    const decisions = this.db
+      .all<{
+        cognition_id: string | null;
+        cognitive_revision_id: string | null;
+        outcome: 'INCLUDED' | 'EXCLUDED';
+        reason_codes_json: string;
+      }>(
+        `SELECT cognition_id, cognitive_revision_id, outcome, reason_codes_json
+       FROM ct_context_decisions WHERE pack_id = ? ORDER BY created_at_ms, decision_id`,
+        pack.pack_id,
+      )
+      .map((row) => ({
         cognitionId: row.cognition_id,
         revisionId: row.cognitive_revision_id,
-        type: row.cognition_type as ContextPackItem['type'],
-        applicabilitySummary: row.applicability_summary,
-        statement: row.statement,
-        allowedInfluence: JSON.parse(row.allowed_influence_json) as ContextPackItem['allowedInfluence'],
-        temporalSummary: row.temporal_summary,
-        uncertainty: row.uncertainty,
-        conflictNotice: row.conflict_notice,
-        provenanceHealth: row.provenance_health,
-        evidenceState: row.evidence_state,
-        evidenceSpans: evidenceByItem.get(row.ordinal) ?? [],
-        inclusionCodes: JSON.parse(row.inclusion_codes_json) as ContextPackItem['inclusionCodes'],
-      },
-    ]));
-    const decisions = this.db.all<{
-      cognition_id: string | null;
-      cognitive_revision_id: string | null;
-      outcome: 'INCLUDED' | 'EXCLUDED';
-      reason_codes_json: string;
-    }>(
-      `SELECT cognition_id, cognitive_revision_id, outcome, reason_codes_json
-       FROM ct_context_decisions WHERE pack_id = ? ORDER BY created_at_ms, decision_id`,
-      pack.pack_id,
-    ).map((row) => ({
-      cognitionId: row.cognition_id,
-      revisionId: row.cognitive_revision_id,
-      outcome: row.outcome,
-      reasonCodes: JSON.parse(row.reason_codes_json) as ContextPackExplanation['decisions'][number]['reasonCodes'],
-      item: row.cognitive_revision_id === null ? null : (items.get(row.cognitive_revision_id) ?? null),
-    }));
+        outcome: row.outcome,
+        reasonCodes: JSON.parse(row.reason_codes_json) as ContextPackExplanation['decisions'][number]['reasonCodes'],
+        item: row.cognitive_revision_id === null ? null : (items.get(row.cognitive_revision_id) ?? null),
+      }));
     const retrievalTrace: ContextPackExplanation['retrievalTrace'] = {
       evaluatedAtMs: pack.trace_evaluated_at_ms,
       cognitionWatermark: String(pack.trace_cognition_watermark),
@@ -551,32 +515,27 @@ export class SqliteContextRepository implements ContextRepository {
       eligibilityDigest: pack.eligibility_digest,
       deletionGeneration: pack.deletion_generation,
       eligibleCount: pack.eligible_count,
-      rejectionCounts: pack.rejection_counts_json === null
-        ? null
-        : JSON.parse(pack.rejection_counts_json) as NonNullable<ContextPackExplanation['retrievalTrace']['rejectionCounts']>,
+      rejectionCounts:
+        pack.rejection_counts_json === null
+          ? null
+          : (JSON.parse(pack.rejection_counts_json) as NonNullable<ContextPackExplanation['retrievalTrace']['rejectionCounts']>),
       lexicalCandidateCount: pack.lexical_candidate_count,
       lexicalState: pack.lexical_state,
       vectorCandidateCount: pack.vector_candidate_count,
       vectorState: pack.vector_state,
-      vectorReceipt: pack.vector_receipt_json === null
-        ? null
-        : parseRetrievalVectorReceiptJson(pack.vector_receipt_json),
+      vectorReceipt: pack.vector_receipt_json === null ? null : parseRetrievalVectorReceiptJson(pack.vector_receipt_json),
       relationCandidateCount: pack.relation_candidate_count,
       relationState: pack.relation_state,
       rerankCandidateCount: pack.rerank_candidate_count,
       rerankState: pack.rerank_state,
-      rerankReceipt: pack.rerank_receipt_json === null
-        ? null
-        : parseRetrievalRerankReceiptJson(pack.rerank_receipt_json),
+      rerankReceipt: pack.rerank_receipt_json === null ? null : parseRetrievalRerankReceiptJson(pack.rerank_receipt_json),
     };
     const storedEvidenceAnswer = this.readEvidenceAnswer(pack);
     const historical = storedEvidenceAnswer.kind === 'UNAVAILABLE_HISTORICAL';
     if (!historical && !retrievalExecutionReceiptsAreConsistent(retrievalTrace)) {
       throw new ContextStateCorrupt();
     }
-    const evidenceAnswer = historical
-      ? storedEvidenceAnswer
-      : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
+    const evidenceAnswer = historical ? storedEvidenceAnswer : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
     return {
       packId: pack.pack_id,
       packIdentity: pack.pack_identity,
@@ -603,35 +562,43 @@ export class SqliteContextRepository implements ContextRepository {
   }): ContextPackExplanation['evidenceAnswer'] {
     if (pack.evidence_answer_state === 'UNAVAILABLE_HISTORICAL') {
       if (
-        pack.evidence_answer_reason_code !== null || pack.evidence_qualification_id !== null ||
-        pack.evidence_binding_digest !== null || pack.evidence_retrieval_mode !== null ||
-        pack.evidence_permission_id !== null || pack.evidence_permission_generation !== null
-      ) throw new ContextStateCorrupt();
+        pack.evidence_answer_reason_code !== null ||
+        pack.evidence_qualification_id !== null ||
+        pack.evidence_binding_digest !== null ||
+        pack.evidence_retrieval_mode !== null ||
+        pack.evidence_permission_id !== null ||
+        pack.evidence_permission_generation !== null
+      )
+        throw new ContextStateCorrupt();
       return { kind: 'UNAVAILABLE_HISTORICAL' };
     }
     if (pack.evidence_answer_state === 'EVIDENCE_LIST_ONLY') {
       const reason = EvidenceAnswerReasonCodeSchema.safeParse(pack.evidence_answer_reason_code);
       if (
         !reason.success ||
-        pack.evidence_qualification_id !== null || pack.evidence_binding_digest !== null ||
-        pack.evidence_retrieval_mode !== null || pack.evidence_permission_id !== null ||
+        pack.evidence_qualification_id !== null ||
+        pack.evidence_binding_digest !== null ||
+        pack.evidence_retrieval_mode !== null ||
+        pack.evidence_permission_id !== null ||
         pack.evidence_permission_generation !== null
-      ) throw new ContextStateCorrupt();
+      )
+        throw new ContextStateCorrupt();
       return {
         kind: 'EVIDENCE_LIST_ONLY',
         reasonCode: reason.data,
       };
     }
     if (
-      pack.evidence_qualification_id === null || pack.evidence_binding_digest === null ||
-      pack.evidence_retrieval_mode === null || pack.evidence_permission_id === null ||
+      pack.evidence_qualification_id === null ||
+      pack.evidence_binding_digest === null ||
+      pack.evidence_retrieval_mode === null ||
+      pack.evidence_permission_id === null ||
       pack.evidence_permission_generation === null
-    ) throw new ContextStateCorrupt();
+    )
+      throw new ContextStateCorrupt();
     const retrievalMode = EvidenceAnswerRetrievalModeSchema.safeParse(pack.evidence_retrieval_mode);
-    if (
-      !retrievalMode.success || !/^[0-9a-f]{64}$/u.test(pack.evidence_binding_digest) ||
-      pack.evidence_permission_generation < 1
-    ) throw new ContextStateCorrupt();
+    if (!retrievalMode.success || !/^[0-9a-f]{64}$/u.test(pack.evidence_binding_digest) || pack.evidence_permission_generation < 1)
+      throw new ContextStateCorrupt();
     const receipt = {
       qualificationId: pack.evidence_qualification_id,
       bindingDigest: pack.evidence_binding_digest,
@@ -674,15 +641,17 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   findLatestPackForCognition(cognitionId: string): string | null {
-    return this.db.get<{ pack_id: string }>(
-      `SELECT pack.pack_id FROM ct_context_packs AS pack
+    return (
+      this.db.get<{ pack_id: string }>(
+        `SELECT pack.pack_id FROM ct_context_packs AS pack
        WHERE pack.invalidated_at_ms IS NULL AND EXISTS (
          SELECT 1 FROM ct_context_decisions AS decision
          WHERE decision.pack_id = pack.pack_id AND decision.cognition_id = ?
        )
        ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
-      cognitionId,
-    )?.pack_id ?? null;
+        cognitionId,
+      )?.pack_id ?? null
+    );
   }
 
   invalidateSource(sourceId: string, nowMs: number): number {

@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  OwnerWorkClaim,
-  OwnerWorkFailure,
-  OwnerWorkParticipant,
-} from '../../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceConnectorCapture } from './source-connector-capture.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
@@ -33,16 +29,8 @@ import {
   type HistoryImportOperationRecord,
   type HistoryImportPreviewRecord,
 } from './source-conversation-history-contract.js';
-import {
-  callHistoryReader,
-  validateHistoryEventPage,
-  validateHistoryRangePage,
-} from './source-conversation-history-reader.js';
-import {
-  historyRangeCutFacts,
-  historyRangeDisplayFacts,
-  sameHistoryRangeReport,
-} from './source-conversation-history-values.js';
+import { callHistoryReader, validateHistoryEventPage, validateHistoryRangePage } from './source-conversation-history-reader.js';
+import { historyRangeCutFacts, historyRangeDisplayFacts, sameHistoryRangeReport } from './source-conversation-history-values.js';
 import { importConversationHistoryEvent } from './source-conversation-history-import-event.js';
 import { SourceEvidenceStateCorrupt } from './source-evidence-values.js';
 
@@ -72,9 +60,12 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       throw new Error('history import retry policy must be bounded');
     }
     if (
-      !Number.isSafeInteger(ports.claimLeaseMs) || ports.claimLeaseMs < 1 ||
-      !Number.isSafeInteger(ports.previewTtlMs) || ports.previewTtlMs < 1 ||
-      !Number.isSafeInteger(ports.importDeadlineMs) || ports.importDeadlineMs < 1
+      !Number.isSafeInteger(ports.claimLeaseMs) ||
+      ports.claimLeaseMs < 1 ||
+      !Number.isSafeInteger(ports.previewTtlMs) ||
+      ports.previewTtlMs < 1 ||
+      !Number.isSafeInteger(ports.importDeadlineMs) ||
+      ports.importDeadlineMs < 1
     ) {
       throw new Error('history import lease, preview TTL and deadline must be positive safe integers');
     }
@@ -142,8 +133,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     if (input.restart) {
       this.repository.transact(() => {
         const current = this.requireStream(input.historyStreamId);
-        if (current.userId !== initial.userId ||
-          current.agentRegistrationId !== initial.agentRegistrationId) {
+        if (current.userId !== initial.userId || current.agentRegistrationId !== initial.agentRegistrationId) {
           throw new SourceEvidenceStateCorrupt();
         }
         this.repository.restartHistoryStreamDiscovery(input.historyStreamId, Date.now());
@@ -153,18 +143,12 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     if (stream.state === 'COMPLETED') return { upserted: 0, complete: true, stream };
     const reader = ports.readerFor(stream.readerId, stream.readerVersion);
     if (reader === null) throw new Error('HISTORY_READER_UNAVAILABLE');
-    if (
-      reader.readerId !== stream.readerId ||
-      reader.readerVersion !== stream.readerVersion
-    ) {
+    if (reader.readerId !== stream.readerId || reader.readerVersion !== stream.readerVersion) {
       throw new ConversationHistoryReaderDrift(stream.historyStreamId);
     }
     const deadlineAtMs = Date.now() + HISTORY_READER_CALL_TIMEOUT_MS;
-    const reported = await callHistoryReader(
-      input.signal ?? new AbortController().signal,
-      deadlineAtMs,
-      (signal) =>
-        reader.describeRanges({
+    const reported = await callHistoryReader(input.signal ?? new AbortController().signal, deadlineAtMs, (signal) =>
+      reader.describeRanges({
         nativeSessionId: stream.nativeSessionId,
         cursor: stream.cursorJson,
         signal,
@@ -173,24 +157,18 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         maxBytes: HISTORY_RANGE_PAGE_MAX_BYTES,
       }),
     );
-    const report = validateHistoryRangePage(
-      reported,
-      stream.cursorJson,
-      HISTORY_RANGE_PAGE_MAX_BYTES,
-    );
+    const report = validateHistoryRangePage(reported, stream.cursorJson, HISTORY_RANGE_PAGE_MAX_BYTES);
     this.repository.transact(() => {
       const inside = this.requireStream(input.historyStreamId);
       const known = new Map(
-        this.repository.findHistoryRangesByNativeKeys({
-          historyStreamId: inside.historyStreamId,
-          nativeRangeKeys: report.ranges.map((range) => range.nativeRangeKey),
-        })
+        this.repository
+          .findHistoryRangesByNativeKeys({
+            historyStreamId: inside.historyStreamId,
+            nativeRangeKeys: report.ranges.map((range) => range.nativeRangeKey),
+          })
           .map((range) => [range.nativeRangeKey, range] as const),
       );
-      if (
-        inside.cursorJson !== stream.cursorJson ||
-        inside.discoveryGeneration !== stream.discoveryGeneration
-      ) {
+      if (inside.cursorJson !== stream.cursorJson || inside.discoveryGeneration !== stream.discoveryGeneration) {
         readerReportInvalid('the stream cursor changed while the reader call was in flight');
       }
       const recheck = ports.eligibility.check({
@@ -216,22 +194,21 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         if (existing === undefined) {
           this.insertRange(inside, nextRangeSeq, rangeReport);
           nextRangeSeq += 1;
-        } else if (!this.repository.observeExistingHistoryRange({
-          historyRangeId: existing.historyRangeId,
-          expectedPriorGeneration: existing.lastObservedGeneration,
-          discoveryGeneration: inside.discoveryGeneration,
-          contentSha256: rangeReport.contentSha256,
-          contentByteLength: rangeReport.contentByteLength,
-          nowMs: Date.now(),
-        })) {
+        } else if (
+          !this.repository.observeExistingHistoryRange({
+            historyRangeId: existing.historyRangeId,
+            expectedPriorGeneration: existing.lastObservedGeneration,
+            discoveryGeneration: inside.discoveryGeneration,
+            contentSha256: rangeReport.contentSha256,
+            contentByteLength: rangeReport.contentByteLength,
+            nowMs: Date.now(),
+          })
+        ) {
           throw new SourceEvidenceStateCorrupt();
         }
       }
       if (report.complete) {
-        const missing = this.repository.countHistoryRangesNotObserved(
-          inside.historyStreamId,
-          inside.discoveryGeneration,
-        );
+        const missing = this.repository.countHistoryRangesNotObserved(inside.historyStreamId, inside.discoveryGeneration);
         if (missing > 0) throw new ConversationHistoryDiscoveryGap(missing);
       }
       this.repository.updateHistoryStreamDiscovery({
@@ -274,11 +251,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     return this.repository.listHistoryRanges(historyStreamId);
   }
 
-  historyRangesPage(input: {
-    historyStreamId: string;
-    afterRangeSeq: number | null;
-    limit: number;
-  }): readonly ConversationHistoryRangeRecord[] {
+  historyRangesPage(input: { historyStreamId: string; afterRangeSeq: number | null; limit: number }): readonly ConversationHistoryRangeRecord[] {
     return this.repository.listHistoryRangesPage(input);
   }
 
@@ -301,11 +274,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
    * path — only a CONFIRMED preview releases them; UNAVAILABLE ranges are
    * never read.
    */
-  requestHistoryImport(input: {
-    userId: string;
-    historyStreamId: string;
-    historyRangeIds: readonly string[];
-  }): HistoryImportOperationRecord {
+  requestHistoryImport(input: { userId: string; historyStreamId: string; historyRangeIds: readonly string[] }): HistoryImportOperationRecord {
     const ports = this.requireAttached();
     return this.repository.transact(() => {
       const stream = this.requireStream(input.historyStreamId);
@@ -321,11 +290,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
    * digest cover every COMPRESSED range still awaiting confirmation; no range
    * content is read to build it.
    */
-  createHistoryImportPreview(input: {
-    requestId: string;
-    userId: string;
-    historyStreamId: string;
-  }): HistoryImportPreviewRecord {
+  createHistoryImportPreview(input: { requestId: string; userId: string; historyStreamId: string }): HistoryImportPreviewRecord {
     const ports = this.requireAttached();
     const stream = this.requireStream(input.historyStreamId);
     if (stream.userId !== input.userId) throw new ConversationHistoryStreamUnknown(input.historyStreamId);
@@ -383,10 +348,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
    * COMPRESSED fidelity — confirmation authorizes the loss, it never launders
    * it into ORIGINAL.
    */
-  confirmHistoryImportPreview(input: {
-    previewId: string;
-    userId: string;
-  }): HistoryImportOperationRecord {
+  confirmHistoryImportPreview(input: { previewId: string; userId: string }): HistoryImportOperationRecord {
     const ports = this.requireAttached();
     return this.repository.transact(() => {
       const preview = this.repository.findHistoryImportPreview(input.previewId);
@@ -399,10 +361,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       }
       const stream = this.requireStream(preview.historyStreamId);
       const gated = this.gatedCompressedRanges(stream.historyStreamId);
-      if (
-        gated.length !== preview.compressedRangeCount ||
-        historyRangeSetDigest(stream, historyRangeCutFacts(gated)) !== preview.rangeSetDigest
-      ) {
+      if (gated.length !== preview.compressedRangeCount || historyRangeSetDigest(stream, historyRangeCutFacts(gated)) !== preview.rangeSetDigest) {
         throw new ConversationHistoryPreviewInvalid('DRIFTED');
       }
       const operation = this.createImportOperation(ports, stream, gated, true);
@@ -416,14 +375,13 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     const ports = this.requireAttached();
     this.repository.expireHistoryImportPreviews(nowMs, 100);
-    return this.repository.claimDueHistoryImportOperations(nowMs, limit, ports.claimLeaseMs)
-      .map((claim) => ({
-        ownerId: this.participantId,
-        workId: claim.operationId,
-        claimToken: claim.claimToken,
-        leaseUntilMs: claim.leaseUntilMs,
-        deadlineMs: Math.min(claim.leaseUntilMs, claim.deadlineAtMs),
-      }));
+    return this.repository.claimDueHistoryImportOperations(nowMs, limit, ports.claimLeaseMs).map((claim) => ({
+      ownerId: this.participantId,
+      workId: claim.operationId,
+      claimToken: claim.claimToken,
+      leaseUntilMs: claim.leaseUntilMs,
+      deadlineMs: Math.min(claim.leaseUntilMs, claim.deadlineAtMs),
+    }));
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
@@ -467,29 +425,15 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         if (signal.aborted) throw new ConversationHistoryReaderCancelled();
         if (Date.now() >= operation.deadlineAtMs) throw new ConversationHistoryImportDeadline();
         if (!authorization()) {
-          this.finishOperation(
-            claim.claimToken,
-            operation.operationId,
-            'REVOKED',
-            'HISTORY_IMPORT_GRANT_REVOKED',
-          );
+          this.finishOperation(claim.claimToken, operation.operationId, 'REVOKED', 'HISTORY_IMPORT_GRANT_REVOKED');
           return;
         }
-        const deadlineAtMs = Math.min(
-          operation.deadlineAtMs,
-          Date.now() + HISTORY_READER_CALL_TIMEOUT_MS,
-        );
+        const deadlineAtMs = Math.min(operation.deadlineAtMs, Date.now() + HISTORY_READER_CALL_TIMEOUT_MS);
         const remainingBytes = HISTORY_IMPORT_MAX_BUFFERED_BYTES - bufferedBytes;
         if (remainingBytes <= 0) {
-          readerReportInvalid(
-            `the event stream exceeds the ${HISTORY_IMPORT_MAX_BUFFERED_BYTES} byte import budget`,
-          );
+          readerReportInvalid(`the event stream exceeds the ${HISTORY_IMPORT_MAX_BUFFERED_BYTES} byte import budget`);
         }
-        const maxBytes = Math.min(
-          HISTORY_EVENT_PAGE_MAX_BYTES,
-          ports.inboxLimits.maxPendingPayloadBytes,
-          remainingBytes,
-        );
+        const maxBytes = Math.min(HISTORY_EVENT_PAGE_MAX_BYTES, ports.inboxLimits.maxPendingPayloadBytes, remainingBytes);
         const reported = await callHistoryReader(signal, deadlineAtMs, (callSignal) =>
           reader.readRangeEvents({
             nativeSessionId: stream.nativeSessionId,
@@ -499,7 +443,8 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
             deadlineAtMs,
             maxEvents: HISTORY_EVENT_PAGE_MAX_EVENTS,
             maxBytes,
-          }));
+          }),
+        );
         const { page, bytes: pageBytes } = validateHistoryEventPage(reported, cursor, maxBytes);
         if (reportedEventCount + page.events.length > range.plannedEventCount) {
           readerReportInvalid('the event stream exceeds its admitted planned event count');
@@ -508,24 +453,18 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         if (new Set(pageKeys).size !== pageKeys.length || pageKeys.some((key) => eventKeys.has(key))) {
           readerReportInvalid('the event stream repeats a native event identity');
         }
-        pageKeys.forEach((key) => eventKeys.add(key));
+        pageKeys.forEach((key) => {
+          eventKeys.add(key);
+        });
         reportedEventCount += page.events.length;
         bufferedBytes += pageBytes;
         events.push(...page.events);
-        this.repository.renewHistoryImportClaim(
-          claim.claimToken,
-          Date.now() + ports.claimLeaseMs,
-          Date.now(),
-        );
+        this.repository.renewHistoryImportClaim(claim.claimToken, Date.now() + ports.claimLeaseMs, Date.now());
         if (page.complete) break;
         cursor = page.nextCursor;
       }
       const contentCut = historyEventContentCut(events);
-      if (
-        range.contentSha256 === null ||
-        contentCut.contentSha256 !== range.contentSha256 ||
-        contentCut.contentByteLength !== range.contentByteLength
-      ) {
+      if (range.contentSha256 === null || contentCut.contentSha256 !== range.contentSha256 || contentCut.contentByteLength !== range.contentByteLength) {
         readerReportInvalid('the event stream changed after its admitted content cut');
       }
       pendingImports.push({ range, events });
@@ -536,29 +475,22 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         if (signal.aborted) throw new ConversationHistoryReaderCancelled();
         if (Date.now() >= operation.deadlineAtMs) throw new ConversationHistoryImportDeadline();
         if (!authorization()) {
-          this.finishOperation(
-            claim.claimToken,
-            operation.operationId,
-            'REVOKED',
-            'HISTORY_IMPORT_GRANT_REVOKED',
-          );
+          this.finishOperation(claim.claimToken, operation.operationId, 'REVOKED', 'HISTORY_IMPORT_GRANT_REVOKED');
           return;
         }
-        if (importConversationHistoryEvent({
-          capture: this.capture,
-          ports,
-          stream,
-          operation,
-          permissionGeneration: operation.authorizationGeneration,
-          event,
-        }) === 'imported') {
+        if (
+          importConversationHistoryEvent({
+            capture: this.capture,
+            ports,
+            stream,
+            operation,
+            permissionGeneration: operation.authorizationGeneration,
+            event,
+          }) === 'imported'
+        ) {
           imported += 1;
         }
-        this.repository.renewHistoryImportClaim(
-          claim.claimToken,
-          Date.now() + ports.claimLeaseMs,
-          Date.now(),
-        );
+        this.repository.renewHistoryImportClaim(claim.claimToken, Date.now() + ports.claimLeaseMs, Date.now());
       }
       this.repository.completeHistoryRange(range.historyRangeId, imported, Date.now());
     }
@@ -608,9 +540,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     const operationId = randomUUID();
     const plannedEventCount = ranges.reduce((sum, range) => sum + range.plannedEventCount, 0);
     if (!Number.isSafeInteger(plannedEventCount) || plannedEventCount > HISTORY_IMPORT_MAX_PLANNED_EVENTS) {
-      throw new ConversationHistoryRangeNotImportable(
-        `the selected ranges exceed the ${HISTORY_IMPORT_MAX_PLANNED_EVENTS} event admission budget`,
-      );
+      throw new ConversationHistoryRangeNotImportable(`the selected ranges exceed the ${HISTORY_IMPORT_MAX_PLANNED_EVENTS} event admission budget`);
     }
     const grant = this.requireHistoryReadGrant(stream.userId, stream.agentRegistrationId);
     const operation: HistoryImportOperationRecord = {
@@ -646,21 +576,13 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     return operation;
   }
 
-  private requireHistoryReadGrant(
-    userId: string,
-    agentRegistrationId: string,
-  ): { permissionId: string; generation: number } {
+  private requireHistoryReadGrant(userId: string, agentRegistrationId: string): { permissionId: string; generation: number } {
     const grant = this.requireAttached().historyReadGrant({ userId, agentRegistrationId });
     if (grant === null) throw new ConversationHistoryReadUnauthorized();
     return grant;
   }
 
-  private finishOperation(
-    claimToken: string,
-    operationId: string,
-    state: 'COMPLETED' | 'REVOKED',
-    lastErrorCode: string | null,
-  ): void {
+  private finishOperation(claimToken: string, operationId: string, state: 'COMPLETED' | 'REVOKED', lastErrorCode: string | null): void {
     // The terminal write and the range release commit in one transaction.
     this.repository.transact(() => {
       if (state === 'REVOKED') {
@@ -677,9 +599,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       if (operation === null) throw new SourceEvidenceStateCorrupt();
       // A reader-reported plan that disagrees with the committed count is
       // noted on the receipt (content-free), never silently reconciled.
-      const driftNote = state === 'COMPLETED' && importedEventCount !== operation.plannedEventCount
-        ? 'HISTORY_IMPORT_COUNT_DRIFT'
-        : null;
+      const driftNote = state === 'COMPLETED' && importedEventCount !== operation.plannedEventCount ? 'HISTORY_IMPORT_COUNT_DRIFT' : null;
       this.repository.completeHistoryImportOperation(claimToken, {
         state,
         importedEventCount,
@@ -689,17 +609,11 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     });
   }
 
-  private requireImportableRanges(
-    stream: ConversationHistoryStreamRecord,
-    historyRangeIds: readonly string[],
-  ): ConversationHistoryRangeRecord[] {
+  private requireImportableRanges(stream: ConversationHistoryStreamRecord, historyRangeIds: readonly string[]): ConversationHistoryRangeRecord[] {
     if (historyRangeIds.length === 0) {
       throw new ConversationHistoryRangeNotImportable('no ranges requested');
     }
-    const byId = new Map(
-      this.repository.listHistoryRanges(stream.historyStreamId)
-        .map((range) => [range.historyRangeId, range] as const),
-    );
+    const byId = new Map(this.repository.listHistoryRanges(stream.historyStreamId).map((range) => [range.historyRangeId, range] as const));
     return historyRangeIds.map((historyRangeId) => {
       const range = byId.get(historyRangeId);
       if (range === undefined) {
@@ -709,14 +623,10 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         throw new ConversationHistoryRangeNotImportable(`${historyRangeId} is UNAVAILABLE`);
       }
       if (range.contentSha256 === null) {
-        throw new ConversationHistoryRangeNotImportable(
-          `${historyRangeId} has no immutable content cut; rediscover the stream first`,
-        );
+        throw new ConversationHistoryRangeNotImportable(`${historyRangeId} has no immutable content cut; rediscover the stream first`);
       }
       if (range.fidelity === 'COMPRESSED') {
-        throw new ConversationHistoryRangeNotImportable(
-          `${historyRangeId} is COMPRESSED and requires a confirmed preview`,
-        );
+        throw new ConversationHistoryRangeNotImportable(`${historyRangeId} is COMPRESSED and requires a confirmed preview`);
       }
       if (range.importState !== 'PENDING' || range.importOperationId !== null) {
         throw new ConversationHistoryRangeNotImportable(`${historyRangeId} is already settled`);
@@ -728,8 +638,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
   private gatedCompressedRanges(historyStreamId: string): ConversationHistoryRangeRecord[] {
     return this.repository
       .listHistoryRanges(historyStreamId)
-      .filter((range) =>
-        range.fidelity === 'COMPRESSED' && range.importState === 'AWAITING_CONFIRMATION');
+      .filter((range) => range.fidelity === 'COMPRESSED' && range.importState === 'AWAITING_CONFIRMATION');
   }
 
   private insertRange(

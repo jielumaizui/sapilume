@@ -1,12 +1,10 @@
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { canonicalProcessStartMarker } from '@sapilume/contracts/codex-connector-extension-contract';
-import {
-  ProcessStartMarkerProbeFailed,
-  type ProcessStartMarkerProbe,
-} from '../codex-session-end-watcher.js';
+import { ProcessStartMarkerProbeFailed, type ProcessStartMarkerProbe } from '../codex-session-end-watcher.js';
 
-const WINDOWS_PROCESS_MARKER_SCRIPT = Buffer.from(`
+const WINDOWS_PROCESS_MARKER_SCRIPT = Buffer.from(
+  `
 $ErrorActionPreference = 'Stop'
 $requestedProcessIds = @((ConvertFrom-Json $env:SAPILUME_PROCESS_IDS_JSON))
 $records = @()
@@ -20,7 +18,9 @@ foreach ($requestedProcessId in $requestedProcessIds) {
   }
 }
 ConvertTo-Json -InputObject @($records) -Compress
-`, 'utf16le').toString('base64');
+`,
+  'utf16le',
+).toString('base64');
 const WINDOWS_PID_MAX = 0xffff_ffff;
 
 interface WindowsProcessMarker {
@@ -37,11 +37,8 @@ export function parseWindowsProcessMarkers(output: string): ReadonlyMap<number, 
       throw new Error('WINDOWS_PROCESS_MARKER_INVALID');
     }
     const { pid, startedAt } = item as Partial<WindowsProcessMarker>;
-    const marker = typeof startedAt === 'string'
-      ? canonicalProcessStartMarker(startedAt)
-      : '';
-    if (!Number.isInteger(pid) || (pid ?? 0) < 2 || (pid ?? 0) > WINDOWS_PID_MAX ||
-      marker.length === 0) {
+    const marker = typeof startedAt === 'string' ? canonicalProcessStartMarker(startedAt) : '';
+    if (!Number.isInteger(pid) || (pid ?? 0) < 2 || (pid ?? 0) > WINDOWS_PID_MAX || marker.length === 0) {
       throw new Error('WINDOWS_PROCESS_MARKER_INVALID');
     }
     if (markers.has(pid!)) throw new Error('WINDOWS_PROCESS_MARKER_DUPLICATE');
@@ -64,22 +61,8 @@ export class WindowsProcessStartMarkerProbe implements ProcessStartMarkerProbe {
     }
     return new Promise((resolve, reject) => {
       execFile(
-        join(
-          this.systemRoot,
-          'System32',
-          'WindowsPowerShell',
-          'v1.0',
-          'powershell.exe',
-        ),
-        [
-          '-NoLogo',
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-EncodedCommand',
-          WINDOWS_PROCESS_MARKER_SCRIPT,
-        ],
+        join(this.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_PROCESS_MARKER_SCRIPT],
         {
           env: {
             ...process.env,

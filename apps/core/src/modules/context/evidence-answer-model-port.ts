@@ -24,19 +24,28 @@ export interface EvidenceAnswerModelRequest {
 }
 
 export const EvidenceAnswerModelOutputSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('ANSWER'),
-    claims: z.array(z.object({
-      text: z.string().trim().min(1).max(EVIDENCE_ANSWER_MAX_CLAIM_CHARS),
-      citations: z.array(z.string().min(1))
+  z
+    .object({
+      kind: z.literal('ANSWER'),
+      claims: z
+        .array(
+          z
+            .object({
+              text: z.string().trim().min(1).max(EVIDENCE_ANSWER_MAX_CLAIM_CHARS),
+              citations: z.array(z.string().min(1)).min(1).max(EVIDENCE_ANSWER_MAX_CITATIONS_PER_CLAIM),
+            })
+            .strict(),
+        )
         .min(1)
-        .max(EVIDENCE_ANSWER_MAX_CITATIONS_PER_CLAIM),
-    }).strict()).min(1).max(EVIDENCE_ANSWER_MAX_CLAIMS),
-  }).strict(),
-  z.object({
-    kind: z.literal('ABSTAIN'),
-    reasonCode: z.literal('INSUFFICIENT_EVIDENCE'),
-  }).strict(),
+        .max(EVIDENCE_ANSWER_MAX_CLAIMS),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('ABSTAIN'),
+      reasonCode: z.literal('INSUFFICIENT_EVIDENCE'),
+    })
+    .strict(),
 ]);
 export type EvidenceAnswerModelOutput = z.infer<typeof EvidenceAnswerModelOutputSchema>;
 
@@ -47,8 +56,5 @@ export interface EvidenceAnswerModelResult {
 }
 
 export interface EvidenceAnswerModelPort {
-  answer(
-    request: EvidenceAnswerModelRequest,
-    options: CognitionModelCallOptions,
-  ): Promise<EvidenceAnswerModelResult>;
+  answer(request: EvidenceAnswerModelRequest, options: CognitionModelCallOptions): Promise<EvidenceAnswerModelResult>;
 }

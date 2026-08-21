@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,10 +15,7 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import { defaultMigrationsDir } from './paths.js';
-import {
-  canonicalDataUseScopeJson,
-  dataUseScopeAllAny,
-} from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
@@ -142,28 +131,31 @@ describe('global backup restore reconciliation', () => {
        'sha256:${'d'.repeat(64)}','["cognition-revision-1","other-revision"]',
        '[{"evidenceSpanId":"restore-span","sourceRevisionId":"revision-1","sourceId":"source-1"}]',
        '["RETRIEVAL"]','[]',1)`);
-    new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db))
-      .insertCognitionWithFirstRevision({
-        cognitionId: 'cognition-1',
-        revisionId: 'cognition-revision-1',
-        statement: 'Restored temporal cognition',
-        type: 'WorldClaim',
-        applicability: {
-          summary: 'restore', activities: [], objects: [], toolsTechnologies: [],
-          environments: [], audiences: [],
-        },
-        allowedInfluence: ['RETRIEVAL'],
-        temporalValidity: {
-          kind: 'EFFECTIVE_DURING',
-          effectiveFromMs: 9_000_000_000_000,
-          expiresAtMs: 9_000_000_001_000,
-        },
-        uncertainty: 0.1,
-        assertion: 'AUTO_DERIVED',
-        createdByOperationId: 'operation-1',
-        basisSpanRefs: [],
-        createdAtMs: 2,
-      });
+    new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db)).insertCognitionWithFirstRevision({
+      cognitionId: 'cognition-1',
+      revisionId: 'cognition-revision-1',
+      statement: 'Restored temporal cognition',
+      type: 'WorldClaim',
+      applicability: {
+        summary: 'restore',
+        activities: [],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity: {
+        kind: 'EFFECTIVE_DURING',
+        effectiveFromMs: 9_000_000_000_000,
+        expiresAtMs: 9_000_000_001_000,
+      },
+      uncertainty: 0.1,
+      assertion: 'AUTO_DERIVED',
+      createdByOperationId: 'operation-1',
+      basisSpanRefs: [],
+      createdAtMs: 2,
+    });
     const qualityKey = 'e'.repeat(64);
     archive.db.run(
       `INSERT INTO cg_quality_finding_versions (
@@ -176,19 +168,14 @@ describe('global backup restore reconciliation', () => {
       qualityKey,
       'f'.repeat(64),
     );
-    archive.db.run(
-      `INSERT INTO cg_quality_finding_cognitions VALUES (?, 1, 'cognition-1')`,
-      qualityKey,
-    );
+    archive.db.run(`INSERT INTO cg_quality_finding_cognitions VALUES (?, 1, 'cognition-1')`, qualityKey);
     archive.db.run(`INSERT INTO cg_quality_finding_heads VALUES (?, 1)`, qualityKey);
     archive.db.run(
       `INSERT INTO cg_quality_current_finding_cognitions
        VALUES ('cognition-1', ?, 1, 'TEMPORAL_REVIEW', 'OPEN', 9000000000500)`,
       qualityKey,
     );
-    archive.db.run(
-      `INSERT INTO cg_quality_cognition_summary VALUES ('cognition-1', 1, 9000000000500, 9000000000500)`,
-    );
+    archive.db.run(`INSERT INTO cg_quality_cognition_summary VALUES ('cognition-1', 1, 9000000000500, 9000000000500)`);
     archive.db.exec(
       `INSERT INTO cg_topics (
          topic_id, display_name, state, suggested_by_operation_id,
@@ -227,22 +214,25 @@ describe('global backup restore reconciliation', () => {
       (operation_id,user_id,state,format_version,completed_items,total_items,completed_bytes,total_bytes,
        cleanup_state,created_at_ms,expires_at_ms,updated_at_ms)
       VALUES ('restored-portable-cut','user-1','REQUESTED',1,0,0,0,0,'PENDING',1,1000,1)`);
-    archive.db.run(`INSERT INTO app_cognition_vector_generations
+    archive.db.run(
+      `INSERT INTO app_cognition_vector_generations
       (generation_id,profile_id,profile_generation,destination_fingerprint,
        capability_fingerprint,model_id,dimension,normalization,permission_id,
        permission_generation,deletion_generation,cognition_watermark,current_head_digest,
        expected_item_count,status,created_at_ms,activated_at_ms)
       VALUES ('archive-vector','profile-archive',1,?,?,'embed-v1',2,'L2','grant-1',
               1,0,1,?,1,'ACTIVE',1,1)`,
-    `sha256:${'a'.repeat(64)}`, `sha256:${'b'.repeat(64)}`, 'c'.repeat(64));
-    archive.db.run(`INSERT INTO app_cognition_vector_items
+      `sha256:${'a'.repeat(64)}`,
+      `sha256:${'b'.repeat(64)}`,
+      'c'.repeat(64),
+    );
+    archive.db.run(
+      `INSERT INTO app_cognition_vector_items
       (generation_id,ordinal,cognition_id,revision_id,status,vector,due_at_ms,completed_at_ms)
       VALUES ('archive-vector',0,'cognition-1','cognition-revision-1','COMPLETED',?,1,1)`,
-    Buffer.from(new Float32Array([1, 0]).buffer));
-    const backup = await createBackup(
-      { ...deps(archiveDir, credentials), installationId: 'archive-installation' },
-      archive.db,
+      Buffer.from(new Float32Array([1, 0]).buffer),
     );
+    const backup = await createBackup({ ...deps(archiveDir, credentials), installationId: 'archive-installation' }, archive.db);
 
     const liveDir = temporaryDirectory();
     const live = seededDatabase(liveDir, 'current-installation', 'revoked');
@@ -264,121 +254,166 @@ describe('global backup restore reconciliation', () => {
       installation_id: 'current-installation',
     });
     expect(staged.stagingDb.get('SELECT state,generation FROM dl_data_use_grants')).toEqual({
-      state: 'revoked', generation: 2,
+      state: 'revoked',
+      generation: 2,
     });
-    expect(staged.stagingDb.get(
-      `SELECT permission_generation, deletion_generation
+    expect(
+      staged.stagingDb.get(
+        `SELECT permission_generation, deletion_generation
        FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
-    )).toEqual(staged.stagingDb.get(
-      `SELECT
+      ),
+    ).toEqual(
+      staged.stagingDb.get(
+        `SELECT
          (SELECT COALESCE(SUM(current_generation), 0) FROM dl_data_use_generations)
            AS permission_generation,
          (SELECT COALESCE(SUM(generation), 0) FROM dl_deletion_generations)
            AS deletion_generation`,
-    ));
+      ),
+    );
     expect(staged.stagingDb.get('SELECT lifecycle_state FROM se_sources')).toEqual({
       lifecycle_state: 'CONTENT_REMOVED',
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
     expect(staged.stagingDb.get('SELECT 1 FROM dl_portable_archive_operations')).toBeUndefined();
-    expect(staged.stagingDb.get(
-      `SELECT cut_id AS cutId, operation_id AS operationId FROM cg_consolidation_cuts`,
-    )).toEqual({ cutId: 'restore-cut', operationId: 'operation-1' });
-    expect(staged.stagingDb.get(
-      `SELECT
+    expect(staged.stagingDb.get(`SELECT cut_id AS cutId, operation_id AS operationId FROM cg_consolidation_cuts`)).toEqual({
+      cutId: 'restore-cut',
+      operationId: 'operation-1',
+    });
+    expect(
+      staged.stagingDb.get(
+        `SELECT
          (SELECT count(*) FROM app_cognition_vector_generations) AS generations,
          (SELECT count(*) FROM app_cognition_vector_items) AS items`,
-    )).toEqual({ generations: 0, items: 0 });
-    expect(staged.stagingDb.get(
-      `SELECT
+      ),
+    ).toEqual({ generations: 0, items: 0 });
+    expect(
+      staged.stagingDb.get(
+        `SELECT
          (SELECT count(*) FROM app_garden_operation_contributions) AS operations,
          (SELECT count(*) FROM app_garden_cognition_contributions) AS cognitions`,
-    )).toEqual({ operations: 0, cognitions: 0 });
-    expect(staged.stagingDb.get(
-      `SELECT forming_operations, forming_proposals, active_cognitions, deliverable_influences
+      ),
+    ).toEqual({ operations: 0, cognitions: 0 });
+    expect(
+      staged.stagingDb.get(
+        `SELECT forming_operations, forming_proposals, active_cognitions, deliverable_influences
        FROM app_garden_summary WHERE summary_id = 1`,
-    )).toEqual({
+      ),
+    ).toEqual({
       forming_operations: 0,
       forming_proposals: 0,
       active_cognitions: 0,
       deliverable_influences: 0,
     });
-    expect(staged.stagingDb.all(
-      `SELECT owner_kind, owner_object_id, status
+    expect(
+      staged.stagingDb.all(
+        `SELECT owner_kind, owner_object_id, status
        FROM app_projection_work_receipts WHERE projection_kind = 'GARDEN'
        ORDER BY owner_watermark`,
-    )).toEqual([
+      ),
+    ).toEqual([
       { owner_kind: 'OPERATION', owner_object_id: 'operation-1', status: 'pending' },
       { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'pending' },
       { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'scheduled' },
       { owner_kind: 'COGNITION', owner_object_id: 'cognition-1', status: 'scheduled' },
     ]);
-    expect(staged.stagingDb.get(
-      `SELECT readiness, backlog_count, pending_count
+    expect(
+      staged.stagingDb.get(
+        `SELECT readiness, backlog_count, pending_count
        FROM app_projection_watermarks WHERE projection_kind = 'GARDEN'`,
-    )).toEqual({ readiness: 'UPDATING', backlog_count: 2, pending_count: 2 });
-    expect(staged.stagingDb.get(
-      `SELECT status, sweep_stage, claim_token,
+      ),
+    ).toEqual({ readiness: 'UPDATING', backlog_count: 2, pending_count: 2 });
+    expect(
+      staged.stagingDb.get(
+        `SELECT status, sweep_stage, claim_token,
               (SELECT COUNT(*) FROM cg_quality_evaluation_seen) AS seen_count
        FROM cg_quality_evaluation_state WHERE state_id=1`,
-    )).toEqual({ status: 'PENDING', sweep_stage: 'IDLE', claim_token: null, seen_count: 0 });
-    expect(staged.stagingDb.get(
-      `SELECT
+      ),
+    ).toEqual({ status: 'PENDING', sweep_stage: 'IDLE', claim_token: null, seen_count: 0 });
+    expect(
+      staged.stagingDb.get(
+        `SELECT
          (SELECT COUNT(*) FROM app_cognition_workshop_findings) AS workshop,
          (SELECT COUNT(*) FROM app_cognition_moc_nodes) AS moc_nodes`,
-    )).toEqual({ workshop: 0, moc_nodes: 0 });
-    expect(staged.stagingDb.all(
-      `SELECT projection_kind, owner_kind, owner_object_id, status, due_at_ms
+      ),
+    ).toEqual({ workshop: 0, moc_nodes: 0 });
+    expect(
+      staged.stagingDb.all(
+        `SELECT projection_kind, owner_kind, owner_object_id, status, due_at_ms
        FROM app_projection_work_receipts
        WHERE owner_kind IN ('QUALITY_FINDING', 'MOC_TOPIC', 'MOC_COLLECTION')
           OR (projection_kind='HIVE' AND owner_kind='COGNITION' AND status='scheduled'
               AND due_at_ms=9000000000500)
        ORDER BY projection_kind, owner_kind, status`,
-    )).toEqual([
+      ),
+    ).toEqual([
       {
-        projection_kind: 'HIVE', owner_kind: 'COGNITION', owner_object_id: 'cognition-1',
-        status: 'scheduled', due_at_ms: 9_000_000_000_500,
+        projection_kind: 'HIVE',
+        owner_kind: 'COGNITION',
+        owner_object_id: 'cognition-1',
+        status: 'scheduled',
+        due_at_ms: 9_000_000_000_500,
       },
       {
-        projection_kind: 'HIVE', owner_kind: 'MOC_COLLECTION',
-        owner_object_id: 'restore-collection', status: 'pending',
+        projection_kind: 'HIVE',
+        owner_kind: 'MOC_COLLECTION',
+        owner_object_id: 'restore-collection',
+        status: 'pending',
         due_at_ms: expect.any(Number),
       },
       {
-        projection_kind: 'HIVE', owner_kind: 'MOC_TOPIC',
-        owner_object_id: 'restore-topic', status: 'pending', due_at_ms: expect.any(Number),
+        projection_kind: 'HIVE',
+        owner_kind: 'MOC_TOPIC',
+        owner_object_id: 'restore-topic',
+        status: 'pending',
+        due_at_ms: expect.any(Number),
       },
       {
-        projection_kind: 'WORKSHOP', owner_kind: 'QUALITY_FINDING',
-        owner_object_id: `${qualityKey}:1`, status: 'pending', due_at_ms: expect.any(Number),
+        projection_kind: 'WORKSHOP',
+        owner_kind: 'QUALITY_FINDING',
+        owner_object_id: `${qualityKey}:1`,
+        status: 'pending',
+        due_at_ms: expect.any(Number),
       },
     ]);
     const restored = await drainRestoredReadModels(staged.stagingDb, Date.now() + 1_000);
-    expect(restored.workshop.listQualityFindings({
-      limit: 10,
-      highSequence: restored.workshop.qualityHighSequence(),
-      beforeSequence: Number.MAX_SAFE_INTEGER,
-      statuses: [],
-    })).toEqual([expect.objectContaining({ findingKey: qualityKey, findingVersion: 1 })]);
-    expect(restored.moc.nodes({ limit: 10, cursor: null }).nodes.map((node) => node.nodeId).sort())
-      .toEqual(['restore-collection', 'restore-topic']);
-    expect(staged.stagingDb.get(
-      `SELECT state, quality_finding_version FROM app_needs_attention
+    expect(
+      restored.workshop.listQualityFindings({
+        limit: 10,
+        highSequence: restored.workshop.qualityHighSequence(),
+        beforeSequence: Number.MAX_SAFE_INTEGER,
+        statuses: [],
+      }),
+    ).toEqual([expect.objectContaining({ findingKey: qualityKey, findingVersion: 1 })]);
+    expect(
+      restored.moc
+        .nodes({ limit: 10, cursor: null })
+        .nodes.map((node) => node.nodeId)
+        .sort(),
+    ).toEqual(['restore-collection', 'restore-topic']);
+    expect(
+      staged.stagingDb.get(
+        `SELECT state, quality_finding_version FROM app_needs_attention
        WHERE code='COGNITION_QUALITY_FINDING' AND object_key=?`,
-      qualityKey,
-    )).toEqual({ state: 'open', quality_finding_version: 1 });
-    expect(staged.stagingDb.all(
-      `SELECT cleanup_id,account,status,claim_token,lease_until_ms,last_error_code
+        qualityKey,
+      ),
+    ).toEqual({ state: 'open', quality_finding_version: 1 });
+    expect(
+      staged.stagingDb.all(
+        `SELECT cleanup_id,account,status,claim_token,lease_until_ms,last_error_code
        FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
-    )).toEqual([{
-      cleanup_id: 'current-cleanup',
-      account: 'current-old',
-      status: 'PENDING',
-      claim_token: null,
-      lease_until_ms: null,
-      last_error_code: 'CREDENTIAL_CLEANUP_RESTORED',
-    }]);
+      ),
+    ).toEqual([
+      {
+        cleanup_id: 'current-cleanup',
+        account: 'current-old',
+        status: 'PENDING',
+        claim_token: null,
+        lease_until_ms: null,
+        last_error_code: 'CREDENTIAL_CLEANUP_RESTORED',
+      },
+    ]);
     assertCurrentRestoreFence(live.db, reconciliation.snapshot!);
 
     await sealStagedDatabase(staged);
@@ -394,19 +429,26 @@ describe('global backup restore reconciliation', () => {
     const credentials = new InMemorySecureCredentialStore();
     const archiveDir = temporaryDirectory();
     const archive = seededDatabase(archiveDir, 'archive-installation', 'granted');
+    const destination = JSON.stringify({
+      scheme: 'https',
+      host: 'models.example.com',
+      port: 443,
+      basePath: '/v1/chat/completions',
+      tls: 'required',
+      proxy: 'none',
+      redirect: 'deny',
+      transport: 'https-fetch/1',
+    });
     archive.db.run(`INSERT INTO uc_cognition_model_profiles
       (profile_id,model_role,adapter_kind,endpoint_url,model_id,destination_json,
        credential_ref,credential_fingerprint,limits_json,capability_fingerprint,
        state,generation,created_at_ms,updated_at_ms)
       VALUES ('profile-archive','LLM','OPENAI_COMPATIBLE',
        'https://models.example.com/v1/chat/completions','qwen3',
-       '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/chat/completions","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}',
+       '${destination}',
        'cred-archive','sha256:aa','{"kind":"LLM","inputBudgetTokens":4096,"outputBudgetTokens":1024,"timeoutMs":30000}','sha256:ff',
        'active',1,1,1)`);
-    const backup = await createBackup(
-      { ...deps(archiveDir, credentials), installationId: 'archive-installation' },
-      archive.db,
-    );
+    const backup = await createBackup({ ...deps(archiveDir, credentials), installationId: 'archive-installation' }, archive.db);
     const targetDir = temporaryDirectory();
     const staged = await stageRestoredDatabase(deps(targetDir, credentials), backup.path);
     const result = reconcileStagedRestore({
@@ -419,10 +461,12 @@ describe('global backup restore reconciliation', () => {
     expect(staged.stagingDb.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });
     // Default-deny demotes the archived profile to an uncredentialed
     // candidate; the archived capability fingerprint never survives (P2-02A m2).
-    expect(staged.stagingDb.get(
-      `SELECT state, credential_ref, credential_fingerprint, capability_fingerprint
+    expect(
+      staged.stagingDb.get(
+        `SELECT state, credential_ref, credential_fingerprint, capability_fingerprint
        FROM uc_cognition_model_profiles WHERE profile_id = 'profile-archive'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'candidate',
       credential_ref: null,
       credential_fingerprint: null,
@@ -431,10 +475,12 @@ describe('global backup restore reconciliation', () => {
     expect(staged.stagingDb.get('SELECT installation_id FROM app_installations')).toEqual({
       installation_id: 'new-installation',
     });
-    expect(staged.stagingDb.get(
-      `SELECT garden_source_count FROM app_projection_watermarks
+    expect(
+      staged.stagingDb.get(
+        `SELECT garden_source_count FROM app_projection_watermarks
        WHERE projection_kind = 'SOURCES'`,
-    )).toEqual({ garden_source_count: 1 });
+      ),
+    ).toEqual({ garden_source_count: 1 });
     staged.stagingDb.close();
   });
 
@@ -446,17 +492,14 @@ describe('global backup restore reconciliation', () => {
     const destination = join(outside, 'raced.sapbk');
     let raced = false;
 
-    await expect(createBackup(
-      { ...deps(dataDir, credentials), installationId: 'source-installation' },
-      source.db,
-      destination,
-      (progress) => {
+    await expect(
+      createBackup({ ...deps(dataDir, credentials), installationId: 'source-installation' }, source.db, destination, (progress) => {
         if (!raced && progress.phase === 'SNAPSHOT') {
           writeFileSync(destination, 'other-process', { flag: 'wx' });
           raced = true;
         }
-      },
-    )).rejects.toThrow();
+      }),
+    ).rejects.toThrow();
 
     expect(raced).toBe(true);
     expect(readFileSync(destination, 'utf8')).toBe('other-process');
@@ -473,11 +516,9 @@ describe('global backup restore reconciliation', () => {
     symlinkSync(inside, linkedParent, 'dir');
     const destination = join(linkedParent, 'forbidden.sapbk');
 
-    await expect(createBackup(
-      { ...deps(dataDir, credentials), installationId: 'source-installation' },
-      source.db,
-      destination,
-    )).rejects.toMatchObject({ code: 'BACKUP_PATH_INVALID' });
+    await expect(createBackup({ ...deps(dataDir, credentials), installationId: 'source-installation' }, source.db, destination)).rejects.toMatchObject({
+      code: 'BACKUP_PATH_INVALID',
+    });
     expect(existsSync(destination)).toBe(false);
   });
 });

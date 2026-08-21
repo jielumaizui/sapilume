@@ -1,17 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
-  AgentConnectorGapMarkerSchema,
-  type AgentConnectorGapMarker,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, AgentConnectorGapMarkerSchema, type AgentConnectorGapMarker } from '@sapilume/contracts/agent-connector-contract';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
-import {
-  ConnectorPathRejected,
-  appendBoundedUtf8RegularFileNoFollow,
-  createUtf8RegularFileIfMissingOrExact,
-  ensureNonSymlinkDirectory,
-} from './safe-files.js';
+import { ConnectorPathRejected, appendBoundedUtf8RegularFileNoFollow, createUtf8RegularFileIfMissingOrExact, ensureNonSymlinkDirectory } from './safe-files.js';
 
 const MAX_DIAGNOSTICS_BYTES = 256 * 1024;
 const RETAINED_BYTES = 128 * 1024;
@@ -22,10 +13,7 @@ function spillGapMarker(file: string, line: string): boolean {
   for (let offset = 0; offset < MAX_PENDING_MARKERS; offset += 1) {
     const slot = (start + offset) % MAX_PENDING_MARKERS;
     try {
-      createUtf8RegularFileIfMissingOrExact(
-        `${file}.pending-${slot.toString().padStart(2, '0')}`,
-        `${line}\n`,
-      );
+      createUtf8RegularFileIfMissingOrExact(`${file}.pending-${slot.toString().padStart(2, '0')}`, `${line}\n`);
       return true;
     } catch (error) {
       if (!(error instanceof ConnectorPathRejected) || error.code !== 'CONNECTOR_PATH_CONTENT_MISMATCH') {
@@ -41,10 +29,7 @@ function spillGapMarker(file: string, line: string): boolean {
  * Every concrete bridge shares this bounded writer so a future adapter does
  * not invent a second diagnostics file or gap protocol.
  */
-export function appendAgentConnectorGapMarker(
-  dataDir: string,
-  marker: Omit<AgentConnectorGapMarker, 'markerId' | 'atMs' | 'contractVersion'>,
-): boolean {
+export function appendAgentConnectorGapMarker(dataDir: string, marker: Omit<AgentConnectorGapMarker, 'markerId' | 'atMs' | 'contractVersion'>): boolean {
   const record = AgentConnectorGapMarkerSchema.parse({
     ...marker,
     markerId: randomUUID(),

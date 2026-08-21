@@ -1,30 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import {
-  EVIDENCE_ANSWER_MODEL_PURPOSE,
-} from '../modules/context/evidence-answer-model-port.js';
-import {
-  buildProfileSmokeRequest,
-  type CognitionModelPort,
-} from '../modules/cognition/cognition-model-port.js';
-import {
-  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-  COGNITION_INTERPRETATION_MODEL_PURPOSE,
-} from '../modules/cognition/cognition-contract.js';
-import {
-  exactEligibleDataUseGrant,
-  type DataEligibilityPort,
-} from '../modules/data-lifecycle/data-lifecycle.js';
-import {
-  EMBEDDING_INDEX_MODEL_PURPOSE,
-  EMBEDDING_QUERY_MODEL_PURPOSE,
-  type EmbeddingModelPort,
-} from '../modules/context/embedding-model-port.js';
+import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../modules/context/evidence-answer-model-port.js';
+import { buildProfileSmokeRequest, type CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
+import { COGNITION_CONSOLIDATION_MODEL_PURPOSE, COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
+import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import { EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
 import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
-import {
-  RERANK_MODEL_PURPOSE,
-  type RerankerModelPort,
-} from '../modules/context/reranker-model-port.js';
+import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from '../modules/context/reranker-model-port.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
@@ -32,14 +14,8 @@ import {
   type ModelProfileLimits,
   type ModelRole,
 } from '../modules/user-control/user-control-contract.js';
-import {
-  ModelProfileUnknown,
-  ModelProfileUpdateConflict,
-} from '../modules/user-control/user-control.js';
-import type {
-  CognitionModelProfile,
-  UserControl,
-} from '../modules/user-control/user-control.js';
+import { ModelProfileUnknown, ModelProfileUpdateConflict } from '../modules/user-control/user-control.js';
+import type { CognitionModelProfile, UserControl } from '../modules/user-control/user-control.js';
 import { canonicalJson } from '../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
@@ -74,10 +50,7 @@ export interface ModelProfileView {
   readonly updatedAtMs: number;
 }
 
-export type ModelProfileCredentialCommand =
-  | { readonly action: 'keep' }
-  | { readonly action: 'set'; readonly secret: string }
-  | { readonly action: 'clear' };
+export type ModelProfileCredentialCommand = { readonly action: 'keep' } | { readonly action: 'set'; readonly secret: string } | { readonly action: 'clear' };
 
 export class ModelCredentialUnknown extends Error {
   readonly code = 'MODEL_CREDENTIAL_UNKNOWN';
@@ -159,11 +132,7 @@ export type RerankerModelAdapterFactory = (input: {
 }) => RerankerModelPort;
 
 const MODEL_PURPOSES_BY_ROLE = {
-  LLM: [
-    COGNITION_INTERPRETATION_MODEL_PURPOSE,
-    COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-    EVIDENCE_ANSWER_MODEL_PURPOSE,
-  ],
+  LLM: [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE, EVIDENCE_ANSWER_MODEL_PURPOSE],
   EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],
   RERANKER: [RERANK_MODEL_PURPOSE],
 } as const satisfies Record<ModelRole, readonly ModelProcessingPurpose[]>;
@@ -196,11 +165,7 @@ export function effectiveAutoInputTokens(
   systemReserveTokens: number = AUTO_SYSTEM_RESERVE_TOKENS,
   outputReserveTokens: number = AUTO_OUTPUT_RESERVE_TOKENS,
 ): number {
-  return distillationAutoTargetTokens(
-    contextWindowTokens,
-    systemReserveTokens,
-    outputReserveTokens,
-  );
+  return distillationAutoTargetTokens(contextWindowTokens, systemReserveTokens, outputReserveTokens);
 }
 
 function fingerprintOf(secret: string): string {
@@ -209,12 +174,17 @@ function fingerprintOf(secret: string): string {
 
 /** What the smoke proved: destination, model identity and declared budgets. */
 function capabilityFingerprintOf(profile: CognitionModelProfile): string {
-  return `sha256:${createHash('sha256').update(canonicalJson({
-    adapterKind: profile.adapterKind,
-    destination: canonicalModelDestinationJson(profile.destination),
-    modelId: profile.modelId,
-    limits: profile.limits,
-  }), 'utf8').digest('hex')}`;
+  return `sha256:${createHash('sha256')
+    .update(
+      canonicalJson({
+        adapterKind: profile.adapterKind,
+        destination: canonicalModelDestinationJson(profile.destination),
+        modelId: profile.modelId,
+        limits: profile.limits,
+      }),
+      'utf8',
+    )
+    .digest('hex')}`;
 }
 
 /**
@@ -231,11 +201,7 @@ export class ModelProfileService {
       dataLifecycle: DataEligibilityPort;
       credentials: SecureCredentialStore;
       credentialServiceFor: (role: ModelRole) => string;
-      credentialAccountFor: (
-        role: ModelRole,
-        profileId: string,
-        credentialVersionId: string,
-      ) => string;
+      credentialAccountFor: (role: ModelRole, profileId: string, credentialVersionId: string) => string;
       /** F1-06: activation re-checks the AUTO floor with the effective reserves. */
       distillationReserves: () => {
         readonly systemReserveTokens: number;
@@ -253,9 +219,7 @@ export class ModelProfileService {
    * null. A verified profile must remain visible so Settings can activate it.
    */
   currentModelProfile(role: ModelRole): ModelProfileView | null {
-    const profiles = this.dependencies.userControl
-      .listCognitionModelProfiles()
-      .filter((profile) => profile.role === role);
+    const profiles = this.dependencies.userControl.listCognitionModelProfiles().filter((profile) => profile.role === role);
     const pending = profiles
       .filter((profile) => profile.state === 'candidate' || profile.state === 'verified')
       .sort((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
@@ -287,15 +251,10 @@ export class ModelProfileService {
     const existing =
       input.profileId === undefined
         ? null
-        : (this.dependencies.userControl
-            .listCognitionModelProfiles()
-            .find((profile) => profile.profileId === input.profileId) ?? null);
+        : (this.dependencies.userControl.listCognitionModelProfiles().find((profile) => profile.profileId === input.profileId) ?? null);
     if (input.profileId !== undefined) {
       if (existing === null) throw new ModelProfileUnknown(input.profileId);
-      if (
-        input.expectedGeneration === undefined ||
-        input.expectedGeneration !== existing.generation
-      ) {
+      if (input.expectedGeneration === undefined || input.expectedGeneration !== existing.generation) {
         throw new ModelProfileGenerationConflict(input.profileId);
       }
     }
@@ -316,15 +275,16 @@ export class ModelProfileService {
       credentialFingerprint = fingerprintOf(input.credential.secret);
     }
     const oldCredentialRef = existing?.credentialRef ?? null;
-    const cleanup = oldCredentialRef !== null && oldCredentialRef !== credentialRef
-      ? {
-          cleanupId: randomUUID(),
-          service: credentialService,
-          account: oldCredentialRef,
-          ownerId: profileId,
-          createdAtMs: Date.now(),
-        }
-      : null;
+    const cleanup =
+      oldCredentialRef !== null && oldCredentialRef !== credentialRef
+        ? {
+            cleanupId: randomUUID(),
+            service: credentialService,
+            account: oldCredentialRef,
+            ownerId: profileId,
+            createdAtMs: Date.now(),
+          }
+        : null;
 
     try {
       const saved = this.dependencies.userControl.saveCognitionModelProfileCandidate({
@@ -350,9 +310,7 @@ export class ModelProfileService {
       }
       return this.toView(saved);
     } catch (error) {
-      const surfacedError = error instanceof ModelProfileUpdateConflict
-        ? new ModelProfileGenerationConflict(error.profileId)
-        : error;
+      const surfacedError = error instanceof ModelProfileUpdateConflict ? new ModelProfileGenerationConflict(error.profileId) : error;
       if (storedNewSecret && credentialRef !== null) {
         try {
           await credentials.delete(credentialService, credentialRef);
@@ -364,10 +322,7 @@ export class ModelProfileService {
             ownerId: profileId,
             createdAtMs: Date.now(),
           });
-          throw new AggregateError(
-            [surfacedError, cleanupError],
-            'profile save failed; new credential cleanup is pending',
-          );
+          throw new AggregateError([surfacedError, cleanupError], 'profile save failed; new credential cleanup is pending');
         }
       }
       throw surfacedError;
@@ -382,11 +337,7 @@ export class ModelProfileService {
    * anything and never creates a DataUse grant — a smoke still sends only
    * synthetic text to the frozen HTTPS destination.
    */
-  async smokeModelProfile(input: {
-    role: ModelRole;
-    profileId: string;
-    expectedGeneration?: number | undefined;
-  }): Promise<ModelProfileView> {
+  async smokeModelProfile(input: { role: ModelRole; profileId: string; expectedGeneration?: number | undefined }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
     if (profile.role !== input.role) {
       throw new ModelProfileStateInvalid('the command role does not own this profile');
@@ -399,10 +350,7 @@ export class ModelProfileService {
     }
     let credentialSecret: string | null = null;
     if (profile.credentialRef !== null) {
-      credentialSecret = await this.dependencies.credentials.read(
-        this.dependencies.credentialServiceFor(profile.role),
-        profile.credentialRef,
-      );
+      credentialSecret = await this.dependencies.credentials.read(this.dependencies.credentialServiceFor(profile.role), profile.credentialRef);
       if (credentialSecret === null) {
         throw new ModelCredentialMissing();
       }
@@ -432,18 +380,23 @@ export class ModelProfileService {
       await adapter.embed('sapilume synthetic embedding smoke v1', callOptions);
     } else {
       const aliases = createOpaqueModelRequestAliases(2);
-      const order = await this.dependencies.rerankerAdapterFactory({
-        endpointUrl: profile.endpointUrl,
-        modelId: profile.modelId,
-        credentialSecret,
-        destination: profile.destination,
-      }).rerank({
-        query: 'sapilume synthetic reranker smoke v1',
-        candidates: [
-          { alias: aliases[0]!, text: 'synthetic relevant candidate' },
-          { alias: aliases[1]!, text: 'synthetic less relevant candidate' },
-        ],
-      }, callOptions);
+      const order = await this.dependencies
+        .rerankerAdapterFactory({
+          endpointUrl: profile.endpointUrl,
+          modelId: profile.modelId,
+          credentialSecret,
+          destination: profile.destination,
+        })
+        .rerank(
+          {
+            query: 'sapilume synthetic reranker smoke v1',
+            candidates: [
+              { alias: aliases[0]!, text: 'synthetic relevant candidate' },
+              { alias: aliases[1]!, text: 'synthetic less relevant candidate' },
+            ],
+          },
+          callOptions,
+        );
       if (order.length !== 2) {
         throw new ModelProfileStateInvalid('reranker smoke did not return the exact candidate set');
       }
@@ -464,11 +417,7 @@ export class ModelProfileService {
    * after a success. No DataUse grant is created here — an active profile
    * without an exact grant reports MODEL_PERMISSION_REQUIRED to real work.
    */
-  async activateModelProfile(input: {
-    role: ModelRole;
-    profileId: string;
-    expectedGeneration: number;
-  }): Promise<ModelProfileView> {
+  async activateModelProfile(input: { role: ModelRole; profileId: string; expectedGeneration: number }): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
     if (profile.role !== input.role) {
       throw new ModelProfileStateInvalid('the command role does not own this profile');
@@ -485,13 +434,7 @@ export class ModelProfileService {
     }
     if (profile.limits.kind === 'LLM') {
       const reserves = this.dependencies.distillationReserves();
-      if (
-        effectiveAutoInputTokens(
-          profile.limits.inputBudgetTokens,
-          reserves.systemReserveTokens,
-          reserves.outputReserveTokens,
-        ) < MIN_EFFECTIVE_INPUT_TOKENS
-      ) {
+      if (effectiveAutoInputTokens(profile.limits.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens) < MIN_EFFECTIVE_INPUT_TOKENS) {
         throw new ModelContextCapabilityInsufficient(input.profileId);
       }
     }
@@ -503,10 +446,7 @@ export class ModelProfileService {
   }
 
   private requireProfile(profileId: string): CognitionModelProfile {
-    const profile =
-      this.dependencies.userControl
-        .listCognitionModelProfiles()
-        .find((candidate) => candidate.profileId === profileId) ?? null;
+    const profile = this.dependencies.userControl.listCognitionModelProfiles().find((candidate) => candidate.profileId === profileId) ?? null;
     if (profile === null) {
       throw new ModelProfileUnknown(profileId);
     }
@@ -518,20 +458,23 @@ export class ModelProfileService {
     if (profile.state !== 'active') {
       return null;
     }
-    return modelPurposesForProfileRole(profile.role).filter((modelPurpose) => exactEligibleDataUseGrant(
-      this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'MODEL_PROCESSING',
-        userId: this.dependencies.userControl.getState().userId,
-        scope: exactDataUseScope({
-          processingLocation: 'REMOTE',
-          provider: profile.profileId,
-          profileGeneration: profile.generation,
-          modelRole: profile.role,
-          modelPurpose,
-          destinationFingerprint: modelDestinationFingerprint(profile.destination),
-        }),
-      }),
-    ) !== null);
+    return modelPurposesForProfileRole(profile.role).filter(
+      (modelPurpose) =>
+        exactEligibleDataUseGrant(
+          this.dependencies.dataLifecycle.checkEligibility({
+            useKind: 'MODEL_PROCESSING',
+            userId: this.dependencies.userControl.getState().userId,
+            scope: exactDataUseScope({
+              processingLocation: 'REMOTE',
+              provider: profile.profileId,
+              profileGeneration: profile.generation,
+              modelRole: profile.role,
+              modelPurpose,
+              destinationFingerprint: modelDestinationFingerprint(profile.destination),
+            }),
+          }),
+        ) !== null,
+    );
   }
 
   private toView(profile: CognitionModelProfile): ModelProfileView {
@@ -553,8 +496,7 @@ export class ModelProfileService {
       capabilityFingerprint: profile.capabilityFingerprint,
       state: profile.state,
       generation: profile.generation,
-      verifiedAtMs:
-        profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
+      verifiedAtMs: profile.state === 'verified' || profile.state === 'active' ? profile.updatedAtMs : null,
       remoteProcessingGrants: this.remoteProcessingGrants(profile),
       createdAtMs: profile.createdAtMs,
       updatedAtMs: profile.updatedAtMs,

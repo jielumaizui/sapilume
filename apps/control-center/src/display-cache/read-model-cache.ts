@@ -11,10 +11,7 @@ interface CacheSchema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
 
-export function sessionCacheRevision(
-  session: ControlCenterSession | null,
-  space: DisplayCacheSpace,
-): string {
+export function sessionCacheRevision(session: ControlCenterSession | null, space: DisplayCacheSpace): string {
   if (session === null) return 'no-session';
   const descriptor = session.readModels[space];
   return [
@@ -65,18 +62,21 @@ export function cacheResponse<T extends CacheableResponse>(
   response: T,
 ): Promise<void> {
   if (response.readModel.readiness !== 'CURRENT') return Promise.resolve();
-  return displayCache.write({
-    installation: session.installationId,
-    userId: session.userControl.userId,
-    space,
-    queryKey,
-    generation: response.readModel.displayCacheGeneration,
-    permissionGeneration: response.readModel.permissionGeneration,
-    deletionGeneration: response.readModel.deletionGeneration,
-    schemaVersion: response.readModel.schemaVersion,
-    watermark: response.readModel.ownerWatermark,
-    layoutVersion: response.layoutVersion ?? null,
-  }, response);
+  return displayCache.write(
+    {
+      installation: session.installationId,
+      userId: session.userControl.userId,
+      space,
+      queryKey,
+      generation: response.readModel.displayCacheGeneration,
+      permissionGeneration: response.readModel.permissionGeneration,
+      deletionGeneration: response.readModel.deletionGeneration,
+      schemaVersion: response.readModel.schemaVersion,
+      watermark: response.readModel.ownerWatermark,
+      layoutVersion: response.layoutVersion ?? null,
+    },
+    response,
+  );
 }
 
 export async function reconcileSessionCache(session: ControlCenterSession): Promise<void> {
@@ -105,10 +105,7 @@ export async function reconcileSessionCache(session: ControlCenterSession): Prom
   });
 }
 
-export async function purgeSessionCacheSpace(
-  session: ControlCenterSession,
-  space: DisplayCacheSpace,
-): Promise<void> {
+export async function purgeSessionCacheSpace(session: ControlCenterSession, space: DisplayCacheSpace): Promise<void> {
   try {
     await displayCache.purge({
       installation: session.installationId,

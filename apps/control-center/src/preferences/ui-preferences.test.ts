@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DEFAULT_UI_PREFERENCES,
-  parseUiPreferences,
-  resolveMotion,
-  resolveTheme,
-  serializeUiPreferences,
-} from './ui-preferences';
+import { DEFAULT_UI_PREFERENCES, parseUiPreferences, resolveMotion, resolveTheme, serializeUiPreferences } from './ui-preferences';
 
 describe('UI preferences', () => {
   it('uses safe defaults when storage is absent or corrupt', () => {

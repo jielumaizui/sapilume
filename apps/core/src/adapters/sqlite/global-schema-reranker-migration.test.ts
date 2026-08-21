@@ -1,12 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  copyFileSync,
-  createGlobalSchemaTestHarness,
-  defaultMigrationsDir,
-  join,
-  runMigrations,
-} from './global-schema-test-support.js';
+import { copyFileSync, createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -15,13 +9,33 @@ afterEach(harness.cleanup);
 describe('migration 0024 remote Reranker', () => {
   it('preserves executable profiles, marks historical traces honestly and opens strict Reranker limits', () => {
     const v23Directory = temporaryDirectory();
-    for (const name of readdirSync(defaultMigrationsDir)
-      .filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
+    for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
       copyFileSync(join(defaultMigrationsDir, name), join(v23Directory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     expect(runMigrations(database, v23Directory)).toHaveLength(23);
-    const destination = '{"scheme":"https","host":"models.example.com","port":443,"basePath":"/v1/models","tls":"required","proxy":"none","redirect":"deny","transport":"https-fetch/1"}';
+    const destination = JSON.stringify({
+      scheme: 'https',
+      host: 'models.example.com',
+      port: 443,
+      basePath: '/v1/models',
+      tls: 'required',
+      proxy: 'none',
+      redirect: 'deny',
+      transport: 'https-fetch/1',
+    });
+    const embeddingScope = JSON.stringify({
+      agent: { mode: 'ANY' },
+      source: { mode: 'ANY' },
+      operation: { mode: 'ANY' },
+      processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+      provider: { mode: 'EXACT', value: 'profile-embedding' },
+      profileGeneration: { mode: 'EXACT', value: 1 },
+      binding: { mode: 'ANY' },
+      modelRole: { mode: 'EXACT', value: 'EMBEDDING' },
+      modelPurpose: { mode: 'EXACT', value: 'EMBEDDING_INDEX' },
+      destinationFingerprint: { mode: 'EXACT', value: `sha256:${'c'.repeat(64)}` },
+    });
     database.exec(`
       INSERT INTO uc_users VALUES ('user-0024', 'en', 'done', 1, 1);
       INSERT INTO uc_agent_registrations VALUES ('agent-0024', 'codex', 'primary', 1, 1);
@@ -52,7 +66,7 @@ describe('migration 0024 remote Reranker', () => {
         retention_policy, created_at_ms, updated_at_ms
       ) VALUES (
         'index-grant', 'MODEL_PROCESSING', 'user-0024',
-        '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},"processingLocation":{"mode":"EXACT","value":"REMOTE"},"provider":{"mode":"EXACT","value":"profile-embedding"},"profileGeneration":{"mode":"EXACT","value":1},"binding":{"mode":"ANY"},"modelRole":{"mode":"EXACT","value":"EMBEDDING"},"modelPurpose":{"mode":"EXACT","value":"EMBEDDING_INDEX"},"destinationFingerprint":{"mode":"EXACT","value":"sha256:${'c'.repeat(64)}"}}',
+        '${embeddingScope}',
         'granted', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1
       );
       INSERT INTO dl_data_use_grants (
@@ -60,7 +74,7 @@ describe('migration 0024 remote Reranker', () => {
         retention_policy, created_at_ms, updated_at_ms
       ) VALUES (
         'revoked-index-grant', 'MODEL_PROCESSING', 'user-0024',
-        '{"agent":{"mode":"ANY"},"source":{"mode":"ANY"},"operation":{"mode":"ANY"},"processingLocation":{"mode":"EXACT","value":"REMOTE"},"provider":{"mode":"EXACT","value":"profile-embedding"},"profileGeneration":{"mode":"EXACT","value":1},"binding":{"mode":"ANY"},"modelRole":{"mode":"EXACT","value":"EMBEDDING"},"modelPurpose":{"mode":"EXACT","value":"EMBEDDING_INDEX"},"destinationFingerprint":{"mode":"EXACT","value":"sha256:${'c'.repeat(64)}"}}',
+        '${embeddingScope}',
         'revoked', 1, 'KEEP_UNTIL_USER_DELETES', 1, 1
       );
       INSERT INTO app_cognition_vector_generations (
@@ -106,29 +120,30 @@ describe('migration 0024 remote Reranker', () => {
       );
     `);
 
-    copyFileSync(
-      join(defaultMigrationsDir, '0024_remote_reranker.sql'),
-      join(v23Directory, '0024_remote_reranker.sql'),
-    );
+    copyFileSync(join(defaultMigrationsDir, '0024_remote_reranker.sql'), join(v23Directory, '0024_remote_reranker.sql'));
     expect(runMigrations(database, v23Directory)).toEqual([24]);
-    expect(database.get(
-      `SELECT model_role, limits_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-llm'`,
-    )).toEqual({
+    expect(database.get(`SELECT model_role, limits_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-llm'`)).toEqual({
       model_role: 'LLM',
       limits_json: '{"kind":"LLM","inputBudgetTokens":4096,"outputBudgetTokens":1024,"timeoutMs":30000}',
     });
-    expect(database.get(
-      `SELECT permission_generation FROM app_cognition_vector_generations
+    expect(
+      database.get(
+        `SELECT permission_generation FROM app_cognition_vector_generations
        WHERE generation_id = 'vector-generation'`,
-    )).toEqual({ permission_generation: 1 });
-    expect(database.get(
-      `SELECT permission_generation FROM app_cognition_vector_generations
+      ),
+    ).toEqual({ permission_generation: 1 });
+    expect(
+      database.get(
+        `SELECT permission_generation FROM app_cognition_vector_generations
        WHERE generation_id = 'revoked-vector-generation'`,
-    )).toEqual({ permission_generation: 2 });
-    expect(database.get(
-      `SELECT rerank_candidate_count, rerank_state, rerank_receipt_json
+      ),
+    ).toEqual({ permission_generation: 2 });
+    expect(
+      database.get(
+        `SELECT rerank_candidate_count, rerank_state, rerank_receipt_json
        FROM ct_context_retrieval_traces WHERE pack_id = 'pack-0024'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       rerank_candidate_count: 0,
       rerank_state: 'UNAVAILABLE_HISTORICAL',
       rerank_receipt_json: null,
@@ -147,16 +162,20 @@ describe('migration 0024 remote Reranker', () => {
       destination,
       '{"kind":"RERANKER","candidateLimit":50,"timeoutMs":1000}',
     );
-    expect(() => database.run(
-      `UPDATE uc_cognition_model_profiles
+    expect(() =>
+      database.run(
+        `UPDATE uc_cognition_model_profiles
        SET limits_json = '{"kind":"RERANKER","candidateLimit":101,"timeoutMs":1000}'
        WHERE profile_id = 'profile-reranker'`,
-    )).toThrow(/CHECK constraint failed/u);
-    expect(() => database.run(
-      `UPDATE uc_cognition_model_profiles
+      ),
+    ).toThrow(/CHECK constraint failed/u);
+    expect(() =>
+      database.run(
+        `UPDATE uc_cognition_model_profiles
        SET limits_json = '{"kind":"EMBEDDING","dimension":2,"timeoutMs":1000}'
        WHERE profile_id = 'profile-reranker'`,
-    )).toThrow(/CHECK constraint failed/u);
+      ),
+    ).toThrow(/CHECK constraint failed/u);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

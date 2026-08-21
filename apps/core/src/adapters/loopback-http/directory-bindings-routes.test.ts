@@ -5,10 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
-import {
-  freePort,
-  loopbackHttp as http,
-} from '../../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const tempDirectories: string[] = [];
@@ -133,10 +130,7 @@ describe('directory binding routes', () => {
     });
     expect(createdBody.binding.grantPermissionId).toEqual(expect.any(String));
     expect(createdBody.scan).toMatchObject({ scanGeneration: 1, state: 'PENDING' });
-    expect(
-      createdBody.dataUses.find((overview: { useKind: string }) => overview.useKind === 'DIRECTORY_SYNC')
-        .grants,
-    ).toHaveLength(1);
+    expect(createdBody.dataUses.find((overview: { useKind: string }) => overview.useKind === 'DIRECTORY_SYNC').grants).toHaveLength(1);
     const bindingId = createdBody.binding.bindingId as string;
 
     // The MAINTENANCE lane drains the first scan; the read model reports it.
@@ -184,22 +178,30 @@ describe('directory binding routes', () => {
     expect(outcomes).toEqual(['NEW_COMMITTED', 'TERMINAL_UNSUPPORTED']);
 
     // GETs are pure reads: the observable owner facts stay byte-identical.
-    const observedBefore = JSON.parse((await http({
-      port: core.port,
-      path: `/api/v1/directory-bindings/${bindingId}`,
-      headers: readHeaders,
-    })).body).binding;
+    const observedBefore = JSON.parse(
+      (
+        await http({
+          port: core.port,
+          path: `/api/v1/directory-bindings/${bindingId}`,
+          headers: readHeaders,
+        })
+      ).body,
+    ).binding;
     await http({ port: core.port, path: '/api/v1/directory-bindings', headers: readHeaders });
     await http({
       port: core.port,
       path: `/api/v1/directory-bindings/${bindingId}`,
       headers: readHeaders,
     });
-    const observedAfter = JSON.parse((await http({
-      port: core.port,
-      path: `/api/v1/directory-bindings/${bindingId}`,
-      headers: readHeaders,
-    })).body).binding;
+    const observedAfter = JSON.parse(
+      (
+        await http({
+          port: core.port,
+          path: `/api/v1/directory-bindings/${bindingId}`,
+          headers: readHeaders,
+        })
+      ).body,
+    ).binding;
     expect(observedAfter).toEqual(observedBefore);
 
     const scanned = await http({
@@ -234,15 +236,16 @@ describe('directory binding routes', () => {
         body: JSON.stringify({ confirm: true }),
       });
       expect(response.status).toBe(200);
-      const current = JSON.parse((await http({
-        port: core.port,
-        path: `/api/v1/directory-bindings/${bindingId}`,
-        headers: readHeaders,
-      })).body).binding;
-      if (
-        current.latestScan !== null && current.latestScan.scanGeneration >= 3 &&
-        current.latestScan.state === 'COMPLETED'
-      ) break;
+      const current = JSON.parse(
+        (
+          await http({
+            port: core.port,
+            path: `/api/v1/directory-bindings/${bindingId}`,
+            headers: readHeaders,
+          })
+        ).body,
+      ).binding;
+      if (current.latestScan !== null && current.latestScan.scanGeneration >= 3 && current.latestScan.state === 'COMPLETED') break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const drifted = await http({
@@ -306,10 +309,10 @@ describe('directory binding routes', () => {
       path: '/api/v1/sources',
       headers: readHeaders,
     });
-    expect(
-      (JSON.parse(projected.body).rows as Array<{ lifecycleState: string }>)
-        .map((row) => row.lifecycleState),
-    ).toEqual(['CONTENT_REMOVED', 'CONTENT_REMOVED']);
+    expect((JSON.parse(projected.body).rows as Array<{ lifecycleState: string }>).map((row) => row.lifecycleState)).toEqual([
+      'CONTENT_REMOVED',
+      'CONTENT_REMOVED',
+    ]);
 
     const rejectedScan = await http({
       port: core.port,

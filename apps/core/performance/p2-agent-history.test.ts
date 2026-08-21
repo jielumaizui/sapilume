@@ -39,11 +39,7 @@ it('looks up the current six 500-range discovery pages without scanning any 20k-
     for (const [agentIndex, agentType] of AGENT_TYPES.entries()) {
       const agentRegistrationId = `agent-${agentIndex}`;
       const historyStreamId = `stream-${agentIndex}`;
-      database.run(
-        `INSERT INTO uc_agent_registrations VALUES (?, ?, 'primary', 1, 1)`,
-        agentRegistrationId,
-        agentType,
-      );
+      database.run(`INSERT INTO uc_agent_registrations VALUES (?, ?, 'primary', 1, 1)`, agentRegistrationId, agentType);
       database.run(
         `INSERT INTO se_conversation_history_streams (
            history_stream_id, user_id, agent_registration_id, connector_installation_id,
@@ -80,32 +76,36 @@ it('looks up the current six 500-range discovery pages without scanning any 20k-
     }
   });
   const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
-  const nativeRangeKeys = Array.from(
-    { length: PAGE_SIZE },
-    (_, index) => `turn:${RANGE_COUNT - PAGE_SIZE + index}`,
-  );
-  const nativeKeyPlan = database.all<{ detail: string }>(
-    `EXPLAIN QUERY PLAN
+  const nativeRangeKeys = Array.from({ length: PAGE_SIZE }, (_, index) => `turn:${RANGE_COUNT - PAGE_SIZE + index}`);
+  const nativeKeyPlan = database
+    .all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN
      SELECT history_range_id FROM se_conversation_history_ranges
      WHERE history_stream_id = ? AND native_range_key IN (?)`,
-    'stream-0',
-    nativeRangeKeys[0]!,
-  ).map(({ detail }) => detail).join('\n');
-  const nextSequencePlan = database.all<{ detail: string }>(
-    `EXPLAIN QUERY PLAN
+      'stream-0',
+      nativeRangeKeys[0]!,
+    )
+    .map(({ detail }) => detail)
+    .join('\n');
+  const nextSequencePlan = database
+    .all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN
      SELECT COALESCE(MAX(range_seq) + 1, 0) AS next_sequence
      FROM se_conversation_history_ranges WHERE history_stream_id = ?`,
-    'stream-0',
-  ).map(({ detail }) => detail).join('\n');
+      'stream-0',
+    )
+    .map(({ detail }) => detail)
+    .join('\n');
   expect(nativeKeyPlan).toContain('sqlite_autoindex_se_conversation_history_ranges_2');
   expect(nextSequencePlan).toContain('sqlite_autoindex_se_conversation_history_ranges_3');
-  const execute = () => AGENT_TYPES.map((_agentType, agentIndex) => {
-    const historyStreamId = `stream-${agentIndex}`;
-    return {
-      ranges: repository.findHistoryRangesByNativeKeys({ historyStreamId, nativeRangeKeys }),
-      nextSequence: repository.nextHistoryRangeSequence(historyStreamId),
-    };
-  });
+  const execute = () =>
+    AGENT_TYPES.map((_agentType, agentIndex) => {
+      const historyStreamId = `stream-${agentIndex}`;
+      return {
+        ranges: repository.findHistoryRangesByNativeKeys({ historyStreamId, nativeRangeKeys }),
+        nextSequence: repository.nextHistoryRangeSequence(historyStreamId),
+      };
+    });
 
   for (let warmup = 0; warmup < WARMUPS; warmup += 1) execute();
   const memoryBefore = process.memoryUsage();

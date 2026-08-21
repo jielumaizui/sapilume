@@ -1,10 +1,5 @@
 import type { EvidenceBundle, EvidenceReadRequest } from '../source-evidence/source-evidence-contract.js';
-import type {
-  AllowedInfluence,
-  ApplicabilityProfile,
-  CognitionType,
-  TemporalValidity,
-} from './cognition-domain-contract.js';
+import type { AllowedInfluence, ApplicabilityProfile, CognitionType, TemporalValidity } from './cognition-domain-contract.js';
 
 export interface CognitionContextHeadRecord {
   readonly revisionId: string;
@@ -31,9 +26,7 @@ export interface CognitionContextEvidenceRef {
 
 export interface CognitionContextRepository {
   listRevisionHeads(revisionIds: readonly string[]): readonly CognitionContextHeadRecord[];
-  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (
-    CognitionContextEvidenceRef & { readonly revisionId: string }
-  )[];
+  listRevisionEvidenceRefsForRevisions(revisionIds: readonly string[]): readonly (CognitionContextEvidenceRef & { readonly revisionId: string })[];
   listConflictedRevisionIds(revisionIds: readonly string[]): readonly string[];
 }
 

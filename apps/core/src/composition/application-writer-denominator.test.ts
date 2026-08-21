@@ -5,27 +5,20 @@ import { buildSessionEndWatcher } from '../adapters/codex/codex-session-end-obse
 import type { ProcessStartMarkerProbe } from '../adapters/codex/codex-session-end-watcher.js';
 import { installApplicationAdmissionTransport } from '../adapters/loopback-http/application-admission.js';
 import type { CoreStack } from './core-stack.js';
-import {
-  OWNER_WORK_LANES,
-  type OwnerWorkClaim,
-  type OwnerWorkLane,
-  type OwnerWorkParticipant,
-} from '../support/durable-work/owner-work-contract.js';
+import { OWNER_WORK_LANES, type OwnerWorkClaim, type OwnerWorkLane, type OwnerWorkParticipant } from '../support/durable-work/owner-work-contract.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((resolvePromise) => { resolve = resolvePromise; });
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
   return { promise, resolve };
 }
 
-function holdingParticipant(input: {
-  readonly lane: OwnerWorkLane;
-  readonly entered: () => void;
-  readonly release: Promise<void>;
-}): OwnerWorkParticipant {
+function holdingParticipant(input: { readonly lane: OwnerWorkLane; readonly entered: () => void; readonly release: Promise<void> }): OwnerWorkParticipant {
   let issued = false;
   const claim: OwnerWorkClaim = {
     ownerId: `denominator-${input.lane.toLowerCase()}`,
@@ -103,7 +96,9 @@ describe('application writer denominator', () => {
         await exclusiveRelease.promise;
       });
       let lateMutationEntered = false;
-      const lateMutation = gate.enter('late-mutation', 'MUTATION').then(() => { lateMutationEntered = true; });
+      const lateMutation = gate.enter('late-mutation', 'MUTATION').then(() => {
+        lateMutationEntered = true;
+      });
       await gate.enter('read-during-cut', 'READ');
       gate.leave('read-during-cut');
       await Promise.resolve();
@@ -133,10 +128,12 @@ describe('application writer denominator', () => {
     const probe: ProcessStartMarkerProbe = {
       readStartMarkers: async (pids) => {
         if (probeFailure !== null) throw probeFailure;
-        return new Map(pids.flatMap((pid) => {
-          const marker = markers.get(pid);
-          return marker === undefined ? [] : [[pid, marker] as const];
-        }));
+        return new Map(
+          pids.flatMap((pid) => {
+            const marker = markers.get(pid);
+            return marker === undefined ? [] : [[pid, marker] as const];
+          }),
+        );
       },
     };
     const sessionEnded = vi.fn();
@@ -156,7 +153,9 @@ describe('application writer denominator', () => {
     try {
       markers.set(1, 'one');
       await watcher.register({
-        connectorInstallationId: 'installation', nativeSessionId: 'exit', hostProcess: { pid: 1, startedAt: 'one' },
+        connectorInstallationId: 'installation',
+        nativeSessionId: 'exit',
+        hostProcess: { pid: 1, startedAt: 'one' },
       });
       markers.clear();
       await watcher.pollNow();
@@ -164,7 +163,9 @@ describe('application writer denominator', () => {
 
       markers.set(2, 'two');
       await watcher.register({
-        connectorInstallationId: 'installation', nativeSessionId: 'error', hostProcess: { pid: 2, startedAt: 'two' },
+        connectorInstallationId: 'installation',
+        nativeSessionId: 'error',
+        hostProcess: { pid: 2, startedAt: 'two' },
       });
       probeFailure = new Error('probe failed');
       await watcher.pollNow();

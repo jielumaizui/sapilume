@@ -1,11 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  createUtf8RegularFileIfMissingOrExact,
-  readUtf8RegularFileNoFollow,
-  removeUtf8RegularFileIfExact,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { materializeArtifactRoot, removeOwnedArtifactTree, type ArtifactMaterializerFile } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
@@ -61,10 +57,14 @@ export function attestExternalAssets(descriptor: ExternalAssets, layout: Install
     throw invalid('descriptor paths differ from the lifecycle layout');
   }
   verifyRootIdentityV1(descriptor.root, descriptor.rootIdentity, invalid);
-  const files = walkArtifactFilesV1({ root: descriptor.root, invalid, maximumFiles: 10_000, maximumTotalBytes: 1024 ** 3 });
+  const files = walkArtifactFilesV1({
+    root: descriptor.root,
+    invalid,
+    maximumFiles: 10_000,
+    maximumTotalBytes: 1024 ** 3,
+  });
   const expected = inventoryBytes(files);
-  if (expected.length !== descriptor.inventoryBytes
-    || createHash('sha256').update(expected).digest('hex') !== descriptor.inventoryDigest) {
+  if (expected.length !== descriptor.inventoryBytes || createHash('sha256').update(expected).digest('hex') !== descriptor.inventoryDigest) {
     throw invalid('reconstructed inventory differs from the lifecycle descriptor');
   }
   const stored = readUtf8RegularFileNoFollow(descriptor.inventoryPath, descriptor.inventoryBytes);

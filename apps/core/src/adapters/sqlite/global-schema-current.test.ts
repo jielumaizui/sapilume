@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  createGlobalSchemaTestHarness, basename,
-  canonicalModelDestinationJson, copyFileSync, createHash,
+  createGlobalSchemaTestHarness,
+  basename,
+  canonicalModelDestinationJson,
+  copyFileSync,
+  createHash,
   defaultMigrationsDir,
   DUE_CONNECTOR_INBOX_SQL,
   freezeModelDestination,
@@ -14,32 +17,58 @@ import {
   READ_MODEL_CLAIM_DUE_SQL,
   READ_MODEL_FIRST_UNFINISHED_SQL,
   runMigrations,
-} from './global-schema-test-support.js';
+} from '../../test-support/global-schema-test-support.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, databaseAtVersion4, seedRun, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
 const GLOBAL_MIGRATION_NAMES = [
-  'global_baseline', 'source_contract', 'cognition_context_contract', 'projection_hive_cache_contract',
-  'web_discovery_contract', 'garden_summary_contract', 'cognition_batch_head_contract', 'data_use_scope_v2_contract',
-  'source_representation_contract', 'native_locator_contract', 'directory_binding_contract', 'conversation_history_contract',
-  'human_readable_export_contract', 'role_aware_model_profile_contract', 'remote_model_data_use_contract', 'embedding_vector_generation',
-  'hybrid_retrieval_trace', 'conversation_episode_contract', 'cognition_consolidation_operation', 'semantic_relation_multi_head_merge',
-  'cognition_quality_moc', 'cognition_model_receipt_binding', 'retrieval_eligibility_snapshot', 'remote_reranker',
-  'context_exact_evidence_packaging', 'evidence_answer_qualification',
-  'conversation_history_discovery', 'p2_connector_continuity', 'portable_archive_operations', 'installation_lifecycle_binding',
+  'global_baseline',
+  'source_contract',
+  'cognition_context_contract',
+  'projection_hive_cache_contract',
+  'web_discovery_contract',
+  'garden_summary_contract',
+  'cognition_batch_head_contract',
+  'data_use_scope_v2_contract',
+  'source_representation_contract',
+  'native_locator_contract',
+  'directory_binding_contract',
+  'conversation_history_contract',
+  'human_readable_export_contract',
+  'role_aware_model_profile_contract',
+  'remote_model_data_use_contract',
+  'embedding_vector_generation',
+  'hybrid_retrieval_trace',
+  'conversation_episode_contract',
+  'cognition_consolidation_operation',
+  'semantic_relation_multi_head_merge',
+  'cognition_quality_moc',
+  'cognition_model_receipt_binding',
+  'retrieval_eligibility_snapshot',
+  'remote_reranker',
+  'context_exact_evidence_packaging',
+  'evidence_answer_qualification',
+  'conversation_history_discovery',
+  'p2_connector_continuity',
+  'portable_archive_operations',
+  'installation_lifecycle_binding',
   'portable_restore',
 ] as const;
 describe('sapilume-global-v1 current schema', () => {
   it('creates one Project-free family and checksum ledger from a fresh database', () => {
-    expect(createHash('sha256').update(
-      readFileSync(join(defaultMigrationsDir, '0001_global_baseline.sql')),
-    ).digest('hex')).toBe('825990b1e9af949f7d830655296af66a949b85b96d1563572fd6f5cc856a35a9');
+    expect(
+      createHash('sha256')
+        .update(readFileSync(join(defaultMigrationsDir, '0001_global_baseline.sql')))
+        .digest('hex'),
+    ).toBe('825990b1e9af949f7d830655296af66a949b85b96d1563572fd6f5cc856a35a9');
     expect(basename(defaultMigrationsDir)).toBe('global-migrations');
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+    ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
@@ -53,50 +82,58 @@ describe('sapilume-global-v1 current schema', () => {
       name: string;
       sha256: string;
     }>('SELECT version, name, sha256 FROM sl_schema_migrations ORDER BY version');
-    expect(ledger).toEqual(GLOBAL_MIGRATION_NAMES.map((suffix, index) => {
-      const version = index + 1;
-      const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
-      return {
-        version,
-        name,
-        sha256: createHash('sha256').update(readFileSync(join(defaultMigrationsDir, name))).digest('hex'),
-      };
-    }));
-    expect(database.all<{ name: string }>(
-      `SELECT name FROM pragma_table_info('se_connector_turns')
+    expect(ledger).toEqual(
+      GLOBAL_MIGRATION_NAMES.map((suffix, index) => {
+        const version = index + 1;
+        const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
+        return {
+          version,
+          name,
+          sha256: createHash('sha256')
+            .update(readFileSync(join(defaultMigrationsDir, name)))
+            .digest('hex'),
+        };
+      }),
+    );
+    expect(
+      database.all<{ name: string }>(
+        `SELECT name FROM pragma_table_info('se_connector_turns')
        WHERE name IN ('native_cursor', 'continuity_gap_code', 'continuity_gap_after_cursor')
        ORDER BY name`,
-    )).toEqual([
-      { name: 'continuity_gap_after_cursor' },
-      { name: 'continuity_gap_code' },
-      { name: 'native_cursor' },
-    ]);
+      ),
+    ).toEqual([{ name: 'continuity_gap_after_cursor' }, { name: 'continuity_gap_code' }, { name: 'native_cursor' }]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_projection_changes'`,
-    )).toBeUndefined();
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'index'
+    expect(database.get(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_projection_changes'`)).toBeUndefined();
+    expect(
+      database.get(
+        `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name = 'app_projection_work_space_due'`,
-    )).toEqual({ name: 'app_projection_work_space_due' });
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'index'
+      ),
+    ).toEqual({ name: 'app_projection_work_space_due' });
+    expect(
+      database.get(
+        `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name = 'app_projection_work_scheduled'`,
-    )).toEqual({ name: 'app_projection_work_scheduled' });
-    expect(database.all(
-      `SELECT name FROM sqlite_schema WHERE type = 'index'
+      ),
+    ).toEqual({ name: 'app_projection_work_scheduled' });
+    expect(
+      database.all(
+        `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name IN ('app_projection_work_due', 'app_projection_work_incomplete_owner')`,
-    )).toEqual([]);
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_source_metadata_fts'`,
-    )).toEqual({ name: 'app_source_metadata_fts' });
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_workshop_fts'`,
-    )).toEqual({ name: 'app_workshop_fts' });
-    expect(database.get(
-      `SELECT name FROM sqlite_schema WHERE type = 'index'
+      ),
+    ).toEqual([]);
+    expect(database.get(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_source_metadata_fts'`)).toEqual({
+      name: 'app_source_metadata_fts',
+    });
+    expect(database.get(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'app_workshop_fts'`)).toEqual({
+      name: 'app_workshop_fts',
+    });
+    expect(
+      database.get(
+        `SELECT name FROM sqlite_schema WHERE type = 'index'
        AND name = 'cg_explicit_commands_active_target'`,
-    )).toEqual({ name: 'cg_explicit_commands_active_target' });
+      ),
+    ).toEqual({ name: 'cg_explicit_commands_active_target' });
 
     const projectAuthority = database.get<{ count: number }>(`
       SELECT COUNT(*) AS count
@@ -111,43 +148,32 @@ describe('sapilume-global-v1 current schema', () => {
     `)?.count;
     expect(projectAuthority).toBe(0);
     expect(
-      database
-        .all<{ name: string; notnull: number }>('PRAGMA table_info(cg_coverage_segments)')
-        .find((column) => column.name === 'overlap_revision_refs_json'),
+      database.all<{ name: string; notnull: number }>('PRAGMA table_info(cg_coverage_segments)').find((column) => column.name === 'overlap_revision_refs_json'),
     ).toMatchObject({ notnull: 0 });
-    expect(database.get<{ sql: string }>(
-      `SELECT sql FROM sqlite_schema WHERE type = 'table'
+    expect(
+      database.get<{ sql: string }>(
+        `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ar_context_delivery_results'`,
-    )?.sql).not.toContain("'TIMEOUT'");
+      )?.sql,
+    ).not.toContain("'TIMEOUT'");
 
-    const projectionClaimPlan = () => database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN ${READ_MODEL_CLAIM_DUE_SQL}`,
-      1,
-      1,
-      1,
-      1,
-      'claim-token',
-      1_001,
-      1,
-      100,
-      100,
-      100,
-      100,
-    ).map((row) => row.detail).join('\n');
+    const projectionClaimPlan = () =>
+      database
+        .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${READ_MODEL_CLAIM_DUE_SQL}`, 1, 1, 1, 1, 'claim-token', 1_001, 1, 100, 100, 100, 100)
+        .map((row) => row.detail)
+        .join('\n');
     const projectionClaimPlanIsBounded = () => {
       const plan = projectionClaimPlan();
-      return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4
-        && !/SCAN app_projection_work_receipts/u.test(plan);
+      return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4 && !/SCAN app_projection_work_receipts/u.test(plan);
     };
     expect(projectionClaimPlanIsBounded()).toBe(true);
 
     const gardenSummaryPlan = database
       .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${GARDEN_SUMMARY_SQL}`)
-      .map((row) => row.detail).join('\n');
+      .map((row) => row.detail)
+      .join('\n');
     expect(gardenSummaryPlan).toContain('SEARCH garden USING INTEGER PRIMARY KEY (rowid=?)');
-    expect(gardenSummaryPlan).toContain(
-      'SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)',
-    );
+    expect(gardenSummaryPlan).toContain('SEARCH sources USING INDEX sqlite_autoindex_app_projection_watermarks_1 (projection_kind=?)');
     database.exec('SAVEPOINT projection_claim_index_mutation');
     database.exec('DROP INDEX app_projection_work_space_due');
     expect(() => projectionClaimPlan()).toThrow(/no such index/u);
@@ -155,10 +181,11 @@ describe('sapilume-global-v1 current schema', () => {
     database.exec('RELEASE projection_claim_index_mutation');
     expect(projectionClaimPlanIsBounded()).toBe(true);
 
-    const projectionWatermarkPlan = () => database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN ${READ_MODEL_FIRST_UNFINISHED_SQL}`,
-      'SOURCES', 0,
-    ).map((row) => row.detail).join('\n');
+    const projectionWatermarkPlan = () =>
+      database
+        .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${READ_MODEL_FIRST_UNFINISHED_SQL}`, 'SOURCES', 0)
+        .map((row) => row.detail)
+        .join('\n');
     expect(projectionWatermarkPlan()).toContain('app_projection_work_watermark');
     expect(projectionWatermarkPlan()).not.toContain('USE TEMP B-TREE');
     database.exec('SAVEPOINT projection_watermark_index_mutation');
@@ -312,31 +339,25 @@ describe('sapilume-global-v1 current schema', () => {
     ];
     const plans = new Map<string, string>();
     for (const { index, sql, parameters = sql.includes('?') ? ['fixture'] : [] } of indexedPlans) {
-      const plan = database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...parameters)
+      const plan = database
+        .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...parameters)
         .map((row) => row.detail)
         .join('\n');
       plans.set(index, plan);
       expect(plan, sql).toContain(index);
       expect(plan, sql).not.toContain('USE TEMP B-TREE');
     }
-    for (const index of [
-      'app_cognition_workshop_rows_created',
-      'app_cognition_workshop_rows_state_created',
-      'se_connector_inbox_claim_order',
-    ]) {
+    for (const index of ['app_cognition_workshop_rows_created', 'app_cognition_workshop_rows_state_created', 'se_connector_inbox_claim_order']) {
       const fixture = indexedPlans.find((candidate) => candidate.index === index)!;
       database.exec('SAVEPOINT query_index_mutation');
       database.exec(`DROP INDEX ${index}`);
       if (index === 'se_connector_inbox_claim_order') {
-        expect(() => database.all(
-          `EXPLAIN QUERY PLAN ${fixture.sql}`,
-          ...(fixture.parameters ?? []),
-        )).toThrow(/no such index/u);
+        expect(() => database.all(`EXPLAIN QUERY PLAN ${fixture.sql}`, ...(fixture.parameters ?? []))).toThrow(/no such index/u);
       } else {
-        const mutated = database.all<{ detail: string }>(
-          `EXPLAIN QUERY PLAN ${fixture.sql}`,
-          ...(fixture.parameters ?? []),
-        ).map((row) => row.detail).join('\n');
+        const mutated = database
+          .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${fixture.sql}`, ...(fixture.parameters ?? []))
+          .map((row) => row.detail)
+          .join('\n');
         expect(mutated).not.toContain(index);
         expect(mutated).not.toBe(plans.get(index));
       }
@@ -344,13 +365,10 @@ describe('sapilume-global-v1 current schema', () => {
       database.exec('RELEASE query_index_mutation');
     }
 
-    const hiveEdgePlan = database.all<{ detail: string }>(
-      `EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`,
-      '["cognition-1"]',
-      2_400,
-      2_400,
-      2_400,
-    ).map((row) => row.detail).join('\n');
+    const hiveEdgePlan = database
+      .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`, '["cognition-1"]', 2_400, 2_400, 2_400)
+      .map((row) => row.detail)
+      .join('\n');
     expect(hiveEdgePlan).toContain('app_cognition_hive_edges_from');
     expect(hiveEdgePlan).toContain('app_cognition_hive_edges_to');
     expect(hiveEdgePlan).not.toMatch(/SCAN app_cognition_hive_edges/);
@@ -371,21 +389,27 @@ describe('sapilume-global-v1 current schema', () => {
          (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
        VALUES ('delivery-1', 'run-1', 'INDEX_STALE', NULL, 1, 1)`,
     );
-    expect(() => database.run(
-      `INSERT INTO ar_context_delivery_results
+    expect(() =>
+      database.run(
+        `INSERT INTO ar_context_delivery_results
          (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
        VALUES ('delivery-duplicate', 'run-1', 'REJECTED', NULL, 1, 2)`,
-    )).toThrow(/UNIQUE/);
-    expect(() => database.run(
-      `INSERT INTO ar_context_delivery_results
+      ),
+    ).toThrow(/UNIQUE/);
+    expect(() =>
+      database.run(
+        `INSERT INTO ar_context_delivery_results
          (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
        VALUES ('delivery-missing-pack', 'run-2', 'PREPARED', NULL, 1, 1)`,
-    )).toThrow(/CHECK/);
-    expect(() => database.run(
-      `INSERT INTO ar_context_delivery_results
+      ),
+    ).toThrow(/CHECK/);
+    expect(() =>
+      database.run(
+        `INSERT INTO ar_context_delivery_results
          (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
        VALUES ('delivery-impossible-pack', 'run-3', 'UNAVAILABLE', 'pack-1', 1, 1)`,
-    )).toThrow(/CHECK/);
+      ),
+    ).toThrow(/CHECK/);
   });
 
   it('converges duplicate active direct commands before enforcing one active target', () => {
@@ -427,12 +451,16 @@ describe('sapilume-global-v1 current schema', () => {
          ('operation-b', 'received', 10, 10, 10)`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
-    expect(database.all(
-      `SELECT command_id, target_cognition_id, final_result, final_detail_code,
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+    ]);
+    expect(
+      database.all(
+        `SELECT command_id, target_cognition_id, final_result, final_detail_code,
               finalized_at_ms IS NOT NULL AS finalized
        FROM cg_explicit_commands ORDER BY command_id`,
-    )).toEqual([
+      ),
+    ).toEqual([
       {
         command_id: 'command-a',
         target_cognition_id: 'cognition-1',
@@ -448,12 +476,14 @@ describe('sapilume-global-v1 current schema', () => {
         finalized: 1,
       },
     ]);
-    expect(database.get(
-      `SELECT state, due_at_ms, waiting_deadline_ms, last_error_code, failure_code,
+    expect(
+      database.get(
+        `SELECT state, due_at_ms, waiting_deadline_ms, last_error_code, failure_code,
               claim_token, claimed_at_ms, lease_until_ms,
               finished_at_ms IS NOT NULL AS finished, terminal_at_ms IS NOT NULL AS terminal
        FROM cg_operations WHERE operation_id = 'operation-b'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'conflict',
       due_at_ms: null,
       waiting_deadline_ms: null,
@@ -465,29 +495,35 @@ describe('sapilume-global-v1 current schema', () => {
       finished: 1,
       terminal: 1,
     });
-    expect(database.get(
-      `SELECT state, final_result, detail_code
+    expect(
+      database.get(
+        `SELECT state, final_result, detail_code
        FROM app_cognition_workshop_rows WHERE operation_id = 'operation-b'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'conflict',
       final_result: 'CONFLICT_RETRY_REQUIRED',
       detail_code: 'COGNITION_TARGET_BUSY',
     });
-    expect(database.get(
-      `SELECT text FROM app_workshop_fts
+    expect(
+      database.get(
+        `SELECT text FROM app_workshop_fts
        WHERE operation_id = 'operation-b' AND artifact_kind = 'OPERATION'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       text: 'conflict CONFLICT_RETRY_REQUIRED COGNITION_TARGET_BUSY COGNITION_TARGET_BUSY',
     });
-    expect(() => database.run(
-      `INSERT INTO cg_explicit_commands (
+    expect(() =>
+      database.run(
+        `INSERT INTO cg_explicit_commands (
          command_id, operation_id, channel, command_kind, command_text,
          caller_idempotency_key, target_hint_json, target_cognition_id, created_at_ms
        ) VALUES (
          'command-c', 'operation-c', 'BROWSER', 'CORRECT', 'third', 'key-c',
          '{"kind":"COGNITION_ID","cognitionId":"cognition-1"}', 'cognition-1', 11
        )`,
-    )).toThrow(/UNIQUE/);
+      ),
+    ).toThrow(/UNIQUE/);
   });
 
   it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', () => {
@@ -510,9 +546,7 @@ describe('sapilume-global-v1 current schema', () => {
       copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, migrationDirectory)).toEqual(
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
-    );
+    expect(runMigrations(database, migrationDirectory)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(
       `INSERT INTO app_configuration_values (key, value_json, revision, updated_at_ms)
@@ -626,12 +660,14 @@ describe('sapilume-global-v1 current schema', () => {
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-    expect(database.all(
-      `SELECT profile_id, model_role, state, generation,
+    expect(
+      database.all(
+        `SELECT profile_id, model_role, state, generation,
               json_extract(limits_json, '$.timeoutMs') AS timeout_ms,
               capability_fingerprint
        FROM uc_cognition_model_profiles ORDER BY profile_id`,
-    )).toEqual([
+      ),
+    ).toEqual([
       {
         profile_id: 'profile-default',
         model_role: 'LLM',
@@ -657,19 +693,17 @@ describe('sapilume-global-v1 current schema', () => {
         capability_fingerprint: null,
       },
     ]);
-    expect(database.get(
-      `SELECT key FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'`,
-    )).toBeUndefined();
+    expect(database.get(`SELECT key FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'`)).toBeUndefined();
     // Forms that require a WHATWG parser are outside the immutable SQL subset.
-    expect(database.get(
-      `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`,
-    )).toBeUndefined();
+    expect(database.get(`SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`)).toBeUndefined();
     // IDN/empty-port/malformed/LOCAL rows are honestly deleted, and every
     // deleted row with a credential leaves a PENDING cleanup operation.
-    expect(database.all(
-      `SELECT cleanup_id, service, account, owner_kind, owner_id, status, attempt_count
+    expect(
+      database.all(
+        `SELECT cleanup_id, service, account, owner_kind, owner_id, status, attempt_count
        FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
-    )).toEqual([
+      ),
+    ).toEqual([
       {
         cleanup_id: 'migration-0014:profile-empty-port',
         service: 'com.sapilume.cognition-model.llm',
@@ -707,9 +741,7 @@ describe('sapilume-global-v1 current schema', () => {
         attempt_count: 0,
       },
     ]);
-    expect(database.get(
-      `SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-remote'`,
-    )).toEqual({
+    expect(database.get(`SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-remote'`)).toEqual({
       destination_json:
         '{"scheme":"https","host":"models.example.com","port":8443,' +
         '"basePath":"/v1/chat/completions","tls":"required","proxy":"none",' +
@@ -723,78 +755,94 @@ describe('sapilume-global-v1 current schema', () => {
     for (const row of migratedDestinations) {
       const frozen = freezeModelDestination(row.endpoint_url);
       expect(frozen, row.endpoint_url).not.toBeNull();
-      expect(row.destination_json, row.endpoint_url).toBe(
-        canonicalModelDestinationJson(frozen!),
-      );
+      expect(row.destination_json, row.endpoint_url).toBe(canonicalModelDestinationJson(frozen!));
     }
-    expect(database.get<{ sql: string }>(
-      `SELECT sql FROM sqlite_schema WHERE type = 'index'
+    expect(
+      database.get<{ sql: string }>(
+        `SELECT sql FROM sqlite_schema WHERE type = 'index'
        AND name = 'uc_cognition_model_profiles_single_active'`,
-    )?.sql).toContain('model_role');
-    expect(database.get<{ sql: string }>(
-      `SELECT sql FROM sqlite_schema WHERE type = 'table'
+      )?.sql,
+    ).toContain('model_role');
+    expect(
+      database.get<{ sql: string }>(
+        `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'uc_cognition_model_profiles'`,
-    )?.sql).not.toContain('processing_location');
-    expect(database.all(
-      `SELECT permission_id, state,
+      )?.sql,
+    ).not.toContain('processing_location');
+    expect(
+      database.all(
+        `SELECT permission_id, state,
               json_extract(scope_json, '$.modelRole.mode') AS model_role_mode,
               json_extract(scope_json, '$.modelPurpose.mode') AS model_purpose_mode,
               json_extract(scope_json, '$.destinationFingerprint.mode') AS destination_mode
        FROM dl_data_use_grants ORDER BY permission_id`,
-    )).toEqual([{
-      permission_id: 'grant-remote',
-      state: 'revoked',
-      model_role_mode: 'ANY',
-      model_purpose_mode: 'ANY',
-      destination_mode: 'ANY',
-    }]);
+      ),
+    ).toEqual([
+      {
+        permission_id: 'grant-remote',
+        state: 'revoked',
+        model_role_mode: 'ANY',
+        model_purpose_mode: 'ANY',
+        destination_mode: 'ANY',
+      },
+    ]);
     const localSnapshot =
-      '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' +
-      '"profileGeneration":1,"processingLocation":"LOCAL"}';
-    expect(database.get(
-      `SELECT state, permission_snapshot_json, failure_code
+      '{"generation":1,"matchedPermissionIds":["grant-local"],"providerId":"profile-local",' + '"profileGeneration":1,"processingLocation":"LOCAL"}';
+    expect(
+      database.get(
+        `SELECT state, permission_snapshot_json, failure_code
        FROM cg_operations WHERE operation_id = 'operation-1'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'completed',
       permission_snapshot_json: localSnapshot,
       failure_code: null,
     });
-    expect(database.get(
-      `SELECT state, permission_snapshot_json, failure_code, claim_token, terminal_at_ms
+    expect(
+      database.get(
+        `SELECT state, permission_snapshot_json, failure_code, claim_token, terminal_at_ms
        FROM cg_operations WHERE operation_id = 'operation-2'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'failed',
       permission_snapshot_json: localSnapshot,
       failure_code: 'MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION',
       claim_token: null,
       terminal_at_ms: 3,
     });
-    expect(database.get(
-      `SELECT final_result, final_detail_code, finalized_at_ms
+    expect(
+      database.get(
+        `SELECT final_result, final_detail_code, finalized_at_ms
        FROM cg_explicit_commands WHERE command_id = 'command-2'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       final_result: 'FAILED',
       final_detail_code: 'MODEL_PROFILE_SNAPSHOT_STALE_MIGRATION',
       finalized_at_ms: 3,
     });
-    expect(database.get(
-      `SELECT state, failure_code, terminal_at_ms
+    expect(
+      database.get(
+        `SELECT state, failure_code, terminal_at_ms
        FROM cg_operations WHERE operation_id = 'operation-3'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       state: 'failed',
       failure_code: 'MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION',
       terminal_at_ms: 5,
     });
-    expect(database.get(
-      `SELECT final_result, final_detail_code, finalized_at_ms
+    expect(
+      database.get(
+        `SELECT final_result, final_detail_code, finalized_at_ms
        FROM cg_explicit_commands WHERE command_id = 'command-3'`,
-    )).toEqual({
+      ),
+    ).toEqual({
       final_result: 'FAILED',
       final_detail_code: 'MODEL_PERMISSION_SNAPSHOT_STALE_MIGRATION',
       finalized_at_ms: 5,
     });
-    expect(database.get(
-      `SELECT historical_model_role, call_kind FROM cg_model_calls WHERE model_call_id = 'model-call-1'`,
-    )).toEqual({ historical_model_role: 'INTERPRETATION', call_kind: 'INTERPRETATION' });
+    expect(database.get(`SELECT historical_model_role, call_kind FROM cg_model_calls WHERE model_call_id = 'model-call-1'`)).toEqual({
+      historical_model_role: 'INTERPRETATION',
+      call_kind: 'INTERPRETATION',
+    });
   });
 });

@@ -1,9 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
-  type AgentConnectorStatusResponse,
-} from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
 import {
   CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
   type CodexCognitionCommandResponse,
@@ -28,10 +25,8 @@ function statusPayload(): AgentConnectorStatusResponse {
 function handlers(overrides: Partial<ConnectorMcpHandlers> = {}): ConnectorMcpHandlers {
   return {
     connectorStatus: () => Promise.resolve(statusPayload()),
-    cognitionCommand: () =>
-      Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
-    cognitionCommandStatus: () =>
-      Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
+    cognitionCommand: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
+    cognitionCommandStatus: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
     ...overrides,
   };
 }
@@ -76,11 +71,7 @@ describe('connector MCP bridge', () => {
     const client = await connectClient(server);
 
     const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual([
-      'connector_status',
-      'cognition_command',
-      'cognition_command_status',
-    ]);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(['connector_status', 'cognition_command', 'cognition_command_status']);
     const command = tools.tools.find((tool) => tool.name === 'cognition_command');
     expect(command?.description).toMatch(/correct.*forget/i);
     const schema = JSON.stringify(command?.inputSchema ?? {});
@@ -231,9 +222,7 @@ describe('connector MCP bridge', () => {
       detailCode: null,
       userAction: null,
     };
-    const server = buildConnectorMcpServer(
-      handlers({ cognitionCommandStatus: () => Promise.resolve(status) }),
-    );
+    const server = buildConnectorMcpServer(handlers({ cognitionCommandStatus: () => Promise.resolve(status) }));
     const client = await connectClient(server);
 
     const result = await client.callTool({
@@ -245,24 +234,26 @@ describe('connector MCP bridge', () => {
   });
 
   it('tells the Agent how to recover from an exact quote below the owner minimum', async () => {
-    const server = buildConnectorMcpServer(handlers({
-      cognitionCommandStatus: () => Promise.resolve({
-        extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
-        outcome: 'FINAL',
-        operationId: 'operation-short',
-        commandId: 'command-short',
-        finalResult: 'NEEDS_TARGET',
-        cognitionId: null,
-        detailCode: 'TARGET_QUOTE_TOO_SHORT',
-        userAction: null,
+    const server = buildConnectorMcpServer(
+      handlers({
+        cognitionCommandStatus: () =>
+          Promise.resolve({
+            extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+            outcome: 'FINAL',
+            operationId: 'operation-short',
+            commandId: 'command-short',
+            finalResult: 'NEEDS_TARGET',
+            cognitionId: null,
+            detailCode: 'TARGET_QUOTE_TOO_SHORT',
+            userAction: null,
+          }),
       }),
-    }));
+    );
     const client = await connectClient(server);
     const result = await client.callTool({
       name: 'cognition_command_status',
       arguments: { operationId: 'operation-short' },
     });
-    expect((result.content as Array<{ text: string }>)[0]?.text)
-      .toContain('at least 3 Unicode scalar values');
+    expect((result.content as Array<{ text: string }>)[0]?.text).toContain('at least 3 Unicode scalar values');
   });
 });

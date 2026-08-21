@@ -21,12 +21,8 @@ import { FakePlatformAdapter, InMemorySecureCredentialStore } from './platform/p
 describe('cli arguments', () => {
   it('rejects --data-dir without a value', () => {
     expect(() => parseCliArguments(['dev', 'serve', '--data-dir'])).toThrow(/--data-dir requires/);
-    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '--no-open'])).toThrow(
-      /--data-dir requires/,
-    );
-    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '-x'])).toThrow(
-      /--data-dir requires/,
-    );
+    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '--no-open'])).toThrow(/--data-dir requires/);
+    expect(() => parseCliArguments(['dev', 'serve', '--data-dir', '-x'])).toThrow(/--data-dir requires/);
   });
 
   it('parses the doctor command', () => {
@@ -36,7 +32,8 @@ describe('cli arguments', () => {
     });
     expect(parseCliArguments(['doctor', '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
     expect(parseCliArguments(['doctor', '--json', '--deep']).flags).toMatchObject({
-      diagnosticsJson: true, diagnosticsDeep: true,
+      diagnosticsJson: true,
+      diagnosticsDeep: true,
     });
   });
 
@@ -44,9 +41,7 @@ describe('cli arguments', () => {
     expect(() => parseCliArguments(['unknown'])).toThrow(/unknown command/);
     expect(() => parseCliArguments(['serve'])).toThrow(/unknown command/);
     expect(() => parseCliArguments(['dev', 'serve', '--unknown'])).toThrow(/unknown argument/);
-    expect(() => parseCliArguments(['open', '--port', '23117'])).toThrow(
-      /only valid with serve/,
-    );
+    expect(() => parseCliArguments(['open', '--port', '23117'])).toThrow(/only valid with serve/);
   });
 
   it('opens the installed lifecycle by default and keeps foreground serve explicitly development-only', () => {
@@ -68,31 +63,20 @@ describe('cli arguments', () => {
       command: 'restore',
       flags: { noOpen: false, backupPath: '/tmp/a.sapbk' },
     });
-    expect(() =>
-      parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--confirm-reintroduce-old-data']),
-    ).toThrow(/unknown argument/);
-    expect(() => parseCliArguments(['dev', 'serve', '--backup', '/tmp/a.sapbk'])).toThrow(
-      /only valid with restore/,
-    );
-    expect(() =>
-      parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--port', '23117']),
-    ).toThrow(/only valid with serve/);
+    expect(() => parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--confirm-reintroduce-old-data'])).toThrow(/unknown argument/);
+    expect(() => parseCliArguments(['dev', 'serve', '--backup', '/tmp/a.sapbk'])).toThrow(/only valid with restore/);
+    expect(() => parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--port', '23117'])).toThrow(/only valid with serve/);
   });
 
   it('requires a two-step digest-bound test-data reset command', () => {
-    expect(parseCliArguments([
-      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--plan',
-    ])).toEqual({
+    expect(parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--plan'])).toEqual({
       command: 'reset-test-data',
       flags: { noOpen: false, dataDir: '/tmp/sapilume-test', resetMode: 'plan' },
     });
-    expect(parseCliArguments([
-      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute',
-      '--plan-digest', 'a'.repeat(64),
-    ]).flags).toMatchObject({ resetMode: 'execute', planDigest: 'a'.repeat(64) });
-    expect(() => parseCliArguments([
-      'dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute',
-    ])).toThrow(/requires --plan-digest/);
+    expect(parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute', '--plan-digest', 'a'.repeat(64)]).flags).toMatchObject(
+      { resetMode: 'execute', planDigest: 'a'.repeat(64) },
+    );
+    expect(() => parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute'])).toThrow(/requires --plan-digest/);
   });
 
   it('parses the install lifecycle commands', () => {
@@ -101,20 +85,19 @@ describe('cli arguments', () => {
       expect(parseCliArguments([command, '--data-dir', '/tmp/x']).flags.dataDir).toBe('/tmp/x');
     }
     expect(() => parseCliArguments(['install', '--no-open'])).toThrow(/only valid with serve/);
-    expect(() => parseCliArguments(['uninstall', '--backup', '/tmp/a.sapbk'])).toThrow(
-      /only valid with restore/,
-    );
-    expect(parseCliArguments([
-      'uninstall', '--delete-data', '--plan', '--data-dir', '/tmp/sapilume-test',
-    ]).flags).toMatchObject({ deleteData: true, deleteMode: 'plan' });
-    expect(parseCliArguments([
-      'uninstall', '--delete-data', '--execute', '--plan-digest', 'a'.repeat(64),
-    ]).flags).toMatchObject({ deleteData: true, deleteMode: 'execute', planDigest: 'a'.repeat(64) });
+    expect(() => parseCliArguments(['uninstall', '--backup', '/tmp/a.sapbk'])).toThrow(/only valid with restore/);
+    expect(parseCliArguments(['uninstall', '--delete-data', '--plan', '--data-dir', '/tmp/sapilume-test']).flags).toMatchObject({
+      deleteData: true,
+      deleteMode: 'plan',
+    });
+    expect(parseCliArguments(['uninstall', '--delete-data', '--execute', '--plan-digest', 'a'.repeat(64)]).flags).toMatchObject({
+      deleteData: true,
+      deleteMode: 'execute',
+      planDigest: 'a'.repeat(64),
+    });
     expect(() => parseCliArguments(['uninstall', '--delete-data'])).toThrow(/requires exactly one/);
-    expect(() => parseCliArguments(['uninstall', '--execute', '--plan-digest', 'a'.repeat(64)]))
-      .toThrow(/require uninstall --delete-data/);
-    expect(() => parseCliArguments(['uninstall', '--delete-data', '--execute']))
-      .toThrow(/requires --plan-digest/);
+    expect(() => parseCliArguments(['uninstall', '--execute', '--plan-digest', 'a'.repeat(64)])).toThrow(/require uninstall --delete-data/);
+    expect(() => parseCliArguments(['uninstall', '--delete-data', '--execute'])).toThrow(/requires --plan-digest/);
   });
 });
 
@@ -129,25 +112,17 @@ describe('install lifecycle target report', () => {
 
     for (const runtime of ['linux'] as const) {
       const platform = createDefaultPlatformAdapter(runtime);
-      expect(() => requireInstallLifecyclePlatform(platform)).toThrow(
-        'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM',
-      );
-      await expect(platform.credentials.read('service', 'account')).rejects.toBeInstanceOf(
-        PlatformCapabilityUnavailable,
-      );
+      expect(() => requireInstallLifecyclePlatform(platform)).toThrow('SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM');
+      await expect(platform.credentials.read('service', 'account')).rejects.toBeInstanceOf(PlatformCapabilityUnavailable);
     }
 
-    expect(() => executeInstallCommand(
-      { noOpen: false },
-      new FakePlatformAdapter('/tmp/sapilume-test-platform'),
-    )).toThrow('SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM');
+    expect(() => executeInstallCommand({ noOpen: false }, new FakePlatformAdapter('/tmp/sapilume-test-platform'))).toThrow(
+      'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM',
+    );
   });
 
   it('names every lifecycle root and six-Agent profile boundary before mutation', () => {
-    const layout = resolveInstallLayout(
-      { HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' },
-      '/tmp/sapilume-report-data',
-    );
+    const layout = resolveInstallLayout({ HOME: '/tmp/sapilume-report-home', CODEX_HOME: '/tmp/sapilume-report-codex' }, '/tmp/sapilume-report-data');
     const report = formatInstallLifecycleTargets('uninstall', layout, new MacosPlatformAdapter());
 
     expect(report).toContain('reported before mutation');
@@ -229,10 +204,7 @@ describe('serve shutdown', () => {
         }),
     );
     const exits: number[] = [];
-    const shutdown = createCoreShutdownHandler(
-      { close },
-      { exit: (code) => exits.push(code), reportError: vi.fn() },
-    );
+    const shutdown = createCoreShutdownHandler({ close }, { exit: (code) => exits.push(code), reportError: vi.fn() });
 
     shutdown();
     shutdown();
@@ -253,9 +225,7 @@ describe('serve shutdown', () => {
     shutdown();
     await Promise.resolve();
     await Promise.resolve();
-    expect(reports).toEqual([
-      'Sapilume core shutdown failed: database close failed',
-    ]);
+    expect(reports).toEqual(['Sapilume core shutdown failed: database close failed']);
     expect(exits).toEqual([1]);
   });
 });

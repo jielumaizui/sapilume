@@ -8,17 +8,12 @@ export function terminateWindowsProcessTree(pid: number, force: boolean): Promis
     return Promise.reject(new Error('WINDOWS_PROCESS_TREE_PID_INVALID'));
   }
   return new Promise((resolve, reject) => {
-    execFile(
-      'taskkill.exe',
-      ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])],
-      { windowsHide: true },
-      (error) => {
-        if (error === null) {
-          resolve();
-          return;
-        }
-        reject(new Error('WINDOWS_PROCESS_TREE_TERMINATION_FAILED', { cause: error }));
-      },
-    );
+    execFile('taskkill.exe', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], { windowsHide: true }, (error) => {
+      if (error === null) {
+        resolve();
+        return;
+      }
+      reject(new Error('WINDOWS_PROCESS_TREE_TERMINATION_FAILED', { cause: error }));
+    });
   });
 }

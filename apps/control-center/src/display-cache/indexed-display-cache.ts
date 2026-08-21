@@ -95,41 +95,54 @@ function encodedBytes(value: unknown): number {
 }
 
 function isQuotaExceeded(error: unknown): boolean {
-  return typeof error === 'object' && error !== null
-    && 'name' in error && error.name === 'QuotaExceededError';
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'QuotaExceededError';
 }
 
 function isDisplayCacheKey(value: unknown): value is DisplayCacheKey {
   if (typeof value !== 'object' || value === null) return false;
   const key = value as Partial<DisplayCacheKey>;
-  return typeof key.installation === 'string' && key.installation.length > 0
-    && typeof key.userId === 'string' && key.userId.length > 0
-    && (key.space === 'sources' || key.space === 'workshop' || key.space === 'hive')
-    && typeof key.queryKey === 'string'
-    && Number.isSafeInteger(key.generation) && key.generation! >= 0
-    && Number.isSafeInteger(key.permissionGeneration) && key.permissionGeneration! >= 0
-    && Number.isSafeInteger(key.deletionGeneration) && key.deletionGeneration! >= 0
-    && Number.isSafeInteger(key.schemaVersion) && key.schemaVersion! >= 1
-    && Number.isSafeInteger(key.watermark) && key.watermark! >= 0
-    && (key.layoutVersion === null
-      || (Number.isSafeInteger(key.layoutVersion) && key.layoutVersion! >= 1));
+  return (
+    typeof key.installation === 'string' &&
+    key.installation.length > 0 &&
+    typeof key.userId === 'string' &&
+    key.userId.length > 0 &&
+    (key.space === 'sources' || key.space === 'workshop' || key.space === 'hive') &&
+    typeof key.queryKey === 'string' &&
+    Number.isSafeInteger(key.generation) &&
+    key.generation! >= 0 &&
+    Number.isSafeInteger(key.permissionGeneration) &&
+    key.permissionGeneration! >= 0 &&
+    Number.isSafeInteger(key.deletionGeneration) &&
+    key.deletionGeneration! >= 0 &&
+    Number.isSafeInteger(key.schemaVersion) &&
+    key.schemaVersion! >= 1 &&
+    Number.isSafeInteger(key.watermark) &&
+    key.watermark! >= 0 &&
+    (key.layoutVersion === null || (Number.isSafeInteger(key.layoutVersion) && key.layoutVersion! >= 1))
+  );
 }
 
 function isDisplayCacheRecord(value: unknown): value is DisplayCacheRecord<unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const record = value as Partial<DisplayCacheRecord<unknown>>;
-  return isDisplayCacheKey(record.key)
-    && record.cacheKey === displayCacheKey(record.key)
-    && record.lookupKey === displayCacheLookupKey(record.key)
-    && Number.isSafeInteger(record.byteSize) && record.byteSize! >= 0
-    && Number.isSafeInteger(record.storedAtMs)
-    && Number.isSafeInteger(record.lastAccessedAtMs)
-    && Number.isSafeInteger(record.expiresAtMs)
-    && record.expiresAtMs! > record.storedAtMs!;
+  return (
+    isDisplayCacheKey(record.key) &&
+    record.cacheKey === displayCacheKey(record.key) &&
+    record.lookupKey === displayCacheLookupKey(record.key) &&
+    Number.isSafeInteger(record.byteSize) &&
+    record.byteSize! >= 0 &&
+    Number.isSafeInteger(record.storedAtMs) &&
+    Number.isSafeInteger(record.lastAccessedAtMs) &&
+    Number.isSafeInteger(record.expiresAtMs) &&
+    record.expiresAtMs! > record.storedAtMs!
+  );
 }
 
 export class DisplayCacheEntryTooLarge extends Error {
-  constructor(readonly byteSize: number, readonly limit: number) {
+  constructor(
+    readonly byteSize: number,
+    readonly limit: number,
+  ) {
     super(`display cache entry is ${byteSize} bytes; limit is ${limit}`);
     this.name = 'DisplayCacheEntryTooLarge';
   }
@@ -300,8 +313,12 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
         store.createIndex('lastAccessedAtMs', 'lastAccessedAtMs');
         store.createIndex('expiresAtMs', 'expiresAtMs');
         store.createIndex('generation', [
-          'key.installation', 'key.userId', 'key.space', 'key.generation',
-          'key.permissionGeneration', 'key.deletionGeneration',
+          'key.installation',
+          'key.userId',
+          'key.space',
+          'key.generation',
+          'key.permissionGeneration',
+          'key.deletionGeneration',
         ]);
         database.createObjectStore(CACHE_LATEST_STORE, { keyPath: 'lookupKey' });
       };
@@ -408,20 +425,22 @@ export class IndexedDisplayCache {
       expiresAtMs: nowMs + CACHE_TTL_MS,
     };
     const existing = await this.records();
-    await this.backend.delete(existing.filter((entry) =>
-      entry.expiresAtMs <= nowMs || (
-        entry.key.installation === key.installation &&
-        entry.key.userId === key.userId &&
-        entry.key.space === key.space &&
-        (
-          entry.key.generation !== key.generation
-          || entry.key.permissionGeneration !== key.permissionGeneration
-          || entry.key.deletionGeneration !== key.deletionGeneration
-          || entry.key.schemaVersion !== key.schemaVersion
-          || entry.key.watermark !== key.watermark
+    await this.backend.delete(
+      existing
+        .filter(
+          (entry) =>
+            entry.expiresAtMs <= nowMs ||
+            (entry.key.installation === key.installation &&
+              entry.key.userId === key.userId &&
+              entry.key.space === key.space &&
+              (entry.key.generation !== key.generation ||
+                entry.key.permissionGeneration !== key.permissionGeneration ||
+                entry.key.deletionGeneration !== key.deletionGeneration ||
+                entry.key.schemaVersion !== key.schemaVersion ||
+                entry.key.watermark !== key.watermark)),
         )
-      ),
-    ).map((entry) => entry.cacheKey));
+        .map((entry) => entry.cacheKey),
+    );
     try {
       await this.backend.put(record);
     } catch (error) {
@@ -438,24 +457,26 @@ export class IndexedDisplayCache {
     await this.evict(false);
   }
 
-  async reconcile(
-    installation: string,
-    userId: string,
-    descriptors: DisplayCacheDescriptors,
-  ): Promise<void> {
+  async reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors): Promise<void> {
     const nowMs = this.nowMs();
     const records = await this.records();
-    await this.backend.delete(records.filter((record) => {
-      const descriptor = descriptors[record.key.space];
-      return record.expiresAtMs <= nowMs
-        || record.key.installation !== installation
-        || record.key.userId !== userId
-        || record.key.generation !== descriptor.generation
-        || record.key.permissionGeneration !== descriptor.permissionGeneration
-        || record.key.deletionGeneration !== descriptor.deletionGeneration
-        || record.key.schemaVersion !== descriptor.schemaVersion
-        || record.key.watermark !== descriptor.watermark;
-    }).map((record) => record.cacheKey));
+    await this.backend.delete(
+      records
+        .filter((record) => {
+          const descriptor = descriptors[record.key.space];
+          return (
+            record.expiresAtMs <= nowMs ||
+            record.key.installation !== installation ||
+            record.key.userId !== userId ||
+            record.key.generation !== descriptor.generation ||
+            record.key.permissionGeneration !== descriptor.permissionGeneration ||
+            record.key.deletionGeneration !== descriptor.deletionGeneration ||
+            record.key.schemaVersion !== descriptor.schemaVersion ||
+            record.key.watermark !== descriptor.watermark
+          );
+        })
+        .map((record) => record.cacheKey),
+    );
     await this.evict(false);
   }
 
@@ -469,17 +490,20 @@ export class IndexedDisplayCache {
     readonly deletionGeneration?: number;
   }): Promise<void> {
     const records = await this.records();
-    await this.backend.delete(records.filter((record) =>
-      record.key.installation === input.installation &&
-      record.key.userId === input.userId &&
-      (input.space === undefined || record.key.space === input.space) &&
-      (input.queryKey === undefined || record.key.queryKey === input.queryKey) &&
-      (input.generation === undefined || record.key.generation === input.generation) &&
-      (input.permissionGeneration === undefined
-        || record.key.permissionGeneration === input.permissionGeneration) &&
-      (input.deletionGeneration === undefined
-        || record.key.deletionGeneration === input.deletionGeneration),
-    ).map((record) => record.cacheKey));
+    await this.backend.delete(
+      records
+        .filter(
+          (record) =>
+            record.key.installation === input.installation &&
+            record.key.userId === input.userId &&
+            (input.space === undefined || record.key.space === input.space) &&
+            (input.queryKey === undefined || record.key.queryKey === input.queryKey) &&
+            (input.generation === undefined || record.key.generation === input.generation) &&
+            (input.permissionGeneration === undefined || record.key.permissionGeneration === input.permissionGeneration) &&
+            (input.deletionGeneration === undefined || record.key.deletionGeneration === input.deletionGeneration),
+        )
+        .map((record) => record.cacheKey),
+    );
   }
 
   async delete(key: DisplayCacheKey): Promise<void> {
@@ -499,9 +523,7 @@ export class IndexedDisplayCache {
     const records = await this.records();
     let bytes = records.reduce((total, record) => total + record.byteSize, 0);
     if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
-    const ordered = records.slice().sort((left, right) =>
-      left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey),
-    );
+    const ordered = records.slice().sort((left, right) => left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey));
     const targetRecords = force ? Math.floor(records.length / 2) : CACHE_LOW_RECORDS;
     const targetBytes = force ? Math.floor(bytes / 2) : CACHE_LOW_BYTES;
     const deleted: string[] = [];
@@ -516,15 +538,13 @@ export class IndexedDisplayCache {
   }
 
   private async records(): Promise<DisplayCacheRecord<unknown>[]> {
-    const candidates = await this.backend.records() as unknown[];
+    const candidates = (await this.backend.records()) as unknown[];
     const valid: DisplayCacheRecord<unknown>[] = [];
     const invalidKeys: string[] = [];
     for (const candidate of candidates) {
       if (isDisplayCacheRecord(candidate)) valid.push(candidate);
-      else if (
-        typeof candidate === 'object' && candidate !== null
-        && typeof (candidate as { cacheKey?: unknown }).cacheKey === 'string'
-      ) invalidKeys.push((candidate as { cacheKey: string }).cacheKey);
+      else if (typeof candidate === 'object' && candidate !== null && typeof (candidate as { cacheKey?: unknown }).cacheKey === 'string')
+        invalidKeys.push((candidate as { cacheKey: string }).cacheKey);
       else {
         await this.backend.clear();
         return [];

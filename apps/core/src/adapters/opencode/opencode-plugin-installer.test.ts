@@ -3,11 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
-import {
-  openCodePluginSource,
-  OPENCODE_PLUGIN_FILENAME,
-  SAPILUME_OPENCODE_PLUGIN_HEADER,
-} from './opencode-plugin-definition.js';
+import { openCodePluginSource, OPENCODE_PLUGIN_FILENAME, SAPILUME_OPENCODE_PLUGIN_HEADER } from './opencode-plugin-definition.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 import { OpenCodePluginInstallFailed, OpenCodePluginInstaller } from './opencode-plugin-installer.js';
 
@@ -39,10 +35,12 @@ describe('OpenCodePluginInstaller', () => {
     expect(second).toBe(first);
     const pluginDir = join(configDir, 'plugins');
     expect(readFileSync(join(pluginDir, OPENCODE_PLUGIN_FILENAME), 'utf8')).toContain('file:///opt/Sapilume/apps/opencode-connector/dist/plugin.js');
-    await expect(new FileOpenCodePluginProbe(pluginDir, {
-      ...expectation,
-      installationIdPath: join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
-    }).probeOpenCodePlugin()).resolves.toMatchObject({
+    await expect(
+      new FileOpenCodePluginProbe(pluginDir, {
+        ...expectation,
+        installationIdPath: join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
+      }).probeOpenCodePlugin(),
+    ).resolves.toMatchObject({
       configured: true,
       definitionDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/u),
       error: null,
@@ -95,10 +93,13 @@ describe('OpenCodePluginInstaller', () => {
     const identity = join(plugins, OPENCODE_INSTALLATION_ID_FILENAME);
     writeFileSync(identity, '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90\n');
     const ownedPlugin = join(plugins, OPENCODE_PLUGIN_FILENAME);
-    writeFileSync(ownedPlugin, openCodePluginSource({
-      ...expectation,
-      installationIdPath: identity,
-    }));
+    writeFileSync(
+      ownedPlugin,
+      openCodePluginSource({
+        ...expectation,
+        installationIdPath: identity,
+      }),
+    );
     const installer = new OpenCodePluginInstaller(configDir, expectation);
 
     await expect(installer.installOrRepair()).rejects.toBeInstanceOf(OpenCodePluginInstallFailed);
@@ -143,7 +144,6 @@ describe('OpenCodePluginInstaller', () => {
     symlinkSync(outside, join(pluginDir, OPENCODE_PLUGIN_FILENAME));
     await expect(new OpenCodePluginInstaller(configDir, expectation).installOrRepair()).rejects.toBeInstanceOf(OpenCodePluginInstallFailed);
     expect(readFileSync(outside, 'utf8')).toBe('outside');
-
   });
 
   it('refuses a linked config root without following another owner', async () => {

@@ -2,11 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import {
-  deferCodexHookContent,
-  parseCodexHookContent,
-  parseCodexHookMetadata,
-} from './codex-codec.js';
+import { deferCodexHookContent, parseCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures');
 
@@ -83,9 +79,7 @@ describe('codex hook codec', () => {
   it('rejects content events without a native turn id instead of inventing one', () => {
     const promptPayload = JSON.parse(fixture('user-prompt-submit.json')) as Record<string, unknown>;
     delete promptPayload['turn_id'];
-    expect(() => parseCodexHookMetadata(JSON.stringify(promptPayload))).toThrowError(
-      /invalid/,
-    );
+    expect(() => parseCodexHookMetadata(JSON.stringify(promptPayload))).toThrowError(/invalid/);
 
     const stopPayload = JSON.parse(fixture('stop.json')) as Record<string, unknown>;
     delete stopPayload['turn_id'];
@@ -94,9 +88,7 @@ describe('codex hook codec', () => {
 
   it('rejects non-JSON input and unknown hook events', () => {
     expect(() => parseCodexHookMetadata('not json')).toThrowError(/not JSON/);
-    expect(() =>
-      parseCodexHookMetadata(JSON.stringify({ hook_event_name: 'PreToolUse' })),
-    ).toThrowError(/invalid/);
+    expect(() => parseCodexHookMetadata(JSON.stringify({ hook_event_name: 'PreToolUse' }))).toThrowError(/invalid/);
   });
 
   it('strips unknown fields so additive Codex changes do not break parsing', () => {

@@ -7,10 +7,11 @@ import { HIVE_HEX_RADIUS, hivePosition, type HivePan, type HiveViewport } from '
 function hex(context: CanvasRenderingContext2D, x: number, y: number, radius: number) {
   context.beginPath();
   for (let index = 0; index < 6; index += 1) {
-    const angle = Math.PI / 180 * (60 * index - 30);
+    const angle = (Math.PI / 180) * (60 * index - 30);
     const nextX = x + radius * Math.cos(angle);
     const nextY = y + radius * Math.sin(angle);
-    if (index === 0) context.moveTo(nextX, nextY); else context.lineTo(nextX, nextY);
+    if (index === 0) context.moveTo(nextX, nextY);
+    else context.lineTo(nextX, nextY);
   }
   context.closePath();
 }
@@ -35,7 +36,7 @@ function sharedBoundary(
   const center = hivePosition(from, scale, pan);
   const radius = HIVE_HEX_RADIUS * scale;
   return [-30, 30].map((offset) => {
-    const radians = Math.PI / 180 * (angle + offset);
+    const radians = (Math.PI / 180) * (angle + offset);
     return { x: center.x + radius * Math.cos(radians), y: center.y + radius * Math.sin(radians) };
   });
 }
@@ -78,10 +79,12 @@ export function HiveCanvas({
   useEffect(() => {
     const element = canvas.current;
     if (element === null) return;
-    const observer = new ResizeObserver(([entry]) => setSize({
-      width: Math.max(1, Math.floor(entry!.contentRect.width)),
-      height: Math.max(1, Math.floor(entry!.contentRect.height)),
-    }));
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({
+        width: Math.max(1, Math.floor(entry!.contentRect.width)),
+        height: Math.max(1, Math.floor(entry!.contentRect.height)),
+      }),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -100,9 +103,24 @@ export function HiveCanvas({
     if (context === null) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, size.width, size.height);
-    const palette = theme === 'moon'
-      ? { surface: '#142630', surfaceFocus: '#24383c', line: '#435b66', ink: '#edf0e6', honey: '#c9963e', honeyLight: '#edce78' }
-      : { surface: '#fbf8ef', surfaceFocus: '#f7edcf', line: '#b8af9a', ink: '#292d27', honey: '#d9a740', honeyLight: '#f4d884' };
+    const palette =
+      theme === 'moon'
+        ? {
+            surface: '#142630',
+            surfaceFocus: '#24383c',
+            line: '#435b66',
+            ink: '#edf0e6',
+            honey: '#c9963e',
+            honeyLight: '#edce78',
+          }
+        : {
+            surface: '#fbf8ef',
+            surfaceFocus: '#f7edcf',
+            line: '#b8af9a',
+            ink: '#292d27',
+            honey: '#d9a740',
+            honeyLight: '#f4d884',
+          };
     context.strokeStyle = palette.honeyLight;
     context.lineWidth = Math.max(2.2, 3.4 * scale);
     for (const edge of edges) {
@@ -135,15 +153,7 @@ export function HiveCanvas({
       context.lineWidth = selected ? Math.max(1.8, 2.2 * scale) : Math.max(0.9, 1.05 * scale);
       context.stroke();
       context.beginPath();
-      context.ellipse(
-        position.x,
-        position.y + radius * 0.38,
-        radius * 0.22,
-        Math.max(2, radius * 0.055),
-        0,
-        0,
-        Math.PI * 2,
-      );
+      context.ellipse(position.x, position.y + radius * 0.38, radius * 0.22, Math.max(2, radius * 0.055), 0, 0, Math.PI * 2);
       context.fillStyle = selected ? palette.honeyLight : palette.honey;
       context.fill();
       if (scale >= 0.72) {
@@ -183,7 +193,10 @@ export function HiveCanvas({
       }}
       onPointerMove={(event) => {
         if (drag.current === null) return;
-        onPan({ x: drag.current.pan.x + event.clientX - drag.current.x, y: drag.current.pan.y + event.clientY - drag.current.y });
+        onPan({
+          x: drag.current.pan.x + event.clientX - drag.current.x,
+          y: drag.current.pan.y + event.clientY - drag.current.y,
+        });
       }}
       onPointerUp={(event) => {
         const moved = drag.current !== null && Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y) > 5;

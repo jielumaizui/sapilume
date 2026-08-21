@@ -42,7 +42,11 @@ function platform(value: NodeJS.Platform): 'darwin' | 'win32' {
 function decimal(value: unknown): string {
   if (typeof value !== 'string' || !DECIMAL.test(value)) invalid();
   let parsed: bigint;
-  try { parsed = BigInt(value); } catch { return invalid(); }
+  try {
+    parsed = BigInt(value);
+  } catch {
+    return invalid();
+  }
   if (parsed < 0n || parsed > MAX_U64) invalid();
   return value;
 }
@@ -53,8 +57,7 @@ function decimalFromStat(value: bigint): string {
 }
 
 function sameStat(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino && left.size === right.size
-    && left.mtimeNs === right.mtimeNs && left.mode === right.mode;
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs && left.mode === right.mode;
 }
 
 function normalizeCanonicalPath(path: string, targetPlatform: 'darwin' | 'win32'): string {
@@ -63,22 +66,13 @@ function normalizeCanonicalPath(path: string, targetPlatform: 'darwin' | 'win32'
   return /^[a-z]:/u.test(slashed) ? `${slashed[0]!.toUpperCase()}${slashed.slice(1)}` : slashed;
 }
 
-export function portableArchiveCanonicalPathSha256(
-  canonicalPath: string,
-  targetPlatform: 'darwin' | 'win32',
-): string {
-  const absolute = targetPlatform === 'win32'
-    ? /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(canonicalPath)
-    : isAbsolute(canonicalPath);
+export function portableArchiveCanonicalPathSha256(canonicalPath: string, targetPlatform: 'darwin' | 'win32'): string {
+  const absolute = targetPlatform === 'win32' ? /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(canonicalPath) : isAbsolute(canonicalPath);
   if (!absolute || canonicalPath.includes('\0')) invalid();
   const pathBytes = Buffer.from(normalizeCanonicalPath(canonicalPath, targetPlatform), 'utf8');
   const length = Buffer.allocUnsafe(4);
   length.writeUInt32BE(pathBytes.length, 0);
-  const digest = createHash('sha256')
-    .update(Buffer.from('sapilume-portable-archive-path/v1\0', 'ascii'))
-    .update(length)
-    .update(pathBytes)
-    .digest('hex');
+  const digest = createHash('sha256').update(Buffer.from('sapilume-portable-archive-path/v1\0', 'ascii')).update(length).update(pathBytes).digest('hex');
   length.fill(0);
   pathBytes.fill(0);
   return digest;
@@ -87,13 +81,20 @@ export function portableArchiveCanonicalPathSha256(
 export function parsePortableArchiveFileIdentity(value: unknown): PortableArchiveFileIdentityV1 {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) invalid();
   const object = value as Record<string, unknown>;
-  if (Object.keys(object).sort().join('\0') !== [
-    'archiveSha256', 'canonicalPathSha256', 'deviceIdDecimal', 'inodeDecimal',
-    'mtimeNsDecimal', 'platform', 'schema', 'sizeBytesDecimal',
-  ].join('\0')) invalid();
-  if (object.schema !== SCHEMA || (object.platform !== 'darwin' && object.platform !== 'win32')
-    || typeof object.canonicalPathSha256 !== 'string' || !SHA256.test(object.canonicalPathSha256)
-    || typeof object.archiveSha256 !== 'string' || !SHA256.test(object.archiveSha256)) invalid();
+  if (
+    Object.keys(object).sort().join('\0') !==
+    ['archiveSha256', 'canonicalPathSha256', 'deviceIdDecimal', 'inodeDecimal', 'mtimeNsDecimal', 'platform', 'schema', 'sizeBytesDecimal'].join('\0')
+  )
+    invalid();
+  if (
+    object.schema !== SCHEMA ||
+    (object.platform !== 'darwin' && object.platform !== 'win32') ||
+    typeof object.canonicalPathSha256 !== 'string' ||
+    !SHA256.test(object.canonicalPathSha256) ||
+    typeof object.archiveSha256 !== 'string' ||
+    !SHA256.test(object.archiveSha256)
+  )
+    invalid();
   return Object.freeze({
     schema: SCHEMA,
     platform: object.platform,
@@ -170,7 +171,11 @@ export async function inspectPortableArchiveFile<T>(input: {
         const chunk = bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
         position += BigInt(bytesRead);
         hash.update(chunk);
-        try { yield chunk; } finally { buffer.fill(0); }
+        try {
+          yield chunk;
+        } finally {
+          buffer.fill(0);
+        }
       }
       completed = true;
     })();

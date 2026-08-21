@@ -14,7 +14,10 @@ export const DIRECTORY_SYNC_STRINGS = {
   directoryPreviewSummary: { zh: '文件总数', en: 'Total files' },
   directoryPreviewTruncated: { zh: '统计已截断', en: 'statistics truncated' },
   directoryPreviewUnreadable: { zh: '不可读子目录', en: 'Unreadable subdirectories' },
-  directoryPreviewExisting: { zh: '该目录已绑定，确认将复用既有绑定与授权。', en: 'This directory is already bound; confirming reuses the existing binding and grant.' },
+  directoryPreviewExisting: {
+    zh: '该目录已绑定，确认将复用既有绑定与授权。',
+    en: 'This directory is already bound; confirming reuses the existing binding and grant.',
+  },
   directoryConfirmBind: { zh: '授权并绑定', en: 'Authorize and bind' },
   directoryBinding: { zh: '正在绑定…', en: 'Binding…' },
   directoryBindNotice: { zh: '目录已绑定，首次扫描已排队。', en: 'Directory bound; the first scan is queued.' },
@@ -39,7 +42,10 @@ export const DIRECTORY_SYNC_STRINGS = {
   directoryEntriesEmpty: { zh: '尚无条目记录。', en: 'No entries recorded yet.' },
   directoryEntriesLabel: { zh: '目录条目', en: 'Directory entries' },
   directoryRetire: { zh: '退休绑定', en: 'Retire binding' },
-  directoryRetireConfirm: { zh: '退休将经既有删除链移除这些来源，数量：', en: 'Retiring drains these Sources through the existing deletion chain:' },
+  directoryRetireConfirm: {
+    zh: '退休将经既有删除链移除这些来源，数量：',
+    en: 'Retiring drains these Sources through the existing deletion chain:',
+  },
   directoryRetireConfirmButton: { zh: '确认退休', en: 'Confirm retire' },
   directoryRetireCancel: { zh: '取消', en: 'Cancel' },
   directoryRetiredNotice: { zh: '绑定已退休，来源已移除。', en: 'Binding retired; Sources drained.' },

@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import {
-  LifecycleExternalEffectRegistry,
-  type LifecycleExternalEffect,
-  type LifecycleExternalEffectNativeOwner,
-} from './lifecycle-external-effects.js';
+import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner } from './lifecycle-external-effects.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 
 class FakeOwner implements LifecycleExternalEffectNativeOwner {
   private current: LifecycleExternalEffect | null = null;
-  constructor(readonly kind: LifecycleExternalEffect['kind'], private readonly objectRef: string) {}
+  constructor(
+    readonly kind: LifecycleExternalEffect['kind'],
+    private readonly objectRef: string,
+  ) {}
   plan(): Promise<LifecycleExternalEffect> {
-    return Promise.resolve({ kind: this.kind, objectRef: this.objectRef, definitionDigest: `sha256:${'a'.repeat(64)}` });
+    return Promise.resolve({
+      kind: this.kind,
+      objectRef: this.objectRef,
+      definitionDigest: `sha256:${'a'.repeat(64)}`,
+    });
   }
-  apply(expected: LifecycleExternalEffect): Promise<void> { this.current = expected; return Promise.resolve(); }
+  apply(expected: LifecycleExternalEffect): Promise<void> {
+    this.current = expected;
+    return Promise.resolve();
+  }
   query(objectRef: string): Promise<LifecycleExternalEffect | null> {
     return Promise.resolve(this.current?.objectRef === objectRef ? this.current : null);
   }
@@ -38,8 +44,8 @@ describe('lifecycle external effect registry', () => {
   });
 
   it('rejects duplicate owners before any native mutation', () => {
-    expect(() => new LifecycleExternalEffectRegistry([
-      new FakeOwner('codex-plugin', 'a'), new FakeOwner('codex-plugin', 'b'),
-    ])).toThrow(/duplicate native owner/u);
+    expect(() => new LifecycleExternalEffectRegistry([new FakeOwner('codex-plugin', 'a'), new FakeOwner('codex-plugin', 'b')])).toThrow(
+      /duplicate native owner/u,
+    );
   });
 });

@@ -2,31 +2,14 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  openControlCenter,
-  type OpenedControlCenter,
-} from './composition/control-center-launcher.js';
+import { openControlCenter, type OpenedControlCenter } from './composition/control-center-launcher.js';
 import { formatDoctorReport, runDoctor } from './composition/doctor.js';
-import {
-  restoreOfflineBackup,
-  type OfflineRestoreResult,
-} from './composition/offline-restore.js';
-import {
-  InstallationLifecycleInProgress,
-  type InstallationLifecycleLockBaton,
-} from './composition/installation-lifecycle-lock.js';
+import { restoreOfflineBackup, type OfflineRestoreResult } from './composition/offline-restore.js';
+import { InstallationLifecycleInProgress, type InstallationLifecycleLockBaton } from './composition/installation-lifecycle-lock.js';
 import { stableCoreServiceDescriptor, type InstallLayout } from './composition/install-layout.js';
-import {
-  startCore,
-  type RunningCore,
-  type StartCoreOptions,
-} from './composition/root.js';
+import { startCore, type RunningCore, type StartCoreOptions } from './composition/root.js';
 import { createDefaultPlatformAdapter } from './platform/default-platform.js';
-import {
-  isInstallLifecyclePlatformAdapter,
-  type InstallLifecyclePlatformAdapter,
-  type PlatformAdapter,
-} from './platform/platform-adapter.js';
+import { isInstallLifecyclePlatformAdapter, type InstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
 import { executeTestDataReset, planTestDataReset } from './composition/test-data-reset.js';
 import { defaultMigrationsDir } from './composition/paths.js';
 import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
@@ -47,10 +30,7 @@ export interface StableCoreLaunchInput {
 }
 
 /** Stable-launcher-only production bootstrap. The launcher retains the baton until this promise settles. */
-export async function startStableCore(
-  input: StableCoreLaunchInput,
-  baton: InstallationLifecycleLockBaton,
-): Promise<void> {
+export async function startStableCore(input: StableCoreLaunchInput, baton: InstallationLifecycleLockBaton): Promise<void> {
   if (!baton.isHeld()) throw new Error('INSTALLATION_LIFECYCLE_BATON_NOT_HELD');
   const controlRoot = baton.dataDir;
   const installationRoot = dirname(controlRoot);
@@ -63,17 +43,19 @@ export async function startStableCore(
   const control = stableStore.launcherControl;
   const activePair = control.installationState.activePair;
   if (activePair === null) throw new Error('INSTALLATION_LIFECYCLE_ACTIVE_PAIR_ABSENT');
-  if (canonicalJsonScj1(activePair, invalid) !== canonicalJsonScj1(input.pair, invalid)
-    || canonicalJsonScj1(control.applicationBarrier, invalid) !== canonicalJsonScj1(input.applicationBarrier, invalid)
-    || (control.operationControl?.operationId ?? null) !== input.operationToken
-    || (control.launcherView?.launchAttempt?.attemptId ?? null) !== input.launchAttemptToken) {
+  if (
+    canonicalJsonScj1(activePair, invalid) !== canonicalJsonScj1(input.pair, invalid) ||
+    canonicalJsonScj1(control.applicationBarrier, invalid) !== canonicalJsonScj1(input.applicationBarrier, invalid) ||
+    (control.operationControl?.operationId ?? null) !== input.operationToken ||
+    (control.launcherView?.launchAttempt?.attemptId ?? null) !== input.launchAttemptToken
+  ) {
     throw new Error('STABLE_CORE_LAUNCH_CONTEXT_STALE');
   }
   const platform = createDefaultPlatformAdapter();
   if (!isInstallLifecyclePlatformAdapter(platform)) throw new Error('INSTALL_LIFECYCLE_PLATFORM_UNAVAILABLE');
   const layout = platform.resolveInstallLayout(process.env, installationRoot);
-  if (layout.installationRoot !== installationRoot || layout.controlRoot !== controlRoot
-    || layout.lifecycleStorePath !== storePath) throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
+  if (layout.installationRoot !== installationRoot || layout.controlRoot !== controlRoot || layout.lifecycleStorePath !== storePath)
+    throw new Error('INSTALL_LIFECYCLE_LAYOUT_MISMATCH');
   const service = platform.createCoreLauncher(layout);
   const serviceDescriptor = stableCoreServiceDescriptor(layout);
   const rollbackAttempt = control.launcherView?.launchAttempt?.phase === 'ROLLBACK_PREVIOUS';
@@ -115,9 +97,7 @@ export async function startStableCore(
           service,
           serviceDescriptor,
         });
-        baselineAttested = !ready
-          && new InstallationLifecycleStore(storePath).read()
-            ?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
+        baselineAttested = !ready && new InstallationLifecycleStore(storePath).read()?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
         return ready;
       },
     },
@@ -316,10 +296,7 @@ function usage(): string {
   ].join('\n');
 }
 
-export function executeServeCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<RunningCore> {
+export function executeServeCommand(flags: CliFlags, platform: PlatformAdapter): Promise<RunningCore> {
   return startCore({ ...toStartCoreOptions(flags), platform });
 }
 
@@ -354,19 +331,14 @@ export function createCoreShutdownHandler(
     void core.close().then(
       () => ports.exit(0),
       (error: unknown) => {
-        ports.reportError(
-          `Sapilume core shutdown failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        ports.reportError(`Sapilume core shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
         ports.exit(1);
       },
     );
   };
 }
 
-export function executeOpenCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<OpenedControlCenter> {
+export function executeOpenCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OpenedControlCenter> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   const layout = lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir);
   return openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }, platform);
@@ -385,25 +357,24 @@ async function commandOpen(flags: CliFlags): Promise<void> {
   }
 }
 
-export async function executeDoctorCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<string> {
+export async function executeDoctorCommand(flags: CliFlags, platform: PlatformAdapter): Promise<string> {
   const dataDir = flags.dataDir ?? process.env['SAPILUME_DATA_DIR'] ?? platform.defaultDataDir();
-  const lifecycle = isInstallLifecyclePlatformAdapter(platform) ? (() => {
-    const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
-    const launcher = platform.createCoreLauncher(layout);
-    return {
-      storePath: layout.lifecycleStorePath,
-      runtimeDescriptorPath: layout.runtimeDescriptorPath,
-      service: {
-        expectedDefinition: launcher.renderDefinition(stableCoreServiceDescriptor(layout)),
-        readInstalledDefinition: () => launcher.readInstalledDefinition(),
-        isLoaded: () => launcher.isLoaded(),
-        loadedPid: () => launcher.loadedPid(),
-      },
-    };
-  })() : undefined;
+  const lifecycle = isInstallLifecyclePlatformAdapter(platform)
+    ? (() => {
+        const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
+        const launcher = platform.createCoreLauncher(layout);
+        return {
+          storePath: layout.lifecycleStorePath,
+          runtimeDescriptorPath: layout.runtimeDescriptorPath,
+          service: {
+            expectedDefinition: launcher.renderDefinition(stableCoreServiceDescriptor(layout)),
+            readInstalledDefinition: () => launcher.readInstalledDefinition(),
+            isLoaded: () => launcher.isLoaded(),
+            loadedPid: () => launcher.loadedPid(),
+          },
+        };
+      })()
+    : undefined;
   const report = await runDoctor(dataDir, { deep: flags.diagnosticsDeep, lifecycle });
   return flags.diagnosticsJson === true
     ? canonicalJsonScj1(report, (detail) => new Error(`OFFLINE_DIAGNOSTIC_REPORT_INVALID: ${detail}`))
@@ -414,10 +385,7 @@ async function commandDoctor(flags: CliFlags): Promise<void> {
   console.log(await executeDoctorCommand(flags, createDefaultPlatformAdapter()));
 }
 
-export function executeRestoreCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<OfflineRestoreResult> {
+export function executeRestoreCommand(flags: CliFlags, platform: PlatformAdapter): Promise<OfflineRestoreResult> {
   if (flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
@@ -434,29 +402,24 @@ export function executeRestoreCommand(
  * unsupported host cannot mutate an Agent configuration and then fail in a
  * platform-specific startup command.
  */
-export function requireInstallLifecyclePlatform(
-  platform: PlatformAdapter,
-): InstallLifecyclePlatformAdapter {
+export function requireInstallLifecyclePlatform(platform: PlatformAdapter): InstallLifecyclePlatformAdapter {
   if (!isInstallLifecyclePlatformAdapter(platform)) {
     throw new Error(
-      `SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM: install, repair, and uninstall are unavailable on ${platform.kind}; no Agent configuration was changed.`,
+      [
+        'SAPILUME_INSTALL_LIFECYCLE_UNSUPPORTED_PLATFORM:',
+        `install, repair, and uninstall are unavailable on ${platform.kind}; no Agent configuration was changed.`,
+      ].join(' '),
     );
   }
   return platform;
 }
 
 /** Builds the production installation lifecycle owner for the resolved layout. */
-function buildInstallationLifecycle(
-  layout: InstallLayout,
-  platform: InstallLifecyclePlatformAdapter,
-): ProductionInstallationLifecycle {
+function buildInstallationLifecycle(layout: InstallLayout, platform: InstallLifecyclePlatformAdapter): ProductionInstallationLifecycle {
   return new ProductionInstallationLifecycle(layout, platform);
 }
 
-export function executeInstallCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<void> {
+export function executeInstallCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).install();
 }
@@ -466,27 +429,20 @@ export function executeRepairCommand(flags: CliFlags, platform: PlatformAdapter)
   return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).repair();
 }
 
-export function executeUninstallCommand(
-  flags: CliFlags,
-  platform: PlatformAdapter,
-): Promise<void> {
+export function executeUninstallCommand(flags: CliFlags, platform: PlatformAdapter): Promise<void> {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).uninstall();
 }
 
 export function planDeleteDataCommand(flags: CliFlags, platform: PlatformAdapter) {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
-  return buildInstallationLifecycle(
-    lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform,
-  ).planDeleteData();
+  return buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).planDeleteData();
 }
 
 export function executeDeleteDataCommand(flags: CliFlags, platform: PlatformAdapter): void {
   const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
   if (flags.planDigest === undefined) throw new Error('delete-data authorization digest is absent');
-  buildInstallationLifecycle(
-    lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform,
-  ).deleteData(flags.planDigest);
+  buildInstallationLifecycle(lifecyclePlatform.resolveInstallLayout(process.env, flags.dataDir), lifecyclePlatform).deleteData(flags.planDigest);
 }
 
 async function commandRestore(flags: CliFlags): Promise<void> {
@@ -498,15 +454,11 @@ async function commandRestore(flags: CliFlags): Promise<void> {
       `Restored global backup from ${when} (sources: ${inventory.sources}, revisions: ${inventory.sourceRevisions}, cognitions: ${inventory.cognitions}).`,
     );
     if (!result.mergedCurrentState) {
-      console.log(
-        'The previous database was unreadable or absent: restored permissions stay off (default deny).',
-      );
+      console.log('The previous database was unreadable or absent: restored permissions stay off (default deny).');
     }
   } catch (error) {
     if (error instanceof InstallationLifecycleInProgress) {
-      console.error(
-        'Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.',
-      );
+      console.error('Sapilume core is running. Restore from the Control Center (Data & privacy → Backup & restore), or stop the core first.');
       process.exit(1);
     }
     throw error;
@@ -540,10 +492,16 @@ function commandResetTestData(flags: CliFlags): void {
   }
   const platform = createDefaultPlatformAdapter();
   if (flags.resetMode === 'plan') {
-    console.log(JSON.stringify(planTestDataReset({
-      dataDir,
-      defaultProductionDataDir: platform.defaultDataDir(),
-    }), null, 2));
+    console.log(
+      JSON.stringify(
+        planTestDataReset({
+          dataDir,
+          defaultProductionDataDir: platform.defaultDataDir(),
+        }),
+        null,
+        2,
+      ),
+    );
     return;
   }
   const result = executeTestDataReset({
@@ -555,10 +513,7 @@ function commandResetTestData(flags: CliFlags): void {
   console.log(JSON.stringify(result, null, 2));
 }
 
-async function commandInstallLifecycle(
-  command: 'install' | 'repair' | 'uninstall',
-  flags: CliFlags,
-): Promise<void> {
+async function commandInstallLifecycle(command: 'install' | 'repair' | 'uninstall', flags: CliFlags): Promise<void> {
   const platform = requireInstallLifecyclePlatform(createDefaultPlatformAdapter());
   const layout = platform.resolveInstallLayout(process.env, flags.dataDir);
   if (command === 'uninstall' && flags.deleteData === true && flags.deleteMode === 'plan') {
@@ -574,16 +529,16 @@ async function commandInstallLifecycle(
     );
   } else if (command === 'repair') {
     await executeRepairCommand(flags, platform);
-    console.log('Sapilume lifecycle repair complete: the active pair, six Agent effects, credentials, assets, and native Core service were verified or restored.');
+    console.log(
+      'Sapilume lifecycle repair complete: the active pair, six Agent effects, credentials, assets, and native Core service were verified or restored.',
+    );
   } else {
     if (flags.deleteData === true) {
       executeDeleteDataCommand(flags, platform);
       console.log('Sapilume retained data was deleted under the exact authorized plan; lifecycle control remains for a fresh reinstall.');
     } else {
       await executeUninstallCommand(flags, platform);
-      console.log(
-        'Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and six Agent effects were removed.',
-      );
+      console.log('Sapilume uninstalled with data retained: the native Core service, lifecycle credentials, assets, and six Agent effects were removed.');
     }
   }
 }
@@ -594,9 +549,10 @@ export function formatInstallLifecycleTargets(
   layout: InstallLayout,
   platform: InstallLifecyclePlatformAdapter,
 ): string {
-  const coreDiagnostics = platform.kind === 'windows'
-    ? `- Task Scheduler diagnostics: ${layout.coreServiceDefinitionPath} (Last Run Result and History; P2-06B does not redirect stdout/stderr to files)`
-    : `- Core service logs: ${layout.stdoutPath} · ${layout.stderrPath}`;
+  const coreDiagnostics =
+    platform.kind === 'windows'
+      ? `- Task Scheduler diagnostics: ${layout.coreServiceDefinitionPath} (Last Run Result and History; P2-06B does not redirect stdout/stderr to files)`
+      : `- Core service logs: ${layout.stdoutPath} · ${layout.stderrPath}`;
   return [
     `Planned ${command} targets (reported before mutation):`,
     `- Installation root: ${layout.installationRoot}`,

@@ -1,32 +1,24 @@
 import { z } from 'zod';
-import {
-  CognitionModelPermanentFailure,
-  type CognitionModelCallOptions,
-} from '../../modules/cognition/cognition-model-port.js';
-import {
-  RERANKER_CANDIDATE_TEXT_MAX_UTF8_BYTES,
-  RERANKER_QUERY_MAX_UTF8_BYTES,
-  type RerankerModelPort,
-} from '../../modules/context/reranker-model-port.js';
+import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
+import { RERANKER_CANDIDATE_TEXT_MAX_UTF8_BYTES, RERANKER_QUERY_MAX_UTF8_BYTES, type RerankerModelPort } from '../../modules/context/reranker-model-port.js';
 import { OPAQUE_MODEL_REQUEST_ALIAS_PATTERN } from '../../modules/context/opaque-model-request-alias.js';
-import {
-  RERANKER_CANDIDATE_LIMIT_MAX,
-  type ModelDestinationPolicy,
-} from '../../modules/user-control/user-control-contract.js';
-import {
-  assertOpenAiCompatibleTransportConfig,
-  postOpenAiCompatibleJson,
-  type ModelTransport,
-} from './openai-compatible-transport.js';
+import { RERANKER_CANDIDATE_LIMIT_MAX, type ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
+import { assertOpenAiCompatibleTransportConfig, postOpenAiCompatibleJson, type ModelTransport } from './openai-compatible-transport.js';
 
 const OpaqueAliasSchema = z.string().regex(OPAQUE_MODEL_REQUEST_ALIAS_PATTERN);
-const RerankerEnvelopeSchema = z.object({
-  model: z.string().min(1),
-  results: z.array(z.object({
-    alias: OpaqueAliasSchema,
-    relevance_score: z.number().finite(),
-  }).strict()),
-}).strict();
+const RerankerEnvelopeSchema = z
+  .object({
+    model: z.string().min(1),
+    results: z.array(
+      z
+        .object({
+          alias: OpaqueAliasSchema,
+          relevance_score: z.number().finite(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 
 export interface OpenAiCompatibleRerankerAdapterConfig {
   readonly endpointUrl: string;
@@ -47,10 +39,7 @@ export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
     if (config.modelId.trim().length === 0) throw invalidInput('reranker model id is empty');
   }
 
-  async rerank(
-    input: Parameters<RerankerModelPort['rerank']>[0],
-    options: CognitionModelCallOptions,
-  ): Promise<readonly string[]> {
+  async rerank(input: Parameters<RerankerModelPort['rerank']>[0], options: CognitionModelCallOptions): Promise<readonly string[]> {
     if (
       Buffer.byteLength(input.query, 'utf8') < 1 ||
       Buffer.byteLength(input.query, 'utf8') > RERANKER_QUERY_MAX_UTF8_BYTES ||
@@ -73,23 +62,14 @@ export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
       aliases.add(candidate.alias);
     }
 
-    const envelope = RerankerEnvelopeSchema.safeParse(await postOpenAiCompatibleJson(
-      this.config,
-      { model: this.config.modelId, query: input.query, candidates: input.candidates },
-      options,
-      null,
-    ));
+    const envelope = RerankerEnvelopeSchema.safeParse(
+      await postOpenAiCompatibleJson(this.config, { model: this.config.modelId, query: input.query, candidates: input.candidates }, options, null),
+    );
     if (!envelope.success) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_OUTPUT_INVALID',
-        'the endpoint returned an invalid reranker envelope',
-      );
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint returned an invalid reranker envelope');
     }
     if (envelope.data.model !== this.config.modelId) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_IDENTITY_DRIFT',
-        'the endpoint answered for a different reranker model identity',
-      );
+      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'the endpoint answered for a different reranker model identity');
     }
     const returnedAliases = envelope.data.results.map(({ alias }) => alias);
     if (
@@ -97,16 +77,11 @@ export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
       new Set(returnedAliases).size !== returnedAliases.length ||
       returnedAliases.some((alias) => !aliases.has(alias))
     ) {
-      throw new CognitionModelPermanentFailure(
-        'MODEL_OUTPUT_INVALID',
-        'the endpoint did not return the exact reranker alias set',
-      );
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint did not return the exact reranker alias set');
     }
     const inputOrder = new Map(input.candidates.map(({ alias }, index) => [alias, index]));
     return [...envelope.data.results]
-      .sort((left, right) =>
-        right.relevance_score - left.relevance_score ||
-        inputOrder.get(left.alias)! - inputOrder.get(right.alias)!)
+      .sort((left, right) => right.relevance_score - left.relevance_score || inputOrder.get(left.alias)! - inputOrder.get(right.alias)!)
       .map(({ alias }) => alias);
   }
 }

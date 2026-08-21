@@ -5,21 +5,18 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { restoreBackupArchiveToFile } from './backup-archive.js';
 import { createAuthenticatedRollbackBackup } from './backup-restore.js';
-import {
-  materializeVerifiedSapkg01,
-  PackageCandidateInvalid,
-  runPackageCandidateAttestation,
-} from './package-candidate.js';
+import { materializeVerifiedSapkg01, PackageCandidateInvalid, runPackageCandidateAttestation } from './package-candidate.js';
 import { readVerifiedSapkg01 } from './package-format.js';
+import { acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1 } from './package-trust-policy.js';
 import {
-  acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1,
-} from './package-trust-policy.js';
-import {
-  ActivePairSchema, InstallationLifecyclePayloadV3Schema, PackageUpgradeFactsV3Schema,
+  ActivePairSchema,
+  InstallationLifecyclePayloadV3Schema,
+  PackageUpgradeFactsV3Schema,
   Sapbk02RollbackReceiptV1Schema,
-  type ActivePair, type InstallationLifecyclePayloadV3,
+  type ActivePair,
+  type InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { directoryIdentity, rootIdentityV1 } from './fs-target-discipline.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
@@ -30,13 +27,16 @@ import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-up
 import { abortPackageUpgradeBeforeActivation, markPackageUpgradeRepairRequired } from './package-upgrade-activation.js';
 
 const invalid = (detail: string): Error => new Error(`PACKAGE_UPGRADE_INVALID: ${detail}`);
-const digest = (value: unknown): string => createHash('sha256').update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8')).digest('hex');
-const pairRef = (pair: ActivePair): { readonly pairId: string; readonly pairSha256: string } => ({ pairId: pair.pairId, pairSha256: digest(pair) });
+const digest = (value: unknown): string =>
+  createHash('sha256')
+    .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'))
+    .digest('hex');
+const pairRef = (pair: ActivePair): { readonly pairId: string; readonly pairSha256: string } => ({
+  pairId: pair.pairId,
+  pairSha256: digest(pair),
+});
 
-type PackageOperation = Extract<
-  NonNullable<InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']>,
-  { kind: 'PACKAGE_UPGRADE' }
->;
+type PackageOperation = Extract<NonNullable<InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']>, { kind: 'PACKAGE_UPGRADE' }>;
 
 export interface PreparedPackageUpgrade {
   readonly operationId: string;
@@ -106,9 +106,13 @@ async function prepareTrustedPackageUpgradeOnce(input: {
     currentBoundary = input.store.migrateV2ToV3(currentBoundary.launcherControl.storeRevision, input.baton);
   }
   let current = currentBoundary;
-  if (current.launcherControl.installationState.mode !== 'ACTIVE'
-    || current.coordinatorPayload.currentOperation !== null || current.launcherControl.operationControl !== null
-    || current.launcherControl.applicationBarrier.mode !== 'OPEN') throw invalid('package upgrade requires one idle active installation');
+  if (
+    current.launcherControl.installationState.mode !== 'ACTIVE' ||
+    current.coordinatorPayload.currentOperation !== null ||
+    current.launcherControl.operationControl !== null ||
+    current.launcherControl.applicationBarrier.mode !== 'OPEN'
+  )
+    throw invalid('package upgrade requires one idle active installation');
   const previousPair = current.launcherControl.installationState.activePair;
   const parsedPolicy = parsePackageTrustPolicyV1(input.exactPolicyBytes);
   const verifiedPackage = readVerifiedSapkg01({
@@ -122,54 +126,77 @@ async function prepareTrustedPackageUpgradeOnce(input: {
     trustHighwater: current.coordinatorPayload.trustHighwater,
   });
   const manifest = verifiedPackage.manifest;
-  if (manifest.platform !== previousPair.platform || manifest.arch !== previousPair.arch
-    || manifest.databaseSchema.family !== previousPair.schemaFamily
-    || previousPair.schemaVersion < manifest.databaseSchema.inputMin || previousPair.schemaVersion > manifest.databaseSchema.inputMax
-    || manifest.lifecycleStoreSchema.min > 3 || manifest.lifecycleStoreSchema.max < 3
-    || manifest.stableLauncherContract.min > current.launcherControl.stableLauncher.contractVersion
-    || manifest.stableLauncherContract.max < current.launcherControl.stableLauncher.contractVersion) {
+  if (
+    manifest.platform !== previousPair.platform ||
+    manifest.arch !== previousPair.arch ||
+    manifest.databaseSchema.family !== previousPair.schemaFamily ||
+    previousPair.schemaVersion < manifest.databaseSchema.inputMin ||
+    previousPair.schemaVersion > manifest.databaseSchema.inputMax ||
+    manifest.lifecycleStoreSchema.min > 3 ||
+    manifest.lifecycleStoreSchema.max < 3 ||
+    manifest.stableLauncherContract.min > current.launcherControl.stableLauncher.contractVersion ||
+    manifest.stableLauncherContract.max < current.launcherControl.stableLauncher.contractVersion
+  ) {
     throw invalid('authenticated package is incompatible with the active pair');
   }
   const operationId = randomUUID();
   const baseStoreRevision = current.launcherControl.storeRevision;
   const previousPairRef = pairRef(previousPair);
   const startedAtMs = input.nowMs ?? Date.now();
-  current = input.store.compareAndSwapV3(baseStoreRevision, input.baton, (value) => InstallationLifecyclePayloadV3Schema.parse({
-    ...value,
-    launcherControl: {
-      ...value.launcherControl,
-      storeRevision: baseStoreRevision + 1,
-      operationControl: { operationId, kindToken: 'PACKAGE_UPGRADE', status: 'RUNNING', updatedAtMs: startedAtMs },
-    },
-    coordinatorPayload: {
-      ...value.coordinatorPayload,
-      currentOperation: {
-        operationId, kind: 'PACKAGE_UPGRADE',
-        phasePayload: {
-          schema: 'PACKAGE_UPGRADE_PHASE_V3', phase: 'PREFLIGHT', baseStoreRevision,
-          operationArtifact: null, previousPairRef, targetPairRef: null,
-          packageIdentity: accepted.packageIdentity, trustIdentity: accepted.trustHighwater,
-          backupReceipt: null, candidateReceipts: { migrate: null, attest: null }, activationReceipt: null,
+  current = input.store.compareAndSwapV3(baseStoreRevision, input.baton, (value) =>
+    InstallationLifecyclePayloadV3Schema.parse({
+      ...value,
+      launcherControl: {
+        ...value.launcherControl,
+        storeRevision: baseStoreRevision + 1,
+        operationControl: { operationId, kindToken: 'PACKAGE_UPGRADE', status: 'RUNNING', updatedAtMs: startedAtMs },
+      },
+      coordinatorPayload: {
+        ...value.coordinatorPayload,
+        currentOperation: {
+          operationId,
+          kind: 'PACKAGE_UPGRADE',
+          phasePayload: {
+            schema: 'PACKAGE_UPGRADE_PHASE_V3',
+            phase: 'PREFLIGHT',
+            baseStoreRevision,
+            operationArtifact: null,
+            previousPairRef,
+            targetPairRef: null,
+            packageIdentity: accepted.packageIdentity,
+            trustIdentity: accepted.trustHighwater,
+            backupReceipt: null,
+            candidateReceipts: { migrate: null, attest: null },
+            activationReceipt: null,
+          },
         },
       },
-    },
-  }));
+    }),
+  );
   const cas = (update: (value: InstallationLifecyclePayloadV3) => InstallationLifecyclePayloadV3): void => {
     current = input.store.compareAndSwapV3(current.launcherControl.storeRevision, input.baton, update);
   };
   cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'PACKAGE_VERIFYING'), startedAtMs));
-  cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'BARRIER_DRAINING'), startedAtMs, {
-    applicationBarrier: {
-      mode: 'DRAINING', revision: value.launcherControl.applicationBarrier.revision + 1,
-      reason: 'PACKAGE_UPGRADE', sinceMs: startedAtMs,
-    },
-  }));
-  cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'BACKUP_VERIFYING'), startedAtMs, {
-    applicationBarrier: {
-      mode: 'CLOSED', revision: value.launcherControl.applicationBarrier.revision + 1,
-      reason: 'PACKAGE_UPGRADE', sinceMs: startedAtMs,
-    },
-  }));
+  cas((value) =>
+    updateOperation(value, operationId, (operation) => withPhase(operation, 'BARRIER_DRAINING'), startedAtMs, {
+      applicationBarrier: {
+        mode: 'DRAINING',
+        revision: value.launcherControl.applicationBarrier.revision + 1,
+        reason: 'PACKAGE_UPGRADE',
+        sinceMs: startedAtMs,
+      },
+    }),
+  );
+  cas((value) =>
+    updateOperation(value, operationId, (operation) => withPhase(operation, 'BACKUP_VERIFYING'), startedAtMs, {
+      applicationBarrier: {
+        mode: 'CLOSED',
+        revision: value.launcherControl.applicationBarrier.revision + 1,
+        reason: 'PACKAGE_UPGRADE',
+        sinceMs: startedAtMs,
+      },
+    }),
+  );
 
   secureNativeFiles.ensureOwnerOnlyDirectory(input.backupRoot);
   const backupRelative = `package-upgrade-${operationId}.sapbk`;
@@ -186,50 +213,91 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   if (backupManifest.schemaVersion !== previousPair.schemaVersion) throw invalid('rollback backup schema differs from the active pair');
   const archive = await inspectPortableArchiveFile({
     requestedPath: archivePath,
-    consume: async (chunks) => { for await (const _chunk of chunks) { /* complete identity hash */ } },
+    consume: async (chunks) => {
+      for await (const _chunk of chunks) {
+        /* complete identity hash */
+      }
+    },
   });
   const backupReceipt = Sapbk02RollbackReceiptV1Schema.parse({
-    schema: 'SAPBK02_ROLLBACK_RECEIPT_V1', backupRelative,
-    backupBytes: Number(archive.identity.sizeBytesDecimal), backupSha256: archive.identity.archiveSha256,
-    manifestSha256: createHash('sha256').update(Buffer.from(canonicalJsonScj1(backupManifest, invalid), 'utf8')).digest('hex'),
-    sourcePairRef: previousPairRef, schemaFamily: backupManifest.schemaFamily, schemaVersion: backupManifest.schemaVersion,
-    createdAtMs: backupManifest.createdAtMs, verifiedAtMs: startedAtMs,
+    schema: 'SAPBK02_ROLLBACK_RECEIPT_V1',
+    backupRelative,
+    backupBytes: Number(archive.identity.sizeBytesDecimal),
+    backupSha256: archive.identity.archiveSha256,
+    manifestSha256: createHash('sha256')
+      .update(Buffer.from(canonicalJsonScj1(backupManifest, invalid), 'utf8'))
+      .digest('hex'),
+    sourcePairRef: previousPairRef,
+    schemaFamily: backupManifest.schemaFamily,
+    schemaVersion: backupManifest.schemaVersion,
+    createdAtMs: backupManifest.createdAtMs,
+    verifiedAtMs: startedAtMs,
   });
-  cas((value) => updateOperation(value, operationId, (operation) => ({
-    ...operation, phasePayload: { ...operation.phasePayload, backupReceipt },
-  }), startedAtMs));
+  cas((value) =>
+    updateOperation(
+      value,
+      operationId,
+      (operation) => ({
+        ...operation,
+        phasePayload: { ...operation.phasePayload, backupReceipt },
+      }),
+      startedAtMs,
+    ),
+  );
   cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'CANDIDATE_MATERIALIZING'), startedAtMs));
 
   const executableGenerationId = packageUpgradeDerivedUuid(operationId, 'executable');
   const executable = materializeVerifiedSapkg01({
-    packagePath: input.packagePath, verifiedPackage,
-    executableGenerationsRoot: input.executableGenerationsRoot, executableGenerationId,
+    packagePath: input.packagePath,
+    verifiedPackage,
+    executableGenerationsRoot: input.executableGenerationsRoot,
+    executableGenerationId,
     stagingLeaf: `staging-${executableGenerationId}`,
   });
   secureNativeFiles.ensureOwnerOnlyDirectory(input.dataGenerationsRoot);
   const dataParent = directoryIdentity(input.dataGenerationsRoot, invalid);
   const dataGenerationId = packageUpgradeDerivedUuid(operationId, 'data');
-  const dataCreated = secureNativeFiles.createOwnerOnlyDirectory(
-    dataParent.path, BigInt(dataParent.dev), BigInt(dataParent.ino), dataGenerationId,
-  );
+  const dataCreated = secureNativeFiles.createOwnerOnlyDirectory(dataParent.path, BigInt(dataParent.dev), BigInt(dataParent.ino), dataGenerationId);
   const dataDir = dataCreated.path;
   await restoreBackupArchiveToFile({
-    key: input.backupKey, archivePath, databasePath: join(dataDir, 'sapilume.db'), maxSchemaVersion: manifest.databaseSchema.output,
+    key: input.backupKey,
+    archivePath,
+    databasePath: join(dataDir, 'sapilume.db'),
+    maxSchemaVersion: manifest.databaseSchema.output,
   });
   const targetPair = ActivePairSchema.parse({
-    pairId: packageUpgradeDerivedUuid(operationId, 'pair'), executableGenerationId, dataGenerationId,
+    pairId: packageUpgradeDerivedUuid(operationId, 'pair'),
+    executableGenerationId,
+    dataGenerationId,
     activePairBindingId: packageUpgradeBindingId(operationId),
-    executableRoot: executable.root, executableRootIdentity: executable.rootIdentity,
-    dataDir, dataDirIdentity: rootIdentityV1(dataDir, invalid, manifest.platform),
-    entrypointRelative: manifest.entrypointRelative, entrypointDigest: executable.entrypointDigest,
-    uiRootRelative: manifest.uiRootRelative, executableInventoryDigest: executable.inventoryDigest,
-    buildIdentity: manifest.buildIdentity, provenance: 'TEST_SIGNED_ISOLATED', platform: manifest.platform, arch: manifest.arch,
-    schemaFamily: manifest.databaseSchema.family, schemaVersion: manifest.databaseSchema.output, restoreEpoch: previousPair.restoreEpoch,
+    executableRoot: executable.root,
+    executableRootIdentity: executable.rootIdentity,
+    dataDir,
+    dataDirIdentity: rootIdentityV1(dataDir, invalid, manifest.platform),
+    entrypointRelative: manifest.entrypointRelative,
+    entrypointDigest: executable.entrypointDigest,
+    uiRootRelative: manifest.uiRootRelative,
+    executableInventoryDigest: executable.inventoryDigest,
+    buildIdentity: manifest.buildIdentity,
+    provenance: 'TEST_SIGNED_ISOLATED',
+    platform: manifest.platform,
+    arch: manifest.arch,
+    schemaFamily: manifest.databaseSchema.family,
+    schemaVersion: manifest.databaseSchema.output,
+    restoreEpoch: previousPair.restoreEpoch,
   });
   const targetPairRef = pairRef(targetPair);
-  cas((value) => updateOperation(value, operationId, (operation) => ({
-    ...operation, phasePayload: { ...operation.phasePayload, targetPairRef },
-  }), startedAtMs));
+  cas((value) =>
+    updateOperation(
+      value,
+      operationId,
+      (operation) => ({
+        ...operation,
+        phasePayload: { ...operation.phasePayload, targetPairRef },
+      }),
+      startedAtMs,
+    ),
+  );
   const migrationPlanDigest = digest(manifest.migrationPlan);
   const previousInventoryBytes = developmentExecutableContract({
     platform: previousPair.platform,
@@ -246,48 +314,112 @@ async function prepareTrustedPackageUpgradeOnce(input: {
     throw invalid('previous executable inventory does not match the active pair');
   }
   const facts = PackageUpgradeFactsV3Schema.parse({
-    schema: 'PACKAGE_UPGRADE_FACTS_V3', operationId, packageIdentity: accepted.packageIdentity,
-    trustIdentity: accepted.trustHighwater, previousPair, targetPair, previousExecutableInventoryRef, migrationPlanDigest,
+    schema: 'PACKAGE_UPGRADE_FACTS_V3',
+    operationId,
+    packageIdentity: accepted.packageIdentity,
+    trustIdentity: accepted.trustHighwater,
+    previousPair,
+    targetPair,
+    previousExecutableInventoryRef,
+    migrationPlanDigest,
   });
   const operationArtifact = publishLifecycleOperationArtifact({
-    operationId, kind: 'PACKAGE_UPGRADE', operationsRoot: input.operationsRoot,
+    operationId,
+    kind: 'PACKAGE_UPGRADE',
+    operationsRoot: input.operationsRoot,
     entries: [
-      { path: 'facts.scj1', contentSchema: 'PACKAGE_UPGRADE_FACTS_V3', content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8') },
-      { path: previousExecutableInventoryRef.path, contentSchema: previousExecutableInventoryRef.contentSchema, content: previousInventoryBytes },
+      {
+        path: 'facts.scj1',
+        contentSchema: 'PACKAGE_UPGRADE_FACTS_V3',
+        content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8'),
+      },
+      {
+        path: previousExecutableInventoryRef.path,
+        contentSchema: previousExecutableInventoryRef.contentSchema,
+        content: previousInventoryBytes,
+      },
     ],
     platform: manifest.platform,
   });
-  cas((value) => updateOperation(value, operationId, (operation) => ({
-    ...operation, phasePayload: { ...operation.phasePayload, phase: 'CANDIDATE_MIGRATING', operationArtifact },
-  }), startedAtMs));
+  cas((value) =>
+    updateOperation(
+      value,
+      operationId,
+      (operation) => ({
+        ...operation,
+        phasePayload: { ...operation.phasePayload, phase: 'CANDIDATE_MIGRATING', operationArtifact },
+      }),
+      startedAtMs,
+    ),
+  );
   const candidateCommon = {
-    stableRuntimeNodePath: input.stableRuntimeNodePath, isolatedTempRoot: input.isolatedTempRoot,
-    operationId, pair: targetPair, packageDigest: verifiedPackage.packageDigest, migrationPlanDigest,
+    stableRuntimeNodePath: input.stableRuntimeNodePath,
+    isolatedTempRoot: input.isolatedTempRoot,
+    operationId,
+    pair: targetPair,
+    packageDigest: verifiedPackage.packageDigest,
+    migrationPlanDigest,
     candidateAttestationEntrypointRelative: manifest.candidateAttestationEntrypointRelative,
     candidateAttestationEntrypointDigest: executable.candidateAttestationEntrypointDigest,
   };
   const migrate = await runPackageCandidateAttestation({
-    ...candidateCommon, phase: 'MIGRATE', challenge: randomBytes(32).toString('base64url'),
+    ...candidateCommon,
+    phase: 'MIGRATE',
+    challenge: randomBytes(32).toString('base64url'),
   });
-  cas((value) => updateOperation(value, operationId, (operation) => ({
-    ...operation, phasePayload: { ...operation.phasePayload, candidateReceipts: { ...operation.phasePayload.candidateReceipts, migrate } },
-  }), startedAtMs));
+  cas((value) =>
+    updateOperation(
+      value,
+      operationId,
+      (operation) => ({
+        ...operation,
+        phasePayload: {
+          ...operation.phasePayload,
+          candidateReceipts: { ...operation.phasePayload.candidateReceipts, migrate },
+        },
+      }),
+      startedAtMs,
+    ),
+  );
   cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'CANDIDATE_ATTESTING'), startedAtMs));
   const attest = await runPackageCandidateAttestation({
-    ...candidateCommon, phase: 'ATTEST', challenge: randomBytes(32).toString('base64url'),
+    ...candidateCommon,
+    phase: 'ATTEST',
+    challenge: randomBytes(32).toString('base64url'),
   });
-  cas((value) => updateOperation(value, operationId, (operation) => ({
-    ...operation, phasePayload: { ...operation.phasePayload, candidateReceipts: { ...operation.phasePayload.candidateReceipts, attest } },
-  }), startedAtMs));
+  cas((value) =>
+    updateOperation(
+      value,
+      operationId,
+      (operation) => ({
+        ...operation,
+        phasePayload: {
+          ...operation.phasePayload,
+          candidateReceipts: { ...operation.phasePayload.candidateReceipts, attest },
+        },
+      }),
+      startedAtMs,
+    ),
+  );
   cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'QUARANTINE_READY'), startedAtMs));
-  cas((value) => updateOperation(value, operationId, (operation) => withPhase(operation, 'ACTIVATING'), startedAtMs, {
-    launcherView: {
-      targetPair, previousPair, activationPhase: 'PREPARED', operationId,
-      baseActivePairRevision: value.launcherControl.activePairRevision, launchAttempt: null,
-    },
-  }));
+  cas((value) =>
+    updateOperation(value, operationId, (operation) => withPhase(operation, 'ACTIVATING'), startedAtMs, {
+      launcherView: {
+        targetPair,
+        previousPair,
+        activationPhase: 'PREPARED',
+        operationId,
+        baseActivePairRevision: value.launcherControl.activePairRevision,
+        launchAttempt: null,
+      },
+    }),
+  );
   return Object.freeze({
-    operationId, previousPair, targetPair, packageIdentity: accepted.packageIdentity, trustIdentity: accepted.trustHighwater,
+    operationId,
+    previousPair,
+    targetPair,
+    packageIdentity: accepted.packageIdentity,
+    trustIdentity: accepted.trustHighwater,
   });
 }
 
@@ -306,20 +438,24 @@ function authenticatedResumeContext(input: UpgradeInput, current: InstallationLi
     packageHighwaters: current.coordinatorPayload.packageHighwaters,
     trustHighwater: current.coordinatorPayload.trustHighwater,
   });
-  const operationFacts = PackageUpgradeFactsV3Schema.parse(readLifecycleOperationFacts({
-    descriptor: value.phasePayload.operationArtifact,
-    operationId: value.operationId,
-    kind: value.kind,
-    operationsRoot: current.coordinatorPayload.roots.operationsRoot,
-  }));
-  if (operationFacts.operationId !== value.operationId
-    || digest(operationFacts.previousPair) !== value.phasePayload.previousPairRef.pairSha256
-    || digest(operationFacts.targetPair) !== value.phasePayload.targetPairRef.pairSha256
-    || digest(operationFacts.packageIdentity) !== digest(value.phasePayload.packageIdentity)
-    || digest(operationFacts.trustIdentity) !== digest(value.phasePayload.trustIdentity)
-    || digest(accepted.packageIdentity) !== digest(value.phasePayload.packageIdentity)
-    || digest(accepted.trustHighwater) !== digest(value.phasePayload.trustIdentity)
-    || operationFacts.migrationPlanDigest !== digest(verifiedPackage.manifest.migrationPlan)) {
+  const operationFacts = PackageUpgradeFactsV3Schema.parse(
+    readLifecycleOperationFacts({
+      descriptor: value.phasePayload.operationArtifact,
+      operationId: value.operationId,
+      kind: value.kind,
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+    }),
+  );
+  if (
+    operationFacts.operationId !== value.operationId ||
+    digest(operationFacts.previousPair) !== value.phasePayload.previousPairRef.pairSha256 ||
+    digest(operationFacts.targetPair) !== value.phasePayload.targetPairRef.pairSha256 ||
+    digest(operationFacts.packageIdentity) !== digest(value.phasePayload.packageIdentity) ||
+    digest(operationFacts.trustIdentity) !== digest(value.phasePayload.trustIdentity) ||
+    digest(accepted.packageIdentity) !== digest(value.phasePayload.packageIdentity) ||
+    digest(accepted.trustHighwater) !== digest(value.phasePayload.trustIdentity) ||
+    operationFacts.migrationPlanDigest !== digest(verifiedPackage.manifest.migrationPlan)
+  ) {
     throw invalid('resumable package operation differs from authenticated input or artifact facts');
   }
   return Object.freeze({ verifiedPackage, operationFacts });
@@ -332,18 +468,28 @@ function assertStoredCandidateReceipt(
   factsValue: ReturnType<typeof authenticatedResumeContext>['operationFacts'],
 ): void {
   const target = factsValue.targetPair;
-  if (receipt.phase !== phase || receipt.operationId !== value.operationId || receipt.pairId !== target.pairId
-    || receipt.executableGenerationId !== target.executableGenerationId || receipt.dataGenerationId !== target.dataGenerationId
-    || receipt.activePairBindingId !== target.activePairBindingId
-    || digest(receipt.executableRootIdentity) !== digest(target.executableRootIdentity)
-    || digest(receipt.dataDirIdentity) !== digest(target.dataDirIdentity)
-    || receipt.packageDigest !== value.phasePayload.packageIdentity.packageDigest
-    || receipt.buildIdentity !== target.buildIdentity || receipt.migrationPlanDigest !== factsValue.migrationPlanDigest
-    || receipt.platform !== target.platform || receipt.arch !== target.arch
-    || receipt.entrypointRelative !== target.entrypointRelative || receipt.entrypointDigest !== target.entrypointDigest
-    || receipt.uiRootRelative !== target.uiRootRelative || receipt.executableInventoryDigest !== target.executableInventoryDigest
-    || receipt.schemaFamily !== target.schemaFamily || receipt.schemaVersion !== target.schemaVersion
-    || receipt.restoreEpoch !== target.restoreEpoch) {
+  if (
+    receipt.phase !== phase ||
+    receipt.operationId !== value.operationId ||
+    receipt.pairId !== target.pairId ||
+    receipt.executableGenerationId !== target.executableGenerationId ||
+    receipt.dataGenerationId !== target.dataGenerationId ||
+    receipt.activePairBindingId !== target.activePairBindingId ||
+    digest(receipt.executableRootIdentity) !== digest(target.executableRootIdentity) ||
+    digest(receipt.dataDirIdentity) !== digest(target.dataDirIdentity) ||
+    receipt.packageDigest !== value.phasePayload.packageIdentity.packageDigest ||
+    receipt.buildIdentity !== target.buildIdentity ||
+    receipt.migrationPlanDigest !== factsValue.migrationPlanDigest ||
+    receipt.platform !== target.platform ||
+    receipt.arch !== target.arch ||
+    receipt.entrypointRelative !== target.entrypointRelative ||
+    receipt.entrypointDigest !== target.entrypointDigest ||
+    receipt.uiRootRelative !== target.uiRootRelative ||
+    receipt.executableInventoryDigest !== target.executableInventoryDigest ||
+    receipt.schemaFamily !== target.schemaFamily ||
+    receipt.schemaVersion !== target.schemaVersion ||
+    receipt.restoreEpoch !== target.restoreEpoch
+  ) {
     throw invalid(`stored ${phase} receipt differs from immutable target facts`);
   }
 }
@@ -386,13 +532,20 @@ async function resumePackageCandidateAfterMigrate(
         phase: 'ATTEST',
         challenge: randomBytes(32).toString('base64url'),
       });
-      cas((live) => updateOperation(live, value.operationId, (operation) => ({
-        ...operation,
-        phasePayload: {
-          ...operation.phasePayload,
-          candidateReceipts: { ...operation.phasePayload.candidateReceipts, attest },
-        },
-      }), nowMs));
+      cas((live) =>
+        updateOperation(
+          live,
+          value.operationId,
+          (operation) => ({
+            ...operation,
+            phasePayload: {
+              ...operation.phasePayload,
+              candidateReceipts: { ...operation.phasePayload.candidateReceipts, attest },
+            },
+          }),
+          nowMs,
+        ),
+      );
       value = packageOperation(current, value.operationId);
     }
     assertStoredCandidateReceipt(value.phasePayload.candidateReceipts.attest!, 'ATTEST', value, factsValue);
@@ -400,22 +553,26 @@ async function resumePackageCandidateAfterMigrate(
     value = packageOperation(current, value.operationId);
   }
   if (value.phasePayload.phase === 'QUARANTINE_READY') {
-    cas((live) => updateOperation(live, value.operationId, (operation) => withPhase(operation, 'ACTIVATING'), nowMs, {
-      launcherView: {
-        targetPair: factsValue.targetPair,
-        previousPair: factsValue.previousPair,
-        activationPhase: 'PREPARED',
-        operationId: value.operationId,
-        baseActivePairRevision: live.launcherControl.activePairRevision,
-        launchAttempt: null,
-      },
-    }));
+    cas((live) =>
+      updateOperation(live, value.operationId, (operation) => withPhase(operation, 'ACTIVATING'), nowMs, {
+        launcherView: {
+          targetPair: factsValue.targetPair,
+          previousPair: factsValue.previousPair,
+          activationPhase: 'PREPARED',
+          operationId: value.operationId,
+          baseActivePairRevision: live.launcherControl.activePairRevision,
+          launchAttempt: null,
+        },
+      }),
+    );
     value = packageOperation(current, value.operationId);
   }
-  if (value.phasePayload.phase !== 'ACTIVATING'
-    || current.launcherControl.launcherView?.activationPhase !== 'PREPARED'
-    || digest(current.launcherControl.launcherView.targetPair) !== digest(factsValue.targetPair)
-    || digest(current.launcherControl.launcherView.previousPair) !== digest(factsValue.previousPair)) {
+  if (
+    value.phasePayload.phase !== 'ACTIVATING' ||
+    current.launcherControl.launcherView?.activationPhase !== 'PREPARED' ||
+    digest(current.launcherControl.launcherView.targetPair) !== digest(factsValue.targetPair) ||
+    digest(current.launcherControl.launcherView.previousPair) !== digest(factsValue.previousPair)
+  ) {
     throw invalid('resumed package operation did not reach the exact PREPARED view');
   }
   return Object.freeze({
@@ -428,20 +585,22 @@ async function resumePackageCandidateAfterMigrate(
 }
 
 /** One recovery-aware entry: aborts only the exact pre-activation operation before attempting a fresh package transaction. */
-export async function prepareTrustedPackageUpgrade(
-  input: UpgradeInput,
-): Promise<PreparedPackageUpgrade> {
+export async function prepareTrustedPackageUpgrade(input: UpgradeInput): Promise<PreparedPackageUpgrade> {
   const boundary = input.store.read();
   if (boundary?.storeVersion === 3 && boundary.coordinatorPayload.currentOperation?.kind === 'PACKAGE_UPGRADE') {
     const existing = boundary.coordinatorPayload.currentOperation;
-    if (existing.phasePayload.phase === 'ACTIVATING'
-      && boundary.launcherControl.launcherView?.activationPhase === 'PREPARED'
-      && boundary.launcherControl.installationState.mode === 'ACTIVE') {
+    if (
+      existing.phasePayload.phase === 'ACTIVATING' &&
+      boundary.launcherControl.launcherView?.activationPhase === 'PREPARED' &&
+      boundary.launcherControl.installationState.mode === 'ACTIVE'
+    ) {
       const { operationFacts } = authenticatedResumeContext(input, boundary, existing);
       const view = boundary.launcherControl.launcherView;
-      if (digest(operationFacts.previousPair) !== digest(view.previousPair)
-        || digest(operationFacts.targetPair) !== digest(view.targetPair)
-        || boundary.launcherControl.operationControl?.status !== 'RUNNING') {
+      if (
+        digest(operationFacts.previousPair) !== digest(view.previousPair) ||
+        digest(operationFacts.targetPair) !== digest(view.targetPair) ||
+        boundary.launcherControl.operationControl?.status !== 'RUNNING'
+      ) {
         throw invalid('prepared launcher view differs from immutable package facts');
       }
       return Object.freeze({
@@ -452,10 +611,11 @@ export async function prepareTrustedPackageUpgrade(
         trustIdentity: existing.phasePayload.trustIdentity,
       });
     }
-    if ((existing.phasePayload.phase === 'CANDIDATE_MIGRATING'
-      && existing.phasePayload.candidateReceipts.migrate !== null)
-      || existing.phasePayload.phase === 'CANDIDATE_ATTESTING'
-      || existing.phasePayload.phase === 'QUARANTINE_READY') {
+    if (
+      (existing.phasePayload.phase === 'CANDIDATE_MIGRATING' && existing.phasePayload.candidateReceipts.migrate !== null) ||
+      existing.phasePayload.phase === 'CANDIDATE_ATTESTING' ||
+      existing.phasePayload.phase === 'QUARANTINE_READY'
+    ) {
       return resumePackageCandidateAfterMigrate(input, boundary, existing);
     }
     await abortPackageUpgradeBeforeActivation({
@@ -471,7 +631,11 @@ export async function prepareTrustedPackageUpgrade(
     return await prepareTrustedPackageUpgradeOnce(input);
   } catch (error) {
     if (error instanceof Error && error.message.includes('TERMINATION_UNCONFIRMED')) {
-      markPackageUpgradeRepairRequired({ storePath: input.store.path, baton: input.baton, nowMs: input.nowMs ?? Date.now() });
+      markPackageUpgradeRepairRequired({
+        storePath: input.store.path,
+        baton: input.baton,
+        nowMs: input.nowMs ?? Date.now(),
+      });
       throw error;
     }
     if (!(error instanceof PackageCandidateInvalid)) throw error;

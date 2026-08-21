@@ -37,10 +37,11 @@ describe('global Cognition lexical projection', () => {
     projections = new Map();
     source = {
       readLexicalProjection: (revisionId) => projections.get(revisionId) ?? null,
-      listCurrentRevisionRefs: () => [...projections.values()].map((entry) => ({
-        revisionId: entry.revisionId,
-        cognitionId: entry.cognitionId,
-      })),
+      listCurrentRevisionRefs: () =>
+        [...projections.values()].map((entry) => ({
+          revisionId: entry.revisionId,
+          cognitionId: entry.cognitionId,
+        })),
       revisionIdsWithEvidenceInSource: () => [],
     };
   });
@@ -50,11 +51,7 @@ describe('global Cognition lexical projection', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  function projection(
-    revisionId: string,
-    statement: string,
-    type: CognitionLexicalProjection['type'] = 'UserPreference',
-  ): CognitionLexicalProjection {
+  function projection(revisionId: string, statement: string, type: CognitionLexicalProjection['type'] = 'UserPreference'): CognitionLexicalProjection {
     return {
       revisionId,
       cognitionId: `cognition-${revisionId}`,
@@ -91,13 +88,21 @@ describe('global Cognition lexical projection', () => {
       createdAtMs: 1,
     });
 
-    expect(() => index.relationCandidates({
-      statement: 'concise canonical code', type: 'UserPreference', limit: 8,
-    })).toThrow(CognitionLexicalIndexStale);
+    expect(() =>
+      index.relationCandidates({
+        statement: 'concise canonical code',
+        type: 'UserPreference',
+        limit: 8,
+      }),
+    ).toThrow(CognitionLexicalIndexStale);
     await drain(index);
-    expect(index.relationCandidates({
-      statement: 'concise canonical code', type: 'UserPreference', limit: 8,
-    })).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
+    expect(
+      index.relationCandidates({
+        statement: 'concise canonical code',
+        type: 'UserPreference',
+        limit: 8,
+      }),
+    ).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
     expect(index.projectionStatus()).toMatchObject({ readiness: 'CURRENT', isCurrent: true });
   });
 
@@ -116,8 +121,9 @@ describe('global Cognition lexical projection', () => {
     }
     await drain(index);
 
-    expect(index.relationCandidates({ statement: 'always verify the owner', type: 'WorldClaim', limit: 8 }))
-      .toEqual([{ revisionId: claim.revisionId, cognitionId: claim.cognitionId }]);
+    expect(index.relationCandidates({ statement: 'always verify the owner', type: 'WorldClaim', limit: 8 })).toEqual([
+      { revisionId: claim.revisionId, cognitionId: claim.cognitionId },
+    ]);
   });
 
   it('atomically replaces a superseded head instead of leaving two searchable revisions', async () => {
@@ -125,8 +131,10 @@ describe('global Cognition lexical projection', () => {
     const first = projection('revision-1', 'old preference');
     projections.set(first.revisionId, first);
     store.recordProjectionWork({
-      revisionId: first.revisionId, cognitionId: first.cognitionId,
-      supersedesRevisionId: null, createdAtMs: 1,
+      revisionId: first.revisionId,
+      cognitionId: first.cognitionId,
+      supersedesRevisionId: null,
+      createdAtMs: 1,
     });
     await drain(index);
 
@@ -134,14 +142,17 @@ describe('global Cognition lexical projection', () => {
     const next = projection('revision-2', 'new preference');
     projections.set(next.revisionId, next);
     store.recordProjectionWork({
-      revisionId: next.revisionId, cognitionId: next.cognitionId,
-      supersedesRevisionId: first.revisionId, createdAtMs: 2,
+      revisionId: next.revisionId,
+      cognitionId: next.cognitionId,
+      supersedesRevisionId: first.revisionId,
+      createdAtMs: 2,
     });
     await drain(index);
 
     expect(index.relationCandidates({ statement: 'old preference', type: null, limit: 8 })).toEqual([]);
-    expect(index.relationCandidates({ statement: 'new preference', type: null, limit: 8 }))
-      .toEqual([{ revisionId: next.revisionId, cognitionId: next.cognitionId }]);
+    expect(index.relationCandidates({ statement: 'new preference', type: null, limit: 8 })).toEqual([
+      { revisionId: next.revisionId, cognitionId: next.cognitionId },
+    ]);
   });
 
   it('reports terminal failure honestly and rebuilds only from current owner truth', async () => {
@@ -149,19 +160,19 @@ describe('global Cognition lexical projection', () => {
     const current = projection('revision-current', 'recover projection');
     projections.set(current.revisionId, current);
     store.recordProjectionWork({
-      revisionId: current.revisionId, cognitionId: current.cognitionId,
-      supersedesRevisionId: null, createdAtMs: 1,
+      revisionId: current.revisionId,
+      cognitionId: current.cognitionId,
+      supersedesRevisionId: null,
+      createdAtMs: 1,
     });
     const [claim] = index.claimDue(Date.now() + 10, 1);
     index.failClaim(claim!, { errorCode: 'SYNTHETIC_FAILURE' });
 
     expect(index.projectionStatus()).toMatchObject({ readiness: 'FAILED', failedReceipts: 1 });
-    expect(() => index.relationCandidates({ statement: 'recover projection', type: null, limit: 8 }))
-      .toThrow(CognitionLexicalIndexStale);
+    expect(() => index.relationCandidates({ statement: 'recover projection', type: null, limit: 8 })).toThrow(CognitionLexicalIndexStale);
     expect(index.rebuildIfFailed(Date.now() + 20)).toBe(1);
     await drain(index, Date.now() + 30);
-    expect(index.relationCandidates({ statement: 'recover projection', type: null, limit: 8 }))
-      .toHaveLength(1);
+    expect(index.relationCandidates({ statement: 'recover projection', type: null, limit: 8 })).toHaveLength(1);
   });
 
   it('recovers an expired owner claim without duplicating the projection', async () => {
@@ -169,13 +180,14 @@ describe('global Cognition lexical projection', () => {
     const current = projection('revision-expired', 'lease recovery');
     projections.set(current.revisionId, current);
     store.recordProjectionWork({
-      revisionId: current.revisionId, cognitionId: current.cognitionId,
-      supersedesRevisionId: null, createdAtMs: 1,
+      revisionId: current.revisionId,
+      cognitionId: current.cognitionId,
+      supersedesRevisionId: null,
+      createdAtMs: 1,
     });
     const [claim] = index.claimDue(10, 1);
     expect(index.recoverExpiredClaims(claim!.leaseUntilMs + 1)).toBe(1);
     await drain(index, claim!.leaseUntilMs + 2);
-    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM app_cognition_fts')?.count)
-      .toBe(1);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM app_cognition_fts')?.count).toBe(1);
   });
 });

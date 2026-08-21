@@ -1,8 +1,5 @@
 import { scheduler } from 'node:timers/promises';
-import {
-  ConfigurationValueInvalid,
-  type ConfigurationStore,
-} from '../../application/configuration-store.js';
+import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
 import {
   EvidenceReadRequestSchema,
   FILE_MAX_SIZE_MIB_DEFAULT,
@@ -31,11 +28,7 @@ import {
 } from './source-evidence-contract.js';
 import { SourceSpanNativeLocatorSchema, type SourceSpanNativeLocator } from './source-span-locators.js';
 import type { SourceSpanCursor } from './source-evidence-persistence-contract.js';
-import type {
-  ExactQuoteResolution,
-  SourceEvidenceRepository,
-  SourceRepresentationRecord,
-} from './source-evidence-persistence-contract.js';
+import type { ExactQuoteResolution, SourceEvidenceRepository, SourceRepresentationRecord } from './source-evidence-persistence-contract.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
 import { SourceConversationHistory } from './source-conversation-history.js';
@@ -71,7 +64,6 @@ export interface SourceDeletionIdentity {
   readonly sourceGeneration: number;
   readonly displayName: string | null;
 }
-
 
 /** Canonical Source, revision, content and exact-span owner for the global runtime. */
 export class SourceEvidence {
@@ -124,18 +116,13 @@ export class SourceEvidence {
   }
 
   private effectiveFileMaxSizeBytes(): number {
-    const effectiveMiB = this.configurationStore === null
-      ? FILE_MAX_SIZE_MIB_DEFAULT
-      : this.currentFileMaxSizeMiB();
+    const effectiveMiB = this.configurationStore === null ? FILE_MAX_SIZE_MIB_DEFAULT : this.currentFileMaxSizeMiB();
     return effectiveMiB * 1024 * 1024;
   }
 
   configureFileMaxSizeMiB(valueMiB: number, expectedRevision: number): number {
     if (!Number.isInteger(valueMiB) || valueMiB < FILE_MAX_SIZE_MIB_MIN || valueMiB > FILE_MAX_SIZE_MIB_MAX) {
-      throw new ConfigurationValueInvalid(
-        FILE_MAX_SIZE_MIB_KEY,
-        `integer ${FILE_MAX_SIZE_MIB_MIN}-${FILE_MAX_SIZE_MIB_MAX} required`,
-      );
+      throw new ConfigurationValueInvalid(FILE_MAX_SIZE_MIB_KEY, `integer ${FILE_MAX_SIZE_MIB_MIN}-${FILE_MAX_SIZE_MIB_MAX} required`);
     }
     return this.requireConfigurationStore().saveValue({
       key: FILE_MAX_SIZE_MIB_KEY,
@@ -149,10 +136,7 @@ export class SourceEvidence {
     return this.requireConfigurationStore().transact(operation);
   }
 
-  recordRejectedFileMaxSizeRevision(
-    expectedRevision: number,
-    reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT',
-  ): void {
+  recordRejectedFileMaxSizeRevision(expectedRevision: number, reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT'): void {
     this.requireConfigurationStore().recordRejectedRevision({
       key: FILE_MAX_SIZE_MIB_KEY,
       expectedRevision,
@@ -198,10 +182,7 @@ export class SourceEvidence {
     return this.repository.listSourceFolders();
   }
 
-  createSourceFolder(input: {
-    parentFolderId: string | null;
-    displayName: string;
-  }): SourceFolderRecord {
+  createSourceFolder(input: { parentFolderId: string | null; displayName: string }): SourceFolderRecord {
     const displayName = this.folderName(input.displayName);
     return this.repository.transact(() => {
       if (input.parentFolderId !== null && this.repository.findSourceFolder(input.parentFolderId) === null) {
@@ -215,12 +196,7 @@ export class SourceEvidence {
     });
   }
 
-  updateSourceFolder(input: {
-    folderId: string;
-    parentFolderId: string | null;
-    displayName: string;
-    expectedFolderRevision: number;
-  }): SourceFolderRecord {
+  updateSourceFolder(input: { folderId: string; parentFolderId: string | null; displayName: string; expectedFolderRevision: number }): SourceFolderRecord {
     const displayName = this.folderName(input.displayName);
     return this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
@@ -245,11 +221,14 @@ export class SourceEvidence {
     this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
       if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
-      if (!this.repository.deleteSourceFolder({
-        ...input,
-        parentFolderId: current.parentFolderId,
-        updatedAtMs: Date.now(),
-      })) throw new SourceFolderConflict();
+      if (
+        !this.repository.deleteSourceFolder({
+          ...input,
+          parentFolderId: current.parentFolderId,
+          updatedAtMs: Date.now(),
+        })
+      )
+        throw new SourceFolderConflict();
     });
   }
 
@@ -296,19 +275,18 @@ export class SourceEvidence {
     }
   }
 
-  bindImportDistillationTerminalResult(
-    importRequestId: string,
-    operationId: string,
-    terminalResult: string,
-  ): void {
+  bindImportDistillationTerminalResult(importRequestId: string, operationId: string, terminalResult: string): void {
     bindFileImportTerminalResult(this.repository, importRequestId, operationId, terminalResult);
   }
 
-  inspectSource(sourceId: string, input: {
-    readonly focusEvidenceSpanId?: string;
-    readonly after?: SourceSpanCursor;
-    readonly limit?: number;
-  } = {}): {
+  inspectSource(
+    sourceId: string,
+    input: {
+      readonly focusEvidenceSpanId?: string;
+      readonly after?: SourceSpanCursor;
+      readonly limit?: number;
+    } = {},
+  ): {
     source: SourceRecord;
     latestRevision: SourceRevisionRecord | null;
     spans: readonly EvidenceSpanView[];
@@ -330,21 +308,22 @@ export class SourceEvidence {
     });
     const selected = page.slice(0, limit);
     const last = selected.at(-1);
-    const nextSpanCursor = page.length > limit && last !== undefined ? {
-      revisionSeq: last.revisionSeq,
-      fragmentOrdinal: last.fragmentOrdinal,
-      startUtf8Byte: last.startUtf8Byte,
-      endUtf8Byte: last.endUtf8Byte,
-      evidenceSpanId: last.evidenceSpanId,
-    } : null;
-    const focused = input.focusEvidenceSpanId === undefined
-      ? null
-      : this.repository.findSpanJoinsByIds([input.focusEvidenceSpanId])[0] ?? null;
+    const nextSpanCursor =
+      page.length > limit && last !== undefined
+        ? {
+            revisionSeq: last.revisionSeq,
+            fragmentOrdinal: last.fragmentOrdinal,
+            startUtf8Byte: last.startUtf8Byte,
+            endUtf8Byte: last.endUtf8Byte,
+            evidenceSpanId: last.evidenceSpanId,
+          }
+        : null;
+    const focused = input.focusEvidenceSpanId === undefined ? null : (this.repository.findSpanJoinsByIds([input.focusEvidenceSpanId])[0] ?? null);
     const focusEvidenceSpanId = focused?.sourceId === sourceId ? focused.evidenceSpanId : null;
-    const joins = focused !== null && focusEvidenceSpanId !== null &&
-      !selected.some((span) => span.evidenceSpanId === focusEvidenceSpanId)
-      ? [focused, ...selected]
-      : selected;
+    const joins =
+      focused !== null && focusEvidenceSpanId !== null && !selected.some((span) => span.evidenceSpanId === focusEvidenceSpanId)
+        ? [focused, ...selected]
+        : selected;
     return {
       source,
       latestRevision,
@@ -365,18 +344,12 @@ export class SourceEvidence {
       if (anchor === null) return { spans: [] };
       joins = this.repository.findSpanJoinsByRevisionIds(
         this.repository
-          .findRevisionsInSeqRange(
-            anchor.sourceId,
-            Math.max(1, anchor.revisionSeq - request.window),
-            anchor.revisionSeq + request.window,
-          )
+          .findRevisionsInSeqRange(anchor.sourceId, Math.max(1, anchor.revisionSeq - request.window), anchor.revisionSeq + request.window)
           .map((revision) => revision.sourceRevisionId),
       );
     } else {
       joins = this.repository.findSpanJoinsByRevisionIds(
-        this.repository
-          .findRevisionsAfter(request.sourceId, request.afterRevisionSeq, request.limit)
-          .map((revision) => revision.sourceRevisionId),
+        this.repository.findRevisionsAfter(request.sourceId, request.afterRevisionSeq, request.limit).map((revision) => revision.sourceRevisionId),
       );
     }
     return { spans: this.views(joins) };
@@ -392,9 +365,12 @@ export class SourceEvidence {
     return conversationStreamWindow({
       ...input,
       repository: this.repository,
-      readSpans: (evidenceSpanIds) => this.read({
-        mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...evidenceSpanIds],
-      }).spans,
+      readSpans: (evidenceSpanIds) =>
+        this.read({
+          mode: 'EXACT_SPANS',
+          purpose: 'AUTOMATIC_COVERAGE',
+          evidenceSpanIds: [...evidenceSpanIds],
+        }).spans,
     });
   }
 
@@ -421,9 +397,11 @@ export class SourceEvidence {
    * unverifiable.
    */
   private exportSpanEligible(join: EvidenceSpanJoin): boolean {
-    return join.lifecycleState === 'ACTIVE' &&
+    return (
+      join.lifecycleState === 'ACTIVE' &&
       this.repository.readContentObject(join.contentId) !== null &&
-      this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null;
+      this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null
+    );
   }
 
   /**
@@ -432,29 +410,16 @@ export class SourceEvidence {
    * locators. Spans of an unreadable or deletion-barriered Source are
    * omitted and counted; the caller's cut fence turns that drift into STALE.
    */
-  exportEvidenceSpans(input: {
-    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
-  }): ExportEvidenceSpanPage {
-    if (
-      input.refs.length > EXPORT_SPAN_READ_MAX_REFS ||
-      input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)
-    ) {
+  exportEvidenceSpans(input: { readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] }): ExportEvidenceSpanPage {
+    if (input.refs.length > EXPORT_SPAN_READ_MAX_REFS || input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)) {
       throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
     }
-    const joins = new Map(
-      this.repository
-        .findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId))
-        .map((join) => [join.evidenceSpanId, join] as const),
-    );
+    const joins = new Map(this.repository.findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId)).map((join) => [join.evidenceSpanId, join] as const));
     const spans: ExportEvidenceSpan[] = [];
     let omittedCount = 0;
     for (const ref of input.refs) {
       const join = joins.get(ref.evidenceSpanId);
-      if (
-        join === undefined ||
-        join.sourceRevisionId !== ref.sourceRevisionId ||
-        !this.exportSpanEligible(join)
-      ) {
+      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId || !this.exportSpanEligible(join)) {
         omittedCount += 1;
         continue;
       }
@@ -486,30 +451,21 @@ export class SourceEvidence {
   }
 
   /** The preview-time counterpart of exportEvidenceSpans: exact counts and a quote-byte floor without reading any payload. */
-  measureExportEvidenceSpans(input: {
-    readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
-  }): { readonly spanCount: number; readonly quoteBytes: number; readonly omittedCount: number } {
-    if (
-      input.refs.length > EXPORT_SPAN_READ_MAX_REFS ||
-      input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)
-    ) {
+  measureExportEvidenceSpans(input: { readonly refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[] }): {
+    readonly spanCount: number;
+    readonly quoteBytes: number;
+    readonly omittedCount: number;
+  } {
+    if (input.refs.length > EXPORT_SPAN_READ_MAX_REFS || input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)) {
       throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
     }
-    const joins = new Map(
-      this.repository
-        .findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId))
-        .map((join) => [join.evidenceSpanId, join] as const),
-    );
+    const joins = new Map(this.repository.findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId)).map((join) => [join.evidenceSpanId, join] as const));
     let spanCount = 0;
     let quoteBytes = 0;
     let omittedCount = 0;
     for (const ref of input.refs) {
       const join = joins.get(ref.evidenceSpanId);
-      if (
-        join === undefined ||
-        join.sourceRevisionId !== ref.sourceRevisionId ||
-        !this.exportSpanEligible(join)
-      ) {
+      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId || !this.exportSpanEligible(join)) {
         omittedCount += 1;
         continue;
       }
@@ -523,13 +479,10 @@ export class SourceEvidence {
     return this.repository.transact(() => {
       const revision = this.repository.findRevisionById(sourceRevisionId);
       const evidence = revision === null ? null : this.repository.findEvidenceByRevision(sourceRevisionId);
-      const content = revision?.contentId === null || revision?.contentId === undefined
-        ? null
-        : this.repository.readContentObject(revision.contentId);
+      const content = revision?.contentId === null || revision?.contentId === undefined ? null : this.repository.readContentObject(revision.contentId);
       if (revision === null || evidence === null || content === null) return [];
       const existing = new Map<string, import('./source-evidence-contract.js').EvidenceSpanRecord>(
-        this.repository.findSpansByEvidence(evidence.evidenceId)
-          .map((span) => [`${span.startUtf8Byte}:${span.endUtf8Byte}`, span] as const),
+        this.repository.findSpansByEvidence(evidence.evidenceId).map((span) => [`${span.startUtf8Byte}:${span.endUtf8Byte}`, span] as const),
       );
       const missing: Array<{
         evidenceId: string;
@@ -559,8 +512,7 @@ export class SourceEvidence {
         existing.set(`${span.startUtf8Byte}:${span.endUtf8Byte}`, span);
       }
       const spanIds = [...existing.values()]
-        .sort((left, right) =>
-          left.startUtf8Byte - right.startUtf8Byte || left.endUtf8Byte - right.endUtf8Byte)
+        .sort((left, right) => left.startUtf8Byte - right.startUtf8Byte || left.endUtf8Byte - right.endUtf8Byte)
         .map((span) => span.evidenceSpanId);
       return this.views(this.repository.findSpanJoinsByIds(spanIds));
     });
@@ -577,7 +529,8 @@ export class SourceEvidence {
       source.originAgentId === null ||
       source.connectorInstallationId === null ||
       source.nativeSessionId === null
-    ) return null;
+    )
+      return null;
     return {
       sourceKind: 'AGENT_CONVERSATION',
       agentRegistrationId: source.originAgentId,
@@ -590,18 +543,20 @@ export class SourceEvidence {
   async resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution> {
     const scalarLength = unicodeScalarLength(input.quote);
     if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
-    const resolution = this.exactQuoteReadTail
-      .then(async () => {
-        const nowMs = performance.now();
-        if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
-          // better-sqlite3 is synchronous. Drain ordered reads for one bounded
-          // elapsed-time quantum, then enter a real timer turn before continuing.
-          await scheduler.wait(0);
-          this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
-        }
-        return this.resolveExactQuoteNow(input.quote);
-      });
-    this.exactQuoteReadTail = resolution.then(() => undefined, () => undefined);
+    const resolution = this.exactQuoteReadTail.then(async () => {
+      const nowMs = performance.now();
+      if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
+        // better-sqlite3 is synchronous. Drain ordered reads for one bounded
+        // elapsed-time quantum, then enter a real timer turn before continuing.
+        await scheduler.wait(0);
+        this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
+      }
+      return this.resolveExactQuoteNow(input.quote);
+    });
+    this.exactQuoteReadTail = resolution.then(
+      () => undefined,
+      () => undefined,
+    );
     return resolution;
   }
 
@@ -631,12 +586,14 @@ export class SourceEvidence {
       };
       let join = this.repository.findSpanJoinAt(spanLocation);
       if (join === null) {
-        const span = this.repository.insertEvidenceSpans([{
-          ...spanLocation,
-          lineStart: null,
-          lineEnd: null,
-          createdAtMs: Date.now(),
-        }])[0]!;
+        const span = this.repository.insertEvidenceSpans([
+          {
+            ...spanLocation,
+            lineStart: null,
+            lineEnd: null,
+            createdAtMs: Date.now(),
+          },
+        ])[0]!;
         join = this.repository.findSpanJoinsByIds([span.evidenceSpanId])[0] ?? null;
       }
       const view = join === null ? undefined : this.view(join);

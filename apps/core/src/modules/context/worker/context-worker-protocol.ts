@@ -8,10 +8,12 @@ export const CONTEXT_WORKER_POOL_MAX_SIZE = 2;
 export const CONTEXT_WORKER_RSS_MAX_BYTES = 256 * 1024 * 1024;
 
 const WorkerIdSchema = z.string().min(1).max(256);
-const ContextCandidateRefSchema = z.object({
-  revisionId: WorkerIdSchema,
-  cognitionId: WorkerIdSchema,
-}).strict();
+const ContextCandidateRefSchema = z
+  .object({
+    revisionId: WorkerIdSchema,
+    cognitionId: WorkerIdSchema,
+  })
+  .strict();
 const VectorStateSchema = z.enum([
   'USED',
   'DISABLED_EMPTY_QUERY',
@@ -29,23 +31,30 @@ const SelectionRequestBaseSchema = z.object({
   terms: z.array(z.string().min(1).max(128)).max(12),
   evaluatedAtMs: z.number().int().nonnegative(),
   limit: z.number().int().min(1).max(100),
-  vectorQuery: z.object({
-    vectorBase64: z.string().min(1).max(96 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-    generationId: WorkerIdSchema,
-    profileId: WorkerIdSchema,
-    profileGeneration: z.number().int().positive(),
-    destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    modelId: WorkerIdSchema,
-    dimension: z.number().int().min(1).max(16_384),
-    indexPermissionId: WorkerIdSchema,
-    indexPermissionGeneration: z.number().int().positive(),
-    queryPermissionId: WorkerIdSchema,
-    queryPermissionGeneration: z.number().int().positive(),
-    deletionGeneration: z.number().int().nonnegative(),
-    cognitionWatermark: z.number().int().nonnegative(),
-    currentHeadDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  }).strict().nullable(),
+  vectorQuery: z
+    .object({
+      vectorBase64: z
+        .string()
+        .min(1)
+        .max(96 * 1024)
+        .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+      generationId: WorkerIdSchema,
+      profileId: WorkerIdSchema,
+      profileGeneration: z.number().int().positive(),
+      destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      modelId: WorkerIdSchema,
+      dimension: z.number().int().min(1).max(16_384),
+      indexPermissionId: WorkerIdSchema,
+      indexPermissionGeneration: z.number().int().positive(),
+      queryPermissionId: WorkerIdSchema,
+      queryPermissionGeneration: z.number().int().positive(),
+      deletionGeneration: z.number().int().nonnegative(),
+      cognitionWatermark: z.number().int().nonnegative(),
+      currentHeadDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    })
+    .strict()
+    .nullable(),
   vectorState: VectorStateSchema,
 });
 const RecheckRequestBaseSchema = z.object({
@@ -60,74 +69,89 @@ const RecheckRequestBaseSchema = z.object({
   candidateRefs: z.array(ContextCandidateRefSchema).max(100),
 });
 
-export const ContextWorkerRequestSchema = z.discriminatedUnion('consumer', [
-  SelectionRequestBaseSchema.extend({
-    consumer: z.literal('CONTEXT'),
-    agentRegistrationId: WorkerIdSchema,
-    contextPermissionGeneration: z.number().int().nonnegative(),
-  }).strict(),
-  SelectionRequestBaseSchema.extend({
-    consumer: z.literal('GLOBAL_SEARCH'),
-  }).strict(),
-]).or(z.discriminatedUnion('consumer', [
-  RecheckRequestBaseSchema.extend({
-    consumer: z.literal('CONTEXT'),
-    agentRegistrationId: WorkerIdSchema,
-    contextPermissionGeneration: z.number().int().nonnegative(),
-  }).strict(),
-  RecheckRequestBaseSchema.extend({
-    consumer: z.literal('GLOBAL_SEARCH'),
-  }).strict(),
-]));
+export const ContextWorkerRequestSchema = z
+  .discriminatedUnion('consumer', [
+    SelectionRequestBaseSchema.extend({
+      consumer: z.literal('CONTEXT'),
+      agentRegistrationId: WorkerIdSchema,
+      contextPermissionGeneration: z.number().int().nonnegative(),
+    }).strict(),
+    SelectionRequestBaseSchema.extend({
+      consumer: z.literal('GLOBAL_SEARCH'),
+    }).strict(),
+  ])
+  .or(
+    z.discriminatedUnion('consumer', [
+      RecheckRequestBaseSchema.extend({
+        consumer: z.literal('CONTEXT'),
+        agentRegistrationId: WorkerIdSchema,
+        contextPermissionGeneration: z.number().int().nonnegative(),
+      }).strict(),
+      RecheckRequestBaseSchema.extend({
+        consumer: z.literal('GLOBAL_SEARCH'),
+      }).strict(),
+    ]),
+  );
 export type ContextWorkerRequest = z.infer<typeof ContextWorkerRequestSchema>;
 export type ContextWorkerSelectionRequest = Extract<ContextWorkerRequest, { kind: 'SELECT' }>;
 export type ContextWorkerRecheckRequest = Extract<ContextWorkerRequest, { kind: 'RECHECK' }>;
 
-const RetrievalTraceSchema = z.object({
-  evaluatedAtMs: z.number().int().nonnegative(),
-  cognitionWatermark: z.number().int().nonnegative(),
-  contextWatermark: z.number().int().nonnegative(),
-  eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  deletionGeneration: z.number().int().nonnegative(),
-  eligibleCount: z.number().int().nonnegative(),
-  rejectionCounts: z.object({
-    DELIVERY_DENIED: z.number().int().nonnegative(),
-    INFLUENCE_NOT_RETRIEVAL: z.number().int().nonnegative(),
-    NOT_YET_EFFECTIVE: z.number().int().nonnegative(),
-    TEMPORALLY_EXPIRED: z.number().int().nonnegative(),
-  }).strict(),
-  lexicalCandidateCount: z.number().int().nonnegative(),
-  lexicalState: z.enum(['USED', 'NOT_USED_EMPTY_QUERY']),
-  vectorCandidateCount: z.number().int().nonnegative(),
-  vectorState: VectorStateSchema,
-  vectorReceipt: RetrievalVectorReceiptSchema.nullable(),
-  relationCandidateCount: z.number().int().nonnegative(),
-  relationState: z.enum(['USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES']),
-}).strict().refine(retrievalVectorReceiptMatchesState, {
-  message: 'retrieval execution receipts must match their used states',
-});
+const RetrievalTraceSchema = z
+  .object({
+    evaluatedAtMs: z.number().int().nonnegative(),
+    cognitionWatermark: z.number().int().nonnegative(),
+    contextWatermark: z.number().int().nonnegative(),
+    eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    deletionGeneration: z.number().int().nonnegative(),
+    eligibleCount: z.number().int().nonnegative(),
+    rejectionCounts: z
+      .object({
+        DELIVERY_DENIED: z.number().int().nonnegative(),
+        INFLUENCE_NOT_RETRIEVAL: z.number().int().nonnegative(),
+        NOT_YET_EFFECTIVE: z.number().int().nonnegative(),
+        TEMPORALLY_EXPIRED: z.number().int().nonnegative(),
+      })
+      .strict(),
+    lexicalCandidateCount: z.number().int().nonnegative(),
+    lexicalState: z.enum(['USED', 'NOT_USED_EMPTY_QUERY']),
+    vectorCandidateCount: z.number().int().nonnegative(),
+    vectorState: VectorStateSchema,
+    vectorReceipt: RetrievalVectorReceiptSchema.nullable(),
+    relationCandidateCount: z.number().int().nonnegative(),
+    relationState: z.enum(['USED', 'NOT_USED_NO_SEEDS', 'NOT_USED_NO_MATCHES']),
+  })
+  .strict()
+  .refine(retrievalVectorReceiptMatchesState, {
+    message: 'retrieval execution receipts must match their used states',
+  });
 
 export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [
-  z.object({
-    kind: z.literal('RESULT'),
-    requestId: WorkerIdSchema,
-    generation: z.number().int().positive(),
-    outcome: z.literal('READY'),
-    candidateRefs: z.array(ContextCandidateRefSchema).max(100),
-    trace: RetrievalTraceSchema,
-  }).strict(),
-  z.object({
-    kind: z.literal('RESULT'),
-    requestId: WorkerIdSchema,
-    generation: z.number().int().positive(),
-    outcome: z.enum(['INDEX_STALE', 'REJECTED']),
-  }).strict(),
-  z.object({
-    kind: z.literal('RESULT'),
-    requestId: WorkerIdSchema,
-    generation: z.number().int().positive(),
-    outcome: z.enum(['CURRENT', 'STALE']),
-  }).strict(),
+  z
+    .object({
+      kind: z.literal('RESULT'),
+      requestId: WorkerIdSchema,
+      generation: z.number().int().positive(),
+      outcome: z.literal('READY'),
+      candidateRefs: z.array(ContextCandidateRefSchema).max(100),
+      trace: RetrievalTraceSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('RESULT'),
+      requestId: WorkerIdSchema,
+      generation: z.number().int().positive(),
+      outcome: z.enum(['INDEX_STALE', 'REJECTED']),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('RESULT'),
+      requestId: WorkerIdSchema,
+      generation: z.number().int().positive(),
+      outcome: z.enum(['CURRENT', 'STALE']),
+    })
+    .strict(),
 ]);
 export type ContextWorkerResponse = z.infer<typeof ContextWorkerResponseSchema>;
 

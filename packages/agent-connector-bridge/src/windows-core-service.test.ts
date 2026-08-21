@@ -44,9 +44,7 @@ const exactTaskPolicy = {
 } as const;
 
 function hasExactTaskPolicy(task: WindowsCoreTaskRecord): boolean {
-  return Object.entries(exactTaskPolicy).every(
-    ([field, expected]) => task[field as keyof typeof exactTaskPolicy] === expected,
-  );
+  return Object.entries(exactTaskPolicy).every(([field, expected]) => task[field as keyof typeof exactTaskPolicy] === expected);
 }
 
 function taskRecord(overrides: Partial<WindowsCoreTaskRecord>): WindowsCoreTaskRecord {
@@ -67,13 +65,7 @@ class FakeWindowsTaskNative {
 
   describeWindowsCoreTask = (): WindowsCoreTaskRecord | null => this.task;
 
-  installWindowsCoreTask = (
-    _definitionRef: string,
-    program: string,
-    argumentsText: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void => {
+  installWindowsCoreTask = (_definitionRef: string, program: string, argumentsText: string, workingDirectory: string, metadata: string): void => {
     if (this.task !== null) {
       const error = new Error('existing task');
       Object.assign(error, { code: 'WINDOWS_CORE_SERVICE_ALREADY_EXISTS' });
@@ -120,13 +112,7 @@ class FakeWindowsTaskNative {
     });
   };
 
-  runWindowsCoreTask = (
-    _definitionRef: string,
-    program: string,
-    argumentsText: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void => {
+  runWindowsCoreTask = (_definitionRef: string, program: string, argumentsText: string, workingDirectory: string, metadata: string): void => {
     if (this.task === null) throw new Error('missing task');
     if (
       this.task.program !== program ||
@@ -134,18 +120,13 @@ class FakeWindowsTaskNative {
       this.task.workingDirectory !== workingDirectory ||
       this.task.metadata !== metadata ||
       !hasExactTaskPolicy(this.task)
-    ) throw new Error('changed task');
+    )
+      throw new Error('changed task');
     this.calls.push('run');
     this.task = { ...this.task, pid: 4242 };
   };
 
-  stopWindowsCoreTask = (
-    _definitionRef: string,
-    program: string,
-    argumentsText: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void => {
+  stopWindowsCoreTask = (_definitionRef: string, program: string, argumentsText: string, workingDirectory: string, metadata: string): void => {
     this.calls.push('stop');
     if (this.task !== null) {
       if (
@@ -154,18 +135,13 @@ class FakeWindowsTaskNative {
         this.task.workingDirectory !== workingDirectory ||
         this.task.metadata !== metadata ||
         !hasExactTaskPolicy(this.task)
-      ) throw new Error('changed task');
+      )
+        throw new Error('changed task');
       this.task = { ...this.task, pid: null };
     }
   };
 
-  removeWindowsCoreTaskIfExact = (
-    _definitionRef: string,
-    program: string,
-    argumentsText: string,
-    workingDirectory: string,
-    metadata: string,
-  ): void => {
+  removeWindowsCoreTaskIfExact = (_definitionRef: string, program: string, argumentsText: string, workingDirectory: string, metadata: string): void => {
     this.calls.push('remove');
     if (
       this.task === null ||
@@ -230,15 +206,19 @@ describe('Windows Core service', () => {
     await service.install(descriptor());
     const metadata = JSON.parse(native.task!.metadata) as Record<string, unknown>;
     metadata.program = 'C:\\Program Files\\Other Core\\node.exe';
-    metadata.definitionFingerprint = createHash('sha256').update(JSON.stringify({
-      version: metadata.version,
-      serviceId: metadata.serviceId,
-      program: metadata.program,
-      arguments: metadata.arguments,
-      workingDirectory: metadata.workingDirectory,
-      stdoutPath: metadata.stdoutPath,
-      stderrPath: metadata.stderrPath,
-    })).digest('hex');
+    metadata.definitionFingerprint = createHash('sha256')
+      .update(
+        JSON.stringify({
+          version: metadata.version,
+          serviceId: metadata.serviceId,
+          program: metadata.program,
+          arguments: metadata.arguments,
+          workingDirectory: metadata.workingDirectory,
+          stdoutPath: metadata.stdoutPath,
+          stderrPath: metadata.stderrPath,
+        }),
+      )
+      .digest('hex');
     native.task = {
       ...native.task!,
       program: metadata.program as string,
@@ -286,9 +266,7 @@ describe('Windows Core service', () => {
     const service = new WindowsCoreService(undefined, native);
     native.task = taskRecord({});
 
-    await expect(service.install(descriptor())).rejects.toThrow(
-      'WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION',
-    );
+    await expect(service.install(descriptor())).rejects.toThrow('WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION');
     expect(() => service.removeDefinition(descriptor())).toThrow('changed task');
     expect(native.task.program).toBe('C:\\Windows\\System32\\cmd.exe');
   });
@@ -300,7 +278,13 @@ describe('Windows Core service', () => {
       program: 'C:\\Windows\\System32\\notepad.exe',
       arguments: '',
       workingDirectory: 'C:\\Windows',
-      metadata: JSON.stringify({ version: 1, serviceId: 'other', program: 'C:\\Windows\\System32\\notepad.exe', arguments: '', workingDirectory: 'C:\\Windows' }),
+      metadata: JSON.stringify({
+        version: 1,
+        serviceId: 'other',
+        program: 'C:\\Windows\\System32\\notepad.exe',
+        arguments: '',
+        workingDirectory: 'C:\\Windows',
+      }),
     });
 
     await expect(service.activateExisting()).rejects.toThrow('WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION');
@@ -309,19 +293,22 @@ describe('Windows Core service', () => {
 
   it('rejects unsupported environment injection instead of silently losing it', () => {
     const service = new WindowsCoreService(undefined, new FakeWindowsTaskNative());
-    expect(() => service.renderDefinition({ ...descriptor(), environment: { PATH: 'changed' } }))
-      .toThrow('WINDOWS_CORE_SERVICE_ENVIRONMENT_UNSUPPORTED');
+    expect(() => service.renderDefinition({ ...descriptor(), environment: { PATH: 'changed' } })).toThrow('WINDOWS_CORE_SERVICE_ENVIRONMENT_UNSUPPORTED');
   });
 
   it('requires an absolute Windows executable and Core entrypoint', () => {
     const service = new WindowsCoreService(undefined, new FakeWindowsTaskNative());
-    expect(() => service.renderDefinition({
-      ...descriptor(),
-      programArguments: ['node.exe', 'C:\\Program Files\\Sapilume\\core\\main.js'],
-    })).toThrow('WINDOWS_CORE_SERVICE_PROGRAM_REQUIRED');
-    expect(() => service.renderDefinition({
-      ...descriptor(),
-      programArguments: ['C:\\Program Files\\nodejs\\node.exe', 'core\\main.js'],
-    })).toThrow('WINDOWS_CORE_SERVICE_ENTRYPOINT_REQUIRED');
+    expect(() =>
+      service.renderDefinition({
+        ...descriptor(),
+        programArguments: ['node.exe', 'C:\\Program Files\\Sapilume\\core\\main.js'],
+      }),
+    ).toThrow('WINDOWS_CORE_SERVICE_PROGRAM_REQUIRED');
+    expect(() =>
+      service.renderDefinition({
+        ...descriptor(),
+        programArguments: ['C:\\Program Files\\nodejs\\node.exe', 'core\\main.js'],
+      }),
+    ).toThrow('WINDOWS_CORE_SERVICE_ENTRYPOINT_REQUIRED');
   });
 });

@@ -1,9 +1,4 @@
-import {
-  closeSync,
-  fsyncSync,
-  readSync,
-  writeSync,
-} from 'node:fs';
+import { closeSync, fsyncSync, readSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import {
@@ -56,17 +51,13 @@ function rejectFilesystemError(error: unknown, invalid: (detail: string) => Erro
 }
 
 function isAlreadyExists(error: unknown): boolean {
-  return error instanceof Error && (
-    (error as NodeJS.ErrnoException).code === 'EEXIST'
-    || error.message.includes('File exists')
-    || error.message.includes('already exists')
+  return (
+    error instanceof Error &&
+    ((error as NodeJS.ErrnoException).code === 'EEXIST' || error.message.includes('File exists') || error.message.includes('already exists'))
   );
 }
 
-export function directoryIdentity(
-  path: string,
-  invalid: (detail: string) => Error,
-): DirectoryIdentity {
+export function directoryIdentity(path: string, invalid: (detail: string) => Error): DirectoryIdentity {
   try {
     const identity = secureNativeFiles.describeDirectory(path, false);
     return { path: identity.path, dev: identity.dev, ino: identity.ino };
@@ -80,10 +71,7 @@ export function directoryIdentity(
  * requires a current-user-owned directory with no group/other write bit;
  * Windows keeps the equivalent descriptor-bound no-reparse discipline.
  */
-export function publicationDirectoryIdentity(
-  path: string,
-  invalid: (detail: string) => Error,
-): DirectoryIdentity {
+export function publicationDirectoryIdentity(path: string, invalid: (detail: string) => Error): DirectoryIdentity {
   try {
     const identity = secureNativeFiles.describePublishDirectory(path);
     return { path: identity.path, dev: identity.dev, ino: identity.ino };
@@ -93,10 +81,7 @@ export function publicationDirectoryIdentity(
 }
 
 /** The one owner-only directory profile consumed by portable C and lifecycle E. */
-export function ownerOnlyDirectoryIdentity(
-  path: string,
-  invalid: (detail: string) => Error,
-): DirectoryIdentity {
+export function ownerOnlyDirectoryIdentity(path: string, invalid: (detail: string) => Error): DirectoryIdentity {
   try {
     const identity = secureNativeFiles.describeDirectory(path, true);
     return { path: identity.path, dev: identity.dev, ino: identity.ino };
@@ -105,10 +90,7 @@ export function ownerOnlyDirectoryIdentity(
   }
 }
 
-export function ownerOnlyScratchDirectoryIdentity(
-  path: string,
-  invalid: (detail: string) => Error,
-): DirectoryIdentity {
+export function ownerOnlyScratchDirectoryIdentity(path: string, invalid: (detail: string) => Error): DirectoryIdentity {
   try {
     const identity = secureNativeFiles.describeOwnerOnlyScratchDirectory(path);
     return { path: identity.path, dev: identity.dev, ino: identity.ino };
@@ -157,12 +139,7 @@ function sameRegularFile(left: RegularFileIdentity, right: RegularFileIdentity):
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs;
 }
 
-function childPath(
-  parent: DirectoryIdentity,
-  leafName: string,
-  invalid: (detail: string) => Error,
-  scratch = false,
-): string {
+function childPath(parent: DirectoryIdentity, leafName: string, invalid: (detail: string) => Error, scratch = false): string {
   if (!isPortableArchiveLeafName(leafName)) throw invalid('regular file leaf is not canonical');
   const current = scratch ? ownerOnlyScratchDirectoryIdentity(parent.path, invalid) : publicationDirectoryIdentity(parent.path, invalid);
   if (!sameDirectory(current, parent)) throw invalid('regular file parent identity changed');
@@ -189,9 +166,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
   const path = childPath(input.parent, input.leafName, input.invalid, scratch);
   let fd: number | null = null;
   try {
-    const create = scratch
-      ? secureNativeFiles.createOwnerOnlyScratchRegularFile
-      : secureNativeFiles.createOwnerOnlyRegularFile;
+    const create = scratch ? secureNativeFiles.createOwnerOnlyScratchRegularFile : secureNativeFiles.createOwnerOnlyRegularFile;
     fd = create(input.parent.path, BigInt(input.parent.dev), BigInt(input.parent.ino), input.leafName);
   } catch (error) {
     if (fd !== null) closeSync(fd);
@@ -210,7 +185,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
       if (!Buffer.isBuffer(bytes) || bytes.length > 1024 * 1024 + 56) throw input.invalid('regular file write exceeds the bounded frame size');
       // Partial writes are retried only against the same held descriptor; the
       // offset is strictly monotonic and bounded by this one frame.
-      for (let offset = 0; offset < bytes.length;) {
+      for (let offset = 0; offset < bytes.length; ) {
         const written = writeSync(descriptor, bytes, offset, bytes.length - offset);
         if (written <= 0) throw input.invalid('regular file write made no progress');
         offset += written;
@@ -237,7 +212,11 @@ export function createOwnerOnlyRegularFileWriter(input: {
         // partial external staging file.
         if (fd !== null) {
           fd = null;
-          try { closeSync(descriptor); } catch { /* discard verifies and removes the leaf below */ }
+          try {
+            closeSync(descriptor);
+          } catch {
+            /* discard verifies and removes the leaf below */
+          }
         }
         throw error;
       }
@@ -258,7 +237,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
         try {
           secureNativeFiles.removeOwnerOnlyRegularFile(identity.path, BigInt(identity.dev), BigInt(identity.ino), identity.size, identity.mtimeNs);
         } catch (error) {
-          return rejectFilesystemError(error, input.invalid, 'regular file discard failed');
+          rejectFilesystemError(error, input.invalid, 'regular file discard failed');
         }
       }
       finished = true;
@@ -293,16 +272,9 @@ export async function* readOwnerOnlyRegularFileChunks(input: {
   const requireSingleLink = input.requireSingleLink ?? true;
   const before = regularFileIdentity(input.expected.path, input.invalid, { ownerOnly: true, requireSingleLink });
   if (!sameRegularFile(before, input.expected)) throw input.invalid('regular file identity changed before reopen');
-  const fd = secureNativeFiles.openOwnerOnlyRegularFile(
-    before.path,
-    BigInt(before.dev),
-    BigInt(before.ino),
-    before.size,
-    before.mtimeNs,
-    requireSingleLink,
-  );
+  const fd = secureNativeFiles.openOwnerOnlyRegularFile(before.path, BigInt(before.dev), BigInt(before.ino), before.size, before.mtimeNs, requireSingleLink);
   try {
-    for (let position = 0; position < before.size;) {
+    for (let position = 0; position < before.size; ) {
       const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, before.size - position));
       const read = readSync(fd, buffer, 0, buffer.length, position);
       if (read <= 0) throw input.invalid('regular file read made no progress');
@@ -359,17 +331,13 @@ export function publishRegularFileNoFollow(input: {
 }
 
 /** Removes only a still-matching, owner-only regular artifact. */
-export function unlinkRegularFileNoFollow(
-  path: string,
-  expected: RegularFileIdentity,
-  invalid: (detail: string) => Error,
-): void {
+export function unlinkRegularFileNoFollow(path: string, expected: RegularFileIdentity, invalid: (detail: string) => Error): void {
   const current = regularFileIdentity(path, invalid, { ownerOnly: true });
   if (!sameRegularFile(current, expected)) throw invalid('regular file identity changed before cleanup');
   try {
     secureNativeFiles.removeOwnerOnlyRegularFile(current.path, BigInt(current.dev), BigInt(current.ino), current.size, current.mtimeNs);
   } catch (error) {
-    return rejectFilesystemError(error, invalid, 'regular file cleanup failed');
+    rejectFilesystemError(error, invalid, 'regular file cleanup failed');
   }
 }
 
@@ -397,7 +365,12 @@ export function publishOwnerOnlyDirectory(input: {
   }
   try {
     const published = secureNativeFiles.publishOwnerOnlyDirectory(
-      staging.path, input.destinationPath, BigInt(staging.dev), BigInt(staging.ino), BigInt(parent.dev), BigInt(parent.ino),
+      staging.path,
+      input.destinationPath,
+      BigInt(staging.dev),
+      BigInt(staging.ino),
+      BigInt(parent.dev),
+      BigInt(parent.ino),
     );
     return { path: published.path, dev: published.dev, ino: published.ino };
   } catch (error) {
@@ -418,11 +391,7 @@ export function fsyncFile(path: string): void {
   secureNativeFiles.syncRegularFile(path);
 }
 
-export function ensureFreeSpace(
-  path: string,
-  requiredBytes: number,
-  insufficient: (detail: string) => Error,
-): void {
+export function ensureFreeSpace(path: string, requiredBytes: number, insufficient: (detail: string) => Error): void {
   if (!Number.isSafeInteger(requiredBytes) || requiredBytes < 0) {
     throw insufficient('filesystem capacity request is invalid');
   }
@@ -458,8 +427,7 @@ export function portableTargetBinding(destination: TargetDestination, invalid: (
   const parent = publicationDirectoryIdentity(requestedParentPath, invalid);
   if (!sameDirectory(parent, destination.parent)) throw invalid('portable target parent identity changed');
   const leafName = basename(destination.path);
-  if (!isPortableArchiveLeafName(leafName) || join(parent.path, leafName) !== destination.path
-    || !leafIsAbsent(parent, destination.path)) {
+  if (!isPortableArchiveLeafName(leafName) || join(parent.path, leafName) !== destination.path || !leafIsAbsent(parent, destination.path)) {
     throw invalid('portable target leaf is not absent and canonical');
   }
   try {
@@ -474,15 +442,16 @@ export function portableTargetBinding(destination: TargetDestination, invalid: (
 }
 
 /** Reopens exactly one persisted intent and proves its parent did not drift. */
-export function reopenPortableTarget(input: {
-  readonly binding: PortableTargetBinding;
-  readonly invalid: (detail: string) => Error;
-}): TargetDestination {
-  const decoded = parsePortableTargetPathToken(input.binding.pathToken, () => { throw input.invalid('portable target path token is invalid'); });
+export function reopenPortableTarget(input: { readonly binding: PortableTargetBinding; readonly invalid: (detail: string) => Error }): TargetDestination {
+  const decoded = parsePortableTargetPathToken(input.binding.pathToken, () => {
+    throw input.invalid('portable target path token is invalid');
+  });
   if (decoded.leafName !== input.binding.leafName || !Buffer.isBuffer(input.binding.parentIdentityScj1)) {
     throw input.invalid('portable target binding is invalid');
   }
-  const identity = parsePortableDirectoryIdentity(input.binding.parentIdentityScj1, () => { throw input.invalid('portable target parent identity is invalid'); });
+  const identity = parsePortableDirectoryIdentity(input.binding.parentIdentityScj1, () => {
+    throw input.invalid('portable target parent identity is invalid');
+  });
   const parent = publicationDirectoryIdentity(decoded.parentPath, input.invalid);
   if (parent.dev.toString() !== identity.dev || parent.ino.toString() !== identity.ino) {
     throw input.invalid('portable target parent identity changed');

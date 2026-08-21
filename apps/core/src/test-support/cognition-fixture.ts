@@ -36,26 +36,25 @@ export function seedCognitionFixture(input: {
     `trigger-${cognitionId}`,
     `sha256:cognition-fixture-${cognitionId}`,
   );
-  new SqliteCognitionRepository(database, new ReadModelStore(database))
-    .insertCognitionWithFirstRevision({
-      cognitionId,
-      revisionId,
-      statement: input.statement,
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'cognition fixture',
-        activities: [],
-        objects: [],
-        toolsTechnologies: [],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: `operation-${cognitionId}`,
-      basisSpanRefs: (input.basisSpanRefs ?? []).map((ref, ordinal) => ({ ...ref, ordinal })),
-      createdAtMs: input.createdAtMs ?? 10,
-    });
+  new SqliteCognitionRepository(database, new ReadModelStore(database)).insertCognitionWithFirstRevision({
+    cognitionId,
+    revisionId,
+    statement: input.statement,
+    type: 'WorldClaim',
+    applicability: {
+      summary: 'cognition fixture',
+      activities: [],
+      objects: [],
+      toolsTechnologies: [],
+      environments: [],
+      audiences: [],
+    },
+    allowedInfluence: ['RETRIEVAL'],
+    temporalValidity: { kind: 'STANDING' },
+    uncertainty: 0.1,
+    assertion: 'AUTO_DERIVED',
+    createdByOperationId: `operation-${cognitionId}`,
+    basisSpanRefs: (input.basisSpanRefs ?? []).map((ref, ordinal) => ({ ...ref, ordinal })),
+    createdAtMs: input.createdAtMs ?? 10,
+  });
 }

@@ -9,7 +9,7 @@ import {
   BACKUP_FORMAT_VERSION,
   BACKUP_KEY_ACCOUNT,
   BACKUP_KEY_SERVICE,
-  BackupArchiveIncompatible,
+  type BackupArchiveIncompatible,
   BackupAuthenticationFailed,
   BackupKeyInvalid,
   BackupKeyMissing,
@@ -91,25 +91,40 @@ describe('SAPBK02 chunked archive', () => {
     const key = randomBytes(32);
     await writeBackupArchive({ key, databasePath: source, archivePath: archive, manifest: manifest() });
 
-    await expect(restoreBackupArchiveToFile({
-      key: randomBytes(32), archivePath: archive, databasePath: join(directory, 'wrong.db'), maxSchemaVersion: 1,
-    })).rejects.toBeInstanceOf(BackupAuthenticationFailed);
+    await expect(
+      restoreBackupArchiveToFile({
+        key: randomBytes(32),
+        archivePath: archive,
+        databasePath: join(directory, 'wrong.db'),
+        maxSchemaVersion: 1,
+      }),
+    ).rejects.toBeInstanceOf(BackupAuthenticationFailed);
 
     const bytes = readFileSync(archive);
     bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff;
     writeFileSync(archive, bytes);
-    await expect(restoreBackupArchiveToFile({
-      key, archivePath: archive, databasePath: join(directory, 'tampered.db'), maxSchemaVersion: 1,
-    })).rejects.toBeInstanceOf(BackupAuthenticationFailed);
+    await expect(
+      restoreBackupArchiveToFile({
+        key,
+        archivePath: archive,
+        databasePath: join(directory, 'tampered.db'),
+        maxSchemaVersion: 1,
+      }),
+    ).rejects.toBeInstanceOf(BackupAuthenticationFailed);
   });
 
   it('rejects SAPBK01 as an unsupported family without a compatibility reader', async () => {
     const directory = temporaryDirectory();
     const legacy = join(directory, 'legacy.sapbk');
     writeFileSync(legacy, Buffer.concat([Buffer.from('SAPBK01', 'ascii'), Buffer.alloc(64)]));
-    await expect(restoreBackupArchiveToFile({
-      key: randomBytes(32), archivePath: legacy, databasePath: join(directory, 'legacy.db'), maxSchemaVersion: 1,
-    })).rejects.toMatchObject({
+    await expect(
+      restoreBackupArchiveToFile({
+        key: randomBytes(32),
+        archivePath: legacy,
+        databasePath: join(directory, 'legacy.db'),
+        maxSchemaVersion: 1,
+      }),
+    ).rejects.toMatchObject({
       code: 'BACKUP_SCHEMA_FAMILY_UNSUPPORTED',
     } satisfies Partial<BackupArchiveIncompatible>);
   });

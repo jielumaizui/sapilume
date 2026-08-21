@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import type {
-  CommittedContextDeliveryOutcome,
-  ContextDeliveryResult,
-  RunCoordinationRecord,
-} from './agent-runtime-contract.js';
+import type { CommittedContextDeliveryOutcome, ContextDeliveryResult, RunCoordinationRecord } from './agent-runtime-contract.js';
 import { ContextCommitRejected } from '../context/context.js';
 import {
   ContextDeadlineExceeded,
@@ -155,10 +151,7 @@ export interface RunStopResult {
  * This module never stores prompt content or pretends to control an external Agent's internals.
  */
 export class AgentRuntime {
-  private readonly inFlightTurns = new Map<
-    string,
-    Promise<TurnDelivery | TransientContextTimeout>
-  >();
+  private readonly inFlightTurns = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
 
   constructor(
     private readonly repository: AgentRuntimeRepository,
@@ -179,15 +172,12 @@ export class AgentRuntime {
     const content =
       delivery.contextPackIdentity === null
         ? null
-        : this.context.readFrozen({
+        : (this.context.readFrozen({
             runId: record.runId,
             nativeTurnId: record.nativeTurnId,
             packIdentity: delivery.contextPackIdentity,
-          })?.content ?? null;
-    if (
-      (delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') &&
-      content === null
-    ) {
+          })?.content ?? null);
+    if ((delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') && content === null) {
       throw new AgentRuntimeStateCorrupt();
     }
     return { record, delivery, content };
@@ -224,10 +214,7 @@ export class AgentRuntime {
     return this.repository.listOpenRuns(limit);
   }
 
-  explanationSummary(
-    record: RunCoordinationRecord,
-    delivery: ContextDeliveryResult,
-  ): ContextExplanationSummary | null {
+  explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
     return delivery.contextPackIdentity === null
       ? null
       : this.context.explanationSummary({
@@ -277,14 +264,7 @@ export class AgentRuntime {
     try {
       const record = this.newRunRecord(input, runId);
       if (build.prepared === null) {
-        return await this.commitNoPack(
-          input.turnId,
-          record,
-          build.delivery,
-          commitDisposition,
-          startedAt,
-          deadlineMs,
-        );
+        return await this.commitNoPack(input.turnId, record, build.delivery, commitDisposition, startedAt, deadlineMs);
       }
       try {
         return this.context.commit(build.prepared, () => {
@@ -308,14 +288,7 @@ export class AgentRuntime {
           );
         }
         if (error instanceof ContextCommitRejected) {
-          return await this.commitNoPack(
-            input.turnId,
-            record,
-            this.noPackDelivery(startedAt, 'REJECTED').delivery,
-            commitDisposition,
-            startedAt,
-            deadlineMs,
-          );
+          return await this.commitNoPack(input.turnId, record, this.noPackDelivery(startedAt, 'REJECTED').delivery, commitDisposition, startedAt, deadlineMs);
         }
         throw error;
       }
@@ -363,8 +336,7 @@ export class AgentRuntime {
       return {
         prepared,
         delivery: {
-          outcome:
-            prepared.items.length === 0 ? 'EMPTY' : 'PREPARED',
+          outcome: prepared.items.length === 0 ? 'EMPTY' : 'PREPARED',
           contextPackIdentity: prepared.packIdentity,
           durationMs: Date.now() - startedAt,
           content: prepared.renderedContent,
@@ -387,10 +359,7 @@ export class AgentRuntime {
     }
   }
 
-  private noPackDelivery(
-    startedAt: number,
-    outcome: NoPackDelivery['outcome'],
-  ): { readonly prepared: null; readonly delivery: NoPackDelivery } {
+  private noPackDelivery(startedAt: number, outcome: NoPackDelivery['outcome']): { readonly prepared: null; readonly delivery: NoPackDelivery } {
     return {
       prepared: null,
       delivery: {
@@ -402,16 +371,15 @@ export class AgentRuntime {
     };
   }
 
-  private async resolveTimeout(
-    turnId: string,
-    startedAt: number,
-  ): Promise<TurnDelivery | TransientContextTimeout> {
+  private async resolveTimeout(turnId: string, startedAt: number): Promise<TurnDelivery | TransientContextTimeout> {
     const winner = await this.findRunForTurn(turnId);
-    return winner ?? {
-      transient: true,
-      outcome: 'TIMEOUT',
-      durationMs: Date.now() - startedAt,
-    };
+    return (
+      winner ?? {
+        transient: true,
+        outcome: 'TIMEOUT',
+        durationMs: Date.now() - startedAt,
+      }
+    );
   }
 
   private async commitNoPack(
@@ -435,22 +403,15 @@ export class AgentRuntime {
   }
 
   private effectiveTimeoutMs(): number {
-    return typeof this.contextTimeoutMs === 'function'
-      ? this.contextTimeoutMs()
-      : this.contextTimeoutMs;
+    return typeof this.contextTimeoutMs === 'function' ? this.contextTimeoutMs() : this.contextTimeoutMs;
   }
 
-  private assertCommitAllowed(
-    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
-  ): void {
+  private assertCommitAllowed(commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION'): void {
     const outcome = commitDisposition();
     if (outcome !== 'ALLOWED') throw new AgentRuntimeCommitRejected(outcome);
   }
 
-  private newRunRecord(
-    input: BeginTurnInput,
-    runId: string,
-  ): Omit<RunCoordinationRecord, 'runStopResult'> {
+  private newRunRecord(input: BeginTurnInput, runId: string): Omit<RunCoordinationRecord, 'runStopResult'> {
     return {
       runId,
       turnId: input.turnId,
@@ -470,20 +431,13 @@ export class AgentRuntime {
   requestRunStop(runId: string): RunStopResult {
     const result: RunStopResult = {
       outcome: 'UNSUPPORTED_BY_CONNECTOR',
-      detail:
-        "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
+      detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     };
     if (!this.repository.recordRunStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
     return result;
   }
-
 }
 
 function isUniqueConflict(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE'
-  );
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE';
 }

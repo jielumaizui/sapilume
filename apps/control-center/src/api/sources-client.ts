@@ -23,12 +23,7 @@ import {
   type SourceOrganizationResponse,
   type SourceLibraryResponse,
 } from '@sapilume/core/control-center/sources-contract';
-import {
-  ApiCommandError,
-  BrowserSessionTransport,
-  browserSessionTransport,
-  queryOf,
-} from './transport';
+import { ApiCommandError, type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
 export class SourcesClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -42,17 +37,15 @@ export class SourcesClient {
     return this.transport.enqueueCommand(
       input.target === undefined ? `source-import:${input.importRequestId}` : `source:${input.target.sourceId}`,
       async () => {
-      const form = new FormData();
-      form.append('importRequestId', input.importRequestId);
-      form.append('mode', input.mode ?? 'IMPORT_ONLY');
-      if (input.target !== undefined) {
-        form.append('sourceId', input.target.sourceId);
-        form.append('expectedSourceRevisionId', input.target.expectedSourceRevisionId);
-      }
-      form.append('file', input.file, input.file.name);
-      return SourceFileImportResponseSchema.parse(
-        await this.transport.commandForm('/api/v1/sources/files', form),
-      );
+        const form = new FormData();
+        form.append('importRequestId', input.importRequestId);
+        form.append('mode', input.mode ?? 'IMPORT_ONLY');
+        if (input.target !== undefined) {
+          form.append('sourceId', input.target.sourceId);
+          form.append('expectedSourceRevisionId', input.target.expectedSourceRevisionId);
+        }
+        form.append('file', input.file, input.file.name);
+        return SourceFileImportResponseSchema.parse(await this.transport.commandForm('/api/v1/sources/files', form));
       },
     );
   }
@@ -78,34 +71,25 @@ export class SourcesClient {
   }
 
   createSourceFolder(input: { parentFolderId: string | null; displayName: string }): Promise<SourceFolder> {
-    return this.transport.enqueueCommand('source-folders', async () => SourceFolderSchema.parse(
-      await this.transport.command('/api/v1/source-folders', input),
-    ));
+    return this.transport.enqueueCommand('source-folders', async () => SourceFolderSchema.parse(await this.transport.command('/api/v1/source-folders', input)));
   }
 
-  updateSourceFolder(input: {
-    folderId: string;
-    parentFolderId: string | null;
-    displayName: string;
-    expectedFolderRevision: number;
-  }): Promise<SourceFolder> {
+  updateSourceFolder(input: { folderId: string; parentFolderId: string | null; displayName: string; expectedFolderRevision: number }): Promise<SourceFolder> {
     const { folderId, ...command } = input;
-    return this.transport.enqueueCommand(`source-folder:${folderId}`, async () => SourceFolderSchema.parse(
-      await this.transport.command(
-        `/api/v1/source-folders/${encodeURIComponent(folderId)}`,
-        command,
-        'PATCH',
-      ),
-    ));
+    return this.transport.enqueueCommand(`source-folder:${folderId}`, async () =>
+      SourceFolderSchema.parse(await this.transport.command(`/api/v1/source-folders/${encodeURIComponent(folderId)}`, command, 'PATCH')),
+    );
   }
 
   deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): Promise<void> {
     return this.transport.enqueueCommand(`source-folder:${input.folderId}`, async () => {
-      SourceFolderDeleteResponseSchema.parse(await this.transport.command(
-        `/api/v1/source-folders/${encodeURIComponent(input.folderId)}`,
-        { expectedFolderRevision: input.expectedFolderRevision },
-        'DELETE',
-      ));
+      SourceFolderDeleteResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/source-folders/${encodeURIComponent(input.folderId)}`,
+          { expectedFolderRevision: input.expectedFolderRevision },
+          'DELETE',
+        ),
+      );
     });
   }
 
@@ -116,13 +100,9 @@ export class SourcesClient {
     expectedOrganizationRevision: number;
   }): Promise<SourceOrganizationResponse> {
     const { sourceId, ...command } = input;
-    return this.transport.enqueueCommand(`source:${sourceId}`, async () => SourceOrganizationResponseSchema.parse(
-      await this.transport.command(
-        `/api/v1/sources/${encodeURIComponent(sourceId)}/organization`,
-        command,
-        'PATCH',
-      ),
-    ));
+    return this.transport.enqueueCommand(`source:${sourceId}`, async () =>
+      SourceOrganizationResponseSchema.parse(await this.transport.command(`/api/v1/sources/${encodeURIComponent(sourceId)}/organization`, command, 'PATCH')),
+    );
   }
 
   sourceDetail(
@@ -134,44 +114,34 @@ export class SourcesClient {
     } = {},
     signal?: AbortSignal,
   ): Promise<SourceDetailResponse> {
-    return this.transport.read(
-      SourceDetailResponseSchema,
-      `/api/v1/sources/${encodeURIComponent(sourceId)}`,
-      queryOf(input),
-      signal,
-    );
+    return this.transport.read(SourceDetailResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}`, queryOf(input), signal);
   }
 
-  sourceDeleteStatus(
-    sourceId: string,
-    signal?: AbortSignal,
-  ): Promise<SourceDeleteOperationResponse | null> {
-    return this.transport.read(
-      SourceDeleteOperationResponseSchema,
-      `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-status`,
-      undefined,
-      signal,
-    ).catch((error: unknown) => {
-      if (error instanceof ApiCommandError && error.status === 404) return null;
-      throw error;
-    });
+  sourceDeleteStatus(sourceId: string, signal?: AbortSignal): Promise<SourceDeleteOperationResponse | null> {
+    return this.transport
+      .read(SourceDeleteOperationResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-status`, undefined, signal)
+      .catch((error: unknown) => {
+        if (error instanceof ApiCommandError && error.status === 404) return null;
+        throw error;
+      });
   }
 
-  sourceDeletePreview(input: { sourceId: string } & (
-    | { mode: 'DELETE_SOURCE_KEEP_COGNITION'; expectedSourceGeneration: number }
-    | {
-        mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS';
-        expectedSourceGeneration: number;
-        requestId: string;
-      }
-  )): Promise<SourceDeletePreviewResponse> {
+  sourceDeletePreview(
+    input: { sourceId: string } & (
+      | { mode: 'DELETE_SOURCE_KEEP_COGNITION'; expectedSourceGeneration: number }
+      | {
+          mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS';
+          expectedSourceGeneration: number;
+          requestId: string;
+        }
+    ),
+  ): Promise<SourceDeletePreviewResponse> {
     const { sourceId, ...command } = input;
-    return this.transport.enqueueCommand(`source:${sourceId}`, async () => SourceDeletePreviewResponseSchema.parse(
-      await this.transport.command(
-        `/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`,
-        SourceDeletePreviewCommandSchema.parse(command),
+    return this.transport.enqueueCommand(`source:${sourceId}`, async () =>
+      SourceDeletePreviewResponseSchema.parse(
+        await this.transport.command(`/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`, SourceDeletePreviewCommandSchema.parse(command)),
       ),
-    ));
+    );
   }
 
   sourceDeletePreviewItems(input: {
@@ -186,10 +156,12 @@ export class SourcesClient {
     );
   }
 
-  deleteSource(input: { sourceId: string } & (
-    | { mode: 'DELETE_SOURCE_KEEP_COGNITION'; expectedSourceGeneration: number }
-    | { mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'; previewId: string }
-  )): Promise<SourceDeleteResponse> {
+  deleteSource(
+    input: { sourceId: string } & (
+      | { mode: 'DELETE_SOURCE_KEEP_COGNITION'; expectedSourceGeneration: number }
+      | { mode: 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'; previewId: string }
+    ),
+  ): Promise<SourceDeleteResponse> {
     const { sourceId, ...command } = input;
     return this.transport.enqueueCommand(`source:${sourceId}`, async () =>
       SourceDeleteResponseSchema.parse(
@@ -205,18 +177,12 @@ export class SourcesClient {
     );
   }
 
-  retrySourceDelete(input: {
-    operationId: string;
-    expectedDeletionGeneration: number;
-  }): Promise<SourceDeleteOperationResponse> {
+  retrySourceDelete(input: { operationId: string; expectedDeletionGeneration: number }): Promise<SourceDeleteOperationResponse> {
     return this.transport.enqueueCommand(`source-deletion:${input.operationId}`, async () =>
       SourceDeleteOperationResponseSchema.parse(
-        await this.transport.command(
-          `/api/v1/source-deletions/${encodeURIComponent(input.operationId)}/retry`,
-          {
-            expectedDeletionGeneration: input.expectedDeletionGeneration,
-          },
-        ),
+        await this.transport.command(`/api/v1/source-deletions/${encodeURIComponent(input.operationId)}/retry`, {
+          expectedDeletionGeneration: input.expectedDeletionGeneration,
+        }),
       ),
     );
   }
