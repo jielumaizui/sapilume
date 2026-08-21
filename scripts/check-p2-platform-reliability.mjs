@@ -74,26 +74,32 @@ requireText(reusable, 'persist-credentials: false', 'checkout credentials must n
 if (reusable.indexOf('- name: Create isolated runner roots') >= reusable.indexOf('- name: Checkout exact event commit')) {
   fail('isolated profile roots must exist before checkout consumes the job environment');
 }
+const stepsOffset = reusable.indexOf('    steps:');
+if (stepsOffset < 0 || reusable.slice(0, stepsOffset).includes('${{ runner.')) {
+  fail('runner context must not be evaluated before a runner starts');
+}
 requireText(reusable, 'retention-days: 1', 'remote receipts must expire after one day');
 requireText(reusable, 'if-no-files-found: error', 'missing remote receipt must fail');
 requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}', 'remote receipt artifact is not bound to the exact event commit');
 requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
 requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
-for (const variable of [
-  'SAPILUME_DATA_DIR',
-  'CODEX_HOME',
-  'CLAUDE_CONFIG_DIR',
-  'OPENCODE_CONFIG_DIR',
-  'HERMES_HOME',
-  'CLINE_HOME',
-  'OPENCLAW_STATE_DIR',
-  'OPENCLAW_CONFIG_PATH',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'NPM_CONFIG_USERCONFIG',
-])
-  requireText(reusable, `${variable}: $` + '{{ runner.temp }}', `${variable} escaped runner.temp`);
+for (const [variable, relativePath] of Object.entries({
+  SAPILUME_DATA_DIR: 'sapilume-data',
+  CODEX_HOME: 'sapilume-codex',
+  CLAUDE_CONFIG_DIR: 'sapilume-claude',
+  OPENCODE_CONFIG_DIR: 'sapilume-opencode',
+  HERMES_HOME: 'sapilume-hermes',
+  CLINE_HOME: 'sapilume-cline',
+  OPENCLAW_STATE_DIR: 'sapilume-openclaw',
+  OPENCLAW_CONFIG_PATH: 'sapilume-openclaw/openclaw.json',
+  USERPROFILE: 'sapilume-user-profile',
+  APPDATA: 'sapilume-user-profile/AppData/Roaming',
+  LOCALAPPDATA: 'sapilume-user-profile/AppData/Local',
+  NPM_CONFIG_USERCONFIG: 'sapilume-user-profile/npmrc',
+})) {
+  requireText(reusable, `${variable} = Join-Path $env:RUNNER_TEMP '${relativePath}'`, `${variable} escaped runner.temp`);
+}
+requireText(reusable, '$env:GITHUB_ENV', 'isolated runner environment is not published to later steps');
 
 for (const match of reusable.matchAll(/^\s*uses:\s*([^\s#]+)/gmu)) {
   const action = match[1];

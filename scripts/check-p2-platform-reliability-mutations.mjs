@@ -10,6 +10,24 @@ const MUTATIONS = [
   ['long receipt retention', '.github/workflows/p2-windows-reusable.yml', 'retention-days: 1', 'retention-days: 30'],
   ['write workflow permission', '.github/workflows/p2-windows-reusable.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: write'],
   [
+    'premature runner context',
+    '.github/workflows/p2-windows-reusable.yml',
+    "      SAPILUME_ALLOW_WINDOWS_CI: '1'",
+    '      SAPILUME_ALLOW_WINDOWS_CI: ${{ runner.temp }}',
+  ],
+  [
+    'runner root escape',
+    '.github/workflows/p2-windows-reusable.yml',
+    "SAPILUME_DATA_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-data'",
+    "SAPILUME_DATA_DIR = Join-Path $env:USERPROFILE 'sapilume-data'",
+  ],
+  [
+    'runner environment publication omitted',
+    '.github/workflows/p2-windows-reusable.yml',
+    '            "$($entry.Key)=$($entry.Value)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append\n',
+    '',
+  ],
+  [
     'repository secret reference',
     '.github/workflows/p2-windows-reusable.yml',
     "      SAPILUME_ALLOW_WINDOWS_CI: '1'",

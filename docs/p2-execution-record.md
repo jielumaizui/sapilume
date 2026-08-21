@@ -2,7 +2,17 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED / P2_06I_WINDOWS_VALIDATION_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+
+## 2026-08-22：P2-06I 首次发布前置验证回退 H 根修
+
+用户明确授权配置私有 GitHub 产品仓、推送产品代码并执行 remote Windows CI；蓝图、release/package、production key、当前用户数据与环境均不在本次发布范围。首次发布把产品提交 `fad01579df50bbd44578d9c92b72fc4f20ea2b50` 推送到 `jielumaizui/sapilume` 的 `main`，仓库保持 private、无 license，Actions 采用只读 token、完整 SHA action pin、1 天日志/产物保留。GitHub Free 的 private repository 对 ruleset 与传统 branch protection 均返回升级要求，因此没有把不可用保护伪记为已配置。
+
+首次 push 触发的 run `32517816502`（`https://github.com/jielumaizui/sapilume/actions/runs/32517816502`）在创建任何 job 前被 workflow parser 拒绝，七个 caller 的手动 dispatch 也返回同一完整分母：reusable workflow 的 12 个 job-level environment expression 使用了尚未存在的 `runner.temp` context。因为没有 job、Windows runner 或 cell artifact，这不是可被 `WINDOWS_REMOTE_CELL_RECEIPT_V1` 表达的 Windows cell finding，不能伪造 job/runner receipt 填入 I evidence。
+
+共同根因只在唯一 `.github/workflows/p2-windows-reusable.yml` 修复：job environment 仅保留常量 opt-in；首个 PowerShell step 从真实 `$env:RUNNER_TEMP` 构造 12 个隔离 root/value，在同一进程创建目录并写入 `$GITHUB_ENV` 供后续 steps 使用。没有 PATH/profile fallback、第二 workflow owner、兼容 wrapper 或 retry。静态 owner 同步拒绝 runner 启动前的 context、任一 root escape 与缺失 environment publication；mutation denominator 从 16 增至 19，`19/19` 全杀死。官方 `actionlint` 对 reusable workflow 与七个 callers 全部通过。随后重新运行同一锁定 Node `24.19.0` / pnpm `10.30.3` 的唯一 `check:p2-06-local`，不缩 corpus、不跳过 Windows-only 明示边界、不复用失败 run 冒充重测。
+
+本节是发布前置失败的不可改写事实；修复提交和下一次 remote 结果在同提交完成后继续绑定。P2-06I 的 14 个 Windows cells 在取得新 run/job/artifact receipts 前仍全部 `PENDING`，物理 Windows 仍需第二次独立授权，不由 GitHub CI 代签。
 
 ## P2-06H：Local full audit and closure
 

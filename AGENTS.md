@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06H local full audit and closure 已完成本地实现、唯一完整总门与二次逆向审核。当前 standing：`P2_06H_LOCAL_FULL_AUDIT_LOCAL_VERIFIED / P2_06I_WINDOWS_VALIDATION_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。H 已将 Windows workflow/toolchain/gate、前台调度、SQLite prepared-statement ownership、read-model convergence 与失效 mutation 收敛到 canonical owners；Project/SCC/GET repair/live legacy/large-file 分母均为零。P2-06B 的 Windows x64/ARM64 remote 与真实 Windows 证据统一进入 I，尚未执行。当前六个公开 native adapter继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner；`AgentTypeId` 与 registry 保持开放，未来新增 Agent 必须同一纵切交付真实 adapter、原始 history owner、版本/平台证据和完整 contract tests。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover、release 与 push 仍未执行，仍是独立边界。
+> 当前活动状态：P2-06H local full audit and closure 已完成本地实现、唯一完整总门与二次逆向审核；P2-06I 已进入 GitHub remote Windows validation loop。当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。首次 GitHub parser failure 已回到唯一 reusable workflow 根修并重跑 H 总门；14 个 same-commit Windows remote cells 在取得新 run/job/artifact receipts 前仍为 pending，物理 Windows 保持第二次授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；GitHub 私有产品仓配置与 remote CI publication 已获本轮授权，production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 ## 权威输入
 
@@ -28,7 +28,7 @@
 - 原始历史按 Agent、native session 和 range 分别解析并优先使用；只有确实找不到原始记录时才能提出压缩候选，必须先明确通知具体 Agent/范围和保真度并取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
 - 不下载或创建本地 Windows VM；必须写 Win10/11 × x64/ARM64 真实平台实现并接 remote CI，真实 Windows 验收独立 pending。P2 只用 test keys 验证包签名协议，不生成 production 私钥。
-- 授权边界：不读取真实用户内容，不触碰当前用户任何 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，不迁移 Obsidian，不 cutover、release 或 push；触及上述对象前必须报告精确对象并取得单独明确授权。
+- 授权边界：本轮只授权 GitHub 私有产品仓设置、产品 push 与 remote Windows CI；不读取真实用户内容，不触碰当前用户任何 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，不迁移 Obsidian，不 cutover 或 release。触及物理 Windows 或其余对象前必须报告精确对象并取得单独明确授权。
 - 实际 test-data reset 也不在 G3 一般授权内：必须先报告精确 realpath、文件/字节/hash、恢复副本和 plan digest，再取得单独批准。
 
 ## F0/F1 历史边界（已闭合，只作回归参照）

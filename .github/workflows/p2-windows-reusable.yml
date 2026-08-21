@@ -22,26 +22,32 @@ jobs:
     timeout-minutes: 90
     env:
       SAPILUME_ALLOW_WINDOWS_CI: '1'
-      SAPILUME_DATA_DIR: ${{ runner.temp }}/sapilume-data
-      CODEX_HOME: ${{ runner.temp }}/sapilume-codex
-      CLAUDE_CONFIG_DIR: ${{ runner.temp }}/sapilume-claude
-      OPENCODE_CONFIG_DIR: ${{ runner.temp }}/sapilume-opencode
-      HERMES_HOME: ${{ runner.temp }}/sapilume-hermes
-      CLINE_HOME: ${{ runner.temp }}/sapilume-cline
-      OPENCLAW_STATE_DIR: ${{ runner.temp }}/sapilume-openclaw
-      OPENCLAW_CONFIG_PATH: ${{ runner.temp }}/sapilume-openclaw/openclaw.json
-      USERPROFILE: ${{ runner.temp }}/sapilume-user-profile
-      APPDATA: ${{ runner.temp }}/sapilume-user-profile/AppData/Roaming
-      LOCALAPPDATA: ${{ runner.temp }}/sapilume-user-profile/AppData/Local
-      NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/sapilume-user-profile/npmrc
     steps:
       - name: Create isolated runner roots
         shell: pwsh
         run: |
+          $environment = [ordered]@{
+            SAPILUME_DATA_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-data'
+            CODEX_HOME = Join-Path $env:RUNNER_TEMP 'sapilume-codex'
+            CLAUDE_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-claude'
+            OPENCODE_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-opencode'
+            HERMES_HOME = Join-Path $env:RUNNER_TEMP 'sapilume-hermes'
+            CLINE_HOME = Join-Path $env:RUNNER_TEMP 'sapilume-cline'
+            OPENCLAW_STATE_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-openclaw'
+            OPENCLAW_CONFIG_PATH = Join-Path $env:RUNNER_TEMP 'sapilume-openclaw/openclaw.json'
+            USERPROFILE = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile'
+            APPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Roaming'
+            LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Local'
+            NPM_CONFIG_USERCONFIG = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/npmrc'
+          }
+          foreach ($entry in $environment.GetEnumerator()) {
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            "$($entry.Key)=$($entry.Value)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
           @(
-            $env:SAPILUME_DATA_DIR, $env:CODEX_HOME, $env:CLAUDE_CONFIG_DIR,
-            $env:OPENCODE_CONFIG_DIR, $env:HERMES_HOME, $env:CLINE_HOME,
-            $env:OPENCLAW_STATE_DIR, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA
+            $environment.SAPILUME_DATA_DIR, $environment.CODEX_HOME, $environment.CLAUDE_CONFIG_DIR,
+            $environment.OPENCODE_CONFIG_DIR, $environment.HERMES_HOME, $environment.CLINE_HOME,
+            $environment.OPENCLAW_STATE_DIR, $environment.USERPROFILE, $environment.APPDATA, $environment.LOCALAPPDATA
           ) | ForEach-Object { New-Item -ItemType Directory -Path $_ -Force | Out-Null }
       - name: Checkout exact event commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # releases/v4
