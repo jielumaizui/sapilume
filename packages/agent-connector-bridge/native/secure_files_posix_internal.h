@@ -42,7 +42,8 @@ bool open_directory(napi_env env, const std::string& path, bool create, FileDesc
 bool open_parent(napi_env env, const std::string& path, FileDescriptor* parent, std::string* leaf);
 bool bigint_argument(napi_env env, napi_value value, uint64_t* output);
 bool bool_argument(napi_env env, napi_value value, bool* output);
-bool leaf_name(const std::string& leaf);
+bool expected_regular_identity(napi_env env, const struct stat& status, napi_value dev, napi_value ino, napi_value size,
+                               napi_value mtime, const std::string& path);
 
 } // namespace sapilume::secure_files
 

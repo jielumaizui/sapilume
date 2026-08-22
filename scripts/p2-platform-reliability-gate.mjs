@@ -13,6 +13,7 @@ const PLATFORM_TESTS = [
   'scripts/node-toolchain-archive.test.mjs',
   'scripts/bootstrap-node-toolchain.test.mjs',
   'scripts/run-locked-pnpm.test.mjs',
+  'scripts/install-p2-windows-agent.test.mjs',
   'scripts/check-node-runtime-version.test.mjs',
 ];
 

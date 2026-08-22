@@ -4,6 +4,9 @@ import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { residentBytes } from './process-memory.js';
+
+export { residentBytes } from './process-memory.js';
 
 export const percentile = (values: readonly number[], fraction: number): number => {
   const sorted = [...values].sort((left, right) => left - right);
@@ -220,21 +223,6 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
     await terminateFailedStartup(child);
     throw error;
   }
-}
-
-export async function residentBytes(pid: number): Promise<number> {
-  const output = await new Promise<string>((resolve, reject) => {
-    const ps = spawn('/bin/ps', ['-o', 'rss=', '-p', String(pid)], { stdio: ['ignore', 'pipe', 'pipe'] });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    ps.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    ps.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    ps.once('error', reject);
-    ps.once('exit', (code) => (code === 0 ? resolve(Buffer.concat(stdout).toString('utf8')) : reject(new Error(Buffer.concat(stderr).toString('utf8')))));
-  });
-  const kib = Number(output.trim());
-  if (!Number.isFinite(kib)) throw new Error(`invalid Core RSS sample: ${output}`);
-  return kib * 1024;
 }
 
 export interface Metrics {

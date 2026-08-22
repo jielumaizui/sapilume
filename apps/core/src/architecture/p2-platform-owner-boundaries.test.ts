@@ -100,6 +100,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const windowsNative = productionFiles(join(repositoryRoot, 'packages/agent-connector-bridge/native'))
       .map((path) => readFileSync(path, 'utf8'))
       .join('\n');
+    const windowsTaskContract = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files_windows_task_internal.h'), 'utf8');
     const windowsNativeBoundaryFiles = platformSources
       .filter((path) => /Cred(Read|Write|Delete)W|ITaskService|taskschd\.h/u.test(readFileSync(path, 'utf8')))
       .map((path) => relative(repositoryRoot, path))
@@ -124,7 +125,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsService).toContain('replaceWindowsCoreTaskIfExact');
     expect(windowsService).toContain('await this.restartTask(task)');
     expect(windowsNative).toContain('TASK_CREATE : TASK_CREATE_OR_UPDATE');
-    expect(windowsNative).toContain('Sapilume.CoreTask.Mutation');
+    expect(windowsTaskContract).toContain('Sapilume.CoreTask.Mutation');
     expect(windowsNative).toContain('Sapilume.CredentialManager.Mutation');
     expect(windowsNative).toContain('put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)');
     expect(windowsNative).toContain('put_ExecutionTimeLimit(execution_time_limit.get())');

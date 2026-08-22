@@ -4,6 +4,20 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-22：Windows 静态审计 26 项一次性根修
+
+输入报告为桌面 `sapilume-windows-audit-08f811a0-20260822-2039(1).md`，源码身份绑定远端红灯基线 `08f811a0c7f4a62dc175bee377b4b97ae461da54`。先冻结报告的 26 项分母，再以当前九格裁决复核：`WIN-AUDIT-015` 所针对的旧七 caller `push.paths` 拓扑已经由产品 `d314ee8b340929428eeda2631905f0d083393ee0` 的唯一 orchestrator、2 个 shared preflight 与 7 个 x64 suites 机器依赖整体取代，不能把旧 14-cell 分母恢复为修复；其余 25 项均进入同一有界根修批次，没有用跳过测试、放宽断言、retry 或 fallback 消除红灯。
+
+代码收敛为七组 canonical owner：Windows native 公共头/include 顺序与重复符号归零；stable launcher 的文件和目录 durability 统一由已持有的 native `ProcessDirectoryLock` owner 执行，Windows regular/directory handle 使用可写 access、共享删除并对 flush 失败 fail closed；migration 输入先正规化换行并由 `.gitattributes` 固定 SQL LF；`.cmd`/`.ps1` Agent shim 与门禁 pnpm 启动均走显式平台调用合同；测试 probe、host fixture、LaunchAgent 守卫、junction、Windows RSS、Cline/OpenClaw Windows integration 与 E2E 清理补齐；锁 owner 绑定 PID 创建身份，COM 查询失败保持失败；所有需要 no-follow 的 Core 文件读取改走 native root-anchored handle owner，OpenClaw realpath 比较和便携扩展名使用 Windows 等价语义。
+
+CI 信任链删除下载后直接执行的 PowerShell owner。五个 npm Agent CLI 固定到 exact URL、字节数与 SHA-512 integrity，Hermes 固定 commit、脚本字节数与 SHA-256；下载在接收过程中以预钉字节数为硬上界并在执行前验完整 digest，安装和 native rebuild 只使用已发布校验的 Node/pnpm/headers owner。Windows 临时目录清理采用有界重试且失败保留精确路径和错误，不再吞掉孤儿 staging。
+
+聚焦反证已经覆盖 native 静态合同、migration CRLF、CLI shim、下载上界/摘要、PID reuse、stable launcher、native no-follow、Source hardlink 分类、Windows RSS、六 Agent/bridge 相关单元与 integration；platform mutation 分母同步扩展。上述都是本地代码证据，不能代替真实 Windows 编译、9 个 remote cells 或 x64 物理机验收；本批次未 push、未执行 Windows-real、未建 tag/release、未触碰真实用户环境。
+
+2026-08-23 本地收口保持原测试分母。首次锁定 `check:p2-06-local` 已通过 source/format、build/typecheck、普通测试与 coverage，随后只因本批次改动的 3 个关键 owner SHA-256 alternate evidence 尚未同步而停止；同步摘要后，48 个关键 owner focused gate 全部通过。为避免再次重复约 8.2 分钟 Chromium E2E 与约 24 分钟完整 performance，后续在同一工作树、同一 Node `24.19.0` / pnpm `10.30.3` 工具链按总门原顺序续跑分项：Chromium E2E `68/68`；完整 performance 含 SAPBK02 2 GiB/8 GiB、300k Sources、32 并发 quote、10k cascade、Context、250k owner work、200k Hive、正式 Web 四页与 P2 各子域全部通过；portable、lifecycle、restore、package、diagnostics 均退出 `0`，各自 adverse mutation 为 `6/6`、lifecycle owner tests `39/39`、`11/11`、`18/18`、`27/27`；platform contract `28/28`、platform mutations `41/41`；global adverse behavior `132` 个可执行文件与 global mutations `236/236` 全部通过。`format:check`、`git diff --check` 同样通过。
+
+上述证据是同一代码工作树的完整分项闭合，但没有伪记为一次新的 `check:p2-06-local` 单进程退出 `0`：摘要同步后的总入口没有从头重跑。后续应在不缩分母的前提下让总门以源码/工具链/产物 digest 绑定可复用 build 与子门 receipt；修复循环只跑受影响 focused gate，发布候选只在 digest 未漂移时聚合既有分项 receipt。真实 Windows 仍必须由新九格 remote 拓扑先跑 2 个 shared x64/ARM64 preflight，通过后才展开 7 个 x64 suite。
+
 ## 2026-08-22：P2-06I 首次发布前置验证回退 H 根修
 
 用户明确授权配置私有 GitHub 产品仓、推送产品代码并执行 remote Windows CI；蓝图、release/package、production key、当前用户数据与环境均不在本次发布范围。首次发布把产品提交 `fad01579df50bbd44578d9c92b72fc4f20ea2b50` 推送到 `jielumaizui/sapilume` 的 `main`，仓库保持 private、无 license，Actions 采用只读 token、完整 SHA action pin、1 天日志/产物保留。GitHub Free 的 private repository 对 ruleset 与传统 branch protection 均返回升级要求，因此没有把不可用保护伪记为已配置。

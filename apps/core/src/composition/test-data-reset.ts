@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import { fsyncDirectory } from './fs-target-discipline.js';
 
 export class ResetTestDataRefused extends Error {
   constructor(
@@ -137,15 +138,6 @@ export function planTestDataReset(input: { dataDir: string; defaultProductionDat
     createSchemaFamily: 'sapilume-global-v1' as const,
   };
   return { ...planWithoutDigest, planDigest: digestPlan(planWithoutDigest) };
-}
-
-function fsyncDirectory(path: string): void {
-  const fd = openSync(path, 'r');
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 export function executeTestDataReset(input: { dataDir: string; planDigest: string; defaultProductionDataDir: string; migrationsDir: string }): {

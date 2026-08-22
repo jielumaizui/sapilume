@@ -131,6 +131,20 @@ function seedNativeOwners(database: SqliteDatabase): void {
 }
 
 describe('portable restore schema migration', () => {
+  it('treats CRLF checkout bytes as the same canonical migration family', () => {
+    const migrations = temporaryDirectory();
+    for (const name of readdirSync(defaultMigrationsDir)) {
+      const canonical = readFileSync(join(defaultMigrationsDir, name), 'utf8').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      writeFileSync(join(migrations, name), canonical.replaceAll('\n', '\r\n'));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(31);
+    expect(runMigrations(database, migrations)).toEqual([]);
+    expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
+    expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
+  });
+
   it('preserves every rebuilt native owner and enables portable provenance without fake operations', () => {
     const migrations = migrationDirectoryThrough(30);
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));

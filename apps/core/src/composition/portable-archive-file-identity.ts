@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { openRegularFileNoFollow } from '../platform/open-regular-file-no-follow.js';
 
 const SCHEMA = 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1';
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -142,9 +142,9 @@ export async function inspectPortableArchiveFile<T>(input: {
   if (!terminal.isFile() || terminal.isSymbolicLink()) invalid();
   const canonicalPath = realpathSync.native(requested);
   const canonicalPathSha256 = portableArchiveCanonicalPathSha256(canonicalPath, targetPlatform);
-  const handle = await open(canonicalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const handle = openRegularFileNoFollow(canonicalPath, false);
   try {
-    const before = await handle.stat({ bigint: true });
+    const before = await handle.statBigInt();
     if (!before.isFile() || before.isSymbolicLink()) invalid();
     const prefix = {
       schema: SCHEMA,
@@ -181,7 +181,7 @@ export async function inspectPortableArchiveFile<T>(input: {
     })();
     const result = await input.consume(chunks);
     if (!completed || position !== before.size) invalid();
-    const after = await handle.stat({ bigint: true });
+    const after = await handle.statBigInt();
     if (!sameStat(before, after)) invalid();
     const identity = parsePortableArchiveFileIdentity({ ...prefix, archiveSha256: hash.digest('hex') });
     if (input.expectedIdentity !== undefined && !sameIdentity(identity, input.expectedIdentity)) invalid();

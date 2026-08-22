@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { cliProcessInvocation, windowsCliNotFound } from './cli-process-invocation.js';
 
 export type CliVersionRunner = (input: {
   readonly executable: string;
@@ -9,17 +10,19 @@ export type CliVersionRunner = (input: {
 /** One bounded process mechanism for every adapter's documented read-only version command. */
 export const processCliVersionRunner: CliVersionRunner = (input) =>
   new Promise((resolveRun) => {
+    const invocation = cliProcessInvocation({ executable: input.executable, args: ['--version'], environment: input.environment });
     execFile(
-      input.executable,
-      ['--version'],
+      invocation.executable,
+      invocation.args,
       {
         timeout: input.timeoutMs,
         windowsHide: true,
-        env: input.environment,
+        env: invocation.env,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (error) {
-          resolveRun((error as NodeJS.ErrnoException).code === 'ENOENT' ? { output: null, error: null } : { output: null, error: error.message });
+          const absent = (error as NodeJS.ErrnoException).code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr);
+          resolveRun(absent ? { output: null, error: null } : { output: null, error: error.message });
           return;
         }
         resolveRun({ output: stdout, error: null });

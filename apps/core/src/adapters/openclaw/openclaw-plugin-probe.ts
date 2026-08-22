@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
@@ -26,8 +27,15 @@ function optionalFile(path: string, maxBytes: number): string | null {
   }
 }
 
-function exactPath(value: unknown, expected: string): boolean {
-  return typeof value === 'string' && resolve(value) === resolve(expected);
+function exactPath(value: unknown, expected: string, platform: NodeJS.Platform): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const actualPath = realpathSync.native(resolve(value));
+    const expectedPath = realpathSync.native(resolve(expected));
+    return platform === 'win32' ? actualPath.toLowerCase() === expectedPath.toLowerCase() : actualPath === expectedPath;
+  } catch {
+    return false;
+  }
 }
 
 /** Combines exact Sapilume-owned files with the public OpenClaw inspect result. */
@@ -39,6 +47,7 @@ export class FileOpenClawPluginProbe implements OpenClawPluginProbe {
       readonly environment?: NodeJS.ProcessEnv;
       readonly timeoutMs?: number;
       readonly runner?: OpenClawCommandRunner;
+      readonly platform?: NodeJS.Platform;
     } = {},
   ) {}
   async probeOpenClawPlugin(): Promise<OpenClawPluginStatus> {
@@ -75,7 +84,12 @@ export class FileOpenClawPluginProbe implements OpenClawPluginProbe {
         return { configured: false, definitionDigest: null, error: 'OpenClaw plugin inspect output is incomplete' };
       const pluginRecord = plugin as Record<string, unknown>;
       const installRecord = install as Record<string, unknown>;
-      if (pluginRecord['id'] !== OPENCLAW_PLUGIN_ID || !exactPath(pluginRecord['rootDir'], root) || !exactPath(installRecord['installPath'], root))
+      const platform = this.options.platform ?? process.platform;
+      if (
+        pluginRecord['id'] !== OPENCLAW_PLUGIN_ID ||
+        !exactPath(pluginRecord['rootDir'], root, platform) ||
+        !exactPath(installRecord['installPath'], root, platform)
+      )
         return {
           configured: false,
           definitionDigest: null,

@@ -25,9 +25,9 @@ export function createP2GateRuntime(input) {
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   if (input.requireNativeHeaders === true) requireLockedNativeHeaders(input.errorCode);
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
-  const checked = (...argumentsList) => {
-    const result = spawnSync(nodeExecutable, argumentsList, {
-      cwd: input.repositoryRoot,
+  const run = (argumentsList, options = {}) =>
+    spawnSync(nodeExecutable, argumentsList, {
+      cwd: options.cwd ?? input.repositoryRoot,
       env: {
         ...process.env,
         PATH: prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? ''),
@@ -40,8 +40,12 @@ export function createP2GateRuntime(input) {
         COREPACK_HOME: '',
         ...input.env,
       },
-      stdio: 'inherit',
+      stdio: options.stdio ?? 'inherit',
+      ...(options.encoding === undefined ? {} : { encoding: options.encoding }),
+      ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer }),
     });
+  const checked = (...argumentsList) => {
+    const result = run(argumentsList);
     if (result.error !== undefined) fail(input.errorCode, result.error.message);
     return result.status === 0;
   };
@@ -49,5 +53,6 @@ export function createP2GateRuntime(input) {
     checked,
     nodeExecutable,
     pnpm: (...argumentsList) => checked(pnpmEntrypoint, ...argumentsList),
+    pnpmResult: (argumentsList, options) => run([pnpmEntrypoint, ...argumentsList], options),
   });
 }

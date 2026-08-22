@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +29,7 @@ import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-le
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { InMemorySecureCredentialStore } from '../src/platform/platform-adapter.js';
+import { childProcessesByCommandFragment } from './process-memory.js';
 
 const NORMAL_WARMUPS = 3;
 const NORMAL_SAMPLES = 30;
@@ -61,15 +61,7 @@ function requireCommitted(result: TurnDelivery | TransientContextTimeout): TurnD
 }
 
 function childProcesses(): Array<{ pid: number; rssBytes: number }> {
-  const result = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(result.stderr || 'ps failed');
-  return result.stdout.split('\n').flatMap((line) => {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/u);
-    if (match === null || Number(match[2]) !== process.pid || !match[4]!.includes('context-worker-entry.js')) {
-      return [];
-    }
-    return [{ pid: Number(match[1]), rssBytes: Number(match[3]) * 1024 }];
-  });
+  return childProcessesByCommandFragment(process.pid, 'context-worker-entry.js');
 }
 
 async function waitForExit(pids: readonly number[]): Promise<void> {

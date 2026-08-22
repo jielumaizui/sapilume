@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { readdirSync, realpathSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createP2GateRuntime } from './p2-gate-runtime.mjs';
 
 const repoRoot = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_BEHAVIOR_GATE_FAILED', repositoryRoot: repoRoot });
 // This gate intentionally launches real child processes in several suites. A
 // bounded worker pool keeps those process-level timeout contracts meaningful
 // instead of letting host CPU oversubscription manufacture probe failures.
@@ -127,13 +127,7 @@ const suites = [
 ];
 
 for (const [workspace, paths] of suites) {
-  const result = spawnSync(pnpm, ['--filter', workspace, 'exec', 'vitest', 'run', '--maxWorkers', maxWorkers, ...paths], {
-    cwd: repoRoot,
-    env: { ...process.env, CI: '1' },
-    stdio: 'inherit',
-  });
-  if (result.error !== undefined) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (!runtime.pnpm('--filter', workspace, 'exec', 'vitest', 'run', '--maxWorkers', maxWorkers, ...paths)) process.exit(1);
 }
 
 const fileCount = suites.reduce((count, [, paths]) => count + paths.length, 0);

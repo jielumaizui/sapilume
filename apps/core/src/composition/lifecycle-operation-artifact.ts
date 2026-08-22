@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   directoryIdentity,
@@ -346,7 +347,7 @@ function readEntryBytes(path: string, expected: ManifestEntry): Buffer {
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size !== BigInt(expected.bytes)) {
     throw invalid('action state is not the expected regular file');
   }
-  const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const descriptor = openRegularFileNoFollowSync(path);
   try {
     const opened = fstatSync(descriptor, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
@@ -361,7 +362,6 @@ function readEntryBytes(path: string, expected: ManifestEntry): Buffer {
     closeSync(descriptor);
   }
 }
-
 /** Publishes the one immutable, manifest-last artifact owned by an operation. */
 export function publishLifecycleOperationArtifact(input: {
   readonly operationId: string;

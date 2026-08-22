@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { walkArtifactFilesV1WithOpen } from './artifact-tree-base.js';
 import { parseArtifactPathV1, rootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
@@ -20,10 +20,17 @@ export class StableLauncherArtifactInvalid extends Error {
 
 const invalid = (detail: string): StableLauncherArtifactInvalid => new StableLauncherArtifactInvalid(detail);
 
+function openBootstrapRegularFile(path: string): number {
+  return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+}
+
 function hashRegularFile(path: string): string {
   const before = lstatSync(path, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n) throw invalid('artifact is not a single-link regular file');
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  // Native code cannot be loaded until this initial executable-generation
+  // attestation succeeds. Owner-only roots plus descriptor identity are the
+  // bootstrap boundary; post-bootstrap Core opens use the native reparse guard.
+  const descriptor = openBootstrapRegularFile(path);
   const hash = createHash('sha256');
   try {
     const opened = fstatSync(descriptor, { bigint: true });
@@ -83,11 +90,14 @@ export function attestStableLaunchArtifacts(input: {
   if (realpathSync.native(process.execPath) !== realpathSync.native(runtimeExecutable)) {
     throw invalid('stable launcher is not running from the stored runtime');
   }
-  const runtimeFiles = walkArtifactFilesV1({
-    root: runtime.root,
-    invalid,
-    executablePaths: new Set([runtimeEntry.pathComparisonKey]),
-  });
+  const runtimeFiles = walkArtifactFilesV1WithOpen(
+    {
+      root: runtime.root,
+      invalid,
+      executablePaths: new Set([runtimeEntry.pathComparisonKey]),
+    },
+    openBootstrapRegularFile,
+  );
   const runtimeContract = stableRuntimeContract({
     nodeVersion: runtime.nodeVersion,
     platform: runtime.platform,
@@ -119,10 +129,7 @@ export function attestStableLaunchArtifacts(input: {
   ) {
     throw invalid('Core entrypoint and UI root collide');
   }
-  const executableFiles = walkArtifactFilesV1({
-    root: input.pair.executableRoot,
-    invalid,
-  });
+  const executableFiles = walkArtifactFilesV1WithOpen({ root: input.pair.executableRoot, invalid }, openBootstrapRegularFile);
   const executableContract = developmentExecutableContract({
     platform: input.pair.platform,
     arch: input.pair.arch,

@@ -470,7 +470,7 @@ export function createManagedDestination(input: {
   const { invalid } = input;
   const destination = input.requested === undefined ? input.defaultPath() : input.requested;
   if (!isAbsolute(destination)) throw invalid('destination must be absolute');
-  if (input.requiredExtension !== undefined && !destination.endsWith(input.requiredExtension)) {
+  if (input.requiredExtension !== undefined && !destination.toLowerCase().endsWith(input.requiredExtension.toLowerCase())) {
     throw invalid(`destination must end with ${input.requiredExtension}`);
   }
   const parent = publicationDirectoryIdentity(dirname(destination), invalid);

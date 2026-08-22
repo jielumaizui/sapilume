@@ -14,6 +14,7 @@ interface SecureNativeFiles {
     readonly size: number;
     readonly mtimeMs: number;
   };
+  openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, requireSingleLink: boolean): number;
   appendBoundedFile(path: string, content: string, maxBytes: number, retainedBytes: number): void;
   replaceFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;

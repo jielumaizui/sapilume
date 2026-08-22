@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
 import {
   openCodeTurnsFromExport,
   type OpenCodeHistorySession,
@@ -31,14 +32,16 @@ const defaultRunner: OpenCodeCliRunner = {
     assertLive(input);
     const timeoutMs = Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now()));
     return new Promise((resolveRun, rejectRun) => {
+      const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: process.env });
       execFile(
-        input.executable,
-        [...input.args],
+        invocation.executable,
+        invocation.args,
         {
           timeout: timeoutMs,
           maxBuffer: MAX_CLI_OUTPUT_BYTES,
           windowsHide: true,
           signal: input.signal,
+          env: invocation.env,
         },
         (error, stdout) => {
           if (error) {

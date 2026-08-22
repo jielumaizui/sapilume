@@ -8,15 +8,6 @@ import type { InstallationLifecyclePayload } from './installation-lifecycle-cont
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 
-function fsyncDirectory(path: string): void {
-  const fd = openSync(path, constants.O_RDONLY);
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 export function readStableLauncherStoreFile(path: string): StableLauncherStoreView {
   const metadata = lstatSync(path, { bigint: true });
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > BigInt(INSTALLATION_LIFECYCLE_MAX_FILE_BYTES)) {
@@ -73,7 +64,7 @@ export function writeStableLauncherStoreFile(
       throw new Error('STABLE_LAUNCHER_STORE_REPLACED_BEFORE_PUBLICATION');
     }
     renameSync(temporary, path);
-    fsyncDirectory(dirname(path));
+    baton.syncDirectory(dirname(path));
   } catch (error) {
     if (fd !== null) closeSync(fd);
     rmSync(temporary, { force: true });

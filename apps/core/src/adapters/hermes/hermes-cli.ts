@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { cliProcessInvocation, windowsCliNotFound } from '../agent-connector/cli-process-invocation.js';
 
 export interface HermesCliRunInput {
   readonly executable: string;
@@ -16,20 +17,29 @@ export interface HermesCliRunner {
 export class ProcessHermesCliRunner implements HermesCliRunner {
   run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: string | null }> {
     return new Promise((resolveRun) => {
+      const invocation = cliProcessInvocation({
+        executable: input.executable,
+        args: input.args,
+        environment: { ...process.env, HERMES_HOME: input.hermesHome },
+      });
       execFile(
-        input.executable,
-        [...input.args],
+        invocation.executable,
+        invocation.args,
         {
           timeout: input.timeoutMs,
           signal: input.signal,
           windowsHide: true,
-          env: { ...process.env, HERMES_HOME: input.hermesHome },
+          env: invocation.env,
           maxBuffer: 64 * 1024 * 1024,
         },
-        (error, stdout) => {
+        (error, stdout, stderr) => {
           if (error) {
             const code = (error as NodeJS.ErrnoException).code;
-            resolveRun(code === 'ENOENT' ? { output: null, error: null } : { output: null, error: error.message });
+            resolveRun(
+              code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr)
+                ? { output: null, error: null }
+                : { output: null, error: error.message },
+            );
             return;
           }
           resolveRun({ output: stdout, error: null });

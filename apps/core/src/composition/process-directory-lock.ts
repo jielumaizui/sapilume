@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import {
   closeSync,
   constants,
@@ -15,17 +16,26 @@ import {
   type Stats,
 } from 'node:fs';
 import { join } from 'node:path';
+
+const WINDOWS_PROCESS_IDENTITY_QUERY = [
+  "$process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $env:SAPILUME_LOCK_PID) -ErrorAction SilentlyContinue;",
+  'if ($null -eq $process) { exit 3 };',
+  "[Console]::Out.Write($process.CreationDate.ToUniversalTime().ToString('O'))",
+].join(' ');
 import { runAllCleanups } from '../support/resource-cleanup.js';
 
 interface LockOwner {
   readonly pid: number;
   readonly token: string;
   readonly acquiredAtMs: number;
+  readonly processIdentity: string;
 }
 
 export interface ProcessDirectoryLock {
   readonly dataDir: string;
   isHeld(): boolean;
+  syncDirectory(path: string): void;
+  syncRegularFile(path: string): void;
   release(relocatedParent?: string): void;
 }
 
@@ -101,7 +111,11 @@ function parseOwner(path: string, policy: ProcessDirectoryLockPolicy): LockOwner
       !/^[0-9a-f-]{36}$/u.test(value.token) ||
       !Number.isSafeInteger(value.acquiredAtMs) ||
       value.acquiredAtMs! < 0 ||
-      raw !== JSON.stringify({ pid: value.pid, token: value.token, acquiredAtMs: value.acquiredAtMs })
+      typeof value.processIdentity !== 'string' ||
+      value.processIdentity.length < 1 ||
+      value.processIdentity.length > 128 ||
+      /[\r\n\0]/u.test(value.processIdentity) ||
+      raw !== JSON.stringify({ pid: value.pid, token: value.token, acquiredAtMs: value.acquiredAtMs, processIdentity: value.processIdentity })
     ) {
       throw policy.invalid(path, 'owner record is not the exact lock-owner contract');
     }
@@ -114,9 +128,25 @@ function parseOwner(path: string, policy: ProcessDirectoryLockPolicy): LockOwner
   }
 }
 
-function processIsAlive(pid: number): boolean {
+function systemProcessIdentity(pid: number): string | null {
+  const result =
+    process.platform === 'win32'
+      ? spawnSync(
+          join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_IDENTITY_QUERY],
+          { encoding: 'utf8', env: { ...process.env, SAPILUME_LOCK_PID: String(pid) }, windowsHide: true },
+        )
+      : spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  if (result.error !== undefined || result.status !== 0) return null;
+  const identity = result.stdout.trim();
+  return identity.length > 0 && identity.length <= 128 && !/[\r\n\0]/u.test(identity) ? identity : null;
+}
+
+function ownerIsAlive(owner: LockOwner): boolean {
+  const identity = systemProcessIdentity(owner.pid);
+  if (identity !== null) return identity === owner.processIdentity;
   try {
-    process.kill(pid, 0);
+    process.kill(owner.pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH';
@@ -135,7 +165,9 @@ function publishCandidate(
   durability: ProcessDirectoryLockDurability,
 ): { readonly owner: LockOwner; readonly stat: Stats } | null {
   const candidate = `${lockDir}.claim-${token}`;
-  const owner: LockOwner = { pid: process.pid, token, acquiredAtMs: Date.now() };
+  const processIdentity = systemProcessIdentity(process.pid);
+  if (processIdentity === null) throw policy.invalid(parent, 'current process identity is unavailable');
+  const owner: LockOwner = { pid: process.pid, token, acquiredAtMs: Date.now(), processIdentity };
   let candidateExists = false;
   try {
     mkdirSync(candidate, { mode: 0o700 });
@@ -161,7 +193,7 @@ function publishCandidate(
     durability.syncDirectory(parent);
     const stat = directoryStat(lockDir, policy);
     const reopened = parseOwner(join(lockDir, 'owner.json'), policy);
-    if (stat === null || reopened.token !== token || reopened.pid !== process.pid) {
+    if (stat === null || reopened.token !== token || reopened.pid !== process.pid || reopened.processIdentity !== processIdentity) {
       throw policy.invalid(lockDir, 'published lock did not reopen with the exact owner');
     }
     return { owner, stat };
@@ -187,12 +219,20 @@ function buildLease(
     const currentStat = directoryStat(currentLockDir, policy);
     if (currentStat === null || !sameIdentity(currentStat, ownedStat)) return false;
     const currentOwner = parseOwner(join(currentLockDir, 'owner.json'), policy);
-    return currentOwner.token === owner.token && currentOwner.pid === owner.pid;
+    return currentOwner.token === owner.token && currentOwner.pid === owner.pid && currentOwner.processIdentity === owner.processIdentity;
   };
   const stillOwns = (): boolean => stillOwnsAt(parent);
   return {
     dataDir: parent,
     isHeld: stillOwns,
+    syncDirectory(path: string) {
+      if (!stillOwns()) throw policy.invalid(path, 'lock durability requires the held owner token');
+      durability.syncDirectory(path);
+    },
+    syncRegularFile(path: string) {
+      if (!stillOwns()) throw policy.invalid(path, 'lock durability requires the held owner token');
+      durability.syncRegularFile(path);
+    },
     release(relocatedParent?: string) {
       if (released) return;
       const releaseParent = relocatedParent === undefined ? parent : realpathSync.native(relocatedParent);
@@ -236,7 +276,7 @@ export function acquireProcessDirectoryLock(
     const observedStat = directoryStat(lockDir, policy);
     if (observedStat === null) continue;
     const observedOwner = parseOwner(join(lockDir, 'owner.json'), policy);
-    if (processIsAlive(observedOwner.pid)) throw policy.inProgress(parent, observedOwner.pid);
+    if (ownerIsAlive(observedOwner)) throw policy.inProgress(parent, observedOwner.pid);
 
     const stale = `${lockDir}.stale-${observedOwner.token}`;
     try {

@@ -11,6 +11,14 @@ const sha256 = (bytes: string | Buffer): string => createHash('sha256').update(b
 const SHA256 = /^[0-9a-f]{64}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
+function openCandidateBootstrapRegularFile(path: string): number {
+  // The trusted parent has already inventoried the owner-only candidate root
+  // through the native no-follow owner. This sandboxed candidate must not gain
+  // --allow-addons merely to attest itself, because that would also allow every
+  // package-supplied native addon.
+  return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+}
+
 const ARGUMENTS = [
   'phase',
   'candidate-data-root',
@@ -90,7 +98,7 @@ function expectedIdentity(encoded: string): unknown {
 function hashRegularFile(path: string, maximumBytes = 512 * 1024 ** 2): { readonly bytes: number; readonly sha256: string; readonly mode: number } {
   const before = lstatSync(path, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) throw invalid('regular file identity');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openCandidateBootstrapRegularFile(path);
   const hash = createHash('sha256');
   try {
     const opened = fstatSync(fd, { bigint: true });
@@ -117,7 +125,7 @@ function readRegularFileExact(path: string, maximumBytes: number): Buffer {
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
     throw invalid('bounded regular file identity');
   }
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openCandidateBootstrapRegularFile(path);
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs) {

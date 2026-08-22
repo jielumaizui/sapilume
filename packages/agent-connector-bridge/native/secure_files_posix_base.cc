@@ -45,8 +45,6 @@ bool open_directory(napi_env env, const std::string& path, bool create, FileDesc
   return true;
 }
 
-bool leaf_name(const std::string& leaf);
-
 bool open_parent(napi_env env, const std::string& path, FileDescriptor* parent, std::string* leaf) {
   const size_t separator = path.rfind('/');
   if (separator == std::string::npos || separator == path.size() - 1) {
@@ -144,13 +142,6 @@ bool lock_regular_file(napi_env env, int fd, const std::string& path) {
   return true;
 }
 
-std::string retained_complete_lines(const std::string& content, uint32_t retained_bytes) {
-  const size_t start = content.size() > retained_bytes ? content.size() - retained_bytes : 0;
-  const std::string retained = content.substr(start);
-  const size_t first_newline = retained.find('\n');
-  return first_newline == std::string::npos ? retained : retained.substr(first_newline + 1);
-}
-
 napi_value assert_directory(napi_env env, napi_callback_info info) {
   napi_value args[1];
   size_t count = 1;
@@ -215,6 +206,35 @@ napi_value read_file(napi_env env, napi_callback_info info) {
   napi_set_named_property(env, result, "size", value);
   napi_create_double(env, static_cast<double>(snapshot.mtime_ms), &value);
   napi_set_named_property(env, result, "mtimeMs", value);
+  return result;
+}
+
+napi_value open_regular_file_no_follow(napi_env env, napi_callback_info info) {
+  napi_value args[6];
+  size_t count = 6;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  bool require_single_link = false;
+  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &require_single_link))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  struct stat status{};
+  if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) || (require_single_link && status.st_nlink != 1)) {
+    throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "regular file identity is invalid: " + path);
+    return nullptr;
+  }
+  if (!expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path))
+    return nullptr;
+  napi_value result;
+  napi_create_int32(env, file.release(), &result);
   return result;
 }
 
@@ -443,20 +463,6 @@ bool bool_argument(napi_env env, napi_value value, bool* output) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "expected a boolean");
     return false;
   }
-  return true;
-}
-
-bool leaf_name(const std::string& leaf) {
-  if (leaf.empty() || leaf.size() > 255 || leaf == "." || leaf == ".." || leaf.back() == '.' || leaf.back() == ' ' ||
-      leaf.find_first_of("\\\\/:*?\"<>|") != std::string::npos || leaf.find('\0') != std::string::npos)
-    return false;
-  std::string stem = leaf.substr(0, leaf.find('.'));
-  std::transform(stem.begin(), stem.end(), stem.begin(),
-                 [](unsigned char value) { return static_cast<char>(std::toupper(value)); });
-  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL")
-    return false;
-  if (stem.size() == 4 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) && stem[3] >= '1' && stem[3] <= '9')
-    return false;
   return true;
 }
 

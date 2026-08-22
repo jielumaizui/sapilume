@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,11 +36,38 @@ function exactFrozenInstall(args) {
   return frozen;
 }
 
+function exactVerifiedPackageInstall(args, archive) {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if (runnerTemp === undefined) return false;
+  const prefix = resolve(runnerTemp, 'sapilume-agent-cli');
+  return (
+    args.length === 7 &&
+    args[0] === 'add' &&
+    args[1] === '--global' &&
+    args[2] === '--global-dir' &&
+    resolve(args[3]) === resolve(prefix, 'global') &&
+    args[4] === '--global-bin-dir' &&
+    resolve(args[5]) === prefix &&
+    dirname(archive) === prefix &&
+    resolve(args[6]) === archive
+  );
+}
+
+function verifyPackageArchive(path, expectedBytes, expectedIntegrity) {
+  const metadata = lstatSync(path);
+  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size !== expectedBytes) {
+    fail('verified Agent package is not the exact bounded regular file');
+  }
+  const actual = `sha512-${createHash('sha512').update(readFileSync(path)).digest('base64')}`;
+  if (actual !== expectedIntegrity) fail('verified Agent package integrity mismatch');
+}
+
 function parseArguments(argv) {
   const args = [...argv];
   let nodeArchive = null;
   let nodeHeadersArchive = null;
   let allowFrozenLockfileFetch = false;
+  let verifiedPackage = null;
   if (args[0] === '--node-archive') {
     nodeArchive = args[1]?.startsWith('--') === false ? args[1] : null;
     if (nodeArchive === null) fail('requires an explicit verified Node runtime archive after --node-archive');
@@ -54,13 +82,27 @@ function parseArguments(argv) {
     allowFrozenLockfileFetch = true;
     args.shift();
   }
+  if (args[0] === '--verified-agent-package') {
+    const archive = args[1] === undefined ? null : resolve(args[1]);
+    const bytes = Number(args[2]);
+    const integrity = args[3];
+    if (archive === null || !Number.isSafeInteger(bytes) || bytes < 1 || typeof integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+=*$/u.test(integrity)) {
+      fail('verified Agent package contract is invalid');
+    }
+    verifiedPackage = { archive, bytes, integrity };
+    args.splice(0, 4);
+  }
   if (args[0] === '--') args.shift();
   if ((nodeArchive === null) !== (nodeHeadersArchive === null)) fail('verified Node runtime and headers archives must be supplied together');
   if (args.length === 0) fail('requires pnpm arguments');
   if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
     fail('network fetch is allowed only for an exact frozen-lockfile install');
   }
-  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs: args };
+  if (verifiedPackage !== null && !exactVerifiedPackageInstall(args, verifiedPackage.archive)) {
+    fail('verified Agent package fetch is allowed only for one exact global archive install');
+  }
+  if (allowFrozenLockfileFetch && verifiedPackage !== null) fail('network fetch exceptions cannot be combined');
+  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs: args, verifiedPackage };
 }
 
 function prepareHeaders(nodeExecutable, archive, destination) {
@@ -94,16 +136,17 @@ function mayBuildNativeAddons(pnpmArgs) {
     command = argument;
     break;
   }
-  return command !== null && /^(?:install|build|rebuild|test|test:[a-z0-9:-]+|run|run-script)$/u.test(command);
+  return command !== null && /^(?:add|install|build|rebuild|test|test:[a-z0-9:-]+|run|run-script)$/u.test(command);
 }
 
 function main() {
-  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
+  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs, verifiedPackage } = parseArguments(process.argv.slice(2));
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
   regularFile(pnpmEntrypoint);
   regularFile(nodeGypEntrypoint);
+  if (verifiedPackage !== null) verifyPackageArchive(verifiedPackage.archive, verifiedPackage.bytes, verifiedPackage.integrity);
   if ((nodeArchive === null || nodeHeadersArchive === null) && mayBuildNativeAddons(pnpmArgs)) {
     fail('verified Node runtime and headers archives are required before a command that may build native addons');
   }
@@ -125,8 +168,8 @@ function main() {
         npm_config_nodedir: headersRoot,
         npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),
         npm_config_build_from_source: 'true',
-        npm_config_offline: allowFrozenLockfileFetch ? 'false' : 'true',
-        npm_config_prefer_offline: allowFrozenLockfileFetch ? 'false' : 'true',
+        npm_config_offline: allowFrozenLockfileFetch || verifiedPackage !== null ? 'false' : 'true',
+        npm_config_prefer_offline: allowFrozenLockfileFetch || verifiedPackage !== null ? 'false' : 'true',
         npm_config_update_notifier: 'false',
         npm_config_audit: 'false',
         npm_config_fund: 'false',
@@ -143,7 +186,12 @@ function main() {
     if (result.error !== undefined) fail(result.error.message);
     if (result.status !== 0) process.exitCode = result.status ?? 1;
   } finally {
-    rmSync(buildRoot, { recursive: true, force: true });
+    try {
+      rmSync(buildRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch (error) {
+      process.stderr.write(`LOCKED_PNPM_CLEANUP_FAILED: ${buildRoot}: ${error instanceof Error ? error.message : String(error)}\n`);
+      if (process.exitCode === undefined || process.exitCode === 0) process.exitCode = 1;
+    }
   }
 }
 

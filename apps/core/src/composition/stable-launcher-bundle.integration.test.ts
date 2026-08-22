@@ -13,6 +13,17 @@ import { developmentExecutableContract } from './development-executable-contract
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
+const host = {
+  platform: process.platform === 'win32' ? ('win32' as const) : ('darwin' as const),
+  arch:
+    process.arch === 'x64'
+      ? ('x64' as const)
+      : process.arch === 'arm64'
+        ? ('arm64' as const)
+        : (() => {
+            throw new Error('stable launcher test host architecture is unsupported');
+          })(),
+};
 const roots: string[] = [];
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
@@ -24,7 +35,11 @@ describe('bundled stable launcher', () => {
   function writeCoreEntry(pair: ActivePair, marker: string): ActivePair {
     mkdirSync(join(pair.executableRoot, 'core'), { recursive: true, mode: 0o700 });
     mkdirSync(join(pair.executableRoot, 'control-center'), { recursive: true, mode: 0o700 });
+    mkdirSync(join(pair.executableRoot, 'build', 'Release'), { recursive: true, mode: 0o700 });
     mkdirSync(pair.dataDir, { recursive: true, mode: 0o700 });
+    const nativeAddon = join(pair.executableRoot, 'build', 'Release', 'secure_files.node');
+    copyFileSync(resolve('../../packages/agent-connector-bridge/build/Release/secure_files.node'), nativeAddon);
+    chmodSync(nativeAddon, 0o600);
     writeFileSync(
       join(pair.executableRoot, pair.entrypointRelative),
       `
@@ -43,11 +58,11 @@ describe('bundled stable launcher', () => {
       invalid,
       executablePaths: new Set(['core/main.mjs']),
     });
-    const contract = developmentExecutableContract({ platform: 'darwin', arch: 'arm64', files });
+    const contract = developmentExecutableContract({ platform: host.platform, arch: host.arch, files });
     return {
       ...pair,
-      executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, 'darwin'),
-      dataDirIdentity: rootIdentityV1(pair.dataDir, invalid, 'darwin'),
+      executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, host.platform),
+      dataDirIdentity: rootIdentityV1(pair.dataDir, invalid, host.platform),
       entrypointDigest: files.find(({ path }) => path === pair.entrypointRelative)!.sha256,
       buildIdentity: contract.buildIdentity,
       executableInventoryDigest: contract.executableInventoryDigest,
@@ -66,9 +81,9 @@ describe('bundled stable launcher', () => {
     mkdirSync(join(installationRoot, 'control', 'launcher'), { recursive: true, mode: 0o700 });
     copyFileSync(resolve('dist/stable-launcher.cjs'), launcher);
     chmodSync(launcher, 0o600);
-    const runtimeRoot = join(installationRoot, 'control', 'runtime', 'node-24.19.0-darwin-arm64');
-    const runtimeNode = join(runtimeRoot, 'bin', 'node');
-    mkdirSync(join(runtimeRoot, 'bin'), { recursive: true, mode: 0o700 });
+    const runtimeRoot = join(installationRoot, 'control', 'runtime', `node-24.19.0-${host.platform}-${host.arch}`);
+    const runtimeNode = join(runtimeRoot, host.platform === 'win32' ? 'node.exe' : 'bin/node');
+    mkdirSync(host.platform === 'win32' ? runtimeRoot : join(runtimeRoot, 'bin'), { recursive: true, mode: 0o700 });
     const lockedNode = resolve(
       '../../.sapilume-toolchains',
       `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
@@ -79,14 +94,14 @@ describe('bundled stable launcher', () => {
     chmodSync(runtimeNode, 0o700);
     writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
     const files = walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: new Set(['bin/node']) });
-    const contract = stableRuntimeContract({ nodeVersion: '24.19.0', platform: 'darwin', arch: 'arm64', files });
+    const contract = stableRuntimeContract({ nodeVersion: '24.19.0', platform: host.platform, arch: host.arch, files });
     const stableRuntime = {
       root: runtimeRoot,
       entrypointRelative: contract.entrypointRelative,
       inventoryDigest: contract.inventoryDigest,
       nodeVersion: '24.19.0',
-      platform: 'darwin',
-      arch: 'arm64',
+      platform: host.platform,
+      arch: host.arch,
     } as const;
     const stableLauncher = {
       path: launcher,
@@ -107,7 +122,7 @@ describe('bundled stable launcher', () => {
     mkdirSync(join(installationRoot, 'control'), { recursive: true });
     writeFileSync(
       join(installationRoot, 'control', 'installation-lifecycle.json'),
-      installationLifecycleStoreCodec.encode(lifecyclePayloadFixture(installationRoot, 'ACTIVE')),
+      installationLifecycleStoreCodec.encode(lifecyclePayloadFixture(installationRoot, 'ACTIVE', host)),
       { mode: 0o600 },
     );
     const launcher = resolve('dist/stable-launcher.cjs');
@@ -129,7 +144,7 @@ describe('bundled stable launcher', () => {
   it('holds the lifecycle baton while importing the active Core and releases it on exit', () => {
     const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-run-')));
     roots.push(installationRoot);
-    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE', host);
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     const marker = join(installationRoot, 'started.json');
     const activePair = writeCoreEntry(payload.launcherControl.installationState.activePair, marker);
@@ -159,7 +174,7 @@ describe('bundled stable launcher', () => {
   it('persists target intent once, then rolls back to the previous pair after an unacknowledged exit', () => {
     const installationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-stable-launcher-rollback-')));
     roots.push(installationRoot);
-    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE', host);
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     let previousPair = payload.launcherControl.installationState.activePair;
     const executableGenerationId = randomUUID();

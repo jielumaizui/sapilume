@@ -1,9 +1,10 @@
-import { constants, type Stats } from 'node:fs';
-import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
+import { type Stats } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CodexHistorySession, CodexHistorySnapshot, CodexHistoryTurn } from './codex-conversation-history-reader.js';
 import { CodexRolloutUnavailable, type CodexRolloutSource } from './codex-native-history-source.js';
+import { openRegularFileNoFollow, type NoFollowFileHandle } from '../../platform/open-regular-file-no-follow.js';
 
 const ROLLOUT_MAX_ENTRIES = 10_000;
 const ROLLOUT_MAX_BYTES = 64 * 1024 * 1024;
@@ -106,7 +107,7 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
 
 async function sessionIdentity(file: RolloutFile, input: { signal: AbortSignal; deadlineAtMs: number }): Promise<string> {
   checkBoundary(input);
-  const handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = openRegularFileNoFollow(file.path);
   try {
     const before = await handle.stat();
     if (!before.isFile() || !sameFile(before, file.identity)) {
@@ -137,7 +138,7 @@ function sameFile(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs;
 }
 
-async function* readUtf8Lines(file: FileHandle, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): AsyncGenerator<string> {
+async function* readUtf8Lines(file: NoFollowFileHandle, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): AsyncGenerator<string> {
   const chunk = Buffer.allocUnsafe(64 * 1024);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let pending = '';
@@ -208,7 +209,7 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
     }
     if (files.length !== 1) throw new Error('CODEX_ROLLOUT_IDENTITY_AMBIGUOUS');
     const file = files[0]!;
-    const handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = openRegularFileNoFollow(file.path);
     const turns = new Map<string, MutableTurn>();
     let current: MutableTurn | null = null;
     let sessionId: string | null = null;

@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { agentPackagePin, hermesInstallerPin, readExactResponse, verifyArtifact } from './install-p2-windows-agent.mjs';
+
+test('freezes every synthetic npm Agent CLI to one canonical artifact identity', () => {
+  const suites = ['claude-code', 'cline', 'codex', 'openclaw', 'opencode'];
+  for (const suite of suites) {
+    const pin = agentPackagePin(suite);
+    assert.ok(pin);
+    assert.match(pin.url, /^https:\/\/registry\.npmjs\.org\//u);
+    assert.match(pin.integrity, /^sha512-[A-Za-z0-9+/]+=*$/u);
+    assert.ok(Number.isSafeInteger(pin.bytes) && pin.bytes > 0);
+  }
+  assert.equal(agentPackagePin('core-lifecycle'), null);
+});
+
+test('freezes the Hermes installer script before it can execute', () => {
+  const pin = hermesInstallerPin();
+  assert.match(pin.commit, /^[0-9a-f]{40}$/u);
+  assert.equal(pin.bytes, 235_757);
+  assert.equal(pin.sha256, '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba');
+});
+
+test('artifact verification rejects either digest drift or byte-count drift', () => {
+  const bytes = Buffer.from('exact artifact', 'utf8');
+  const digest = 'bb655470961f968ede2e5cc439f4472fd1d4ba19e762b9aa71a9f4b90567c7b0';
+  assert.equal(verifyArtifact(bytes, bytes.length, 'sha256', digest), true);
+  assert.equal(verifyArtifact(bytes, bytes.length + 1, 'sha256', digest), false);
+  assert.equal(verifyArtifact(Buffer.from('drift'), 5, 'sha256', digest), false);
+});
+
+test('download response owner bounds streamed bytes before buffering an artifact', async () => {
+  const exact = Buffer.from('exact artifact', 'utf8');
+  assert.deepEqual(await readExactResponse(new Response(exact), exact.length), exact);
+
+  await assert.rejects(
+    readExactResponse(new Response(exact, { headers: { 'content-length': String(exact.length + 1) } }), exact.length),
+    /advertised byte count did not match/u,
+  );
+
+  let cancelled = false;
+  const oversized = new Response(
+    new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(Buffer.alloc(exact.length + 1));
+      },
+    }),
+  );
+  await assert.rejects(readExactResponse(oversized, exact.length), /exceeded its pre-pinned byte count/u);
+  assert.equal(cancelled, true);
+});

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +15,7 @@ import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repo
 import { CognitionLexicalIndex } from '../src/support/lexical-index/cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { childProcessesByCommandFragment } from './process-memory.js';
 
 const roots: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -234,12 +234,7 @@ function installRelationFanout(db: SqliteDatabase, count: number): void {
 }
 
 function childRssBytes(): number {
-  const result = spawnSync('/bin/ps', ['-axo', 'ppid=,rss=,command='], { encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(result.stderr || 'ps failed');
-  return result.stdout.split('\n').reduce((total, line) => {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/u);
-    return match !== null && Number(match[1]) === process.pid && match[3]!.includes('context-worker-entry.js') ? total + Number(match[2]) * 1024 : total;
-  }, 0);
+  return childProcessesByCommandFragment(process.pid, 'context-worker-entry.js').reduce((total, child) => total + child.rssBytes, 0);
 }
 
 async function measuredSelection<T>(operation: () => Promise<T>): Promise<{

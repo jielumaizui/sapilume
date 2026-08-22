@@ -2,12 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { InstallationLifecyclePayload } from '../composition/installation-lifecycle-contract.js';
 
-export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED' = 'RETAINED'): InstallationLifecyclePayload {
+export function lifecyclePayloadFixture(
+  root: string,
+  mode: 'ACTIVE' | 'RETAINED' = 'RETAINED',
+  host: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' } = { platform: 'darwin', arch: 'arm64' },
+): InstallationLifecyclePayload {
   const installationId = randomUUID();
   const dataGenerationId = randomUUID();
   const identity = {
     schema: 'ROOT_IDENTITY_V1' as const,
-    platform: 'darwin' as const,
+    platform: host.platform,
     canonicalPathSha256: 'a'.repeat(64),
     deviceIdDecimal: '1',
     inodeDecimal: '2',
@@ -27,8 +31,8 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
     executableInventoryDigest: 'e'.repeat(64),
     buildIdentity: 'development-build',
     provenance: 'DEVELOPMENT_LOCAL' as const,
-    platform: 'darwin' as const,
-    arch: 'arm64' as const,
+    platform: host.platform,
+    arch: host.arch,
     schemaFamily: 'sapilume-global-v1',
     schemaVersion: 31,
     restoreEpoch: 0,
@@ -52,11 +56,11 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
       controlCenterPort: 43119,
       stableRuntime: {
         root: join(root, 'control', 'runtime'),
-        entrypointRelative: 'bin/node',
+        entrypointRelative: host.platform === 'win32' ? 'node.exe' : 'bin/node',
         inventoryDigest: 'b'.repeat(64),
         nodeVersion: '24.19.0',
-        platform: 'darwin',
-        arch: 'arm64',
+        platform: host.platform,
+        arch: host.arch,
       },
       stableLauncher: {
         path: join(root, 'control', 'launcher', 'sapilume-stable-launcher.cjs'),
@@ -76,8 +80,8 @@ export function lifecyclePayloadFixture(root: string, mode: 'ACTIVE' | 'RETAINED
                 dataDirIdentity: identity,
                 lastBuildIdentity: activePair.buildIdentity,
                 provenance: 'DEVELOPMENT_LOCAL',
-                platform: 'darwin',
-                arch: 'arm64',
+                platform: host.platform,
+                arch: host.arch,
                 schemaFamily: 'sapilume-global-v1',
                 schemaVersion: 31,
                 restoreEpoch: 0,

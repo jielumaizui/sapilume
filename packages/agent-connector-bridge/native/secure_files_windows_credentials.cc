@@ -20,7 +20,6 @@ bool credential_target(napi_env env, const std::string& value, std::wstring* out
 }
 
 constexpr wchar_t kCredentialMutationMutex[] = L"Local\\Sapilume.CredentialManager.Mutation";
-constexpr wchar_t kCoreTaskMutationMutex[] = L"Local\\Sapilume.CoreTask.Mutation";
 
 napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;

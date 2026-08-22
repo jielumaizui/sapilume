@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
 
 export interface OpenClawCommandResult {
   readonly exitCode: number;
@@ -18,11 +19,12 @@ export interface OpenClawCommandRunner {
 export const processOpenClawCommandRunner: OpenClawCommandRunner = {
   run(input) {
     return new Promise((resolveRun, rejectRun) => {
+      const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: input.environment });
       execFile(
-        input.executable,
-        [...input.args],
+        invocation.executable,
+        invocation.args,
         {
-          env: input.environment,
+          env: invocation.env,
           timeout: input.timeoutMs,
           maxBuffer: 4 * 1024 * 1024,
           windowsHide: true,

@@ -1,0 +1,53 @@
+import { win32 } from 'node:path';
+
+const WINDOWS_CLI_NOT_FOUND = 'SAPILUME_AGENT_CLI_NOT_FOUND';
+const WINDOWS_CLI_SCRIPT = Buffer.from(
+  `
+$ErrorActionPreference = 'Stop'
+$commandName = [string](ConvertFrom-Json $env:SAPILUME_AGENT_CLI_COMMAND_JSON)
+$commandArguments = @((ConvertFrom-Json $env:SAPILUME_AGENT_CLI_ARGS_JSON))
+$command = Get-Command -Name $commandName -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($null -eq $command) {
+  [Console]::Error.WriteLine('${WINDOWS_CLI_NOT_FOUND}')
+  exit 127
+}
+& $command.Source @commandArguments
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+`,
+  'utf16le',
+).toString('base64');
+
+export interface CliProcessInvocation {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** One argument-safe process shape for native executables and Windows npm shims. */
+export function cliProcessInvocation(input: {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly environment: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly systemRoot?: string | undefined;
+}): CliProcessInvocation {
+  if (input.executable.length === 0 || input.executable.includes('\0') || input.args.some((argument) => argument.includes('\0'))) {
+    throw new Error('AGENT_CLI_INVOCATION_INVALID');
+  }
+  if ((input.platform ?? process.platform) !== 'win32') {
+    return { executable: input.executable, args: input.args, env: input.environment };
+  }
+  return {
+    executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_CLI_SCRIPT],
+    env: {
+      ...input.environment,
+      SAPILUME_AGENT_CLI_COMMAND_JSON: JSON.stringify(input.executable),
+      SAPILUME_AGENT_CLI_ARGS_JSON: JSON.stringify(input.args),
+    },
+  };
+}
+
+export function windowsCliNotFound(error: { readonly code?: unknown }, stderr: string): boolean {
+  return error.code === 127 && stderr.trim() === WINDOWS_CLI_NOT_FOUND;
+}

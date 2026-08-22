@@ -109,7 +109,7 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
   IO_STATUS_BLOCK status_block{};
   HANDLE handle = INVALID_HANDLE_VALUE;
   const NTSTATUS status = create_file(&handle, access, &attributes, &status_block, nullptr, FILE_ATTRIBUTE_NORMAL,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE, disposition,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, disposition,
                                       options | kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
   if (status < 0 || handle == INVALID_HANDLE_VALUE) {
     throw_windows_error(env, code, display_path, nt_status_to_windows_error(status));
@@ -144,7 +144,7 @@ bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstri
   HANDLE handle = INVALID_HANDLE_VALUE;
   const NTSTATUS status =
       create_file(&handle, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status_block, nullptr,
-                  FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, kFileOpen,
+                  FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, kFileOpen,
                   kFileNonDirectoryFile | kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
   if (status < 0 || handle == INVALID_HANDLE_VALUE) {
     const DWORD error = nt_status_to_windows_error(status);
@@ -348,8 +348,7 @@ bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, 
   if (FlushFileBuffers(handle))
     return true;
   const DWORD error = GetLastError();
-  if (directory && (error == ERROR_ACCESS_DENIED || error == ERROR_INVALID_FUNCTION))
-    return true;
+  (void)directory;
   throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, error);
   return false;
 }

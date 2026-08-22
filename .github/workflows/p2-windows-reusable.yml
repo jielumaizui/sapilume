@@ -109,7 +109,12 @@ jobs:
         id: agent
         if: inputs.suite != 'shared-preflight'
         shell: pwsh
-        run: ./scripts/install-p2-windows-agent.ps1 -Suite '${{ inputs.suite }}'
+        run: |
+          & '${{ steps.toolchain.outputs.node_executable }}' scripts/install-p2-windows-agent.mjs `
+            --suite '${{ inputs.suite }}' `
+            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned synthetic Agent CLI installation failed' }
       - name: Run current canonical suite
         id: suite
         if: inputs.suite != 'shared-preflight'

@@ -1,12 +1,12 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { createP2GateRuntime } from './p2-gate-runtime.mjs';
 
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
-const PNPM = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 
 function repositoryPaths() {
   return execFileSync('git', ['-C', REPOSITORY_ROOT, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
@@ -39,8 +39,8 @@ function materialize(destination) {
 }
 
 function runSuite(root, mutation) {
-  return spawnSync(
-    PNPM,
+  const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED', repositoryRoot: root });
+  return runtime.pnpmResult(
     [
       '--filter',
       mutation.package ?? '@sapilume/core',
@@ -51,25 +51,16 @@ function runSuite(root, mutation) {
       ...(mutation.suite === null ? [] : [mutation.suite]),
     ],
     {
-      cwd: root,
       encoding: 'utf8',
-      env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
       maxBuffer: 16 * 1024 * 1024,
+      stdio: 'pipe',
     },
   );
 }
 
 function buildPackage(root, packageName) {
-  const build = spawnSync(PNPM, ['--filter', packageName, 'build'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' },
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (build.error !== undefined) throw build.error;
-  if (build.status !== 0) {
-    throw new Error(`isolated ${packageName} build failed\n${build.stdout}\n${build.stderr}`);
-  }
+  const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED', repositoryRoot: root });
+  if (!runtime.pnpm('--filter', packageName, 'build')) throw new Error(`isolated ${packageName} build failed`);
 }
 
 function exactRange(source, search) {

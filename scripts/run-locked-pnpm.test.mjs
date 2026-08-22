@@ -75,3 +75,27 @@ test('does not let the Windows fetch exception weaken or add behavior to the fro
     assert.match(`${result.stderr}${result.stdout}`, /exact frozen-lockfile install/u);
   }
 });
+
+test('confines a verified Agent package install to the isolated runner prefix', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      runner,
+      '--verified-agent-package',
+      '/tmp/escaped-agent.tgz',
+      '1',
+      `sha512-${Buffer.alloc(64).toString('base64')}`,
+      '--',
+      'add',
+      '--global',
+      '--global-dir',
+      '/tmp/escaped-global',
+      '--global-bin-dir',
+      '/tmp/escaped-bin',
+      '/tmp/escaped-agent.tgz',
+    ],
+    { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
+});

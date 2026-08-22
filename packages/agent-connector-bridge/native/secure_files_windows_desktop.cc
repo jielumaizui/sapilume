@@ -2,6 +2,8 @@
 
 #ifdef _WIN32
 
+#include <secext.h>
+
 namespace sapilume::secure_files {
 
 bool wide_to_utf8(napi_env env, const std::wstring& input, std::string* output) {
@@ -370,7 +372,9 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   TASK_STATE state = TASK_STATE_UNKNOWN;
   result = task->get_State(&state);
-  if (FAILED(result) || state != TASK_STATE_RUNNING)
+  if (FAILED(result))
+    return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  if (state != TASK_STATE_RUNNING)
     return true;
   ComPointer<IRunningTaskCollection> running;
   result = task->GetInstances(0, running.out());
@@ -378,7 +382,9 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   LONG running_count = 0;
   result = running.get()->get_Count(&running_count);
-  if (FAILED(result) || running_count == 0)
+  if (FAILED(result))
+    return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
+  if (running_count == 0)
     return true;
   VARIANT running_index;
   VariantInit(&running_index);

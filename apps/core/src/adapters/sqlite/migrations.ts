@@ -55,7 +55,8 @@ function migrationFiles(migrationsDir: string): MigrationFile[] {
         throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `invalid migration name: ${name}`);
       }
       const bytes = readFileSync(join(migrationsDir, name));
-      const sql = bytes.toString('utf8');
+      const sql = bytes.toString('utf8').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      const canonicalBytes = Buffer.from(sql, 'utf8');
       const directiveCount = sql.split(FOREIGN_KEY_REBUILD_DIRECTIVE).length - 1;
       if (directiveCount > 1 || (directiveCount === 1 && !sql.startsWith(FOREIGN_KEY_REBUILD_DIRECTIVE))) {
         throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', `invalid migration directive: ${name}`);
@@ -63,7 +64,7 @@ function migrationFiles(migrationsDir: string): MigrationFile[] {
       return {
         version: Number(match[1]),
         name,
-        sha256: sha256(bytes),
+        sha256: sha256(canonicalBytes),
         sql,
         foreignKeyRebuild: directiveCount === 1,
       };

@@ -216,35 +216,22 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     database: deps.database,
   });
   const openClawPluginRoot = defaultOpenClawPluginRoot(deps.requestedDataDir);
-  // Vitest compositions must never inspect a developer's real OpenClaw
-  // profile. Tests that exercise this adapter inject an explicit probe pair.
-  const isolatedTestProbe = process.env['VITEST'] === 'true';
   const openClawAdapter = new OpenClawAgentAdapter({
     probes: {
       installation:
         deps.openClawProbe ??
-        (isolatedTestProbe
-          ? {
-              probeOpenClaw: async () => ({
-                cli: { version: null, error: null },
-                installationId: null,
-                installationIdError: null,
-              }),
-            }
-          : new NativeOpenClawInstallationProbe(config.codexProbeTimeoutMs.value, {
-              dataDir: deps.requestedDataDir,
-              pluginRoot: openClawPluginRoot,
-            })),
+        new NativeOpenClawInstallationProbe(config.codexProbeTimeoutMs.value, {
+          dataDir: deps.requestedDataDir,
+          pluginRoot: openClawPluginRoot,
+        }),
       plugin:
         deps.openClawPluginProbe ??
-        (isolatedTestProbe
-          ? { probeOpenClawPlugin: async () => ({ configured: false, definitionDigest: null, error: null }) }
-          : new FileOpenClawPluginProbe({
-              bridgePluginPath: defaultOpenClawBridgePluginPath,
-              dataDir: deps.requestedDataDir,
-              installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME),
-              installationId: deps.installationId,
-            })),
+        new FileOpenClawPluginProbe({
+          bridgePluginPath: defaultOpenClawBridgePluginPath,
+          dataDir: deps.requestedDataDir,
+          installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME),
+          installationId: deps.installationId,
+        }),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,

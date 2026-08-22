@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, statfsSync, writeSync } from 'node:fs';
+import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readSync, statfsSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { assertWindowsOwnerOnlyPath, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { walkArtifactFilesV1, type ArtifactFileV1 } from './artifact-tree.js';
 import {
   directoryIdentity,
@@ -49,7 +50,7 @@ function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: Directo
   secureNativeFiles.ensureOwnerOnlyDirectory(parentPath);
   const parent = directoryIdentity(parentPath, invalid);
   const targetFd = secureNativeFiles.createOwnerOnlyRegularFile(parent.path, BigInt(parent.dev), BigInt(parent.ino), parsed.components.at(-1)!);
-  const sourceFd = openSync(source.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const sourceFd = openRegularFileNoFollowSync(source.sourcePath);
   try {
     const sourceBefore = lstatSync(source.sourcePath, { bigint: true });
     const sourceOpened = fstatSync(sourceFd, { bigint: true });

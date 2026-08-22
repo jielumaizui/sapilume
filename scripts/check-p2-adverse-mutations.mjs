@@ -19,7 +19,7 @@ const inlineMutations = [
   {
     name: 'directory post-read identity',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
-    search: 'const after = await handle.stat({ bigint: true });',
+    search: 'const after = await handle.statBigInt();',
     replacement: 'const after = before;',
     suite: 'src/adapters/sqlite/global-source-directory.test.ts',
   },

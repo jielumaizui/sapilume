@@ -523,7 +523,6 @@ napi_value windows_remove_owner_only_artifact_regular_file(napi_env env, napi_ca
 
 bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,
                             bool* output) {
-  WindowsHandle file;
   const NtCreateFileFunction create_file = nt_create_file();
   if (create_file == nullptr) {
     throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtCreateFile is unavailable");
@@ -545,8 +544,8 @@ bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& lea
   IO_STATUS_BLOCK status_block{};
   HANDLE raw = INVALID_HANDLE_VALUE;
   const NTSTATUS status = create_file(&raw, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status_block, nullptr,
-                                      FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, kFileOpen,
-                                      kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
+                                      FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      kFileOpen, kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
   if (status < 0 || raw == INVALID_HANDLE_VALUE) {
     const DWORD error = nt_status_to_windows_error(status);
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
@@ -693,7 +692,8 @@ napi_value windows_sync_directory(napi_env env, napi_callback_info info) {
   if (count != 1 || !string_argument(env, args[0], &path))
     return nullptr;
   WindowsHandle directory;
-  if (!open_windows_directory(env, path, false, &directory) || !flush_windows_handle(env, directory.get(), path, true))
+  if (!open_windows_directory(env, path, false, &directory, FILE_WRITE_DATA) ||
+      !flush_windows_handle(env, directory.get(), path, true))
     return nullptr;
   napi_value result;
   napi_get_undefined(env, &result);
@@ -712,8 +712,8 @@ napi_value windows_sync_regular_file(napi_env env, napi_callback_info info) {
   if (!open_windows_parent(env, path, &parent, &leaf))
     return nullptr;
   WindowsHandle file;
-  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen,
-               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
+  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_ATTRIBUTES | FILE_WRITE_DATA | SYNCHRONIZE,
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE") ||
       !flush_windows_handle(env, file.get(), path, false))
     return nullptr;

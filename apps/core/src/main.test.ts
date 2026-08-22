@@ -178,9 +178,14 @@ describe('cli entry detection', () => {
     const main = join(dir, 'main.js');
     writeFileSync(main, '// stub');
     const binDir = join(dir, '.bin');
-    mkdirSync(binDir);
-    symlinkSync(main, join(binDir, 'sapilume'), 'file');
-    expect(isInvokedAsScript(pathToFileURL(main).href, join(binDir, 'sapilume'))).toBe(true);
+    if (process.platform === 'win32') {
+      symlinkSync(dir, binDir, 'junction');
+      expect(isInvokedAsScript(pathToFileURL(main).href, join(binDir, 'main.js'))).toBe(true);
+    } else {
+      mkdirSync(binDir);
+      symlinkSync(main, join(binDir, 'sapilume'), 'file');
+      expect(isInvokedAsScript(pathToFileURL(main).href, join(binDir, 'sapilume'))).toBe(true);
+    }
   });
 
   it('does not match a different module', () => {

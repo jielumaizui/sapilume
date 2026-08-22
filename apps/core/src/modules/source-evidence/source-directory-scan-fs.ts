@@ -1,6 +1,7 @@
-import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
+import { type BigIntStats } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openRegularFileNoFollow, type NoFollowFileHandle } from '../../platform/open-regular-file-no-follow.js';
 import type { DirectoryFileReadResult } from './source-directory-contract.js';
 
 const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
@@ -32,14 +33,16 @@ export async function readDirectoryFileAtCut(
   },
   afterChunk: (chunkIndex: number) => void = () => undefined,
 ): Promise<DirectoryFileReadResult> {
-  let handle: FileHandle;
+  let handle: NoFollowFileHandle;
   try {
-    handle = await open(input.absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Hard-link multiplicity is classified by the Source scan owner so the
+    // second path becomes TERMINAL_UNSUPPORTED rather than an unreadable gap.
+    handle = openRegularFileNoFollow(input.absolutePath, false);
   } catch {
     return { kind: 'UNREADABLE' };
   }
   try {
-    const before = await handle.stat({ bigint: true });
+    const before = await handle.statBigInt();
     if (!matchesObservedFile(before, input)) return { kind: 'ENTRY_DRIFT' };
     const bytes = Buffer.allocUnsafe(input.byteLength);
     let offset = 0;
@@ -54,7 +57,7 @@ export async function readDirectoryFileAtCut(
       afterChunk(chunkIndex);
       chunkIndex += 1;
     }
-    const after = await handle.stat({ bigint: true });
+    const after = await handle.statBigInt();
     if (offset !== input.byteLength || !matchesObservedFile(after, input)) {
       return { kind: 'ENTRY_DRIFT' };
     }

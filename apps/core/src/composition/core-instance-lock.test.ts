@@ -71,6 +71,7 @@ describe('core instance lock', () => {
         pid: 16_777_200,
         token: '00000000-0000-4000-8000-000000000001',
         acquiredAtMs: 1,
+        processIdentity: 'dead-process',
       }),
       { mode: 0o600 },
     );
@@ -79,6 +80,28 @@ describe('core instance lock', () => {
 
     const lock = acquireCoreInstanceLock(dataDir);
     expect(readdirSync(dataDir).filter((name) => name.includes('.stale-'))).toEqual([]);
+    lock.release();
+  });
+
+  it('reclaims a lock when Windows-style PID reuse points at a different process identity', () => {
+    const dataDir = makeDir();
+    const lockPath = join(dataDir, '.sapilume-core.lock');
+    mkdirSync(lockPath, { mode: 0o700 });
+    const ownerPath = join(lockPath, 'owner.json');
+    writeFileSync(
+      ownerPath,
+      JSON.stringify({
+        pid: process.pid,
+        token: '00000000-0000-4000-8000-000000000002',
+        acquiredAtMs: 1,
+        processIdentity: 'different-process-incarnation',
+      }),
+      { mode: 0o600 },
+    );
+    chmodSync(lockPath, 0o700);
+    chmodSync(ownerPath, 0o600);
+
+    const lock = acquireCoreInstanceLock(dataDir);
     lock.release();
   });
 

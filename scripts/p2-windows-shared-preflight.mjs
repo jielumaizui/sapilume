@@ -5,6 +5,7 @@ import { createP2GateRuntime } from './p2-gate-runtime.mjs';
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
 const BRIDGE_TESTS = [
+  'src/core-client.test.ts',
   'src/safe-files.test.ts',
   'src/windows-desktop.test.ts',
   'src/windows-core-service.test.ts',
@@ -24,7 +25,7 @@ const CORE_SMOKE_TESTS = [
   'src/support/diagnostic-registry.test.ts',
 ];
 
-const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs'];
+const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs', 'scripts/install-p2-windows-agent.test.mjs'];
 
 function fail(message) {
   throw new Error(`P2_WINDOWS_SHARED_PREFLIGHT_FAILED: ${message}`);

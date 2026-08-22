@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 
 export interface BoundedRegularFileDigest {
   readonly bytes: number;
@@ -13,7 +14,7 @@ export function hashBoundedRegularFileNoFollow(path: string, maximumBytes: numbe
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
     throw invalid('target is not one bounded single-link regular file');
   }
-  const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const descriptor = openRegularFileNoFollowSync(path);
   try {
     const opened = fstatSync(descriptor, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs)

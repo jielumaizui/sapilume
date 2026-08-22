@@ -214,6 +214,20 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     expect(() => publishRegularFileNoFollow({ stagingPath: staged.path, stagingIdentity: staged, destination, invalid })).toThrow('invalid:');
   });
 
+  it('accepts a user-spelled uppercase portable extension without changing the durable leaf', () => {
+    const dataDir = root();
+    const outputRoot = root();
+    const destination = createManagedDestination({
+      dataDir,
+      requested: join(outputRoot, 'Portable.SAPPA'),
+      defaultPath: () => join(outputRoot, 'unused.sappa'),
+      invalid,
+      requiredExtension: '.sappa',
+    });
+
+    expect(destination.path).toBe(join(outputRoot, 'Portable.SAPPA'));
+  });
+
   it('refuses an externally writable publication directory before it can reserve a target leaf', () => {
     if (process.platform === 'win32') return;
     const dataDir = root();

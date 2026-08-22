@@ -28,6 +28,7 @@ let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
 let processOwner: TestProcessResourceOwner;
+const exportRoots: string[] = [];
 
 const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
@@ -156,6 +157,9 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
+    () => {
+      while (exportRoots.length > 0) rmSync(exportRoots.pop()!, { recursive: true, force: true });
+    },
     () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
@@ -167,6 +171,7 @@ test('preview, confirm and publish run through the browser and land on disk', as
   const sourceId = seeded.sourceId;
   expect(typeof sourceId).toBe('string');
   const destination = mkdtempSync(join(tmpdir(), 'sapilume-f201e-target-'));
+  exportRoots.push(destination);
   rmSync(destination, { recursive: true, force: true });
 
   const context = await browser.newContext({ locale: 'en-US' });
@@ -209,6 +214,7 @@ test('an existing destination reports the no-overwrite error and stays untouched
   test.setTimeout(120_000);
   await seedExport({ cognitions: 1, withEvidence: false });
   const destination = mkdtempSync(join(tmpdir(), 'sapilume-f201e-collision-'));
+  exportRoots.push(destination);
   writeFileSync(join(destination, 'keep.txt'), 'untouched');
 
   const context = await browser.newContext({ locale: 'en-US' });
@@ -230,7 +236,9 @@ test('an existing destination reports the no-overwrite error and stays untouched
 test('cancelling an in-flight export publishes nothing', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   await seedExport({ cognitions: 3_000, withEvidence: false, statementSize: 160 });
-  const destination = join(mkdtempSync(join(tmpdir(), 'sapilume-f201e-cancel-')), 'export-out');
+  const cancelRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201e-cancel-'));
+  exportRoots.push(cancelRoot);
+  const destination = join(cancelRoot, 'export-out');
 
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();

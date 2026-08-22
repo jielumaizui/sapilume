@@ -190,6 +190,25 @@ const bootstrap = read('scripts/bootstrap-node-toolchain.mjs');
 const archives = read('scripts/node-toolchain-archive.mjs');
 const gitAttributes = read('.gitattributes');
 const nativeHeaders = read('packages/agent-connector-bridge/native/secure_files_common.h');
+const nativeDesktop = read('packages/agent-connector-bridge/native/secure_files_windows_desktop.cc');
+const nativePosixBase = read('packages/agent-connector-bridge/native/secure_files_posix_base.cc');
+const nativePosixInternal = read('packages/agent-connector-bridge/native/secure_files_posix_internal.h');
+const nativeWindowsCredentials = read('packages/agent-connector-bridge/native/secure_files_windows_credentials.cc');
+const nativeWindowsBasic = read('packages/agent-connector-bridge/native/secure_files_windows_basic.cc');
+const nativeWindowsOwner = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
+const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
+const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
+const stableLauncherFiles = read('apps/core/src/composition/stable-launcher-files.ts');
+const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
+const testDataReset = read('apps/core/src/composition/test-data-reset.ts');
+const agentAdapterStack = read('apps/core/src/composition/agent-adapter-stack.ts');
+const rootAgentAdapterTest = read('apps/core/src/composition/root-agent-adapter-composition.test.ts');
+const agentInstaller = read('scripts/install-p2-windows-agent.mjs');
+const processMemory = read('apps/core/performance/process-memory.ts');
+const processLock = read('apps/core/src/composition/process-directory-lock.ts');
+const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
+const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-files.ts');
+const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(
@@ -198,12 +217,129 @@ requireText(
   'npm_config_node_gyp launch form is not platform-owned',
 );
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
+requireText(lockedPnpm, 'verified Agent package fetch is allowed only for one exact global archive install', 'Agent package fetch boundary is not exact');
+if (existsSync(join(root, 'scripts/install-p2-windows-agent.ps1'))) fail('unverified PowerShell Agent installer remains');
+requireText(reusable, 'scripts/install-p2-windows-agent.mjs', 'Windows workflow does not use the verified Agent installer owner');
+for (const contract of ['--node-archive', '--node-headers-archive']) requireText(reusable, contract, `Agent installer omits ${contract}`);
+if (agentInstaller.includes('npm.cmd') || agentInstaller.includes('Invoke-RestMethod'))
+  fail('Agent installer retains a system npm or download-and-execute path');
+if ((agentInstaller.match(/integrity: 'sha512-/gu) ?? []).length !== 5) fail('five synthetic Agent package integrity pins are not frozen');
+requireText(agentInstaller, "sha256: '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba'", 'Hermes installer digest is not frozen');
+requireText(agentInstaller, "headers: { 'accept-encoding': 'identity' }", 'Agent installer download encoding is not byte-exact');
+requireText(agentInstaller, 'receivedBytes + value.byteLength > expectedBytes', 'Agent installer buffers an unbounded download before verification');
+requireText(agentInstaller, 'downloaded artifact did not match its pre-pinned digest and byte count', 'Agent installer does not verify bytes before execution');
 requireText(headers, 'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)', 'Node headers do not use their independent artifact owner');
 requireText(headers, "extractTarSelection(archive, 'z', selected, staging, fail)", 'official Node headers extraction is absent');
 requireText(bootstrap, "tarEntries(path, 'z', fail)", 'pnpm archive inspection lost its typed failure owner');
 if (archives.split('split(/\\r?\\n/u)').length !== 3) fail('Windows tar CRLF is not normalized by the archive owner');
 requireText(gitAttributes, '.node-version text eol=lf', 'Windows checkout may rewrite the exact Node version contract');
-if (nativeHeaders.includes('#include <secext.h>')) fail('native bridge directly includes the unused secext implementation header');
+requireText(gitAttributes, '*.sql text eol=lf', 'migration SQL checkout may rewrite the checksum contract');
+requireText(
+  read('apps/core/src/adapters/sqlite/migrations.ts'),
+  "replaceAll('\\r\\n', '\\n').replaceAll('\\r', '\\n')",
+  'migration checksum bytes are not canonicalized',
+);
+const windowsHeaderOffset = nativeHeaders.indexOf('#include <windows.h>');
+for (const dependentHeader of ['#include <aclapi.h>', '#include <taskschd.h>', '#include <winternl.h>']) {
+  const dependentOffset = nativeHeaders.indexOf(dependentHeader);
+  if (windowsHeaderOffset < 0 || dependentOffset < windowsHeaderOffset) fail(`Windows header dependency order is invalid: ${dependentHeader}`);
+}
+if (nativeHeaders.includes('#include <secext.h>')) fail('secext.h must be owned by its only symbol consumer');
+requireText(nativeDesktop, '#include <secext.h>', 'Windows identity consumer does not own the secext.h declaration');
+for (const helper of ['leaf_name', 'retained_complete_lines']) {
+  requireText(
+    nativeHeaders,
+    `inline ${helper === 'leaf_name' ? 'bool' : 'std::string'} ${helper}(`,
+    `${helper} is not owned by the cross-platform native header`,
+  );
+  const returnType = helper === 'leaf_name' ? 'bool' : 'std::string';
+  const posixOwnerPattern = new RegExp(`^${returnType.replace('.', '\\.')} ${helper}\\(`, 'mu');
+  if (posixOwnerPattern.test(nativePosixBase) || posixOwnerPattern.test(nativePosixInternal)) {
+    fail(`${helper} retains a POSIX-only declaration or definition`);
+  }
+}
+if (nativeWindowsCredentials.includes('constexpr wchar_t kCoreTaskMutationMutex')) fail('Windows task mutation mutex has a duplicate definition');
+if (/bool windows_leaf_is_absent[\s\S]*?WindowsHandle file;[\s\S]*?WindowsHandle file\(raw\);/u.test(nativeWindowsOwner)) {
+  fail('windows_leaf_is_absent retains a duplicate file handle declaration');
+}
+if ((`${nativeWindowsSecurity}\n${nativeWindowsOwner}`.match(/FILE_SHARE_READ \| FILE_SHARE_WRITE(?! \| FILE_SHARE_DELETE)/gu) ?? []).length > 0) {
+  fail('Windows native read handles can block atomic replacement');
+}
+if (nativeWindowsSecurity.includes('if (directory && (error == ERROR_ACCESS_DENIED || error == ERROR_INVALID_FUNCTION))')) {
+  fail('Windows directory durability silently accepts a failed flush');
+}
+requireText(nativeWindowsOwner, 'open_windows_directory(env, path, false, &directory, FILE_WRITE_DATA)', 'Windows directory flush lacks write access');
+requireText(nativeWindowsOwner, 'FILE_READ_ATTRIBUTES | FILE_WRITE_DATA | SYNCHRONIZE', 'Windows regular-file flush lacks write access');
+requireText(nativeApi, 'openRegularFileNoFollow', 'native no-follow descriptor owner is not exported');
+requireText(nativeTypes, 'openRegularFileNoFollow(', 'native no-follow descriptor contract is absent');
+requireText(
+  nativeWindowsBasic,
+  '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
+  'Windows no-follow owner does not reject reparse points',
+);
+requireText(noFollowOwner, 'secureNativeFiles.openRegularFileNoFollow(', 'Core no-follow owner bypasses the native descriptor');
+for (const path of [
+  'apps/core/src/composition/artifact-materializer.ts',
+  'apps/core/src/composition/artifact-tree.ts',
+  'apps/core/src/composition/bounded-file-digest.ts',
+  'apps/core/src/composition/lifecycle-operation-artifact.ts',
+  'apps/core/src/composition/package-format.ts',
+  'apps/core/src/composition/portable-archive-file-identity.ts',
+  'apps/core/src/adapters/codex/codex-rollout-history-source.ts',
+  'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+]) {
+  if (read(path).includes('constants.O_NOFOLLOW')) fail(`production read bypasses the native no-follow owner: ${path}`);
+}
+const candidateAttestation = read('apps/core/src/candidate-attestation-main.ts');
+requireText(
+  candidateAttestation,
+  'return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));',
+  'sandboxed candidate bootstrap read no longer rejects links where Node supports it',
+);
+if (candidateAttestation.includes('openRegularFileNoFollow')) {
+  fail('sandboxed candidate loads a native addon to attest its own package');
+}
+if (packageCandidate.includes("'--allow-addons'")) fail('sandboxed candidate can load package-supplied native addons');
+if (/fsyncSync|function syncPath/u.test(stableLauncherMain) || /function fsyncDirectory/u.test(stableLauncherFiles)) {
+  fail('stable launcher retains POSIX-only Node directory durability');
+}
+requireText(
+  stableLauncherMain,
+  "join(activePair.executableRoot, 'build', 'Release', 'secure_files.node')",
+  'stable launcher does not load its attested native durability owner',
+);
+requireText(stableLauncherFiles, 'baton.syncDirectory(dirname(path))', 'stable launcher store bypasses baton durability');
+if (/function fsyncDirectory/u.test(testDataReset)) fail('test-data reset retains a private POSIX-only directory flush');
+if (agentAdapterStack.includes("process.env['VITEST']")) fail('Agent adapter production assembly retains a test-only probe fallback');
+if ((rootAgentAdapterTest.match(/\.\.\.ISOLATED_AGENT_PROBES/gmu) ?? []).length < 5) {
+  fail('ordinary root adapter tests do not inject the single absent-probe owner');
+}
+for (const path of [
+  'apps/core/src/adapters/agent-connector/cli-version-runner.ts',
+  'apps/core/src/adapters/hermes/hermes-cli.ts',
+  'apps/core/src/adapters/openclaw/openclaw-cli.ts',
+  'apps/core/src/adapters/opencode/opencode-native-history-source.ts',
+]) {
+  requireText(read(path), 'cliProcessInvocation(', `Windows CLI shim owner is bypassed: ${path}`);
+}
+requireText(processLock, 'processIdentity', 'process lock does not bind PID incarnation');
+requireText(processLock, 'Get-CimInstance Win32_Process', 'Windows process identity owner is absent');
+requireText(processMemory, 'Get-Process -Id $env:SAPILUME_RSS_PID', 'Windows resident-memory owner is absent');
+requireText(processMemory, 'Get-CimInstance Win32_Process', 'Windows child-memory owner is absent');
+for (const path of [
+  'apps/core/performance/read-model-performance-runtime.ts',
+  'apps/core/performance/p2-hybrid-retrieval.test.ts',
+  'apps/core/performance/p1-global-context.test.ts',
+]) {
+  if (read(path).includes("'/bin/ps'")) fail(`performance consumer retains a POSIX-only RSS probe: ${path}`);
+}
+requireText(read('scripts/run-locked-pnpm.mjs'), 'LOCKED_PNPM_CLEANUP_FAILED', 'locked pnpm cleanup failure is silent');
+requireText(read('scripts/bootstrap-node-toolchain.mjs'), 'NODE_TOOLCHAIN_CLEANUP_FAILED', 'toolchain staging cleanup failure is silent');
+if (!existsSync(join(root, 'apps/core/src/adapters/cline/cline-windows-ci.integration.test.ts'))) fail('Cline Windows integration denominator is absent');
+if (!existsSync(join(root, 'apps/core/src/adapters/openclaw/openclaw-windows-ci.integration.test.ts')))
+  fail('OpenClaw Windows integration denominator is absent');
+if (read('apps/core/src/composition/stable-launcher-bundle.integration.test.ts').includes("platform: 'darwin'"))
+  fail('stable launcher fixture remains hard-coded to Darwin');
 if (headers.includes('extractNodeSelection(')) fail('runtime distribution remains a second build-header owner');
 const publishOffset = bootstrap.indexOf('renameSync(staging, target)');
 const executeOffset = bootstrap.indexOf("checkedCommand(join(target, runtimeRelativePath), ['--version'])");
@@ -227,6 +363,7 @@ for (const command of [
   "['build:stable-runtime']",
   "['test:development-executable']",
   "'src/safe-files.test.ts'",
+  "'src/core-client.test.ts'",
   "'src/windows-desktop.windows-ci.integration.test.ts'",
   "'src/adapters/sqlite/global-schema-current.test.ts'",
   "'src/composition/portable-archive-format.test.ts'",
@@ -238,6 +375,7 @@ for (const command of [
   "'src/support/diagnostic-registry.test.ts'",
   "'scripts/process-platform-contract.test.mjs'",
   "'scripts/run-locked-pnpm.test.mjs'",
+  "'scripts/install-p2-windows-agent.test.mjs'",
 ]) {
   requireText(sharedPreflightScript, command, `shared Windows preflight omits ${command}`);
 }

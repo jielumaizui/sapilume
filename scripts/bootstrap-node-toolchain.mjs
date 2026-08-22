@@ -90,7 +90,7 @@ function removeOwnedStagingDirectory(path, root) {
   assertInside(path, root);
   const entry = lstatSync(path, { bigint: true });
   if (!entry.isDirectory() || entry.isSymbolicLink()) fail('staging cleanup target is not an owned directory');
-  rmSync(path, { recursive: true, force: false, maxRetries: 3 });
+  rmSync(path, { recursive: true, force: false, maxRetries: 5, retryDelay: 100 });
 }
 
 function copyRegularFileNoFollow(source, destination, mode) {
@@ -206,8 +206,8 @@ function main() {
     if (existsSync(cleanup)) {
       try {
         removeOwnedStagingDirectory(cleanup, root);
-      } catch {
-        /* preserve the original bootstrap failure */
+      } catch (cleanupError) {
+        process.stderr.write(`NODE_TOOLCHAIN_CLEANUP_FAILED: ${cleanup}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}\n`);
       }
     }
     throw error;

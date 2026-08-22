@@ -30,8 +30,8 @@ const MUTATIONS = [
   [
     'shared Windows CLI shim preflight omitted',
     'scripts/p2-windows-shared-preflight.mjs',
-    "const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs'];",
-    "const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs'];",
+    "'scripts/install-p2-windows-agent.test.mjs'",
+    "'scripts/run-locked-pnpm.test.mjs'",
   ],
   ['long receipt retention', '.github/workflows/p2-windows-reusable.yml', 'retention-days: 1', 'retention-days: 30'],
   ['write workflow permission', '.github/workflows/p2-windows-reusable.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: write'],
@@ -116,6 +116,31 @@ const MUTATIONS = [
     'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
     'npm_config_node_gyp: nodeGypShimPath',
   ],
+  [
+    'verified Agent package boundary omitted',
+    'scripts/run-locked-pnpm.mjs',
+    'verified Agent package fetch is allowed only for one exact global archive install',
+    'Agent package fetch is allowed',
+  ],
+  [
+    'Hermes installer integrity pin omitted',
+    'scripts/install-p2-windows-agent.mjs',
+    "sha256: '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba'",
+    "sha256: '" + '0'.repeat(64) + "'",
+  ],
+  [
+    'native Windows reparse rejection omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+    '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
+    'true',
+  ],
+  [
+    'candidate bootstrap no-follow omitted',
+    'apps/core/src/candidate-attestation-main.ts',
+    'return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));',
+    'return openSync(path, constants.O_RDONLY);',
+  ],
+  ['Windows RSS owner omitted', 'apps/core/performance/process-memory.ts', 'Get-Process -Id $env:SAPILUME_RSS_PID', 'Get-Process -Id 1'],
   [
     'unused Windows security implementation header restored',
     'packages/agent-connector-bridge/native/secure_files_common.h',

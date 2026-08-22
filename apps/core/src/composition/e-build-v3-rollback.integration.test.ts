@@ -72,6 +72,10 @@ describe('repaired E build rollback bootstrap', () => {
           logLevel: 'silent',
         });
         chmodSync(output, 0o700);
+        const addon = join(dirname(dirname(output)), 'build', 'Release', 'secure_files.node');
+        mkdirSync(dirname(addon), { recursive: true, mode: 0o700 });
+        copyFileSync(join(repoRoot, 'packages', 'agent-connector-bridge', 'build', 'Release', 'secure_files.node'), addon);
+        chmodSync(addon, 0o600);
       },
     });
     const launcher = join(scenario.installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');

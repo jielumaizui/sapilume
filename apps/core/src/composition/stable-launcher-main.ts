@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fsyncSync, openSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
@@ -12,18 +13,23 @@ import type { ProcessDirectoryLockDurability } from './process-directory-lock.js
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
 
-const nodeLockDurability: ProcessDirectoryLockDurability = {
-  syncDirectory: syncPath,
-  syncRegularFile: syncPath,
-};
-
-function syncPath(path: string): void {
-  const descriptor = openSync(path, constants.O_RDONLY);
-  try {
-    fsyncSync(descriptor);
-  } finally {
-    closeSync(descriptor);
+function stableNativeDurability(input: {
+  readonly installationRoot: string;
+  readonly launcherPath: string;
+  readonly control: LauncherControl;
+}): ProcessDirectoryLockDurability {
+  if (input.control.installationState.mode !== 'ACTIVE') throw new Error('STABLE_LAUNCHER_ACTIVE_PAIR_REQUIRED');
+  const activePair = input.control.installationState.activePair;
+  attestStableLaunchArtifacts({ installationRoot: input.installationRoot, launcherPath: input.launcherPath, control: input.control, pair: activePair });
+  const addonPath = join(activePair.executableRoot, 'build', 'Release', 'secure_files.node');
+  const loaded = createRequire(resolve(input.launcherPath))(addonPath) as Partial<ProcessDirectoryLockDurability>;
+  if (typeof loaded.syncDirectory !== 'function' || typeof loaded.syncRegularFile !== 'function') {
+    throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
   }
+  return {
+    syncDirectory: (path) => loaded.syncDirectory!(path),
+    syncRegularFile: (path) => loaded.syncRegularFile!(path),
+  };
 }
 
 function installationRootArgument(argv: readonly string[]): string {
@@ -56,11 +62,21 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
   const installationRoot = installationRootArgument(argv);
   const controlRoot = join(installationRoot, 'control');
   const storePath = join(controlRoot, 'installation-lifecycle.json');
-  const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nodeLockDurability);
+  const initial = readStableLauncherStoreFile(storePath);
+  const initialDecision = decideStableLaunch(initial.launcherControl);
+  if (
+    initialDecision.action === 'NOT_INSTALLED_DATA_RETAINED' ||
+    initialDecision.action === 'NOT_INSTALLED_DATA_DELETED' ||
+    initialDecision.action === 'BARRIER_CLOSED_NO_ACTIVATION' ||
+    initialDecision.action === 'REPAIR_REQUIRED_HOLD'
+  )
+    return;
+  const launcherPath = process.argv[1];
+  if (launcherPath === undefined) throw new Error('STABLE_LAUNCHER_PATH_UNAVAILABLE');
+  const durability = stableNativeDurability({ installationRoot, launcherPath, control: initial.launcherControl });
+  const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', durability);
   try {
     const start = async (pair: ActivePair, control: LauncherControl, launchAttemptToken: string | null): Promise<void> => {
-      const launcherPath = process.argv[1];
-      if (launcherPath === undefined) throw new Error('STABLE_LAUNCHER_PATH_UNAVAILABLE');
       attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
       const entrypoint = resolve(pair.executableRoot, pair.entrypointRelative);
       if (!entrypoint.startsWith(`${resolve(pair.executableRoot)}${sep}`)) throw new Error('STABLE_LAUNCHER_ENTRYPOINT_ESCAPE');

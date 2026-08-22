@@ -8,6 +8,7 @@ namespace sapilume::secure_files {
 napi_value assert_directory(napi_env, napi_callback_info);
 napi_value ensure_directory(napi_env, napi_callback_info);
 napi_value read_file(napi_env, napi_callback_info);
+napi_value open_regular_file_no_follow(napi_env, napi_callback_info);
 napi_value append_bounded_file(napi_env, napi_callback_info);
 napi_value replace_file(napi_env, napi_callback_info);
 napi_value create_file_if_missing_or_exact(napi_env, napi_callback_info);
@@ -40,6 +41,7 @@ napi_value remove_owner_only_scratch_directory(napi_env, napi_callback_info);
 napi_value windows_assert_directory(napi_env, napi_callback_info);
 napi_value windows_ensure_directory(napi_env, napi_callback_info);
 napi_value windows_read_file(napi_env, napi_callback_info);
+napi_value windows_open_regular_file_no_follow(napi_env, napi_callback_info);
 napi_value windows_append_bounded_file(napi_env, napi_callback_info);
 napi_value windows_replace_file(napi_env, napi_callback_info);
 napi_value windows_create_file_if_missing_or_exact(napi_env, napi_callback_info);

@@ -300,7 +300,7 @@ describe('hook bridge SessionStart handshake', () => {
     expect(received).toHaveLength(0);
   });
 
-  it('kickstarts the managed LaunchAgent once and retries the handshake', async () => {
+  it.skipIf(process.platform === 'win32')('kickstarts the managed LaunchAgent once and retries the handshake', async () => {
     // A stub "core" that publishes a fresh runtime descriptor and records
     // handshakes to a file the test can inspect.
     const stubCore = join(dir, 'stub-core.mjs');
@@ -374,7 +374,7 @@ server.listen(${port}, '127.0.0.1', () => {
     server = createServer(); // placeholder for afterEach
   });
 
-  it('refuses to spawn an unmanaged core when the LaunchAgent is absent', async () => {
+  it.skipIf(process.platform === 'win32')('refuses to spawn an unmanaged core when the LaunchAgent is absent', async () => {
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     server = createServer(); // placeholder for afterEach
 
@@ -398,7 +398,7 @@ server.listen(${port}, '127.0.0.1', () => {
     ).rejects.toMatchObject({ code: 'CORE_UNINSTALL_IN_PROGRESS' });
   });
 
-  it('surfaces both managed LaunchAgent start failures instead of hiding them as a timeout', async () => {
+  it.skipIf(process.platform === 'win32')('surfaces both managed LaunchAgent start failures instead of hiding them as a timeout', async () => {
     // Core unreachable: stop the test server, leaving a stale descriptor.
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     server = createServer(); // placeholder for afterEach

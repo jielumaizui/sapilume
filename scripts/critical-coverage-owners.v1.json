@@ -451,18 +451,24 @@
     ]
   },
   "apps/core/src/candidate-attestation-main.ts": {
-    "sourceSha256": "203a95f0d834a0551b656c24be1290c421a6dab6dc2b735a50932119e30c36c1",
+    "sourceSha256": "4a390be8036378bda4cdcf4ca3e62258a333d23c5a7b40e91d5bc4c0a57fab18",
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
         "assertionMarkers": [
           "expect(attested).toMatchObject({ phase: 'ATTEST', migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });"
         ]
+      },
+      {
+        "path": "apps/core/src/composition/package-candidate-permission-adverse.test.ts",
+        "assertionMarkers": [
+          "addon: 'ERR_DLOPEN_DISABLED',"
+        ]
       }
     ]
   },
   "apps/core/src/composition/stable-launcher-attestation.ts": {
-    "sourceSha256": "aa64ef921574c121cb33d1525cf4f325efc334700a89d6d67a0accc123b65009",
+    "sourceSha256": "24088b438f2f1beb7869c5d6dcafbc6f67409fb3ed560f052435d2a15543e28c",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
@@ -473,7 +479,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-main.ts": {
-    "sourceSha256": "b1bc3d64b62a732e8d738e25c011e499202a377f9e0eb778286fb41f370187a4",
+    "sourceSha256": "222a2feeff88c431e22377bffc80dc490fe8f4a7c41b34a09dee1e38335bcd12",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",

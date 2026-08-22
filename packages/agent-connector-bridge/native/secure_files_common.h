@@ -28,11 +28,12 @@
 #include <sys/syscall.h>
 #endif
 #else
+#include <windows.h>
+
 #include <aclapi.h>
 #include <fcntl.h>
 #include <io.h>
 #include <taskschd.h>
-#include <windows.h>
 #include <winternl.h>
 #endif
 
@@ -115,6 +116,27 @@ inline bool path_segments(const std::string& path, std::vector<std::string>* out
 #else
   return false;
 #endif
+}
+
+inline bool leaf_name(const std::string& leaf) {
+  if (leaf.empty() || leaf.size() > 255 || leaf == "." || leaf == ".." || leaf.back() == '.' || leaf.back() == ' ' ||
+      leaf.find_first_of("\\\\/:*?\"<>|") != std::string::npos || leaf.find('\0') != std::string::npos)
+    return false;
+  std::string stem = leaf.substr(0, leaf.find('.'));
+  std::transform(stem.begin(), stem.end(), stem.begin(),
+                 [](unsigned char value) { return static_cast<char>(std::toupper(value)); });
+  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL")
+    return false;
+  if (stem.size() == 4 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) && stem[3] >= '1' && stem[3] <= '9')
+    return false;
+  return true;
+}
+
+inline std::string retained_complete_lines(const std::string& content, uint32_t retained_bytes) {
+  const size_t start = content.size() > retained_bytes ? content.size() - retained_bytes : 0;
+  const std::string retained = content.substr(start);
+  const size_t first_newline = retained.find('\n');
+  return first_newline == std::string::npos ? retained : retained.substr(first_newline + 1);
 }
 
 } // namespace sapilume::secure_files
