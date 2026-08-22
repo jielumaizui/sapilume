@@ -12,7 +12,7 @@ function fail(code, message) {
 function requireLockedNativeHeaders(code) {
   const headersRoot = process.env.npm_config_nodedir;
   if (typeof headersRoot !== 'string' || !isAbsolute(headersRoot)) {
-    fail(code, 'requires run-locked-pnpm with an explicit verified Node archive');
+    fail(code, 'requires run-locked-pnpm with explicit verified Node runtime and headers archives');
   }
   const root = lstatSync(headersRoot, { bigint: true });
   const header = lstatSync(join(headersRoot, 'include', 'node', 'node.h'), { bigint: true });

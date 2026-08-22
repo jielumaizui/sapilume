@@ -88,6 +88,8 @@ requireText(reusable, 'path: ${{ runner.temp }}/sapilume-cell-evidence', 'cell a
 if ((reusable.match(/^\s*if: always\(\)$/gmu) ?? []).length !== 2) fail('cell outcome and artifact must survive every failed stage');
 requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
 requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
+requireText(reusable, 'contract.nodeHeaders.url', 'independently authenticated Node headers download is absent');
+requireText(reusable, '--node-headers-archive', 'verified Node headers do not reach every native-build owner');
 for (const [variable, relativePath] of Object.entries({
   SAPILUME_DATA_DIR: 'sapilume-data',
   CODEX_HOME: 'sapilume-codex',
@@ -156,15 +158,24 @@ const gitAttributes = read('.gitattributes');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
-requireText(headers, 'extractNodeSelection(archive, layout, selected, staging, fail)', 'Windows ZIP headers bypass the archive owner');
+requireText(headers, 'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)', 'Node headers do not use their independent artifact owner');
+requireText(headers, "extractTarSelection(archive, 'z', selected, staging, fail)", 'official Node headers extraction is absent');
 requireText(bootstrap, "tarEntries(path, 'z', fail)", 'pnpm archive inspection lost its typed failure owner');
 if (archives.split('split(/\\r?\\n/u)').length !== 3) fail('Windows tar CRLF is not normalized by the archive owner');
 requireText(gitAttributes, '.node-version text eol=lf', 'Windows checkout may rewrite the exact Node version contract');
-if (headers.includes("extractTarSelection(archive, 'J'")) fail('tar-only header extraction remains');
+if (headers.includes('extractNodeSelection(')) fail('runtime distribution remains a second build-header owner');
+const publishOffset = bootstrap.indexOf('renameSync(staging, target)');
+const executeOffset = bootstrap.indexOf("checkedCommand(join(target, runtimeRelativePath), ['--version'])");
+if (publishOffset < 0 || executeOffset <= publishOffset) fail('Windows staging runtime is executed before atomic publication');
 requireText(
   read('scripts/p2-windows-ci-receipt.mjs'),
   'windowsRunnerArchitecture(input.runner) !== process.arch',
   'Windows receipt does not bind runner label to the tested architecture',
+);
+requireText(
+  read('scripts/p2-windows-ci-receipt.mjs'),
+  'nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256',
+  'Windows receipt omits the verified headers artifact',
 );
 
 const scripts = packageJson.scripts;

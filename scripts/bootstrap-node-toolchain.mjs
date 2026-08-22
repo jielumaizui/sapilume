@@ -161,6 +161,7 @@ function main() {
   const target = join(root, toolchainDirectoryName(process.platform, process.arch));
   if (existsSync(target)) fail('approved toolchain target already exists; run its self-check instead');
   const staging = join(root, `staging-${randomUUID()}`);
+  let published = false;
   try {
     createDirectory(staging, root);
     const extracted = join(staging, 'extracted');
@@ -191,18 +192,20 @@ function main() {
       fail('pnpm entrypoint bytes do not match the approved contract');
     }
     removeOwnedStagingDirectory(extracted, staging);
-    const version = checkedCommand(nodePath, ['--version']).trim();
-    if (version !== `v${NODE_VERSION}`) fail('published Node executable version does not match the approved contract');
     const inventory = { platform: process.platform, arch: process.arch, runtimeFiles, pnpmFiles };
     writeRegular(join(staging, 'inventory.scj1'), toolchainInventoryBytes(inventory), 0o600);
     fsyncDirectory(staging);
     renameSync(staging, target);
+    published = true;
     fsyncDirectory(root);
+    const version = checkedCommand(join(target, runtimeRelativePath), ['--version']).trim();
+    if (version !== `v${NODE_VERSION}`) fail('published Node executable version does not match the approved contract');
     process.stdout.write(`${JSON.stringify({ status: 'BOOTSTRAPPED', toolchainRoot: target, nodeVersion: NODE_VERSION, pnpmVersion: PNPM_VERSION })}\n`);
   } catch (error) {
-    if (existsSync(staging)) {
+    const cleanup = published ? target : staging;
+    if (existsSync(cleanup)) {
       try {
-        removeOwnedStagingDirectory(staging, root);
+        removeOwnedStagingDirectory(cleanup, root);
       } catch {
         /* preserve the original bootstrap failure */
       }

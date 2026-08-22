@@ -12,10 +12,16 @@ test('emits exact official x64 and ARM64 Windows artifact contracts', () => {
     });
     assert.equal(result.status, 0, result.stderr);
     const contract = JSON.parse(result.stdout);
-    assert.equal(contract.schema, 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V1');
+    assert.equal(contract.schema, 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V2');
     assert.equal(contract.arch, arch);
     assert.match(contract.node.url, /^https:\/\/nodejs\.org\/dist\/v24\.19\.0\//u);
     assert.equal(contract.pnpm.url, 'https://registry.npmjs.org/pnpm/-/pnpm-10.30.3.tgz');
+    assert.deepEqual(contract.nodeHeaders, {
+      name: 'node-v24.19.0-headers.tar.gz',
+      url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-headers.tar.gz',
+      bytes: 9967494,
+      sha256: '54f14a297d47ea0794fe272363703d9dc419c96ac68f20d890f98b63754a3e4c',
+    });
     assert.match(contract.node.sha256, /^[a-f0-9]{64}$/u);
     assert.equal(contract.pnpm.sha256, 'ff0a72140f6a6d66c0b284f6c9560aff605518e28c29aeac25fb262b74331588');
   }

@@ -15,26 +15,37 @@ test('refuses a foreign Node executable before it can invoke pnpm or node-gyp', 
   assert.match(`${result.stderr}${result.stdout}`, /must be executed by the published Node runtime/u);
 });
 
-test('rejects a native build before pnpm can clean an existing addon when no verified Node runtime archive was supplied', () => {
+test('rejects a native build before pnpm can clean an existing addon when no verified Node artifacts were supplied', () => {
   const result = spawnSync(process.execPath, [runner, '--filter', '@sapilume/agent-connector-bridge', 'run', 'build'], {
     cwd: repoRoot,
     encoding: 'utf8',
   });
 
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime archive is required/u);
+  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime and headers archives are required/u);
   assert.doesNotMatch(`${result.stderr}${result.stdout}`, /gyp http /u);
 });
 
-test('treats package-script dispatch as native-build capable until a verified runtime archive is supplied', () => {
+test('treats package-script dispatch as native-build capable until both verified artifacts are supplied', () => {
   const result = spawnSync(process.execPath, [runner, '--filter', '@sapilume/core', 'run', 'typecheck'], {
     cwd: repoRoot,
     encoding: 'utf8',
   });
 
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime archive is required/u);
+  assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime and headers archives are required/u);
   assert.doesNotMatch(`${result.stderr}${result.stdout}`, /gyp http /u);
+});
+
+test('rejects either verified Node artifact without its paired owner', () => {
+  for (const args of [
+    ['--node-archive', '/missing-runtime', '--version'],
+    ['--node-headers-archive', '/missing-headers', '--version'],
+  ]) {
+    const result = spawnSync(process.execPath, [runner, ...args], { cwd: repoRoot, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stderr}${result.stdout}`, /runtime and headers archives must be supplied together/u);
+  }
 });
 
 test('forces every locked pnpm child to build native addons from the verified source headers', () => {

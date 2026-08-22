@@ -72,8 +72,10 @@ jobs:
           $artifacts = Join-Path $env:RUNNER_TEMP 'sapilume-toolchain-artifacts'
           New-Item -ItemType Directory -Path $artifacts | Out-Null
           $nodeArchive = Join-Path $artifacts $contract.node.name
+          $nodeHeadersArchive = Join-Path $artifacts $contract.nodeHeaders.name
           $pnpmArchive = Join-Path $artifacts $contract.pnpm.name
           Invoke-WebRequest -Uri $contract.node.url -OutFile $nodeArchive
+          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive
           Invoke-WebRequest -Uri $contract.pnpm.url -OutFile $pnpmArchive
           & node scripts/bootstrap-node-toolchain.mjs --archive $nodeArchive --pnpm-archive $pnpmArchive
           if ($LASTEXITCODE -ne 0) { throw 'Exact toolchain bootstrap failed' }
@@ -83,6 +85,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Published toolchain self-check failed' }
           [IO.File]::WriteAllText($receiptPath, "$receipt`n", [Text.UTF8Encoding]::new($false))
           "node_archive=$nodeArchive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "node_headers_archive=$nodeHeadersArchive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "node_executable=$nodeExecutable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "toolchain_receipt=$receiptPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Install frozen workspace dependencies with the published resolver
@@ -91,6 +94,7 @@ jobs:
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
             --allow-frozen-lockfile-fetch -- install --frozen-lockfile `
             --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
           if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
@@ -103,7 +107,8 @@ jobs:
         shell: pwsh
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' -- `
+            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' -- `
             run check:p2-windows-ci -- '${{ inputs.suite }}'
           if ($LASTEXITCODE -ne 0) { throw 'Windows suite failed' }
       - name: Write same-commit content-free receipt
@@ -114,6 +119,7 @@ jobs:
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/p2-windows-ci-receipt.mjs `
             --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
             --runner '${{ matrix.runner }}' `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
             --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' --output $output
           if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
           "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

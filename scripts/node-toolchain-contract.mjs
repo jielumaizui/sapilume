@@ -10,6 +10,13 @@ export const PNPM_ARTIFACT = Object.freeze({
   distEntrypointSha256: 'e7499b13968f344210a03c50efa23139eba1207ee8a3ec0e3e44e0d35a4fb2ea',
 });
 
+export const NODE_HEADERS_ARTIFACT = Object.freeze({
+  name: 'node-v24.19.0-headers.tar.gz',
+  url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-headers.tar.gz',
+  bytes: 9967494,
+  sha256: '54f14a297d47ea0794fe272363703d9dc419c96ac68f20d890f98b63754a3e4c',
+});
+
 const NODE_ARTIFACTS = Object.freeze({
   'darwin/arm64': Object.freeze({
     name: 'node-v24.19.0-darwin-arm64.tar.xz',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  NODE_HEADERS_ARTIFACT,
   NODE_VERSION,
   PNPM_ARTIFACT,
   PNPM_VERSION,
@@ -20,6 +21,12 @@ test('freezes the sole C pre-wire runtime and its darwin-arm64 source artifact',
     url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.xz',
   });
   assert.equal(toolchainDirectoryName('darwin', 'arm64'), 'node-v24.19.0-pnpm-10.30.3-darwin-arm64');
+  assert.deepEqual(NODE_HEADERS_ARTIFACT, {
+    name: 'node-v24.19.0-headers.tar.gz',
+    url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-headers.tar.gz',
+    bytes: 9967494,
+    sha256: '54f14a297d47ea0794fe272363703d9dc419c96ac68f20d890f98b63754a3e4c',
+  });
 });
 
 test('rejects an unplanned platform or architecture instead of falling back to PATH', () => {

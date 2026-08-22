@@ -38,25 +38,29 @@ function exactFrozenInstall(args) {
 function parseArguments(argv) {
   const args = [...argv];
   let nodeArchive = null;
+  let nodeHeadersArchive = null;
   let allowFrozenLockfileFetch = false;
   if (args[0] === '--node-archive') {
-    nodeArchive = args[1] ?? null;
+    nodeArchive = args[1]?.startsWith('--') === false ? args[1] : null;
+    if (nodeArchive === null) fail('requires an explicit verified Node runtime archive after --node-archive');
     args.splice(0, 2);
-    if (args[0] === '--') args.shift();
+  }
+  if (args[0] === '--node-headers-archive') {
+    nodeHeadersArchive = args[1]?.startsWith('--') === false ? args[1] : null;
+    if (nodeHeadersArchive === null) fail('requires an explicit verified Node headers archive after --node-headers-archive');
+    args.splice(0, 2);
   }
   if (args[0] === '--allow-frozen-lockfile-fetch') {
     allowFrozenLockfileFetch = true;
     args.shift();
-    if (args[0] === '--') args.shift();
   }
-  if (nodeArchive === null && process.argv.slice(2)[0] === '--node-archive') {
-    fail('requires an explicit verified Node runtime archive after --node-archive');
-  }
+  if (args[0] === '--') args.shift();
+  if ((nodeArchive === null) !== (nodeHeadersArchive === null)) fail('verified Node runtime and headers archives must be supplied together');
   if (args.length === 0) fail('requires pnpm arguments');
   if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
     fail('network fetch is allowed only for an exact frozen-lockfile install');
   }
-  return { allowFrozenLockfileFetch, nodeArchive, pnpmArgs: args };
+  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs: args };
 }
 
 function prepareHeaders(nodeExecutable, archive, destination) {
@@ -94,14 +98,14 @@ function mayBuildNativeAddons(pnpmArgs) {
 }
 
 function main() {
-  const { allowFrozenLockfileFetch, nodeArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
+  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs } = parseArguments(process.argv.slice(2));
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
   regularFile(pnpmEntrypoint);
   regularFile(nodeGypEntrypoint);
-  if (nodeArchive === null && mayBuildNativeAddons(pnpmArgs)) {
-    fail('a verified Node runtime archive is required before a command that may build native addons');
+  if ((nodeArchive === null || nodeHeadersArchive === null) && mayBuildNativeAddons(pnpmArgs)) {
+    fail('verified Node runtime and headers archives are required before a command that may build native addons');
   }
   const buildRoot = mkdtempSync(join(tmpdir(), 'sapilume-locked-node-gyp-'));
   const shimDirectory = join(buildRoot, 'bin');
@@ -111,7 +115,7 @@ function main() {
   try {
     writeFileSync(nodeGypShimPath, shim.bytes, { mode: 0o700, flag: 'wx' });
     chmodSync(nodeGypShimPath, 0o700);
-    const headersRoot = prepareHeaders(nodeExecutable, nodeArchive, join(buildRoot, 'node-headers'));
+    const headersRoot = prepareHeaders(nodeExecutable, nodeHeadersArchive, join(buildRoot, 'node-headers'));
     const result = spawnSync(nodeExecutable, [pnpmEntrypoint, ...pnpmArgs], {
       cwd: process.cwd(),
       env: {

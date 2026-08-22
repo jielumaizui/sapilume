@@ -1,4 +1,4 @@
-import { NODE_VERSION, PNPM_ARTIFACT, PNPM_VERSION, nodeArtifactFor, toolchainDirectoryName } from './node-toolchain-contract.mjs';
+import { NODE_HEADERS_ARTIFACT, NODE_VERSION, PNPM_ARTIFACT, PNPM_VERSION, nodeArtifactFor, toolchainDirectoryName } from './node-toolchain-contract.mjs';
 
 function fail(message) {
   throw new Error(`NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_FAILED: ${message}`);
@@ -21,12 +21,13 @@ try {
   const node = nodeArtifactFor(platform, arch);
   process.stdout.write(
     `${JSON.stringify({
-      schema: 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V1',
+      schema: 'NODE_TOOLCHAIN_DOWNLOAD_CONTRACT_V2',
       platform,
       arch,
       nodeVersion: NODE_VERSION,
       pnpmVersion: PNPM_VERSION,
       node,
+      nodeHeaders: NODE_HEADERS_ARTIFACT,
       pnpm: PNPM_ARTIFACT,
       toolchainDirectory: toolchainDirectoryName(platform, arch),
     })}\n`,

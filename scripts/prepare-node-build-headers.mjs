@@ -1,8 +1,8 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { nodeArtifactFor } from './node-toolchain-contract.mjs';
-import { approvedRegularArtifact, extractNodeSelection, validatedNodeArchive } from './node-toolchain-archive.mjs';
+import { NODE_HEADERS_ARTIFACT, NODE_VERSION } from './node-toolchain-contract.mjs';
+import { approvedRegularArtifact, extractTarSelection, tarEntries } from './node-toolchain-archive.mjs';
 
 function fail(message) {
   throw new Error(`NODE_BUILD_HEADERS_FAILED: ${message}`);
@@ -57,9 +57,9 @@ function expectedTree(files) {
 
 function main() {
   const { archive: requestedArchive, destination } = parseArguments(process.argv.slice(2));
-  const artifact = nodeArtifactFor(process.platform, process.arch);
-  const archive = approvedRegularArtifact(requestedArchive, artifact, fail);
-  const layout = validatedNodeArchive(archive, artifact, fail);
+  const archive = approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail);
+  const root = `node-v${NODE_VERSION}`;
+  const entries = tarEntries(archive, 'z', fail);
   const parent = dirname(destination);
   safeDirectory(parent, 'header destination parent is not a real directory');
   const staging = join(parent, `.sapilume-node-headers-${process.pid}-${Date.now()}`);
@@ -67,14 +67,12 @@ function main() {
   mkdirSync(staging, { mode: 0o700 });
   let published = false;
   try {
-    const selected = layout.entries
-      .filter((entry) => entry.name.startsWith(`${layout.root}/include/node/`) && (layout.archiveType === 'zip' ? !entry.directory : entry.type === '-'))
-      .map((entry) => entry.name);
-    if (selected.length === 0) fail('Node archive has no headers');
-    extractNodeSelection(archive, layout, selected, staging, fail);
-    const extractedRoot = join(staging, layout.root);
+    const selected = entries.filter((entry) => entry.name.startsWith(`${root}/include/node/`) && entry.type === '-').map((entry) => entry.name);
+    if (selected.length === 0) fail('approved Node headers artifact has no headers');
+    extractTarSelection(archive, 'z', selected, staging, fail);
+    const extractedRoot = join(staging, root);
     safeDirectory(extractedRoot, 'header archive did not produce its exact root');
-    const expected = expectedTree(selected.map((entry) => entry.slice(layout.root.length + 1)));
+    const expected = expectedTree(selected.map((entry) => entry.slice(root.length + 1)));
     const actual = walk(extractedRoot)
       .filter((entry) => entry !== '')
       .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));

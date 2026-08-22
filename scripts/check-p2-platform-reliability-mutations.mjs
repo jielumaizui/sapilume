@@ -66,6 +66,12 @@ const MUTATIONS = [
   ],
   ['exact Node version checkout owner omitted', '.gitattributes', '.node-version text eol=lf', '.node-version text'],
   [
+    'independent Node headers download omitted',
+    '.github/workflows/p2-windows-reusable.yml',
+    '          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive\n',
+    '',
+  ],
+  [
     'deleted workflow trigger',
     '.github/workflows/p2-cline-windows.yml',
     "      - 'apps/core/src/composition/**'",
@@ -78,10 +84,24 @@ const MUTATIONS = [
     "`${dirname(nodeExecutable)}:${process.env.PATH ?? ''}`",
   ],
   [
-    'tar-only Node headers',
+    'runtime distribution reused as build-header owner',
     'scripts/prepare-node-build-headers.mjs',
-    'extractNodeSelection(archive, layout, selected, staging, fail)',
-    "extractTarSelection(archive, 'J', selected, staging, fail)",
+    'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)',
+    'approvedRegularArtifact(requestedArchive, nodeArtifactFor(process.platform, process.arch), fail)',
+  ],
+  [
+    'verified headers omitted from Windows receipt',
+    'scripts/p2-windows-ci-receipt.mjs',
+    '      nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256,\n',
+    '',
+  ],
+  [
+    'staging Node executed before atomic publication',
+    'scripts/bootstrap-node-toolchain.mjs',
+    '    renameSync(staging, target);\n    published = true;\n    fsyncDirectory(root);\n' +
+      "    const version = checkedCommand(join(target, runtimeRelativePath), ['--version']).trim();",
+    "    const version = checkedCommand(nodePath, ['--version']).trim();\n" +
+      '    renameSync(staging, target);\n    published = true;\n    fsyncDirectory(root);',
   ],
   ['platform performance omitted', 'package.json', ' && pnpm test:performance:p2-platform-reliability', ''],
   ['portable performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-portable-gate.mjs',", ''],
