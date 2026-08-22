@@ -64,6 +64,7 @@ const MUTATIONS = [
     'const names = namesOutput.trimEnd().split(/\\r?\\n/u);',
     "const names = namesOutput.trimEnd().split('\\n');",
   ],
+  ['exact Node version checkout owner omitted', '.gitattributes', '.node-version text eol=lf', '.node-version text'],
   [
     'deleted workflow trigger',
     '.github/workflows/p2-cline-windows.yml',
@@ -111,7 +112,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'sapilume-platform-mutations-'));
 try {
   cpSync(join(SOURCE_ROOT, '.github'), join(scratch, '.github'), { recursive: true });
   cpSync(join(SOURCE_ROOT, 'scripts'), join(scratch, 'scripts'), { recursive: true });
-  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
+  for (const file of ['.gitattributes', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
     cpSync(join(SOURCE_ROOT, file), join(scratch, file));
   }
   for (const directory of ['apps', 'packages']) {

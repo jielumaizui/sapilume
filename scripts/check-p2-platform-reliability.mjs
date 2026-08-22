@@ -152,12 +152,14 @@ const lockedPnpm = read('scripts/run-locked-pnpm.mjs');
 const headers = read('scripts/prepare-node-build-headers.mjs');
 const bootstrap = read('scripts/bootstrap-node-toolchain.mjs');
 const archives = read('scripts/node-toolchain-archive.mjs');
+const gitAttributes = read('.gitattributes');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
 requireText(headers, 'extractNodeSelection(archive, layout, selected, staging, fail)', 'Windows ZIP headers bypass the archive owner');
 requireText(bootstrap, "tarEntries(path, 'z', fail)", 'pnpm archive inspection lost its typed failure owner');
 if (archives.split('split(/\\r?\\n/u)').length !== 3) fail('Windows tar CRLF is not normalized by the archive owner');
+requireText(gitAttributes, '.node-version text eol=lf', 'Windows checkout may rewrite the exact Node version contract');
 if (headers.includes("extractTarSelection(archive, 'J'")) fail('tar-only header extraction remains');
 requireText(
   read('scripts/p2-windows-ci-receipt.mjs'),
