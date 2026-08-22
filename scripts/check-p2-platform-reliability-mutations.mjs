@@ -90,6 +90,12 @@ const MUTATIONS = [
     'approvedRegularArtifact(requestedArchive, nodeArtifactFor(process.platform, process.arch), fail)',
   ],
   [
+    'npm config launch form bypasses platform owner',
+    'scripts/run-locked-pnpm.mjs',
+    'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
+    'npm_config_node_gyp: nodeGypShimPath',
+  ],
+  [
     'verified headers omitted from Windows receipt',
     'scripts/p2-windows-ci-receipt.mjs',
     '      nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256,\n',

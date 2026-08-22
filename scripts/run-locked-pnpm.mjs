@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
-import { nodeGypShim, prependExecutableDirectory } from './process-platform-contract.mjs';
+import { nodeGypNpmConfigPath, nodeGypShim, prependExecutableDirectory } from './process-platform-contract.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -121,7 +121,7 @@ function main() {
       env: {
         ...process.env,
         PATH: prependExecutableDirectory(shimDirectory, prependExecutableDirectory(dirname(nodeExecutable), process.env.PATH ?? '')),
-        npm_config_node_gyp: nodeGypShimPath,
+        npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint),
         npm_config_nodedir: headersRoot,
         npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),
         npm_config_build_from_source: 'true',

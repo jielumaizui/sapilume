@@ -39,3 +39,8 @@ export function nodeGypShim(platform, nodeExecutable, nodeGypEntrypoint) {
     bytes: Buffer.from(`#!/bin/sh\nexec ${shellQuote(nodeExecutable)} ${shellQuote(nodeGypEntrypoint)} "$@"\n`, 'utf8'),
   });
 }
+
+export function nodeGypNpmConfigPath(platform, shimPath, nodeGypEntrypoint) {
+  if (shimPath.length === 0 || nodeGypEntrypoint.length === 0) fail('node-gyp launch path is invalid');
+  return platform === 'win32' ? nodeGypEntrypoint : shimPath;
+}

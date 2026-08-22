@@ -157,6 +157,11 @@ const archives = read('scripts/node-toolchain-archive.mjs');
 const gitAttributes = read('.gitattributes');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
+requireText(
+  lockedPnpm,
+  'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
+  'npm_config_node_gyp launch form is not platform-owned',
+);
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
 requireText(headers, 'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)', 'Node headers do not use their independent artifact owner');
 requireText(headers, "extractTarSelection(archive, 'z', selected, staging, fail)", 'official Node headers extraction is absent');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nodeGypShim, pathDelimiter, prependExecutableDirectory, windowsRunnerArchitecture } from './process-platform-contract.mjs';
+import { nodeGypNpmConfigPath, nodeGypShim, pathDelimiter, prependExecutableDirectory, windowsRunnerArchitecture } from './process-platform-contract.mjs';
 
 test('uses the target platform PATH grammar without a POSIX fallback on Windows', () => {
   assert.equal(pathDelimiter('win32'), ';');
@@ -24,4 +24,10 @@ test('publishes a native command shim for the selected platform', () => {
   const posix = nodeGypShim('darwin', '/runtime/node', '/pnpm/node-gyp.js');
   assert.equal(posix.filename, 'node-gyp');
   assert.match(posix.bytes.toString('utf8'), /^#!\/bin\/sh\nexec /u);
+});
+
+test('gives npm the launch form required by each platform', () => {
+  assert.equal(nodeGypNpmConfigPath('win32', 'C:\\shim\\node-gyp.cmd', 'C:\\pnpm\\node-gyp.js'), 'C:\\pnpm\\node-gyp.js');
+  assert.equal(nodeGypNpmConfigPath('darwin', '/shim/node-gyp', '/pnpm/node-gyp.js'), '/shim/node-gyp');
+  assert.throws(() => nodeGypNpmConfigPath('linux', '', '/pnpm/node-gyp.js'), /launch path is invalid/u);
 });
