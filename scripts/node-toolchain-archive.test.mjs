@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { extractNodeSelection, extractTarSelection, tarEntries, validatedNodeArchive } from './node-toolchain-archive.mjs';
+import { extractNodeSelection, extractTarSelection, tarEntries, tarEntriesFromListings, validatedNodeArchive } from './node-toolchain-archive.mjs';
 
 function fail(detail) {
   throw new Error(detail);
@@ -75,6 +75,22 @@ test('inspects and extracts a bounded offline tar selection', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('parses Windows tar CRLF listings without changing archive identities', () => {
+  const entries = tarEntriesFromListings(
+    'package/\r\npackage/bin/\r\npackage/bin/pnpm.cjs\r\n',
+    'drwxr-xr-x  0 owner group 0 Jan 01 00:00 package/\r\n' +
+      'drwxr-xr-x  0 owner group 0 Jan 01 00:00 package/bin/\r\n' +
+      '-rw-r--r--  0 owner group 7 Jan 01 00:00 package/bin/pnpm.cjs\r\n',
+    fail,
+  );
+
+  assert.deepEqual(entries, [
+    { name: 'package/', type: 'd', linkTarget: null },
+    { name: 'package/bin/', type: 'd', linkTarget: null },
+    { name: 'package/bin/pnpm.cjs', type: '-', linkTarget: null },
+  ]);
 });
 
 test('validates and extracts only the Windows node executable from a no-link ZIP', () => {

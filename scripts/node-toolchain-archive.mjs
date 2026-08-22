@@ -98,12 +98,12 @@ function assertUniquePaths(names, fail) {
 
 export function tarEntries(path, compressionFlag, fail) {
   const { tar } = archiveTools();
-  const names = command(tar, [`-t${compressionFlag}f`, path], fail)
-    .trimEnd()
-    .split('\n');
-  const details = command(tar, [`-t${compressionFlag}vf`, path], fail)
-    .trimEnd()
-    .split('\n');
+  return tarEntriesFromListings(command(tar, [`-t${compressionFlag}f`, path], fail), command(tar, [`-t${compressionFlag}vf`, path], fail), fail);
+}
+
+export function tarEntriesFromListings(namesOutput, detailsOutput, fail) {
+  const names = namesOutput.trimEnd().split(/\r?\n/u);
+  const details = detailsOutput.trimEnd().split(/\r?\n/u);
   if (names.length === 0 || names.length !== details.length) fail('archive metadata listing is inconsistent');
   assertUniquePaths(names, fail);
   return names.map((name, index) => {

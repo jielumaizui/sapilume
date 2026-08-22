@@ -51,7 +51,7 @@ function parseArguments(argv) {
 }
 
 function validatePnpmArchive(path) {
-  const entries = tarEntries(path, 'z');
+  const entries = tarEntries(path, 'z', fail);
   if (entries.length !== 1089 || entries.some((entry) => entry.type !== '-' || !entry.name.startsWith('package/'))) {
     fail('pnpm archive metadata does not match the approved regular-file contract');
   }

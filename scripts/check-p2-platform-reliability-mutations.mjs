@@ -40,6 +40,31 @@ const MUTATIONS = [
     'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.ref }}',
   ],
   [
+    'failed cell outcome omitted',
+    '.github/workflows/p2-windows-reusable.yml',
+    "            schema = 'P2_WINDOWS_CELL_OUTCOME_V1'",
+    "            schema = 'P2_WINDOWS_CELL_PASS_ONLY_V1'",
+  ],
+  [
+    'failed initialization outcome omitted',
+    '.github/workflows/p2-windows-reusable.yml',
+    "            initialize = '${{ steps.initialize.outcome }}'",
+    "            initialize = 'success'",
+  ],
+  [
+    'failed cell artifact skipped',
+    '.github/workflows/p2-windows-reusable.yml',
+    '      - name: Upload immutable short-lived receipt\n        if: always()',
+    '      - name: Upload immutable short-lived receipt',
+  ],
+  ['pnpm archive failure owner omitted', 'scripts/bootstrap-node-toolchain.mjs', "tarEntries(path, 'z', fail)", "tarEntries(path, 'z')"],
+  [
+    'Windows tar CRLF normalization omitted',
+    'scripts/node-toolchain-archive.mjs',
+    'const names = namesOutput.trimEnd().split(/\\r?\\n/u);',
+    "const names = namesOutput.trimEnd().split('\\n');",
+  ],
+  [
     'deleted workflow trigger',
     '.github/workflows/p2-cline-windows.yml',
     "      - 'apps/core/src/composition/**'",

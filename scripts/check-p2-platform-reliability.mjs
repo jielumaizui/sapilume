@@ -81,6 +81,11 @@ if (stepsOffset < 0 || reusable.slice(0, stepsOffset).includes('${{ runner.')) {
 requireText(reusable, 'retention-days: 1', 'remote receipts must expire after one day');
 requireText(reusable, 'if-no-files-found: error', 'missing remote receipt must fail');
 requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}', 'remote receipt artifact is not bound to the exact event commit');
+requireText(reusable, "schema = 'P2_WINDOWS_CELL_OUTCOME_V1'", 'failed Windows cells have no content-free outcome receipt');
+requireText(reusable, "initialize = '${{ steps.initialize.outcome }}'", 'cell outcome omits isolated-root initialization');
+requireText(reusable, "toolchain = '${{ steps.toolchain.outcome }}'", 'cell outcome does not bind the failed stage');
+requireText(reusable, 'path: ${{ runner.temp }}/sapilume-cell-evidence', 'cell artifact omits failure evidence');
+if ((reusable.match(/^\s*if: always\(\)$/gmu) ?? []).length !== 2) fail('cell outcome and artifact must survive every failed stage');
 requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
 requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
 for (const [variable, relativePath] of Object.entries({
@@ -145,10 +150,14 @@ for (const deleted of DELETED_PATHS) {
 const gateRuntime = read('scripts/p2-gate-runtime.mjs');
 const lockedPnpm = read('scripts/run-locked-pnpm.mjs');
 const headers = read('scripts/prepare-node-build-headers.mjs');
+const bootstrap = read('scripts/bootstrap-node-toolchain.mjs');
+const archives = read('scripts/node-toolchain-archive.mjs');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
 requireText(headers, 'extractNodeSelection(archive, layout, selected, staging, fail)', 'Windows ZIP headers bypass the archive owner');
+requireText(bootstrap, "tarEntries(path, 'z', fail)", 'pnpm archive inspection lost its typed failure owner');
+if (archives.split('split(/\\r?\\n/u)').length !== 3) fail('Windows tar CRLF is not normalized by the archive owner');
 if (headers.includes("extractTarSelection(archive, 'J'")) fail('tar-only header extraction remains');
 requireText(
   read('scripts/p2-windows-ci-receipt.mjs'),

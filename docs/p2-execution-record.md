@@ -14,6 +14,18 @@
 
 本节是发布前置失败的不可改写事实；修复提交和下一次 remote 结果在同提交完成后继续绑定。P2-06I 的 14 个 Windows cells 在取得新 run/job/artifact receipts 前仍全部 `PENDING`，物理 Windows 仍需第二次独立授权，不由 GitHub CI 代签。
 
+提交 `7e8142fdd176d41b9c4db3dbde29dc876101e047` 的第二次 publication 真实创建七个 push runs：Claude Code `32524116458`、Cline `32524116367`、Codex `32524116468`、Core lifecycle `32524116311`、Hermes `32524116386`、OpenClaw `32524116374`、OpenCode `32524116286`。14/14 jobs 都取得真实 `windows-2022` 或 `windows-11-arm` runner、精确 checkout 同一 commit，随后全部在 `Bootstrap exact published Node and pnpm artifacts` 失败；Agent install/suite 均未开始。完整 14-cell 分母的错误逐字一致为 `fail is not a function`，没有选择一格先修或用 rerun 覆盖原始失败。
+
+共同根因审核一次确认三处同 owner 缺口：Windows `tar.exe` 的 CRLF listings 未在 archive parser 正规化；`validatePnpmArchive` 调用 `tarEntries` 时漏传 typed `fail` owner，因而把真实 archive mismatch 掩成 TypeError；workflow 的 pass-only receipt/upload 会在任一前序失败时一起 skip，使 failed cell 没有 content-free artifact。根修在 `node-toolchain-archive.mjs` 统一解析 LF/CRLF，bootstrap 直接传入唯一 failure owner；workflow 为 initialize→checkout→toolchain→install→agent→suite→receipt 每步固定 id，使用两个 `always()` terminal steps生成 content-free `P2_WINDOWS_CELL_OUTCOME_V1`并上传同一短期 evidence directory，原失败仍保持 job failure，不设 `continue-on-error`、retry、fallback 或第二 receipt owner。
+
+新增真实 CRLF listing parser回归；static owner同时要求 CRLF 双列表、typed failure、完整 failed-stage outcome与 failure artifact。platform mutations 从 19 增至 24，新增“失败 outcome 删除、initialize outcome删除、失败 artifact skip、failure owner丢失、CRLF正规化丢失”五个反例并全部杀死；官方 `actionlint` 对八个 workflow 文件通过。原 14 个失败 jobs 因旧 workflow 没有 artifact，不能伪造为 strict `WINDOWS_REMOTE_CELL_RECEIPT_V1` finding refs；其 run/job/runner/阶段事实保留在本记录和蓝图 in-progress evidence，新 workflow 保证下一轮任何失败都有真实 artifact供 findings index消费。
+
+修复工作树的首次锁定 `check:p2-06-local` 没有被记为绿色：在正式性能链运行期间，04:57 起一个仓库外 `/Users/zhuwei/Projects/memos-wiki-pkm` pytest 长时间占用约 100% CPU，系统 load average 约 7—8；与其重叠的 300k Source joint convergence 在 60 秒截止时未完成，随后 200k Hive cold p95 `5037.557 ms` 超过 `5000 ms`。未改阈值、样本、corpus、调度代码或断言。为冻结剩余分母，Source cascade、Context、250k projection、正式 Chromium 4/4，以及 P2 consolidation/hybrid/quality/evidence-answer/agents/platform-reliability 全部从中断点后逐项执行并通过；候选仍保持未验证，等待仓库外负载自然结束后以同一代码运行一次未中断完整门。
+
+第二次完整门仍未被记为绿色：同一仓库外证据生成任务持续占用资源时，Codex plugin 集成测试的临时目录清理在 `afterEach` 的既有 5 秒预算内超时，结果为 `1264/1265`。清理 owner 复核确认资源释放有界且没有遗留目录；因此没有扩大 timeout、增加 retry、跳过用例或修改测试/生产代码来掩盖环境竞争。
+
+随后同一工作树、同一锁定 Node `24.19.0` / pnpm `10.30.3` 从头运行唯一完整 `check:p2-06-local` 并退出 `0`。仓库外 Mnemos 证据生成器在性能阶段再次启动 pytest，因此本轮不伪称“全程无外部负载”；实际结果是在该负载存在时仍通过原始 corpus、样本和阈值：Chromium E2E `68/68`；SAPBK02 2 GiB backup/restore p95 `4967.344/3224.049 ms`，8 GiB `22904.247/11863.844 ms`；300k exact-index p95 `7318.369 ms`、Sources CURRENT p95 `21634.351 ms`、联合链 `28224.404 ms`、32 并发 quote p95 `42.371 ms`；200k Hive cold p95 `4772.829 ms`；10k cascade confirm p99 `1059.236 ms`；Context p95 `18.596 ms`；正式 Web 四路 cold p95 `858.588`—`861.940 ms`、hot p95 `826.628`—`832.028 ms`、long task `0`。portable/lifecycle/restore/package/diagnostics 与全部 standing/invariant/static gates 同轮通过，global mutations `236/236`、platform mutations `24/24` 全杀死。该完整通过只恢复本地发布候选资格，不代替下一次 14-cell remote Windows 或物理 Windows 证据。
+
 ## P2-06H：Local full audit and closure
 
 standing：`LOCAL_VERIFIED`。完整本地分母先冻结为稳定 finding ledger，再按共同根因批量修复；第二轮逆向审核与唯一总门已完成。H 不把 remote/physical Windows pending、macOS-real 或 release 边界伪装成本地闭合证据，下一切片为 I Windows validation。

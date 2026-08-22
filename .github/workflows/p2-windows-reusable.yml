@@ -24,6 +24,7 @@ jobs:
       SAPILUME_ALLOW_WINDOWS_CI: '1'
     steps:
       - name: Create isolated runner roots
+        id: initialize
         shell: pwsh
         run: |
           $environment = [ordered]@{
@@ -49,7 +50,9 @@ jobs:
             $environment.OPENCODE_CONFIG_DIR, $environment.HERMES_HOME, $environment.CLINE_HOME,
             $environment.OPENCLAW_STATE_DIR, $environment.USERPROFILE, $environment.APPDATA, $environment.LOCALAPPDATA
           ) | ForEach-Object { New-Item -ItemType Directory -Path $_ -Force | Out-Null }
+          New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') -Force | Out-Null
       - name: Checkout exact event commit
+        id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # releases/v4
         with:
           persist-credentials: false
@@ -75,7 +78,7 @@ jobs:
           & node scripts/bootstrap-node-toolchain.mjs --archive $nodeArchive --pnpm-archive $pnpmArchive
           if ($LASTEXITCODE -ne 0) { throw 'Exact toolchain bootstrap failed' }
           $nodeExecutable = Join-Path $PWD ".sapilume-toolchains\$($contract.toolchainDirectory)\runtime\node.exe"
-          $receiptPath = Join-Path $env:RUNNER_TEMP 'sapilume-node-toolchain-receipt.json'
+          $receiptPath = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/node-toolchain-receipt.json'
           $receipt = & $nodeExecutable scripts/check-node-runtime-version.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Published toolchain self-check failed' }
           [IO.File]::WriteAllText($receiptPath, "$receipt`n", [Text.UTF8Encoding]::new($false))
@@ -83,6 +86,7 @@ jobs:
           "node_executable=$nodeExecutable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "toolchain_receipt=$receiptPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Install frozen workspace dependencies with the published resolver
+        id: install
         shell: pwsh
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
@@ -91,9 +95,11 @@ jobs:
             --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
           if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
       - name: Install pinned synthetic Agent CLI
+        id: agent
         shell: pwsh
         run: ./scripts/install-p2-windows-agent.ps1 -Suite '${{ inputs.suite }}'
       - name: Run current canonical suite
+        id: suite
         shell: pwsh
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
@@ -104,17 +110,47 @@ jobs:
         id: receipt
         shell: pwsh
         run: |
-          $output = Join-Path $env:RUNNER_TEMP 'sapilume-windows-ci-receipt.json'
+          $output = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/windows-ci-receipt.json'
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/p2-windows-ci-receipt.mjs `
             --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
             --runner '${{ matrix.runner }}' `
             --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' --output $output
           if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
           "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Write content-free cell outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence'
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          $outcomes = [ordered]@{
+            initialize = '${{ steps.initialize.outcome }}'
+            checkout = '${{ steps.checkout.outcome }}'
+            toolchain = '${{ steps.toolchain.outcome }}'
+            install = '${{ steps.install.outcome }}'
+            agent = '${{ steps.agent.outcome }}'
+            suite = '${{ steps.suite.outcome }}'
+            receipt = '${{ steps.receipt.outcome }}'
+          }
+          $failed = $outcomes.GetEnumerator() | Where-Object { $_.Value -ne 'success' } | Select-Object -First 1
+          $body = [ordered]@{
+            schema = 'P2_WINDOWS_CELL_OUTCOME_V1'
+            suite = '${{ inputs.suite }}'
+            commit = '${{ github.sha }}'
+            runner = '${{ matrix.runner }}'
+            runnerOs = $env:RUNNER_OS
+            runnerArch = $env:RUNNER_ARCH
+            result = if ($null -eq $failed) { 'PASSED' } else { 'FAILED' }
+            failureStage = if ($null -eq $failed) { $null } else { $failed.Key }
+            outcomes = $outcomes
+          }
+          $output = Join-Path $evidence 'cell-outcome.json'
+          [IO.File]::WriteAllText($output, "$(ConvertTo-Json $body -Compress -Depth 3)`n", [Text.UTF8Encoding]::new($false))
       - name: Upload immutable short-lived receipt
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}
-          path: ${{ steps.receipt.outputs.path }}
+          path: ${{ runner.temp }}/sapilume-cell-evidence
           if-no-files-found: error
           retention-days: 1
