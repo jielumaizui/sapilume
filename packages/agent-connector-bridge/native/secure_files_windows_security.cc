@@ -88,7 +88,7 @@ bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const ch
 
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
              ULONG disposition, ULONG options, const std::string& display_path, const char* code, WindowsHandle* output,
-             ULONG_PTR* creation_information = nullptr) {
+             ULONG_PTR* creation_information) {
   if (create_file == nullptr) {
     throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtCreateFile is unavailable");
     return false;

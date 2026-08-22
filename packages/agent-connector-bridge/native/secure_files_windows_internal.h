@@ -94,7 +94,8 @@ bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
 NtCreateFileFunction nt_create_file();
 bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const char* code);
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
-             ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output);
+             ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output,
+             ULONG_PTR* creation_information = nullptr);
 bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf);
 bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, WindowsFileSnapshot* output);
 bool bool_argument(napi_env env, napi_value value, bool* output);
