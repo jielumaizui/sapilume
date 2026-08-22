@@ -26,7 +26,12 @@
         "VCLinkerTool": {
           "AdditionalDependencies": ["advapi32.lib", "ole32.lib", "oleaut32.lib", "secur32.lib", "taskschd.lib"]
         }
-      }
+      },
+      "conditions": [
+        ["OS=='win'", {
+          "defines": ["_WIN32_WINNT=0x0A00", "WINVER=0x0A00"]
+        }]
+      ]
     }
   ]
 }

@@ -148,6 +148,18 @@ const MUTATIONS = [
     '#include <secext.h>\n#include <windows.h>\n',
   ],
   [
+    'Windows cross-translation-unit declaration omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_internal.h',
+    'DWORD nt_status_to_windows_error(NTSTATUS status);\n',
+    '',
+  ],
+  [
+    'Windows SDK target contract omitted',
+    'packages/agent-connector-bridge/binding.gyp',
+    '"_WIN32_WINNT=0x0A00"',
+    '"_WIN32_WINNT=0x0601"',
+  ],
+  [
     'verified headers omitted from Windows receipt',
     'scripts/p2-windows-ci-receipt.mjs',
     '      nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256,\n',

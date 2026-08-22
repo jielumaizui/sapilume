@@ -158,7 +158,7 @@ bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstri
 }
 
 bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,
-                            ACCESS_MASK extra_access = 0) {
+                            ACCESS_MASK extra_access) {
   std::wstring root_name;
   std::vector<std::wstring> segments;
   if (!windows_segments(env, path, &root_name, &segments))

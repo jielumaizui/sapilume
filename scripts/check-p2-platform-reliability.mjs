@@ -195,8 +195,10 @@ const nativePosixBase = read('packages/agent-connector-bridge/native/secure_file
 const nativePosixInternal = read('packages/agent-connector-bridge/native/secure_files_posix_internal.h');
 const nativeWindowsCredentials = read('packages/agent-connector-bridge/native/secure_files_windows_credentials.cc');
 const nativeWindowsBasic = read('packages/agent-connector-bridge/native/secure_files_windows_basic.cc');
+const nativeWindowsInternal = read('packages/agent-connector-bridge/native/secure_files_windows_internal.h');
 const nativeWindowsOwner = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
 const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
+const nativeBinding = read('packages/agent-connector-bridge/binding.gyp');
 const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
 const stableLauncherFiles = read('apps/core/src/composition/stable-launcher-files.ts');
 const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
@@ -259,6 +261,17 @@ for (const helper of ['leaf_name', 'retained_complete_lines']) {
   }
 }
 if (nativeWindowsCredentials.includes('constexpr wchar_t kCoreTaskMutationMutex')) fail('Windows task mutation mutex has a duplicate definition');
+for (const declaration of [
+  'DWORD nt_status_to_windows_error(NTSTATUS status);',
+  'bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);',
+  'bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,',
+  'bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,',
+]) {
+  requireText(nativeWindowsInternal, declaration, `Windows cross-translation-unit declaration is absent: ${declaration}`);
+}
+requireText(nativeWindowsInternal, 'std::vector<BYTE>* administrators);', 'Windows current-user owner declaration is stale');
+requireText(nativeBinding, '"_WIN32_WINNT=0x0A00"', 'Windows native target does not expose the supported Win10 SDK contract');
+requireText(nativeBinding, '"WINVER=0x0A00"', 'Windows native target does not bind the supported Win10 SDK contract');
 if (/bool windows_leaf_is_absent[\s\S]*?WindowsHandle file;[\s\S]*?WindowsHandle file\(raw\);/u.test(nativeWindowsOwner)) {
   fail('windows_leaf_is_absent retains a duplicate file handle declaration');
 }
