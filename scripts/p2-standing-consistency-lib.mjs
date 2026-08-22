@@ -9,6 +9,8 @@ const LOCAL_VERIFIED = 'LOCAL_VERIFIED';
 const NOT_STARTED = 'NOT_STARTED';
 const IN_PROGRESS = 'IN_PROGRESS';
 const RELIABILITY_SLICE_ORDER = ['C', 'E', 'D', 'F', 'G', 'H', 'I'];
+const WINDOWS_X64_SUITES = ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'].map((suite) => `p2-${suite}-windows`);
+const WINDOWS_REMOTE_CELL_FIELDS = ['artifactHash', 'fullCommit', 'jobId', 'receiptDigest', 'receiptPath', 'runId', 'runUrl', 'runnerImage', 'status'];
 const RESTORE_SCHEMA_CATEGORY_SECTIONS = [
   ['SEED_FROM_CURRENT_BUILD', '`SEED_FROM_CURRENT_BUILD` exact objects：', '`TARGET_EPHEMERAL_BOOTSTRAP` exact object'],
   ['TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE', '`TARGET_EPHEMERAL_BOOTSTRAP` exact object', '`RESTORE` exact objects：'],
@@ -187,6 +189,59 @@ export function validateRestoreSchemaClassification(binding) {
   return errors;
 }
 
+function validWindowsRemoteCell(cell) {
+  return (
+    cell !== undefined &&
+    Object.keys(cell).sort().join(',') === WINDOWS_REMOTE_CELL_FIELDS.join(',') &&
+    ['PENDING', 'PASSED', 'FAILED'].includes(cell.status) &&
+    (cell.status !== 'PENDING' || WINDOWS_REMOTE_CELL_FIELDS.filter((field) => field !== 'status').every((field) => cell[field] === null))
+  );
+}
+
+export function validateWindowsValidationTopology(reliability) {
+  const errors = [];
+  const policy = reliability?.windows_support_policy;
+  addError(errors, policy?.x64 === 'FORMAL_SUPPORT', 'Windows x64 support tier drifted');
+  addError(errors, policy?.arm64 === 'COMPATIBILITY_PREVIEW', 'Windows ARM64 support tier drifted');
+  addError(errors, policy?.arm64AgentSuiteCertification === 'DEFERRED_UNTIL_DEMAND', 'Windows ARM64 Agent certification boundary drifted');
+  addError(errors, policy?.arm64PhysicalEvidence === 'NOT_IN_CURRENT_P2_06I_CLOSURE_DENOMINATOR', 'Windows ARM64 physical evidence boundary drifted');
+  addError(errors, ['PENDING', 'LOCAL_VERIFIED'].includes(policy?.productCiSync), 'Windows product CI sync status is invalid');
+
+  const remote = reliability?.windows_remote_evidence;
+  addError(
+    errors,
+    remote !== undefined && Object.keys(remote).sort().join(',') === 'full_x64_suites,orchestratorWorkflowId,shared_preflight',
+    'Windows remote evidence must contain exactly orchestrator, shared preflight and x64 suites',
+  );
+  addError(errors, remote?.orchestratorWorkflowId === 'p2-windows-validation', 'Windows orchestrator workflow id drifted');
+  const shared = remote?.shared_preflight;
+  addError(errors, shared?.workflowId === 'p2-windows-shared-preflight', 'Windows shared preflight workflow id drifted');
+  addError(
+    errors,
+    shared !== undefined && Object.keys(shared).sort().join(',') === 'arm64,workflowId,x64',
+    'Windows shared preflight must contain exactly x64 and ARM64 cells',
+  );
+  for (const architecture of ['x64', 'arm64']) {
+    const cell = shared?.[architecture];
+    addError(errors, validWindowsRemoteCell(cell), `Windows shared ${architecture} has a malformed remote evidence cell`);
+  }
+
+  const suites = remote?.full_x64_suites;
+  addError(
+    errors,
+    suites !== undefined && Object.keys(suites).sort().join(',') === [...WINDOWS_X64_SUITES].sort().join(','),
+    'Windows full-suite denominator must contain exactly six Agent suites and Core lifecycle',
+  );
+  if (suites !== undefined) {
+    for (const suite of WINDOWS_X64_SUITES) {
+      addError(errors, suites[suite] !== undefined && Object.keys(suites[suite]).join(',') === 'x64', `${suite} must contain exactly one x64 cell`);
+      const cell = suites[suite]?.x64;
+      addError(errors, validWindowsRemoteCell(cell), `${suite} has a malformed remote evidence cell`);
+    }
+  }
+  return errors;
+}
+
 export function validateP2Standing(snapshot) {
   const errors = [];
   const manifest = snapshot.manifest.status;
@@ -206,6 +261,9 @@ export function validateP2Standing(snapshot) {
       addError(errors, manifest.next_slice === reliability.nextSlice, 'manifest next_slice does not project the reliability matrix');
       addError(errors, reliability.migrationMaximums.includes(migrationMax), 'active migrations do not match the reliability matrix milestone');
     }
+  }
+  if (manifest.current_slice === 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS') {
+    errors.push(...validateWindowsValidationTopology(manifest.p2_06_reliability));
   }
   if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
     errors.push(

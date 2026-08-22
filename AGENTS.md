@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06H local full audit and closure 已完成本地实现、唯一完整总门与二次逆向审核；P2-06I 已进入 GitHub remote Windows validation loop。当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。首次 GitHub parser failure 已回到唯一 reusable workflow 根修并重跑 H 总门；14 个 same-commit Windows remote cells 在取得新 run/job/artifact receipts 前仍为 pending，物理 Windows 保持第二次授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；GitHub 私有产品仓配置与 remote CI publication 已获本轮授权，production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
+> 当前活动状态：P2-06H local full audit and closure 已完成；P2-06I 正在收敛 Windows validation。当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。Windows x64 是 `FORMAL_SUPPORT`，ARM64 是 `COMPATIBILITY_PREVIEW`。唯一 `p2-windows-validation` orchestrator 先运行 x64/ARM64 两个 shared preflight，二者通过后才展开六个 Agent 与 Core lifecycle 的七个 x64 suite，共 9 cells；历史 14-cell 失败证据保留但不再是未来绿色分母。至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 ## 权威输入
 
@@ -17,7 +17,7 @@
 
 ## 当前实施边界
 
-- P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证，当前 I 只汇总 same-commit Windows x64/ARM64 remote receipts 与真实 Windows 证据，不得用本地门、workflow 存在或 mock 代替远端/实机验收。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布、14 个矩阵 cell 与实机动作必须在 I 的明确用户授权断点后执行。
+- P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证。I 的 remote 分母固定为 2 个 same-commit shared preflight（x64/ARM64）先通过，再展开 7 个 x64 suites；完整 9 cells 与至少一个 x64 实机证据都不得由本地门、workflow 存在或 mock 代替。ARM64 shared preflight 不代签逐 Agent 或实机支持。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布和实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
 - 旧 P1-F0/F1 已完成记录只作能力与回归分母，见 `docs/f1-execution-record.md`；不是当前 schema 或治理入口。
@@ -27,7 +27,7 @@
 - 当前 SupportedAgentCatalog 包含 Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline。Core 使用开放 text `AgentTypeId` + build-time adapter registry，不写固定 Agent switch；未来 Agent 只在其真实 native surface、history fidelity、platform 与 repair 已独立验证后同一纵切加入。不能用 managed/headless/ACP、另一产品、万能 wrapper、私有聊天 DB、猜日志、UI automation、skill 或另一个 Agent fallback。
 - 原始历史按 Agent、native session 和 range 分别解析并优先使用；只有确实找不到原始记录时才能提出压缩候选，必须先明确通知具体 Agent/范围和保真度并取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
-- 不下载或创建本地 Windows VM；必须写 Win10/11 × x64/ARM64 真实平台实现并接 remote CI，真实 Windows 验收独立 pending。P2 只用 test keys 验证包签名协议，不生成 production 私钥。
+- 不下载或创建本地 Windows VM。Windows x64 为正式支持平台，承担六个 Agent、Core lifecycle 与至少一个真实 x64 整机验收；ARM64 只承担共享兼容性 preflight，逐 Agent 与实机认证延后到真实需求出现时的独立纵切。P2 只用 test keys 验证包签名协议，不生成 production 私钥。
 - 授权边界：本轮只授权 GitHub 私有产品仓设置、产品 push 与 remote Windows CI；不读取真实用户内容，不触碰当前用户任何 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，不迁移 Obsidian，不 cutover 或 release。触及物理 Windows 或其余对象前必须报告精确对象并取得单独明确授权。
 - 实际 test-data reset 也不在 G3 一般授权内：必须先报告精确 realpath、文件/字节/hash、恢复副本和 plan digest，再取得单独批准。
 

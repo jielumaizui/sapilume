@@ -31,7 +31,6 @@
 #include <aclapi.h>
 #include <fcntl.h>
 #include <io.h>
-#include <secext.h>
 #include <taskschd.h>
 #include <windows.h>
 #include <winternl.h>

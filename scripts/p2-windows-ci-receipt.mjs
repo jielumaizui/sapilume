@@ -7,7 +7,7 @@ import { NODE_HEADERS_ARTIFACT } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { windowsRunnerArchitecture } from './process-platform-contract.mjs';
 
-const SUITES = new Set(['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode']);
+const SUITES = new Set(['shared-preflight', 'claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode']);
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
 function fail(message) {

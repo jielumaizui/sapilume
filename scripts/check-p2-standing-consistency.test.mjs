@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { SUPERSEDED_MARKER, canonicalStandingFromManifest, validateRestoreSchemaClassification, validateP2Standing } from './p2-standing-consistency-lib.mjs';
+import {
+  SUPERSEDED_MARKER,
+  canonicalStandingFromManifest,
+  validateRestoreSchemaClassification,
+  validateP2Standing,
+  validateWindowsValidationTopology,
+} from './p2-standing-consistency-lib.mjs';
 
 function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connector = 13 } = {}) {
   const migrationSuffix = String(migrationMax).padStart(4, '0');
@@ -217,6 +223,53 @@ test('rejects a vNext contract that leaves either producer or a v13 path behind'
   const snapshot = validSnapshot({ slice: 'P2_05B_IMPLEMENTED', migrationMax: 28, connector: 14 });
   snapshot.connectorRuntime.claudeCodeHook = "@sapilume/agent-connector-bridge/core-client '/internal/v1/connector/events'";
   assert.match(validateP2Standing(snapshot).join('\n'), /vNext runtime is incomplete/u);
+});
+
+test('accepts only the two-preflight plus seven-x64 Windows validation denominator', () => {
+  const pending = () => ({
+    status: 'PENDING',
+    fullCommit: null,
+    runId: null,
+    runUrl: null,
+    jobId: null,
+    runnerImage: null,
+    artifactHash: null,
+    receiptPath: null,
+    receiptDigest: null,
+  });
+  const reliability = {
+    windows_support_policy: {
+      x64: 'FORMAL_SUPPORT',
+      arm64: 'COMPATIBILITY_PREVIEW',
+      arm64AgentSuiteCertification: 'DEFERRED_UNTIL_DEMAND',
+      arm64PhysicalEvidence: 'NOT_IN_CURRENT_P2_06I_CLOSURE_DENOMINATOR',
+      productCiSync: 'PENDING',
+    },
+    windows_remote_evidence: {
+      orchestratorWorkflowId: 'p2-windows-validation',
+      shared_preflight: {
+        workflowId: 'p2-windows-shared-preflight',
+        x64: pending(),
+        arm64: pending(),
+      },
+      full_x64_suites: Object.fromEntries(
+        ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'].map((suite) => [`p2-${suite}-windows`, { x64: pending() }]),
+      ),
+    },
+  };
+
+  assert.deepEqual(validateWindowsValidationTopology(reliability), []);
+  reliability.windows_remote_evidence.legacy_cells = [];
+  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /exactly orchestrator, shared preflight and x64 suites/u);
+  delete reliability.windows_remote_evidence.legacy_cells;
+  reliability.windows_remote_evidence.full_x64_suites['p2-codex-windows'].x64 = { status: 'PENDING' };
+  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /malformed remote evidence cell/u);
+  reliability.windows_remote_evidence.full_x64_suites['p2-codex-windows'].x64 = pending();
+  reliability.windows_remote_evidence.full_x64_suites['p2-codex-windows'].arm64 = pending();
+  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /exactly one x64 cell/u);
+  delete reliability.windows_remote_evidence.full_x64_suites['p2-codex-windows'].arm64;
+  reliability.windows_support_policy.arm64 = 'FORMAL_SUPPORT';
+  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /ARM64 support tier drifted/u);
 });
 
 test('rejects the retired contract specifier without rejecting the canonical v14 contract name', () => {

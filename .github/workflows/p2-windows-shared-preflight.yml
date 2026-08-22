@@ -1,0 +1,22 @@
+name: P2 Windows shared preflight
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-2022
+          - windows-11-arm
+    uses: ./.github/workflows/p2-windows-reusable.yml
+    with:
+      suite: shared-preflight
+      runner: ${{ matrix.runner }}
+    permissions:
+      contents: read

@@ -6,7 +6,33 @@ import { spawnSync } from 'node:child_process';
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
 const MUTATIONS = [
   ['mutable checkout action', '.github/workflows/p2-windows-reusable.yml', 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@v4'],
-  ['missing ARM64 runner', '.github/workflows/p2-windows-reusable.yml', '          - windows-11-arm\n', ''],
+  ['missing ARM64 preflight runner', '.github/workflows/p2-windows-shared-preflight.yml', '          - windows-11-arm\n', ''],
+  [
+    'orchestrator bypasses shared preflight',
+    '.github/workflows/p2-windows-validation.yml',
+    'uses: ./.github/workflows/p2-windows-shared-preflight.yml',
+    'uses: ./.github/workflows/p2-windows-reusable.yml',
+  ],
+  [
+    'x64 suite loses preflight dependency',
+    '.github/workflows/p2-windows-validation.yml',
+    '  claude-code:\n    needs: shared-preflight',
+    '  claude-code:\n    needs: codex',
+  ],
+  ['suite restores independent trigger', '.github/workflows/p2-claude-code-windows.yml', '  workflow_call:\n', '  workflow_call:\n  workflow_dispatch:\n'],
+  ['x64 suite restores ARM64 matrix', '.github/workflows/p2-cline-windows.yml', '      runner: windows-2022\n', '      runner: windows-11-arm\n'],
+  [
+    'x64 suite repeats shared typecheck',
+    'scripts/p2-windows-ci-suite.mjs',
+    "for (const args of [['build'], ...commands])",
+    "for (const args of [['build'], ['typecheck'], ...commands])",
+  ],
+  [
+    'shared Windows CLI shim preflight omitted',
+    'scripts/p2-windows-shared-preflight.mjs',
+    "const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs'];",
+    "const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs'];",
+  ],
   ['long receipt retention', '.github/workflows/p2-windows-reusable.yml', 'retention-days: 1', 'retention-days: 30'],
   ['write workflow permission', '.github/workflows/p2-windows-reusable.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: write'],
   [
@@ -42,8 +68,8 @@ const MUTATIONS = [
   [
     'failed cell outcome omitted',
     '.github/workflows/p2-windows-reusable.yml',
-    "            schema = 'P2_WINDOWS_CELL_OUTCOME_V1'",
-    "            schema = 'P2_WINDOWS_CELL_PASS_ONLY_V1'",
+    "            schema = 'P2_WINDOWS_CELL_OUTCOME_V2'",
+    "            schema = 'P2_WINDOWS_CELL_PASS_ONLY_V2'",
   ],
   [
     'failed initialization outcome omitted',
@@ -71,12 +97,7 @@ const MUTATIONS = [
     '          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive\n',
     '',
   ],
-  [
-    'deleted workflow trigger',
-    '.github/workflows/p2-cline-windows.yml',
-    "      - 'apps/core/src/composition/**'",
-    "      - 'apps/core/src/composition/installer.ts'",
-  ],
+  ['deleted workflow trigger', '.github/workflows/p2-windows-validation.yml', "      - 'apps/**'", "      - 'apps/core/src/composition/installer.ts'"],
   [
     'POSIX PATH on Windows',
     'scripts/p2-gate-runtime.mjs',
@@ -94,6 +115,12 @@ const MUTATIONS = [
     'scripts/run-locked-pnpm.mjs',
     'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
     'npm_config_node_gyp: nodeGypShimPath',
+  ],
+  [
+    'unused Windows security implementation header restored',
+    'packages/agent-connector-bridge/native/secure_files_common.h',
+    '#include <windows.h>\n',
+    '#include <secext.h>\n#include <windows.h>\n',
   ],
   [
     'verified headers omitted from Windows receipt',

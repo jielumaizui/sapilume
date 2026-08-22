@@ -1,0 +1,61 @@
+name: P2 Windows validation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/p2-*-windows.yml'
+      - '.github/workflows/p2-windows-*.yml'
+      - 'apps/**'
+      - 'db/global-migrations/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - '.gitattributes'
+      - '.node-version'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  shared-preflight:
+    uses: ./.github/workflows/p2-windows-shared-preflight.yml
+    permissions:
+      contents: read
+  claude-code:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-claude-code-windows.yml
+    permissions:
+      contents: read
+  cline:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-cline-windows.yml
+    permissions:
+      contents: read
+  codex:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-codex-windows.yml
+    permissions:
+      contents: read
+  core-lifecycle:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-core-lifecycle-windows.yml
+    permissions:
+      contents: read
+  hermes:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-hermes-windows.yml
+    permissions:
+      contents: read
+  openclaw:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-openclaw-windows.yml
+    permissions:
+      contents: read
+  opencode:
+    needs: shared-preflight
+    uses: ./.github/workflows/p2-opencode-windows.yml
+    permissions:
+      contents: read

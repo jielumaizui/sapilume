@@ -1,4 +1,4 @@
-name: P2 Windows verified suite
+name: P2 Windows verified cell
 
 on:
   workflow_call:
@@ -6,19 +6,16 @@ on:
       suite:
         required: true
         type: string
+      runner:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  verified-windows-suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - windows-2022
-          - windows-11-arm
-    runs-on: ${{ matrix.runner }}
+  verified-windows-cell:
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     env:
       SAPILUME_ALLOW_WINDOWS_CI: '1'
@@ -98,12 +95,24 @@ jobs:
             --allow-frozen-lockfile-fetch -- install --frozen-lockfile `
             --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
           if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
+      - name: Run shared platform preflight
+        id: preflight
+        if: inputs.suite == 'shared-preflight'
+        shell: pwsh
+        run: |
+          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
+            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' -- `
+            run check:p2-windows-shared-preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Windows shared preflight failed' }
       - name: Install pinned synthetic Agent CLI
         id: agent
+        if: inputs.suite != 'shared-preflight'
         shell: pwsh
         run: ./scripts/install-p2-windows-agent.ps1 -Suite '${{ inputs.suite }}'
       - name: Run current canonical suite
         id: suite
+        if: inputs.suite != 'shared-preflight'
         shell: pwsh
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
@@ -118,7 +127,7 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/windows-ci-receipt.json'
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/p2-windows-ci-receipt.mjs `
             --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
-            --runner '${{ matrix.runner }}' `
+            --runner '${{ inputs.runner }}' `
             --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
             --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' --output $output
           if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
@@ -134,20 +143,26 @@ jobs:
             checkout = '${{ steps.checkout.outcome }}'
             toolchain = '${{ steps.toolchain.outcome }}'
             install = '${{ steps.install.outcome }}'
+            preflight = '${{ steps.preflight.outcome }}'
             agent = '${{ steps.agent.outcome }}'
             suite = '${{ steps.suite.outcome }}'
             receipt = '${{ steps.receipt.outcome }}'
           }
-          $failed = $outcomes.GetEnumerator() | Where-Object { $_.Value -ne 'success' } | Select-Object -First 1
+          $requiredStageNames = if ('${{ inputs.suite }}' -eq 'shared-preflight') {
+            @('initialize', 'checkout', 'toolchain', 'install', 'preflight', 'receipt')
+          } else {
+            @('initialize', 'checkout', 'toolchain', 'install', 'agent', 'suite', 'receipt')
+          }
+          $failed = $requiredStageNames | Where-Object { $outcomes[$_] -ne 'success' } | Select-Object -First 1
           $body = [ordered]@{
-            schema = 'P2_WINDOWS_CELL_OUTCOME_V1'
+            schema = 'P2_WINDOWS_CELL_OUTCOME_V2'
             suite = '${{ inputs.suite }}'
             commit = '${{ github.sha }}'
-            runner = '${{ matrix.runner }}'
+            runner = '${{ inputs.runner }}'
             runnerOs = $env:RUNNER_OS
             runnerArch = $env:RUNNER_ARCH
             result = if ($null -eq $failed) { 'PASSED' } else { 'FAILED' }
-            failureStage = if ($null -eq $failed) { $null } else { $failed.Key }
+            failureStage = $failed
             outcomes = $outcomes
           }
           $output = Join-Path $evidence 'cell-outcome.json'

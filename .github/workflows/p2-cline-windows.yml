@@ -1,22 +1,7 @@
 name: P2 Cline Windows
 
 on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/p2-cline-windows.yml'
-      - '.github/workflows/p2-windows-reusable.yml'
-      - 'apps/cline-connector/**'
-      - 'apps/core/src/adapters/cline/**'
-      - 'apps/core/src/adapters/agent-connector/**'
-      - 'apps/core/src/adapters/loopback-http/agent-connector-routes*'
-      - 'apps/core/src/composition/**'
-      - 'packages/agent-connector-bridge/**'
-      - 'packages/contracts/**'
-      - 'scripts/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
+  workflow_call:
 
 permissions:
   contents: read
@@ -26,5 +11,6 @@ jobs:
     uses: ./.github/workflows/p2-windows-reusable.yml
     with:
       suite: cline
+      runner: windows-2022
     permissions:
       contents: read

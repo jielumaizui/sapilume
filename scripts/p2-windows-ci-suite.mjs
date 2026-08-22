@@ -123,7 +123,7 @@ const runtime = createP2GateRuntime({
   repositoryRoot: REPOSITORY_ROOT,
   requireNativeHeaders: true,
 });
-for (const args of [['build'], ['typecheck'], ...commands]) {
+for (const args of [['build'], ...commands]) {
   if (!runtime.pnpm(...args)) fail(`${suite} command failed: pnpm ${args.join(' ')}`);
 }
 process.stdout.write(`${JSON.stringify({ schema: 'P2_WINDOWS_CI_SUITE_RESULT_V1', suite, status: 'PASS' })}\n`);

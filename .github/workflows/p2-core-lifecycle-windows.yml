@@ -1,21 +1,7 @@
 name: P2 Core lifecycle Windows
 
 on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/p2-core-lifecycle-windows.yml'
-      - '.github/workflows/p2-windows-reusable.yml'
-      - 'apps/core/src/architecture/p2-platform-owner-boundaries.test.ts'
-      - 'apps/core/src/composition/**'
-      - 'apps/core/src/platform/**'
-      - 'apps/core/src/main.ts'
-      - 'packages/agent-connector-bridge/**'
-      - 'packages/contracts/**'
-      - 'scripts/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,5 +11,6 @@ jobs:
     uses: ./.github/workflows/p2-windows-reusable.yml
     with:
       suite: core-lifecycle
+      runner: windows-2022
     permissions:
       contents: read

@@ -1,11 +1,11 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-06H local full audit and closure 已完成本地实现、唯一完整总门与二次逆向审核；P2-06I 已进入 GitHub remote Windows validation loop，当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。实施顺序固定为 C → E → D → F → G → H → I。首次 GitHub parser failure 已回到唯一 reusable workflow 根修并重跑 H 总门；14 个 same-commit Windows remote cells 在取得新 run/job/artifact receipts 前仍为 pending，物理 Windows 保持第二次授权硬停止。当前六个公开 native adapter 继续以 registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。GitHub 私有产品仓配置与 remote CI publication 已获本轮授权；production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍未执行并保持独立边界。
+> 当前活动状态：P2-06H local full audit and closure 已完成；P2-06I 正在收敛 Windows validation，当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。Windows x64 是 `FORMAL_SUPPORT`，Windows ARM64 是 `COMPATIBILITY_PREVIEW`。后续 remote 分母由唯一 `p2-windows-validation` orchestrator 在同一 commit 内先运行 x64/ARM64 两个 shared preflight，二者通过后才展开六个 Agent 与 Core lifecycle 的七个 x64 suite，共 9 cells；历史 14-cell 失败证据继续保留，但不再是未来绿色分母。至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
 
-- 安装：`node apps/core/dist/main.js install`（macOS 使用 LaunchAgent；Windows 本地实现使用 Credential Manager 与每用户 Task Scheduler task，并在首次 Core start 自动打开一次 Control Center）。Windows x64/ARM64 远端 CI 与 Windows-real 尚未执行；不得把本地门禁当作当前用户 Windows 安装授权。
+- 安装：`node apps/core/dist/main.js install`（macOS 使用 LaunchAgent；Windows 本地实现使用 Credential Manager 与每用户 Task Scheduler task，并在首次 Core start 自动打开一次 Control Center）。新的 9-cell Windows remote CI 与 x64 Windows-real 尚未执行；ARM64 shared preflight 只能证明公共平台基础，不能代签逐 Agent 或实机支持。不得把本地门禁当作当前用户 Windows 安装授权。
 - 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。
 - 诊断：`node apps/core/dist/main.js doctor`（离线可读）。
 - 备份/恢复：Control Center「数据与隐私 → 备份与恢复」区；Core 无法启动时用 `node apps/core/dist/main.js restore --backup FILE`。
