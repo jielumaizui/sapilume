@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const SUITES = ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'];
@@ -245,8 +245,14 @@ requireText(
   'macOS-real plan contract test is outside the ordinary test denominator',
 );
 requireText(macosRealScope, "schema: 'SAPILUME_MACOS_REAL_PLAN_V1'", 'macOS-real exact plan schema is absent');
+requireText(macosRealScope, 'productCommit,', 'macOS-real plan is not bound to an exact product SHA');
 requireText(macosRealScope, 'const planDigest = `sha256:', 'macOS-real plan is not bound to an exact digest');
 requireText(macosRealRunner, 'authorizeMacosRealExecution(plan, command.digest, process.env)', 'macOS-real execution bypasses reviewed plan authorization');
+requireText(
+  macosRealRunner,
+  '  assertExactRepository(plan);\n  mkdirSync(plan.tempRoot',
+  'macOS-real execution does not re-attest the reviewed clean product SHA before creating any object',
+);
 requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');
 requireText(
   macosRealRunner,

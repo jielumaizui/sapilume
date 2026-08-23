@@ -9,6 +9,7 @@ const input = {
   platform: 'darwin',
   uid: 501,
   repositoryRoot: '/opt/sapilume',
+  productCommit: 'e559a9549c8fa5956edc6daadf085887680abdb5',
   nodeExecutable: '/opt/node/bin/node',
   pnpmEntrypoint: '/opt/pnpm/bin/pnpm.cjs',
   temporaryParent: tmpdir(),
@@ -16,11 +17,13 @@ const input = {
   launchdLabel: 'com.sapilume.core.test.e559a954',
 };
 
-test('binds every macOS-real object and child executable to one deterministic plan digest', () => {
+test('binds the exact product SHA, every macOS-real object and child executable to one deterministic plan digest', () => {
   const first = buildMacosRealPlan(input);
   const second = buildMacosRealPlan(input);
   assert.deepEqual(second, first);
   assert.match(first.planDigest, /^sha256:[0-9a-f]{64}$/u);
+  assert.equal(first.productCommit, input.productCommit);
+  assert.notEqual(buildMacosRealPlan({ ...input, productCommit: '0'.repeat(40) }).planDigest, first.planDigest);
   assert.equal(first.keychainPath, join(input.tempRoot, 'isolated-test.keychain-db'));
   assert.equal(first.plistPath, join(input.tempRoot, 'Library', 'LaunchAgents', `${input.launchdLabel}.plist`));
   assert.equal(first.launchdTarget, `gui/${input.uid}/${input.launchdLabel}`);
@@ -42,6 +45,7 @@ test('requires the exact reviewed plan digest and opt-in at execution time', () 
 });
 
 test('rejects a broad temporary root or a production launchd label', () => {
+  assert.throws(() => buildMacosRealPlan({ ...input, productCommit: 'e559a954' }), /exact 40-character Git SHA/u);
   assert.throws(() => buildMacosRealPlan({ ...input, tempRoot: tmpdir() }), /dedicated leaf/u);
   assert.throws(() => buildMacosRealPlan({ ...input, launchdLabel: 'com.sapilume.core' }), /test namespace/u);
 });

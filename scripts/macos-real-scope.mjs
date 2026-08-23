@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const authorizationVariable = 'SAPILUME_ALLOW_MACOS_REAL_TESTS';
 const digestPattern = /^sha256:[0-9a-f]{64}$/u;
+const productCommitPattern = /^[0-9a-f]{40}$/u;
 const labelPattern = /^com\.sapilume\.core\.test\.[a-z0-9][a-z0-9-]{7,63}$/u;
 const leafPattern = /^sapilume-macos-real-[a-z0-9][a-z0-9-]{7,63}$/u;
 
@@ -19,6 +20,8 @@ export function buildMacosRealPlan(input) {
   if (input.platform !== 'darwin') invalid('test:macos-real is supported only on macOS');
   if (!Number.isSafeInteger(input.uid) || input.uid < 0) invalid('current uid is invalid');
   const repositoryRoot = resolve(exactString(input.repositoryRoot, 'repositoryRoot'));
+  const productCommit = exactString(input.productCommit, 'productCommit');
+  if (!productCommitPattern.test(productCommit)) invalid('productCommit must be one exact 40-character Git SHA');
   const nodeExecutable = resolve(exactString(input.nodeExecutable, 'nodeExecutable'));
   const pnpmEntrypoint = resolve(exactString(input.pnpmEntrypoint, 'pnpmEntrypoint'));
   const temporaryParent = resolve(exactString(input.temporaryParent, 'temporaryParent'));
@@ -43,6 +46,7 @@ export function buildMacosRealPlan(input) {
     platform: 'darwin',
     uid: input.uid,
     repositoryRoot,
+    productCommit,
     temporaryParent,
     tempRoot,
     keychainPath,

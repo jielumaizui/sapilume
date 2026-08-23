@@ -1,7 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
 
@@ -159,6 +159,7 @@ const MUTATIONS = [
     'npm_config_node_gyp: nodeGypShimPath',
   ],
   ['macOS-real plan authorization omitted', 'scripts/run-macos-real-tests.mjs', '  authorizeMacosRealExecution(plan, command.digest, process.env);\n', ''],
+  ['macOS-real exact SHA attestation omitted', 'scripts/run-macos-real-tests.mjs', '  assertExactRepository(plan);\n', ''],
   [
     'macOS-real root loses exclusive creation',
     'scripts/run-macos-real-tests.mjs',

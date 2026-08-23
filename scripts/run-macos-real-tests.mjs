@@ -20,12 +20,35 @@ function parseCommand(argumentsList) {
   throw new Error('MACOS_REAL_SCOPE_INVALID: usage: plan | execute --plan-digest <sha256:...>');
 }
 
+function gitOutput(repositoryRoot, argumentsList) {
+  const result = spawnSync('/usr/bin/git', argumentsList, {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024,
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    throw new Error(`MACOS_REAL_SCOPE_INVALID: Git checkout attestation failed: ${result.error?.message ?? result.stderr.trim()}`);
+  }
+  return result.stdout.trim();
+}
+
+function assertExactRepository(plan) {
+  if (gitOutput(plan.repositoryRoot, ['rev-parse', '--verify', 'HEAD']) !== plan.productCommit) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: repository HEAD differs from the reviewed product SHA');
+  }
+  if (gitOutput(plan.repositoryRoot, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: repository is not an exact clean checkout of the reviewed product SHA');
+  }
+}
+
 const command = parseCommand(process.argv.slice(2));
 const uid = process.getuid?.() ?? 501;
+const repositoryRoot = resolve(import.meta.dirname, '..');
 const plan = buildMacosRealPlan({
   platform: process.platform,
   uid,
-  repositoryRoot: resolve(import.meta.dirname, '..'),
+  repositoryRoot,
+  productCommit: gitOutput(repositoryRoot, ['rev-parse', '--verify', 'HEAD']),
   nodeExecutable: process.execPath,
   pnpmEntrypoint: requiredEnvironment('npm_execpath'),
   temporaryParent: tmpdir(),
@@ -37,6 +60,7 @@ if (command.command === 'plan') {
   process.stdout.write(`${JSON.stringify(plan)}\n`);
 } else {
   authorizeMacosRealExecution(plan, command.digest, process.env);
+  assertExactRepository(plan);
   mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 });
   const ownedRoot = lstatSync(plan.tempRoot, { bigint: true });
   if (!ownedRoot.isDirectory() || ownedRoot.isSymbolicLink() || ownedRoot.nlink < 2n) {
