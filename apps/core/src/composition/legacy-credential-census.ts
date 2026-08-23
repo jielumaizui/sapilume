@@ -120,7 +120,7 @@ export async function censusLegacyCredentials(input: {
      JOIN uc_agent_registrations AS registration ON registration.agent_registration_id = binding.agent_registration_id
      WHERE binding.status = 'active' ORDER BY registration.agent_type`,
   )) {
-    if (row.keychain_account !== legacyAgentBindingCredentialAccount(input.dataDir, row.agent_type) || !/^[0-9a-f]{64}$/u.test(row.secret_hash))
+    if (row.keychain_account !== legacyAgentBindingCredentialAccount(input.dataDir, row.agent_type) || !/^sha256:[0-9a-f]{64}$/u.test(row.secret_hash))
       throw invalid(`active ${row.agent_type} binding is not canonically owned`);
     mergeExpected(expected, {
       service: AGENT_BINDING_CREDENTIAL_SERVICE,
@@ -166,7 +166,7 @@ export async function censusLegacyCredentials(input: {
     const secret = ref.verification === 'BACKUP' ? backupSecret : await input.credentials.read(ref.service, ref.account);
     if (secret === null || secret.length === 0) throw invalid(`credential ${ref.service}/${ref.account} is absent`);
     if (ref.verification === 'BOOTSTRAP' && secret.length < 32) throw invalid('bootstrap credential is too short');
-    if (ref.verification === 'BINDING' && createHash('sha256').update(secret, 'utf8').digest('hex') !== ref.fingerprint) {
+    if (ref.verification === 'BINDING' && `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}` !== ref.fingerprint) {
       throw invalid('binding credential fingerprint differs');
     }
     if (ref.verification === 'MODEL' && `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}` !== ref.fingerprint) {

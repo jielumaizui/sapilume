@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { afterEach, describe, expect, it } from 'vitest';
-import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
+import { legacyAgentBindingCredentialAccount, legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
@@ -48,6 +49,48 @@ describe('legacy credential census', () => {
           hasBackupArchives: false,
         }),
       ).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs: value.refs });
+    } finally {
+      value.database.close();
+    }
+  });
+
+  it('accepts the canonical prefixed fingerprint of an active legacy Agent binding', async () => {
+    const value = await fixture();
+    try {
+      const account = legacyAgentBindingCredentialAccount(value.root, 'codex');
+      const secret = 'c'.repeat(43);
+      const secretHash = `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
+      value.database.run(
+        `INSERT INTO uc_agent_registrations
+           (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+         VALUES ('codex-registration', 'codex', 'codex-installation', 1, 1)`,
+      );
+      value.database.run(
+        `INSERT INTO uc_local_agent_bindings
+           (binding_id, agent_registration_id, agent_installation_id, keychain_account, secret_hash, status, created_at_ms)
+         VALUES ('codex-binding', 'codex-registration', 'codex-installation', ?, ?, 'active', 1)`,
+        account,
+        secretHash,
+      );
+      await value.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, account, secret);
+      const refs = [...value.refs, { service: AGENT_BINDING_CREDENTIAL_SERVICE, account }].sort((left, right) =>
+        Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)),
+      );
+      writeFileSync(
+        join(value.root, 'installation.identity.json'),
+        JSON.stringify({ schemaVersion: 1, installationId: value.installationId, credentialAccounts: refs }),
+        { mode: 0o600 },
+      );
+
+      await expect(
+        censusLegacyCredentials({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          credentials: value.credentials,
+          hasBackupArchives: false,
+        }),
+      ).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs });
     } finally {
       value.database.close();
     }
