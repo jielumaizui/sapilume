@@ -37,6 +37,16 @@ function requireText(source, text, detail) {
   if (!source.includes(text)) fail(detail);
 }
 
+function windowsOwnerOnlySecurityContextConsumer(name) {
+  return [
+    `bool ${name}(napi_env env, HANDLE file, const std::string& path) {`,
+    '  std::vector<BYTE> user;',
+    '  std::vector<BYTE> system;',
+    '  std::vector<BYTE> administrators;',
+    '  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))',
+  ].join('\n');
+}
+
 function requireReadOnlyPermissions(source, expectedBlocks, detail) {
   const lines = source.split('\n');
   let blocks = 0;
@@ -460,6 +470,16 @@ requireText(
   nativeWindowsSecurity,
   'EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data())',
   'Windows DACL owner rejects the current token default owner',
+);
+requireText(
+  nativeWindowsSecurity,
+  windowsOwnerOnlySecurityContextConsumer('verify_windows_owner_only_dacl'),
+  'Windows owner-only DACL verifier bypasses the current security-context owner',
+);
+requireText(
+  nativeWindowsSecurity,
+  windowsOwnerOnlySecurityContextConsumer('seal_windows_owner_only_dacl'),
+  'Windows owner-only DACL sealer bypasses the current security-context owner',
 );
 requireText(nativeWindowsToken, 'GetTokenInformation(token.get(), InformationClass', 'Windows token SID has no native owner');
 requireText(nativeWindowsToken, 'current_windows_token_sid<TOKEN_OWNER, TokenOwner>', 'Windows DACL owner does not read the current token default owner');

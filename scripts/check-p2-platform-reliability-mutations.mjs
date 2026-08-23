@@ -4,6 +4,24 @@ import { join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
+
+function windowsOwnerOnlyConsumer(name, ownerCheck) {
+  return [
+    `bool ${name}(napi_env env, HANDLE file, const std::string& path) {`,
+    '  std::vector<BYTE> user;',
+    '  std::vector<BYTE> system;',
+    '  std::vector<BYTE> administrators;',
+    `  if (!${ownerCheck})`,
+  ].join('\n');
+}
+
+const SECURITY_CONTEXT_OWNER_CHECK = ['current_security_context_owns_windows_path(', 'env, file, path, &user, &system, &administrators)'].join('');
+const TOKEN_USER_OWNER_CHECK = 'current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &user)';
+const VERIFY_SECURITY_CONTEXT_OWNER = windowsOwnerOnlyConsumer('verify_windows_owner_only_dacl', SECURITY_CONTEXT_OWNER_CHECK);
+const VERIFY_TOKEN_USER_OWNER = windowsOwnerOnlyConsumer('verify_windows_owner_only_dacl', TOKEN_USER_OWNER_CHECK);
+const SEAL_SECURITY_CONTEXT_OWNER = windowsOwnerOnlyConsumer('seal_windows_owner_only_dacl', SECURITY_CONTEXT_OWNER_CHECK);
+const SEAL_TOKEN_USER_OWNER = windowsOwnerOnlyConsumer('seal_windows_owner_only_dacl', TOKEN_USER_OWNER_CHECK);
+
 const MUTATIONS = [
   ['mutable checkout action', '.github/workflows/p2-windows-reusable.yml', 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@v4'],
   [
@@ -213,6 +231,18 @@ const MUTATIONS = [
     'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
     'EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data())',
     'EqualSid(owner, user->data()) || EqualSid(owner, user->data())',
+  ],
+  [
+    'owner-only DACL verifier bypasses elevated token ownership',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    VERIFY_SECURITY_CONTEXT_OWNER,
+    VERIFY_TOKEN_USER_OWNER,
+  ],
+  [
+    'owner-only DACL sealer bypasses elevated token ownership',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    SEAL_SECURITY_CONTEXT_OWNER,
+    SEAL_TOKEN_USER_OWNER,
   ],
   [
     'Task Scheduler engine PID compared with parent process',

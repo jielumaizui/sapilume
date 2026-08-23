@@ -426,15 +426,12 @@ bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &user) ||
-      !well_known_sid(env, path, WinLocalSystemSid, &system) ||
-      !well_known_sid(env, path, WinBuiltinAdministratorsSid, &administrators))
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  PSID owner = nullptr;
   PACL dacl = nullptr;
-  const DWORD result = GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                                       &owner, nullptr, &dacl, nullptr, &descriptor);
+  const DWORD result =
+      GetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
   if (result != ERROR_SUCCESS) {
     throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", path, result);
     return false;
@@ -445,8 +442,8 @@ bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string
   };
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
-  if (owner == nullptr || !EqualSid(owner, user.data()) || dacl == nullptr ||
-      !GetSecurityDescriptorControl(descriptor, &control, &revision) || (control & SE_DACL_PROTECTED) == 0) {
+  if (dacl == nullptr || !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
+      (control & SE_DACL_PROTECTED) == 0) {
     release_descriptor();
     throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path does not have the protected Sapilume DACL");
     return false;
@@ -506,26 +503,8 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &user) ||
-      !well_known_sid(env, path, WinLocalSystemSid, &system) ||
-      !well_known_sid(env, path, WinBuiltinAdministratorsSid, &administrators))
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  PSID owner = nullptr;
-  const DWORD owner_result =
-      GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor);
-  if (owner_result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, owner_result);
-    return false;
-  }
-  const bool owned = owner != nullptr && EqualSid(owner, user.data());
-  if (descriptor != nullptr)
-    LocalFree(descriptor);
-  if (!owned) {
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID",
-                "refusing to seal a path not owned by the current Windows user");
-    return false;
-  }
   const DWORD acl_bytes = sizeof(ACL) + (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(user.data())) +
                           (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(system.data())) +
                           (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(administrators.data()));
