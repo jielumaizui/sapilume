@@ -1,45 +1,58 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import {
   createUtf8RegularFileIfMissingOrExact,
   removeUtf8RegularFileIfExact,
   removeUtf8RegularFileIfMissingOrExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
-import { readBackupKey, inspectBackupArchive } from './backup-archive.js';
+import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { inspectBackupArchive, readBackupKey } from './backup-archive.js';
+import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import { removeExternalAssets } from './external-asset-inventory.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
+import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
 import {
+  derivedUuid,
+  digest,
+  invalid,
+  legacyServiceDescriptor,
+  pairDigest,
+  recoverLegacyPreSwitchState,
+  waitFor,
+} from './installation-lifecycle-baseline-support.js';
+import {
+  ActivePairSchema,
+  type CurrentInstallationLifecyclePayload,
+  type InstallationLifecyclePayload,
   InstallationLifecyclePayloadSchema,
   parseCurrentInstallationLifecyclePayload,
-  type CurrentInstallationLifecyclePayload,
-  ActivePairSchema,
-  type InstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
-import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { acquireCoreInstanceLock } from './core-instance-lock.js';
-import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { classifyLegacyInstallationRoot, verifyLegacySnapshotEntry } from './legacy-installation-snapshot.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { acquireInstallerOperationLock } from './installer-operation-lock.js';
+import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
 import { censusLegacyCredentials } from './legacy-credential-census.js';
 import { bindLegacyDataGeneration, materializeLegacyDataGeneration } from './legacy-data-generation-materializer.js';
-import { materializeLegacyManagedOutputs } from './legacy-managed-output-materializer.js';
 import { snapshotLegacyExternalEffects } from './legacy-external-effect-snapshot.js';
-import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import { publishBaselineOperationArtifact, readExternalAssetInventoryBytes, type LegacyAdoptionFence } from './lifecycle-baseline-artifact.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { rootIdentityV1 } from './fs-target-discipline.js';
-import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import {
+  applyLegacyPermissionRepairs,
+  classifyLegacyInstallationRoot,
+  type LegacyInstallationSnapshot,
+  verifyLegacySnapshotEntry,
+} from './legacy-installation-snapshot.js';
+import { materializeLegacyManagedOutputs } from './legacy-managed-output-materializer.js';
+import { type LegacyAdoptionFence, publishBaselineOperationArtifact, readExternalAssetInventoryBytes } from './lifecycle-baseline-artifact.js';
 import { readBaselineRetirementFacts } from './lifecycle-baseline-recovery.js';
-import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import { removeExternalAssets } from './external-asset-inventory.js';
+import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import {
   removeLifecycleDataGeneration,
   removeLifecycleExecutable,
@@ -47,10 +60,8 @@ import {
   removeLifecycleStableLauncher,
   removeLifecycleStableRuntime,
 } from './lifecycle-owned-artifact-cleanup.js';
-import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
-import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
-
-import { derivedUuid, digest, invalid, legacyServiceDescriptor, pairDigest, waitFor } from './installation-lifecycle-baseline-support.js';
+import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 /** External-only one-time legacy adopter; it is invoked solely by InstallationLifecycleCoordinator. */
 export class InstallationLifecycleBaselineEngine {
@@ -134,11 +145,14 @@ export class InstallationLifecycleBaselineEngine {
     let failed = false;
     let primaryFailure: unknown;
     let externalMutationStarted = false;
+    let permissionSnapshot: LegacyInstallationSnapshot | null = null;
     try {
       const snapshot = classifyLegacyInstallationRoot(this.layout.dataDir, {
         permitOwnedLifecycleRoots: existing !== null,
       });
       if (snapshot === null) throw invalid('legacy root is empty');
+      applyLegacyPermissionRepairs(snapshot);
+      permissionSnapshot = snapshot;
       const identityEntry = snapshot.entries.find(({ name }) => name === 'installation.identity.json');
       const inventoryEntry = snapshot.entries.find(({ name }) => name === 'external-change-inventory.json');
       if (identityEntry === undefined || inventoryEntry === undefined) throw invalid('legacy identity or external inventory is absent');
@@ -494,12 +508,8 @@ export class InstallationLifecycleBaselineEngine {
       if (controlLock?.isHeld()) controlLock.release();
       if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
       if (legacyCoreLock.isHeld()) legacyCoreLock.release();
-      if (failed && !externalMutationStarted && this.dependencies.launcher.readInstalledDefinition() === oldDefinition) {
-        try {
-          await this.dependencies.launcher.kickstart();
-        } catch (restartFailure) {
-          throw new AggregateError([primaryFailure, restartFailure], 'baseline pre-switch failure could not restart the exact legacy service');
-        }
+      if (failed && !externalMutationStarted) {
+        await recoverLegacyPreSwitchState({ primaryFailure, permissionSnapshot, launcher: this.dependencies.launcher, oldDefinition });
       }
     }
   }

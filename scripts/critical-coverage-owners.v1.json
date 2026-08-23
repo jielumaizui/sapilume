@@ -468,7 +468,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-attestation.ts": {
-    "sourceSha256": "24088b438f2f1beb7869c5d6dcafbc6f67409fb3ed560f052435d2a15543e28c",
+    "sourceSha256": "ddd1bd4c0a96a43b35a615b798f7ce450e9a613fc04878bc6aae0bce4cac6db5",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
@@ -512,7 +512,7 @@
     ]
   },
   "apps/core/src/platform/macos-real.integration.ts": {
-    "sourceSha256": "c9fe78b224add405ecf19d6de1ff68c101d02bd45ee4b1618c4edda5ac797a4f",
+    "sourceSha256": "bf63c8b9a865713b4c3a1dce6ecf7a024cc537e33b811fe675ba9944df6ceafa",
     "evidence": [
       {
         "path": "apps/core/src/platform/macos-real.integration.ts",

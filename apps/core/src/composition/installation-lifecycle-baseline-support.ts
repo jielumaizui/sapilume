@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { InstallLayout } from './install-layout.js';
+import { type LegacyInstallationSnapshot, restoreLegacyPermissionRepairs } from './legacy-installation-snapshot.js';
 
 export const invalid = (detail: string): Error => new Error(`INSTALLATION_LIFECYCLE_BASELINE_INVALID: ${detail}`);
 export const digest = (value: Uint8Array): string => createHash('sha256').update(value).digest('hex');
@@ -30,5 +31,31 @@ export async function waitFor(input: { readonly timeoutMs: number; readonly poll
   while (!(await input.condition())) {
     if (Date.now() >= deadline) throw invalid('bounded native transition timed out');
     await new Promise((resolve) => setTimeout(resolve, input.pollMs));
+  }
+}
+
+export async function recoverLegacyPreSwitchState(input: {
+  readonly primaryFailure: unknown;
+  readonly permissionSnapshot: LegacyInstallationSnapshot | null;
+  readonly launcher: CoreServiceController;
+  readonly oldDefinition: string;
+}): Promise<void> {
+  const recoveryFailures: unknown[] = [];
+  if (input.permissionSnapshot !== null) {
+    try {
+      restoreLegacyPermissionRepairs(input.permissionSnapshot);
+    } catch (error) {
+      recoveryFailures.push(error);
+    }
+  }
+  if (input.launcher.readInstalledDefinition() === input.oldDefinition) {
+    try {
+      await input.launcher.kickstart();
+    } catch (error) {
+      recoveryFailures.push(error);
+    }
+  }
+  if (recoveryFailures.length > 0) {
+    throw new AggregateError([input.primaryFailure, ...recoveryFailures], 'baseline pre-switch recovery did not restore the exact legacy state');
   }
 }

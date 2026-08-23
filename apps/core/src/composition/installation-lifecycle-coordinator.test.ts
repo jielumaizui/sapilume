@@ -1,28 +1,28 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { rootIdentityV1 } from './fs-target-discipline.js';
-import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
-import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
-import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { defaultMigrationsDir } from './paths.js';
-import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner } from './lifecycle-external-effects.js';
-import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
-import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
-import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
-import { InstallationLifecycleDeleteData } from './installation-lifecycle-delete-data.js';
+import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { lifecycleTestMaterializer as materializer } from '../test-support/lifecycle-install-materializer-fixture.js';
+import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { rootIdentityV1 } from './fs-target-discipline.js';
+import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
+import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
+import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
+import { InstallationLifecycleDeleteData } from './installation-lifecycle-delete-data.js';
+import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
+import { type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { defaultMigrationsDir } from './paths.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -211,6 +211,8 @@ describe('installation lifecycle coordinator', () => {
     roots.push(container);
     const root = join(container, 'data');
     mkdirSync(root, { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o755);
+    mkdirSync(join(root, 'logs'), { mode: 0o755 });
     const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
     const installationId = randomUUID();
     const database = openDatabase(join(root, 'sapilume.db'), 5_000);
@@ -220,7 +222,7 @@ describe('installation lifecycle coordinator', () => {
     } finally {
       database.close();
     }
-    chmodSync(join(root, 'sapilume.db'), 0o600);
+    chmodSync(join(root, 'sapilume.db'), 0o644);
     const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
     const refs = [
       { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
@@ -268,6 +270,9 @@ describe('installation lifecycle coordinator', () => {
     await expect(coordinator.adoptLegacy()).rejects.toThrow('legacy journal denominator differs from canonical native owners');
     expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
     expect(await service.isLoaded()).toBe(true);
+    expect(statSync(root).mode & 0o7777).toBe(0o755);
+    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o755);
+    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(0o644);
   });
 
   it('restores the exact legacy owners after an unacknowledged baseline target hard crash', async () => {
@@ -448,6 +453,10 @@ describe('installation lifecycle coordinator', () => {
     roots.push(container);
     const root = join(container, 'data');
     mkdirSync(root, { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o755);
+    mkdirSync(join(root, 'logs'), { mode: 0o755 });
+    mkdirSync(join(root, 'control', 'runtime'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), '{}\n', { mode: 0o600 });
     const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
     const installationId = randomUUID();
     const database = openDatabase(join(root, 'sapilume.db'), 5_000);
@@ -457,7 +466,7 @@ describe('installation lifecycle coordinator', () => {
     } finally {
       database.close();
     }
-    chmodSync(join(root, 'sapilume.db'), 0o600);
+    chmodSync(join(root, 'sapilume.db'), 0o644);
     const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
     const refs = [
       { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
@@ -537,6 +546,10 @@ describe('installation lifecycle coordinator', () => {
     expect(await legacyEffect.query('/legacy/codex/plugin')).toBeNull();
     expect(await managedEffect.query('/managed/codex/plugin')).not.toBeNull();
     expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).not.toBeNull();
+    expect(statSync(root).mode & 0o7777).toBe(0o700);
+    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o700);
+    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(0o600);
+    expect(readFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), 'utf8')).toBe('{}\n');
   });
 
   it('durably binds the one artifact before the first external effect mutation', async () => {

@@ -4,6 +4,16 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-24：macOS 当前用户历史基线采用根修
+
+提交前对当前用户旧安装的 metadata-only 预检冻结了一个产品真实生成、但旧分类器无法采用的精确历史形态：installation root、`logs` 与 `codex-marketplace` 为 `0755`，`sapilume.db` 为 `0644`；`control/runtime/platform-diagnostics.jsonl` 已由旧运行时创建，目录为 `0700`、文件为 `0600`。旧 owner 只接受全体 `0700/0600` 且拒绝任何 `control`，因此在不读取真实会话/history 内容的前提下仍会于 external effect mutation 前拒绝合法旧安装。当前用户原安装和旧 service 已逐字恢复，完整预采用副本保存在 `~/Library/Application Support/Sapilume-acceptance-backups/5b28ea7f-pre-adoption`；该副本不导出或读取 Keychain secret。
+
+根修仍落在唯一 `legacy-installation-snapshot` / lifecycle baseline owner。它只把 identity-pinned 的精确历史 `0755` directory 与 `0644` database 冻结为收窄到 `0700/0600` 的 repair plan；权限变更通过 no-follow file descriptor 复验 device/inode/type/mode、`fchmod`、`fsync` 和 post-attestation。唯一允许的 lifecycle precursor 是 `control/runtime` 与可选的精确 `platform-diagnostics.jsonl`；`0775`、`0664`、foreign `control` entry、foreign runtime entry、symlink、identity/mode drift 继续 fail closed。repair 部分失败只逆序回退本次已改对象；在 external effect mutation 前的后续失败同时恢复历史权限与逐字相同的旧 service。没有 fallback、兼容分类器、第二 permission owner 或跳过旧对象的旁路。
+
+聚焦回归覆盖精确历史形态、较宽权限拒绝、foreign precursor 拒绝、部分 repair 回滚、完整 adoption 后 `0700/0600` 与 diagnostics 保留，以及 pre-switch 失败恢复 `0755/0644` 和旧 service；组合分母 `28/28`、lifecycle `41/41` 通过。随后在锁定 Node `24.19.0` / pnpm `10.30.3` 和已验证 runtime/headers archives 下，从 frozen install 起运行唯一完整 `check:p2-06-local` 并退出 `0`：普通测试/coverage、Chromium E2E `68/68`、完整 performance、portable/lifecycle/restore/package/diagnostics、standing 与 global invariants 全部通过；global adverse mutations `236/236`、platform mutations `83/83` 全杀死，48 个 critical owner 通过。六条 Security.framework 旧 SecKeychain API 的 macOS 26 SDK deprecated warning 保留为明确维护债务，不写成“完美运行”。
+
+以上只形成新提交的本地候选资格。本节不能代签绑定新产品 exact SHA 的完整 `macOS-real`，也不能代签当前用户 adoption、六个 Agent 的 14 项 native effects、managed service、真实 UI 纵向验收；这些对象只在新提交形成后按用户本轮独立授权执行。Windows x64 remote/physical、真实 session/history 内容、真实远程内容、actual reset、production trust/signing、release 与 push 均未因本根修改变。
+
 ## 2026-08-23：`e559a95` Windows x64 实机诊断有界根修
 
 输入为桌面 `sapilume-e559a95-windows-x64-diagnosis-20260823(1).md` 及其 33 个 evidence 文件；从 evidence 根执行 `99-sha256-manifest.txt` 后全部 SHA-256 校验通过。报告绑定产品基线 `e559a9549c8fa5956edc6daadf085887680abdb5`，并在 Windows 10 x64 实机证明既有 `uv_open_osfhandle` descriptor owner 与 directory flush 行为矩阵 `28/28` 正确；shared preflight 仍被 owner-only directory publish、Windows executable mode 重建、create-collision errno 与 platform CLI helper 四类共同缺口阻断，不能把 native build 或 descriptor 探针通过冒充完整 preflight 通过。

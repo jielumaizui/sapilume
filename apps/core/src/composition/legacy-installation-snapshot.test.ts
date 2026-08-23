@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { classifyLegacyInstallationRoot } from './legacy-installation-snapshot.js';
+import { applyLegacyPermissionRepairs, classifyLegacyInstallationRoot } from './legacy-installation-snapshot.js';
 
 const roots: string[] = [];
 const temporaryRoot = (): string => {
@@ -32,6 +32,48 @@ describe('legacy installation snapshot', () => {
     expect(snapshot.entries.map(({ name }) => name)).toEqual(['.sapilume-core.lock', 'backups', 'installation.identity.json', 'sapilume.db']);
   });
 
+  it('freezes the exact historical macOS permissions and lifecycle precursor for owner-local repair', () => {
+    const root = temporaryRoot();
+    chmodSync(root, 0o755);
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o644 });
+    writeFileSync(join(root, 'installation.identity.json'), '{}', { mode: 0o600 });
+    mkdirSync(join(root, 'logs'), { mode: 0o755 });
+    mkdirSync(join(root, 'codex-marketplace'), { mode: 0o755 });
+    mkdirSync(join(root, 'control', 'runtime'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), '{}\n', { mode: 0o600 });
+
+    const snapshot = classifyLegacyInstallationRoot(root)!;
+
+    expect(
+      snapshot.permissionRepairs.map(({ path, observedMode, targetMode }) => ({
+        path: relative(snapshot.root, path) || '.',
+        observedMode,
+        targetMode,
+      })),
+    ).toEqual([
+      { path: '.', observedMode: 0o755, targetMode: 0o700 },
+      { path: 'codex-marketplace', observedMode: 0o755, targetMode: 0o700 },
+      { path: 'logs', observedMode: 0o755, targetMode: 0o700 },
+      { path: 'sapilume.db', observedMode: 0o644, targetMode: 0o600 },
+    ]);
+    expect(snapshot.lifecyclePrecursor?.diagnostics?.name).toBe('control/runtime/platform-diagnostics.jsonl');
+  });
+
+  it('rolls back only permissions changed by this repair attempt', () => {
+    const root = temporaryRoot();
+    chmodSync(root, 0o755);
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o644 });
+    mkdirSync(join(root, 'logs'), { mode: 0o755 });
+    const snapshot = classifyLegacyInstallationRoot(root)!;
+    chmodSync(join(root, 'logs'), 0o700);
+    chmodSync(join(root, 'sapilume.db'), 0o664);
+
+    expect(() => applyLegacyPermissionRepairs(snapshot)).toThrow('permission repair mode changed');
+    expect(statSync(root).mode & 0o7777).toBe(0o755);
+    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o700);
+    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(0o664);
+  });
+
   it.each(['control', 'office-parse-staging', 'unknown-user-file'])('rejects %s before a lifecycle root can be created', (name) => {
     const root = temporaryRoot();
     writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
@@ -45,5 +87,30 @@ describe('legacy installation snapshot', () => {
     writeFileSync(outside, 'foreign', { mode: 0o600 });
     symlinkSync(outside, join(root, 'sapilume.db'));
     expect(() => classifyLegacyInstallationRoot(root)).toThrow('unsupported type');
+  });
+
+  it.each([
+    ['root', 0o775],
+    ['database', 0o664],
+    ['directory', 0o775],
+  ] as const)('rejects wider historical %s permissions instead of normalizing them', (target, mode) => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: target === 'database' ? mode : 0o600 });
+    if (target === 'root') chmodSync(root, mode);
+    if (target === 'database') chmodSync(join(root, 'sapilume.db'), mode);
+    if (target === 'directory') {
+      mkdirSync(join(root, 'logs'), { mode });
+      chmodSync(join(root, 'logs'), mode);
+    }
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow(/owner-only/u);
+  });
+
+  it('rejects a foreign file beside the exact lifecycle precursor diagnostic', () => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    mkdirSync(join(root, 'control', 'runtime'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), '{}\n', { mode: 0o600 });
+    writeFileSync(join(root, 'control', 'runtime', 'foreign.txt'), 'foreign\n', { mode: 0o600 });
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow('foreign runtime entry');
   });
 });
