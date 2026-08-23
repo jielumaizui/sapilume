@@ -19,6 +19,7 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/agent-connector-bridge/core-client', 'packages/agent-connector-bridge/src/core-client.ts'],
     ['@sapilume/agent-connector-bridge/core-service', 'packages/agent-connector-bridge/src/core-service.ts'],
     ['@sapilume/agent-connector-bridge/macos-core-service', 'packages/agent-connector-bridge/src/macos-core-service.ts'],
+    ['@sapilume/agent-connector-bridge/macos-keychain', 'packages/agent-connector-bridge/src/macos-keychain.ts'],
     ['@sapilume/agent-connector-bridge/windows-desktop', 'packages/agent-connector-bridge/src/windows-desktop.ts'],
     ['@sapilume/agent-connector-bridge/windows-core-service', 'packages/agent-connector-bridge/src/windows-core-service.ts'],
     ['@sapilume/agent-connector-bridge/gap-diagnostics', 'packages/agent-connector-bridge/src/gap-diagnostics.ts'],

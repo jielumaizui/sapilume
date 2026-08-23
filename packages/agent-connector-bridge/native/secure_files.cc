@@ -143,6 +143,27 @@ napi_value init(napi_env env, napi_value exports) {
        windows_delete_credential,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"readMacosCredential", nullptr,
+#if defined(__APPLE__)
+       macos_read_credential,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"createMacosCredential", nullptr,
+#if defined(__APPLE__)
+       macos_create_credential,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"deleteMacosCredential", nullptr,
+#if defined(__APPLE__)
+       macos_delete_credential,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
       {"describeWindowsCoreTask", nullptr,
 #ifndef _WIN32
        windows_desktop_unavailable,

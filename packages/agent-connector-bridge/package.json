@@ -17,6 +17,10 @@
       "types": "./src/macos-core-service.ts",
       "import": "./dist/macos-core-service.js"
     },
+    "./macos-keychain": {
+      "types": "./src/macos-keychain.ts",
+      "import": "./dist/macos-keychain.js"
+    },
     "./windows-desktop": {
       "types": "./src/windows-desktop.ts",
       "import": "./dist/windows-desktop.js"

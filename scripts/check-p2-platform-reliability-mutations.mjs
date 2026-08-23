@@ -174,10 +174,10 @@ const MUTATIONS = [
   ],
   ['macOS-real contract test omitted', 'package.json', ' scripts/macos-real-scope.test.mjs', ''],
   [
-    'macOS dedicated Keychain path consumed as password',
-    'apps/core/src/platform/macos-platform.ts',
-    'spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w',
-    'spawn /usr/bin/security add-generic-password -s $service -a $account -w $keychain',
+    'macOS native Keychain create owner omitted',
+    'packages/agent-connector-bridge/native/secure_files_macos_credentials.cc',
+    'SecKeychainAddGenericPassword(',
+    'SecKeychainFindGenericPassword(',
   ],
   [
     'descendant pnpm resolver omitted',

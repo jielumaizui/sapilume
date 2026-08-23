@@ -249,6 +249,9 @@ const nodeToolchainTestHelper = read('scripts/node-toolchain-test-helper.mjs');
 const macosRealRunner = read('scripts/run-macos-real-tests.mjs');
 const macosRealScope = read('scripts/macos-real-scope.mjs');
 const macosPlatform = read('apps/core/src/platform/macos-platform.ts');
+const macosKeychain = read('packages/agent-connector-bridge/src/macos-keychain.ts');
+const macosKeychainNative = read('packages/agent-connector-bridge/native/secure_files_macos_credentials.cc');
+const bridgeBinding = read('packages/agent-connector-bridge/binding.gyp');
 const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
 requireText(
   packageJson.scripts['test:build-contract'],
@@ -271,11 +274,15 @@ requireText(
   'macOS-real child process differs from the reviewed plan',
 );
 if (/randomUUID|mkdtempSync/u.test(macosRealRunner)) fail('macOS-real runner still chooses post-authorization random objects');
-requireText(
-  macosPlatform,
-  'spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w',
-  'dedicated Keychain path must precede the final prompt-only -w flag',
-);
+requireText(macosPlatform, "from '@sapilume/agent-connector-bridge/macos-keychain'", 'Core bypasses the shared macOS Keychain owner');
+requireText(coreClient, "from './macos-keychain.js'", 'Agent bridges bypass the shared macOS Keychain owner');
+requireText(macosKeychain, 'this.native.createMacosCredential(service, account, secret, this.keychainPath', 'macOS secret creation bypasses the native owner');
+requireText(macosKeychainNative, 'SecKeychainAddGenericPassword(', 'native macOS Keychain create owner is absent');
+requireText(macosKeychainNative, 'SecKeychainFindGenericPassword(', 'native macOS Keychain read owner is absent');
+requireText(macosKeychainNative, 'SecKeychainItemDelete(', 'native macOS Keychain delete owner is absent');
+requireText(bridgeBinding, '"-framework Security"', 'native macOS Keychain owner is not linked to Security.framework');
+if (/\/usr\/bin\/security|add-generic-password|ADD_GENERIC_PASSWORD_EXPECT_SCRIPT/u.test(`${macosPlatform}\n${coreClient}`))
+  fail('macOS credential path still retains a security CLI or Expect owner');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint)', 'descendant pnpm scripts bypass the published resolver');

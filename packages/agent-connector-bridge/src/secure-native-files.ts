@@ -64,6 +64,9 @@ interface SecureNativeFiles {
   readWindowsCredential(targetName: string): string | null;
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
+  readMacosCredential(service: string, account: string, keychainPath: string): string | null;
+  createMacosCredential(service: string, account: string, secret: string, keychainPath: string): void;
+  deleteMacosCredential(service: string, account: string, keychainPath: string): void;
   describeWindowsCoreTask(definitionRef: string): WindowsCoreTaskRecord | null;
   installWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   replaceWindowsCoreTaskIfExact(

@@ -1,40 +1,40 @@
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
-  CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
-  AgentConnectorAcceptanceSchema,
-  AgentConnectorBootstrapResponseSchema,
-  AgentConnectorContextDeliveryResponseSchema,
-  AgentConnectorPreflightResponseSchema,
-  AgentConnectorSessionEndedResponseSchema,
-  AgentConnectorStatusResponseSchema,
   type AgentConnectorAcceptance,
+  AgentConnectorAcceptanceSchema,
   type AgentConnectorBootstrapRequest,
   type AgentConnectorBootstrapResponse,
+  AgentConnectorBootstrapResponseSchema,
   type AgentConnectorContextDeliveryRequest,
   type AgentConnectorContextDeliveryResponse,
+  AgentConnectorContextDeliveryResponseSchema,
   type AgentConnectorContextReplayRequest,
   type AgentConnectorEventEnvelope,
   type AgentConnectorPreflightRequest,
   type AgentConnectorPreflightResponse,
+  AgentConnectorPreflightResponseSchema,
   type AgentConnectorSessionEndedRequest,
   type AgentConnectorSessionEndedResponse,
+  AgentConnectorSessionEndedResponseSchema,
   type AgentConnectorStatusResponse,
+  AgentConnectorStatusResponseSchema,
+  CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
 } from '@sapilume/contracts/agent-connector-contract';
 import {
   CORE_UNINSTALL_MARKER_FILENAME,
   CoreLivenessPayloadSchema,
   RUNTIME_DESCRIPTOR_FILENAME,
-  RuntimeDescriptorSchema,
   type RuntimeDescriptor,
+  RuntimeDescriptorSchema,
 } from '@sapilume/contracts/runtime-descriptor';
 import { defaultMacosCoreServiceLocation, MacosCoreService, ProcessLaunchctlRunner } from './macos-core-service.js';
+import { MacosKeychain } from './macos-keychain.js';
+import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 import { defaultWindowsCoreServiceLocation, WindowsCoreService } from './windows-core-service.js';
 import { WindowsCredentialManager } from './windows-desktop.js';
-import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 
 export class CoreClientError extends Error {
   constructor(
@@ -94,23 +94,21 @@ async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<voi
   }
 }
 
-/** macOS default only; Windows bridges provide a Credential Manager reader. */
-export function readMacosKeychainCredential(service: string, account: string): Promise<string | null> {
-  return new Promise((resolveRead, rejectRead) => {
-    execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account, '-w'], { timeout: 5_000 }, (error, stdout) => {
-      if (error) {
-        const code = (error as { code?: string | number }).code;
-        const message = String(error.message);
-        if (code === 44 || /could not be found/i.test(message)) {
-          resolveRead(null);
-          return;
-        }
-        rejectRead(new CoreClientError('CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE', `could not read the InstallationBootstrapCredential: ${message}`));
-        return;
-      }
-      resolveRead(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout);
-    });
-  });
+/** Reads through the shared native Security.framework owner, never a shell process. */
+export async function readMacosKeychainCredential(
+  service: string,
+  account: string,
+  credentials: Pick<MacosKeychain, 'read'> = new MacosKeychain(),
+): Promise<string | null> {
+  try {
+    return credentials.read(service, account);
+  } catch (error) {
+    if (error instanceof CoreClientError) throw error;
+    throw new CoreClientError(
+      'CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE',
+      `could not read the InstallationBootstrapCredential from Keychain: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /** Reads through the shared native Credential Manager owner, never a shell wrapper. */

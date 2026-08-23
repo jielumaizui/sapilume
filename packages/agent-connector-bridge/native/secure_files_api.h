@@ -4,6 +4,14 @@
 
 namespace sapilume::secure_files {
 
+#if defined(__APPLE__)
+napi_value macos_read_credential(napi_env, napi_callback_info);
+napi_value macos_create_credential(napi_env, napi_callback_info);
+napi_value macos_delete_credential(napi_env, napi_callback_info);
+#else
+napi_value macos_keychain_unavailable(napi_env, napi_callback_info);
+#endif
+
 #ifndef _WIN32
 napi_value assert_directory(napi_env, napi_callback_info);
 napi_value ensure_directory(napi_env, napi_callback_info);

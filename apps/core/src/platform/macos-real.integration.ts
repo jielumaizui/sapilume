@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
+import { MacosKeychain } from '@sapilume/agent-connector-bridge/macos-keychain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MacosSecureCredentialStore } from './macos-platform.js';
 import type { CoreLaunchDescriptor } from './platform-adapter.js';
-import { MacosSecureCredentialStore, ProcessSecurityCommandRunner } from './macos-platform.js';
 
 const execFileAsync = promisify(execFile);
 const allowed = process.env['SAPILUME_MACOS_REAL_TESTS'] === '1';
@@ -51,7 +52,7 @@ function pidOf(printOutput: string): number | null {
 
 describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (dedicated temporary Keychain)', () => {
   const password = `sapilume-test-${process.pid}`;
-  const store = new MacosSecureCredentialStore(new ProcessSecurityCommandRunner(keychainPath));
+  const store = new MacosSecureCredentialStore(new MacosKeychain(keychainPath));
 
   beforeAll(async () => {
     mkdirSync(tempRoot, { recursive: true, mode: 0o700 });

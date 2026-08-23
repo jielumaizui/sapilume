@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -76,6 +76,23 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(launchctlOwners).toEqual(['packages/agent-connector-bridge/src/macos-core-service.ts']);
     expect(locationOwners).toEqual(['packages/agent-connector-bridge/src/macos-core-service.ts']);
     expect(existsSync(join(repositoryRoot, 'apps/core/src/platform/macos-launcher.ts'))).toBe(false);
+  });
+
+  it('keeps macOS credentials in one shared Security.framework owner', () => {
+    const corePlatform = readFileSync(join(repositoryRoot, 'apps/core/src/platform/macos-platform.ts'), 'utf8');
+    const bridgeClient = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'), 'utf8');
+    const keychainPort = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/macos-keychain.ts'), 'utf8');
+    const nativeOwner = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files_macos_credentials.cc'), 'utf8');
+    const binding = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/binding.gyp'), 'utf8');
+
+    expect(corePlatform).toContain("from '@sapilume/agent-connector-bridge/macos-keychain'");
+    expect(bridgeClient).toContain("from './macos-keychain.js'");
+    expect(keychainPort).toContain('createMacosCredential(service, account, secret');
+    expect(nativeOwner).toContain('SecKeychainAddGenericPassword(');
+    expect(nativeOwner).toContain('SecKeychainFindGenericPassword(');
+    expect(nativeOwner).toContain('SecKeychainItemDelete(');
+    expect(binding).toContain('"-framework Security"');
+    expect(`${corePlatform}\n${bridgeClient}`).not.toMatch(/\/usr\/bin\/security|add-generic-password|ADD_GENERIC_PASSWORD_EXPECT_SCRIPT/u);
   });
 
   it('keeps generic composition and bridge clients on the explicit service port', () => {

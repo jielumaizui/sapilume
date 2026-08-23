@@ -6,6 +6,7 @@
         "native/secure_files.cc",
         "native/secure_files_posix_base.cc",
         "native/secure_files_posix_owner.cc",
+        "native/secure_files_macos_credentials.cc",
         "native/secure_files_windows_security.cc",
         "native/secure_files_windows_token.cc",
         "native/secure_files_windows_owner.cc",
@@ -29,6 +30,11 @@
         }
       },
       "conditions": [
+        ["OS=='mac'", {
+          "link_settings": {
+            "libraries": ["-framework Security"]
+          }
+        }],
         ["OS=='win'", {
           "defines": ["_WIN32_WINNT=0x0A00", "WINVER=0x0A00"]
         }]
