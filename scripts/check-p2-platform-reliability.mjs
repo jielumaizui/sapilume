@@ -393,6 +393,8 @@ if ((nativeWindowsOwner.match(/flush_windows_handle\(env,[^\n]+, true\)/gu) ?? [
 requireText(nativeApi, 'openRegularFileNoFollow', 'native no-follow descriptor owner is not exported');
 requireText(nativeTypes, 'openRegularFileNoFollow(', 'native no-follow descriptor contract is absent');
 requireText(nativeWindowsSecurity, '#include <uv.h>', 'Windows descriptor owner does not consume the Node libuv boundary');
+if (nativeWindowsSecurity.indexOf('#include <uv.h>') > nativeWindowsSecurity.indexOf('#include "secure_files_windows_internal.h"'))
+  fail('Windows descriptor owner includes libuv after Windows socket headers');
 requireText(nativeWindowsSecurity, 'const int descriptor = uv_open_osfhandle(raw);', 'Windows native handle bypasses the Node libuv descriptor owner');
 if (/\b_open_osfhandle\s*\(/u.test(nativeWindowsSecurity)) fail('Windows native addon retains a private-CRT descriptor path');
 requireText(

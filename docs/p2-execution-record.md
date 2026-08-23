@@ -32,6 +32,8 @@ x64 根修保持同一真实 smoke：child 的 HOME/USERPROFILE、APPDATA、LOCA
 
 新的根修删除临时 `closeDescriptor` API 与全部第二 close owner，让 Windows addon 把 root-relative/no-follow 打开的原生 HANDLE 通过 Node 自身的 `uv_open_osfhandle` 转换；此后 descriptor 从创建、stat/read/write/fsync 到 close 都属于同一个 Node/libuv owner，静态门同时拒绝恢复 `_open_osfhandle`。最终 mutation parent 的 `FILE_WRITE_DATA` 修复继续保留且不扩散到中间祖先。锁定 Node `24.19.0` + node-gyp `11.5.0` native rebuild、source quality、全仓 strict typecheck、bridge shared 子集 `29 passed / 3 Windows-only skipped`、远端同分母 Core shared 子集 `41/41`、改动相关 Core 子集 `30/30`、platform static 与 `65/65` mutations 均通过；macOS 不能编译 `_WIN32` 分支，故 libuv 转换与 directory flush 仍必须由下一精确 SHA 的 x64 shared preflight 证明。
 
+候选 `3bb99f92274423631b7ce07dcbdc5a7916156c62` 推送后触发 run `32638416390` / shared job `97191551269`。exact checkout 与 toolchain bootstrap 通过，frozen install 在 Windows native compile 停止：security translation unit 已先经 Windows internal header 引入旧 `winsock.h`，随后再包含 `uv.h` 的 `winsock2.h`，产生 `sockaddr`/`fd_set` 等重复定义；因此尚未进入 libuv symbol link 或 runtime descriptor 验证。根修让该唯一 consumer 在 Windows 上先包含 `uv.h`、再包含 Windows internal header，并用第 66 个 platform mutation 锁定顺序；没有隐藏 compiler error、手写 libuv 声明、移除 Windows 安全头或绕过 native build。七个 x64 suites 继续被 shared dependency 正确阻止。
+
 ## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
 
 输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。

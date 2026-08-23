@@ -189,6 +189,12 @@ const MUTATIONS = [
     'const int descriptor = _open_osfhandle(reinterpret_cast<intptr_t>(raw), _O_RDONLY);',
   ],
   [
+    'Windows libuv socket-header order regresses',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    '#include <uv.h>\n\n#endif\n\n#include "secure_files_windows_internal.h"',
+    '#include "secure_files_windows_internal.h"\n\n#endif\n\n#include <uv.h>',
+  ],
+  [
     'Windows directory-creation parent flush access omitted',
     'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
     'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||\n      !verify_windows_scratch_directory_dacl',

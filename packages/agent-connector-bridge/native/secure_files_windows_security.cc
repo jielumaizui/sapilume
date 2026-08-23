@@ -1,8 +1,12 @@
-#include "secure_files_windows_internal.h"
-
 #ifdef _WIN32
 
 #include <uv.h>
+
+#endif
+
+#include "secure_files_windows_internal.h"
+
+#ifdef _WIN32
 
 namespace sapilume::secure_files {
 
