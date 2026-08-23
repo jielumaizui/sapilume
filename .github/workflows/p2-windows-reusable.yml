@@ -59,7 +59,6 @@ jobs:
         run: |
           $arch = switch ($env:RUNNER_ARCH) {
             'X64' { 'x64' }
-            'ARM64' { 'arm64' }
             default { throw "Unsupported runner architecture: $env:RUNNER_ARCH" }
           }
           $bootstrapArch = (& node -p 'process.arch').Trim()

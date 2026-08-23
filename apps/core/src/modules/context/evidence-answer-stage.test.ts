@@ -204,6 +204,11 @@ function stage(
 describe('EvidenceAnswerStage qualification and answer boundary', () => {
   it('uses one caller cancellation identity for the full qualification matrix and live answer', async () => {
     const signal = new AbortController().signal;
+    let deadlineClockMs = 10_000;
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => {
+      deadlineClockMs += 100;
+      return deadlineClockMs;
+    });
     const answer = vi.fn(async (request: Parameters<EvidenceAnswerModelPort['answer']>[0], _options: CognitionModelCallOptions) => ({
       output: request.question.includes('not stated')
         ? { kind: 'ABSTAIN' as const, reasonCode: 'INSUFFICIENT_EVIDENCE' as const }
@@ -214,22 +219,26 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
       providerModel: profile.modelId,
       providerFingerprint: 'artifact-a',
     }));
-    const { value } = stage({ adapter: model(answer) });
+    try {
+      const { value } = stage({ adapter: model(answer) });
 
-    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal });
-    await value.answer({
-      question: 'How many trees?',
-      retrievalTrace: trace,
-      candidates,
-      deadlineMs: 5_000,
-      recheck: async () => true,
-      signal,
-    });
+      await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal });
+      await value.answer({
+        question: 'How many trees?',
+        retrievalTrace: trace,
+        candidates,
+        deadlineMs: 5_000,
+        recheck: async () => true,
+        signal,
+      });
 
-    expect(answer).toHaveBeenCalled();
-    for (const call of answer.mock.calls) expect(call[1]?.signal).toBe(signal);
-    const qualificationDeadlines = answer.mock.calls.slice(0, -1).map((call) => call[1]?.deadlineMs);
-    expect(new Set(qualificationDeadlines).size).toBe(1);
+      expect(answer).toHaveBeenCalled();
+      for (const call of answer.mock.calls) expect(call[1]?.signal).toBe(signal);
+      const qualificationDeadlines = answer.mock.calls.slice(0, -1).map((call) => call[1]?.deadlineMs);
+      expect(new Set(qualificationDeadlines).size).toBe(1);
+    } finally {
+      dateNow.mockRestore();
+    }
   });
 
   it('is evidence-list-only before qualification and never calls the model', async () => {

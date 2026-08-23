@@ -18,12 +18,6 @@ export const NODE_HEADERS_ARTIFACT = Object.freeze({
 });
 
 const NODE_IMPORT_LIBRARY_ARTIFACTS = Object.freeze({
-  'win32/arm64': Object.freeze({
-    name: 'node-v24.19.0-win-arm64-node.lib',
-    url: 'https://nodejs.org/dist/v24.19.0/win-arm64/node.lib',
-    bytes: 2987900,
-    sha256: '88dea6ff6656445ee22ed8843816d8d90d707c3d05228bd0a3ad56ea30e8a395',
-  }),
   'win32/x64': Object.freeze({
     name: 'node-v24.19.0-win-x64-node.lib',
     url: 'https://nodejs.org/dist/v24.19.0/win-x64/node.lib',
@@ -46,10 +40,6 @@ const NODE_ARTIFACTS = Object.freeze({
   'darwin/x64': Object.freeze({
     name: 'node-v24.19.0-darwin-x64.tar.xz',
     sha256: 'd35e95230f46f6f0751df497c56622c6735e05d5e1fb1630996a005b9d328fe4',
-  }),
-  'win32/arm64': Object.freeze({
-    name: 'node-v24.19.0-win-arm64.zip',
-    sha256: '8502f4a50b458d4cc38ed8f2001556c2cd239d464920f74017926ccb1e1c157f',
   }),
   'win32/x64': Object.freeze({
     name: 'node-v24.19.0-win-x64.zip',

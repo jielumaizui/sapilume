@@ -16,9 +16,9 @@ test('uses the target platform PATH grammar without a POSIX fallback on Windows'
   assert.equal(prependExecutableDirectory('/runtime', '/runner', 'darwin'), '/runtime:/runner');
 });
 
-test('binds each stable Windows runner label to exactly one runtime architecture', () => {
+test('binds only the supported Windows x64 runner label', () => {
   assert.equal(windowsRunnerArchitecture('windows-2022'), 'x64');
-  assert.equal(windowsRunnerArchitecture('windows-11-arm'), 'arm64');
+  assert.throws(() => windowsRunnerArchitecture('windows-11-arm'), /unsupported Windows runner/u);
   assert.throws(() => windowsRunnerArchitecture('windows-latest'), /unsupported Windows runner/u);
 });
 

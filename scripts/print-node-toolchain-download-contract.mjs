@@ -18,8 +18,8 @@ function parseArguments(argv) {
   }
   const platform = argv[1];
   const arch = argv[3];
-  if (platform !== 'win32' || !['x64', 'arm64'].includes(arch)) {
-    fail('Windows CI accepts only win32 x64 or arm64');
+  if (platform !== 'win32' || arch !== 'x64') {
+    fail('Windows CI accepts only the supported win32 x64 target');
   }
   return { platform, arch };
 }

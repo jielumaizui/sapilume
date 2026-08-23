@@ -202,9 +202,9 @@ export function validateWindowsValidationTopology(reliability) {
   const errors = [];
   const policy = reliability?.windows_support_policy;
   addError(errors, policy?.x64 === 'FORMAL_SUPPORT', 'Windows x64 support tier drifted');
-  addError(errors, policy?.arm64 === 'COMPATIBILITY_PREVIEW', 'Windows ARM64 support tier drifted');
-  addError(errors, policy?.arm64AgentSuiteCertification === 'DEFERRED_UNTIL_DEMAND', 'Windows ARM64 Agent certification boundary drifted');
-  addError(errors, policy?.arm64PhysicalEvidence === 'NOT_IN_CURRENT_P2_06I_CLOSURE_DENOMINATOR', 'Windows ARM64 physical evidence boundary drifted');
+  addError(errors, policy?.arm64 === 'NOT_SUPPORTED', 'Windows ARM64 support exclusion drifted');
+  addError(errors, policy?.arm64AgentSuiteCertification === 'NOT_APPLICABLE', 'Windows ARM64 Agent certification exclusion drifted');
+  addError(errors, policy?.arm64PhysicalEvidence === 'NOT_APPLICABLE', 'Windows ARM64 physical evidence exclusion drifted');
   addError(errors, ['PENDING', 'LOCAL_VERIFIED'].includes(policy?.productCiSync), 'Windows product CI sync status is invalid');
 
   const remote = reliability?.windows_remote_evidence;
@@ -218,13 +218,10 @@ export function validateWindowsValidationTopology(reliability) {
   addError(errors, shared?.workflowId === 'p2-windows-shared-preflight', 'Windows shared preflight workflow id drifted');
   addError(
     errors,
-    shared !== undefined && Object.keys(shared).sort().join(',') === 'arm64,workflowId,x64',
-    'Windows shared preflight must contain exactly x64 and ARM64 cells',
+    shared !== undefined && Object.keys(shared).sort().join(',') === 'workflowId,x64',
+    'Windows shared preflight must contain exactly the x64 cell',
   );
-  for (const architecture of ['x64', 'arm64']) {
-    const cell = shared?.[architecture];
-    addError(errors, validWindowsRemoteCell(cell), `Windows shared ${architecture} has a malformed remote evidence cell`);
-  }
+  addError(errors, validWindowsRemoteCell(shared?.x64), 'Windows shared x64 has a malformed remote evidence cell');
 
   const suites = remote?.full_x64_suites;
   addError(

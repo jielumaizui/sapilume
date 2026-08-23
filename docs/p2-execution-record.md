@@ -4,6 +4,14 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-23：Windows 支持收敛为 x64-only 与 remote 第七轮根因
+
+用户明确裁决 Windows ARM64 从未是预期支持目标，不得因极小用户面继续阻断 Sapilume 发布链路。当前支持合同因此收敛为 Windows x64 唯一 `FORMAL_SUPPORT` 目标、Windows ARM64 `NOT_SUPPORTED`；未来 remote 分母从 2 个 shared preflight + 7 个 x64 suites 的 9 cells 改为 1 个 x64 shared preflight + 7 个 x64 suites 的 8 cells。产品删除 active workflow 的 `windows-11-arm` 矩阵、Windows ARM64 Node runtime/`node.lib` 下载合同、runner architecture 映射与 receipt 接受路径；stable runtime 和 development executable 也在进入不受支持依赖前显式拒绝 win32-arm64。历史 ARM64 run、日志、receipt 与 artifact 继续作为当时失败事实保留，不改写、不删除，也不再进入候选绿色分母。
+
+已推送候选 `fbe4ae2554216594019f06f15d249050824398d3` 触发 orchestrator run `32622682890`。x64 job `97153177174` 已真实通过 exact toolchain 下载、frozen install、native compile/link、workspace build、typecheck 与 stable runtime build，随后只在 `pnpm test:development-executable` 失败：测试总耗时 `25,213 ms`，其同步 child 被固定 `25_000 ms` 预算强制终止，结果为 `SIGTERM`。旧烟测只回传安全警告，没有 import/start/health/UI/close 阶段证据，故不能把一次 rerun或盲目放宽预算伪记为修复。ARM64 job `97153177274` 则在 `pnpm build` 由 `sqlite-vec@0.1.9` 明确拒绝 `win32-arm64`，与新的不支持裁决一致，不再进入当前修复分母。七个 x64 suites 均被 shared preflight 的机器依赖正确阻止，没有被伪记为执行过。
+
+x64 根修保持同一真实 smoke：child 的 HOME/USERPROFILE、APPDATA、LOCALAPPDATA 与六个 Agent profile 全部指向临时隔离 root，避免回落读取 runner profile；stderr 增加 core import、start、health、UI 与 close 的阶段标记，timeout 报告同时绑定 spawn error、signal、status、stdout 与 stderr。Windows hosted runner 的冷启动预算设为有界 `60_000 ms`，POSIX 保持 `25_000 ms`，外层 node:test 只比 child 多 `10_000 ms` 清理余量；没有 skip、retry、fallback、缩 HTTP 断言或绕过可执行包。platform static/mutation owner 同步拒绝丢失 Windows 预算、阶段诊断、profile 隔离或恢复 ARM64 preflight。
+
 ## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
 
 输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。

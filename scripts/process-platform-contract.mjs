@@ -17,7 +17,6 @@ export function prependExecutableDirectory(directory, currentPath = '', platform
 
 export function windowsRunnerArchitecture(runner) {
   if (runner === 'windows-2022') return 'x64';
-  if (runner === 'windows-11-arm') return 'arm64';
   fail(`unsupported Windows runner: ${runner}`);
 }
 

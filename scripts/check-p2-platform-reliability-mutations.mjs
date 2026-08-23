@@ -6,7 +6,12 @@ import { spawnSync } from 'node:child_process';
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
 const MUTATIONS = [
   ['mutable checkout action', '.github/workflows/p2-windows-reusable.yml', 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262', 'actions/checkout@v4'],
-  ['missing ARM64 preflight runner', '.github/workflows/p2-windows-shared-preflight.yml', '          - windows-11-arm\n', ''],
+  [
+    'unsupported ARM64 preflight restored',
+    '.github/workflows/p2-windows-shared-preflight.yml',
+    '      runner: windows-2022\n',
+    '      runner: windows-11-arm\n',
+  ],
   [
     'orchestrator bypasses shared preflight',
     '.github/workflows/p2-windows-validation.yml',
@@ -21,6 +26,13 @@ const MUTATIONS = [
   ],
   ['suite restores independent trigger', '.github/workflows/p2-claude-code-windows.yml', '  workflow_call:\n', '  workflow_call:\n  workflow_dispatch:\n'],
   ['x64 suite restores ARM64 matrix', '.github/workflows/p2-cline-windows.yml', '      runner: windows-2022\n', '      runner: windows-11-arm\n'],
+  ['Windows cold-start budget removed', 'scripts/build-development-executable-generation.test.mjs', "process.platform === 'win32' ? 60_000 : 25_000", '25_000'],
+  [
+    'Windows smoke stage diagnostics removed',
+    'scripts/build-development-executable-generation.test.mjs',
+    "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\\\n');",
+    "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_EVENT:' + value + '\\\\n');",
+  ],
   [
     'x64 suite repeats shared typecheck',
     'scripts/p2-windows-ci-suite.mjs',

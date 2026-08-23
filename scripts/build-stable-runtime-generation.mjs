@@ -20,7 +20,7 @@ const fail = (detail) => {
 };
 
 if (archiveArgument === undefined) fail('SAPILUME_VERIFIED_NODE_ARCHIVE is required');
-if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
+if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch) || (platform === 'win32' && arch !== 'x64')) {
   fail(`unsupported target ${platform}/${arch}`);
 }
 

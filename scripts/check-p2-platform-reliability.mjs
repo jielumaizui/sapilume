@@ -26,7 +26,7 @@ function repositoryRoot(argv) {
 const root = repositoryRoot(process.argv.slice(2));
 const read = (path) => readFileSync(join(root, path), 'utf8');
 for (const path of ['.github/workflows/p2-windows-validation.yml', '.github/workflows/p2-windows-shared-preflight.yml']) {
-  if (!existsSync(join(root, path))) fail(`Windows nine-cell workflow is missing: ${path}`);
+  if (!existsSync(join(root, path))) fail(`Windows eight-cell workflow is missing: ${path}`);
 }
 const orchestrator = read('.github/workflows/p2-windows-validation.yml');
 const sharedPreflight = read('.github/workflows/p2-windows-shared-preflight.yml');
@@ -88,8 +88,9 @@ if ((orchestrator.match(/^\s*uses:\s*\.\/\.github\/workflows\/p2-[^\s]+-windows\
 }
 requireText(sharedPreflight, 'workflow_call:', 'shared preflight must be reusable-only');
 if (/^\s{2}(?:push|pull_request|workflow_dispatch):/mu.test(sharedPreflight)) fail('shared preflight has an independent trigger');
-requireText(sharedPreflight, 'fail-fast: false', 'shared preflight must preserve both architecture outcomes');
-requireText(sharedPreflight, '- windows-2022\n          - windows-11-arm', 'shared preflight x64/ARM64 matrix drifted');
+if (/^\s*strategy:\s*$/mu.test(sharedPreflight)) fail('x64-only shared preflight must not expand a platform matrix');
+requireText(sharedPreflight, 'runner: windows-2022', 'shared preflight must use only the formal-support x64 runner');
+if (sharedPreflight.includes('windows-11-arm')) fail('unsupported Windows ARM64 runner returned to the active preflight');
 requireText(sharedPreflight, 'uses: ./.github/workflows/p2-windows-reusable.yml', 'shared preflight bypasses the reusable cell owner');
 requireText(sharedPreflight, 'suite: shared-preflight', 'shared preflight uses the wrong logical suite');
 requireReadOnlyPermissions(sharedPreflight, 2, 'shared preflight permissions drifted');
@@ -108,7 +109,8 @@ if (stepsOffset < 0 || reusable.slice(0, stepsOffset).includes('${{ runner.')) {
 requireText(reusable, 'retention-days: 1', 'remote receipts must expire after one day');
 requireText(reusable, 'if-no-files-found: error', 'missing remote receipt must fail');
 requireText(reusable, 'name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}', 'remote receipt artifact is not bound to the exact event commit');
-requireText(reusable, "schema = 'P2_WINDOWS_CELL_OUTCOME_V2'", 'failed Windows cells have no typed nine-cell outcome receipt');
+requireText(reusable, "schema = 'P2_WINDOWS_CELL_OUTCOME_V2'", 'failed Windows cells have no typed eight-cell outcome receipt');
+if (reusable.includes("'ARM64' { 'arm64' }")) fail('reusable Windows owner still accepts unsupported ARM64 runners');
 requireText(reusable, "initialize = '${{ steps.initialize.outcome }}'", 'cell outcome omits isolated-root initialization');
 requireText(reusable, "toolchain = '${{ steps.toolchain.outcome }}'", 'cell outcome does not bind the failed stage');
 requireText(reusable, "preflight = '${{ steps.preflight.outcome }}'", 'cell outcome omits shared preflight');
@@ -217,6 +219,7 @@ const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-file
 const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
 const buildReceipt = read('scripts/build-with-receipt.mjs');
 const developmentExecutableGeneration = read('scripts/build-development-executable-generation.mjs');
+const developmentExecutableGenerationTest = read('scripts/build-development-executable-generation.test.mjs');
 const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
@@ -260,7 +263,11 @@ for (const dependentHeader of ['#include <aclapi.h>', '#include <taskschd.h>', '
 if (nativeHeaders.includes('#include <secext.h>') || nativeDesktop.includes('#include <secext.h>')) {
   fail('Windows identity consumer must include the supported security.h surface');
 }
-requireText(nativeDesktop, '#define SECURITY_WIN32\n#include <security.h>', 'Windows identity consumer does not select the Win32 SSPI surface');
+const securityWin32Offset = nativeDesktop.indexOf('#define SECURITY_WIN32');
+const securityHeaderOffset = nativeDesktop.indexOf('#include <security.h>');
+if (securityWin32Offset < 0 || securityHeaderOffset <= securityWin32Offset) {
+  fail('Windows identity consumer does not select the Win32 SSPI surface before including security.h');
+}
 requireText(nativeDesktop, 'ConvertStringSidToSidW(identity.c_str()', 'Task Scheduler ownership compares display text instead of Windows SIDs');
 requireText(nativeDesktop, 'definition.get()->get_Data(&metadata)', 'Task metadata is read from the wrong COM owner');
 requireText(nativeDesktop, 'definition.get()->put_Data(metadata_bstr.get())', 'Task metadata is written through the wrong COM owner');
@@ -435,6 +442,17 @@ if (buildReceipt.includes('startsWith(`${repositoryRoot}/`)')) fail('build recei
 if (developmentExecutableGeneration.includes('metadata.nlink !== 1n')) fail('development executable rejects pnpm hard-linked source artifacts');
 requireText(developmentExecutableGeneration, "new Set(['candidate/main.mjs', 'core/main.mjs'])", 'development executable modes lack an explicit owner');
 requireText(developmentExecutableGeneration, 'before.sha256 !== after.sha256', 'development executable does not detect source mutation during copy');
+requireText(
+  developmentExecutableGenerationTest,
+  "process.platform === 'win32' ? 60_000 : 25_000",
+  'development executable smoke lacks the bounded Windows cold-start budget',
+);
+requireText(
+  developmentExecutableGenerationTest,
+  "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\\\n');",
+  'development executable smoke timeout lacks stage diagnostics',
+);
+requireText(developmentExecutableGenerationTest, 'USERPROFILE: profilesRoot', 'development executable smoke can fall back to the Windows runner profile');
 requireText(coreClient, "return posix.join(homeDir, 'Library'", 'Darwin default path depends on the host path grammar');
 
 const sharedPreflightScript = read('scripts/p2-windows-shared-preflight.mjs');

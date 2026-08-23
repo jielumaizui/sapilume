@@ -9,6 +9,8 @@ import test from 'node:test';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
+const smokeChildTimeoutMs = process.platform === 'win32' ? 60_000 : 25_000;
+const smokeTestTimeoutMs = smokeChildTimeoutMs + 10_000;
 
 async function unusedLoopbackPort() {
   const server = createServer();
@@ -26,10 +28,13 @@ async function unusedLoopbackPort() {
 
 const childSource = `
   const { request } = await import('node:http');
+  const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\n');
   const root = process.env.SAPILUME_SMOKE_ROOT;
   const dataDir = process.env.SAPILUME_SMOKE_DATA;
   const port = Number(process.env.SAPILUME_SMOKE_PORT);
+  stage('core-import-start');
   const module = await import(new URL('core/main.mjs', 'file://' + root + '/'));
+  stage('core-import-complete');
   const values = new Map();
   const credentials = {
     read: async (service, account) => values.get(service + '\\0' + account) ?? null,
@@ -43,7 +48,9 @@ const childSource = `
     defaultDataDir: () => dataDir,
     openBrowser: async () => { throw new Error('browser must remain closed'); },
   };
+  stage('core-start');
   const core = await module.executeServeCommand({ dataDir, port, noOpen: true }, platform);
+  stage('core-ready');
   try {
     const canonical = new URL(core.url);
     const get = (path) => new Promise((resolve, reject) => {
@@ -61,16 +68,21 @@ const childSource = `
       outgoing.on('error', reject);
       outgoing.end();
     });
+    stage('health-request');
     const health = await get('/health/live');
+    stage('health-complete');
     const ui = await get('/');
+    stage('ui-complete');
     if (health.status !== 200 || ui.status !== 200 || !ui.body.includes('<div id="root"></div>')) throw new Error('health or UI smoke failed');
     process.stdout.write(JSON.stringify({ schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: health.status, ui: ui.status }));
   } finally {
+    stage('core-close-start');
     await core.close();
+    stage('core-close-complete');
   }
 `;
 
-test('relocated generation starts health and UI with repo reads denied', { timeout: 30_000 }, async () => {
+test('relocated generation starts health and UI with repo reads denied', { timeout: smokeTestTimeoutMs }, async () => {
   if (process.platform !== 'win32') {
     assert.equal(Number(lstatSync(join(sourceRoot, 'core', 'main.mjs'), { bigint: true }).mode & 0o777n), 0o700);
     for (const relativePath of [
@@ -92,16 +104,58 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
   try {
     const copiedRoot = join(sandbox, 'generation');
     const dataDir = join(sandbox, 'data');
+    const profilesRoot = join(sandbox, 'profiles');
+    const temporaryRoot = join(dataDir, 'tmp');
     cpSync(sourceRoot, copiedRoot, { recursive: true, dereference: false, verbatimSymlinks: true });
     mkdirSync(dataDir, { mode: 0o700 });
+    for (const directory of [
+      temporaryRoot,
+      profilesRoot,
+      join(profilesRoot, 'AppData', 'Roaming'),
+      join(profilesRoot, 'AppData', 'Local'),
+      join(profilesRoot, 'codex'),
+      join(profilesRoot, 'claude'),
+      join(profilesRoot, 'opencode'),
+      join(profilesRoot, 'hermes'),
+      join(profilesRoot, 'cline'),
+      join(profilesRoot, 'openclaw'),
+    ]) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+    }
     const port = await unusedLoopbackPort();
     const networkPermission = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net=127.0.0.1'] : [];
+    const childEnvironment = {
+      HOME: profilesRoot,
+      USERPROFILE: profilesRoot,
+      APPDATA: join(profilesRoot, 'AppData', 'Roaming'),
+      LOCALAPPDATA: join(profilesRoot, 'AppData', 'Local'),
+      CODEX_HOME: join(profilesRoot, 'codex'),
+      CLAUDE_CONFIG_DIR: join(profilesRoot, 'claude'),
+      OPENCODE_CONFIG_DIR: join(profilesRoot, 'opencode'),
+      HERMES_HOME: join(profilesRoot, 'hermes'),
+      CLINE_HOME: join(profilesRoot, 'cline'),
+      OPENCLAW_STATE_DIR: join(profilesRoot, 'openclaw'),
+      OPENCLAW_CONFIG_PATH: join(profilesRoot, 'openclaw', 'openclaw.json'),
+      PATH: '',
+      NODE_PATH: '',
+      TMPDIR: temporaryRoot,
+      TEMP: temporaryRoot,
+      TMP: temporaryRoot,
+      SAPILUME_SMOKE_ROOT: copiedRoot,
+      SAPILUME_SMOKE_DATA: dataDir,
+      SAPILUME_SMOKE_PORT: String(port),
+    };
+    if (process.platform === 'win32') {
+      childEnvironment.SystemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+      if (process.env.ComSpec !== undefined) childEnvironment.ComSpec = process.env.ComSpec;
+    }
     const result = spawnSync(
       process.execPath,
       [
         '--permission',
         `--allow-fs-read=${copiedRoot}`,
         `--allow-fs-read=${dataDir}`,
+        `--allow-fs-read=${profilesRoot}`,
         `--allow-fs-write=${dataDir}`,
         '--allow-child-process',
         '--allow-addons',
@@ -113,20 +167,21 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
       {
         cwd: sandbox,
         encoding: 'utf8',
-        timeout: 25_000,
-        env: {
-          HOME: sandbox,
-          PATH: '',
-          NODE_PATH: '',
-          TMPDIR: sandbox,
-          SAPILUME_SMOKE_ROOT: copiedRoot,
-          SAPILUME_SMOKE_DATA: dataDir,
-          SAPILUME_SMOKE_PORT: String(port),
-        },
+        timeout: smokeChildTimeoutMs,
+        env: childEnvironment,
       },
     );
-    assert.equal(result.signal, null, result.stderr);
-    assert.equal(result.status, 0, result.stderr);
+    const diagnostic = [
+      `spawnError=${result.error?.message ?? 'none'}`,
+      `signal=${result.signal ?? 'none'}`,
+      `status=${String(result.status)}`,
+      `stdout=${result.stdout}`,
+      `stderr=${result.stderr}`,
+    ].join('\n');
+    assert.equal(result.error?.code, undefined, diagnostic);
+    assert.equal(result.signal, null, diagnostic);
+    assert.equal(result.status, 0, diagnostic);
+    assert.match(result.stderr, /SAPILUME_DEVELOPMENT_SMOKE_STAGE:core-close-complete/u);
     assert.deepEqual(JSON.parse(result.stdout), { schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: 200, ui: 200 });
   } finally {
     rmSync(sandbox, { recursive: true, force: true });

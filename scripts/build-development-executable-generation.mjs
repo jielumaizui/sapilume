@@ -17,7 +17,7 @@ const canonicalModule = await import(pathToFileURL(join(coreRoot, 'dist', 'suppo
 
 const platform = process.platform;
 const arch = process.arch;
-if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
+if (!['darwin', 'win32'].includes(platform) || !['x64', 'arm64'].includes(arch) || (platform === 'win32' && arch !== 'x64')) {
   throw new Error(`DEVELOPMENT_EXECUTABLE_UNSUPPORTED: ${platform}/${arch}`);
 }
 

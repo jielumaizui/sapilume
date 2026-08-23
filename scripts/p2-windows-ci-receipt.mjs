@@ -33,7 +33,7 @@ function parseArguments(argv) {
     values.size !== 7 ||
     !SUITES.has(suite) ||
     !/^[a-f0-9]{40}$/u.test(commit ?? '') ||
-    !['windows-2022', 'windows-11-arm'].includes(runner) ||
+    runner !== 'windows-2022' ||
     nodeHeadersArchive === undefined ||
     nodeImportLibrary === undefined ||
     toolchainReceipt === undefined ||
@@ -56,8 +56,8 @@ function writeExclusive(path, bytes) {
 try {
   const input = parseArguments(process.argv.slice(2));
   requirePublishedNodeRuntime();
-  if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch)) {
-    fail('receipt must be produced by the tested Windows runtime');
+  if (process.platform !== 'win32' || process.arch !== 'x64') {
+    fail('receipt must be produced by the supported Windows x64 runtime');
   }
   if (windowsRunnerArchitecture(input.runner) !== process.arch) {
     fail('runner label does not match the tested Windows architecture');
