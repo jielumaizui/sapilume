@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const scripts = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts;
+const coreScripts = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8')).scripts;
 
 test('installed browser gates publish the verified stable runtime after the clean build', () => {
   assert.equal(scripts['test:e2e'], 'pnpm build && pnpm build:stable-runtime && playwright test');
@@ -10,4 +11,8 @@ test('installed browser gates publish the verified stable runtime after the clea
     scripts['test:performance:p1-global:web'],
     'pnpm build && pnpm build:stable-runtime && playwright test --config playwright.performance.config.ts',
   );
+});
+
+test('Core coverage bounds worker contention without shrinking its test denominator', () => {
+  assert.equal(coreScripts['test:coverage'], 'vitest run --coverage --maxWorkers=4');
 });

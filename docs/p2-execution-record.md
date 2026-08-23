@@ -20,6 +20,8 @@ x64 根修保持同一真实 smoke：child 的 HOME/USERPROFILE、APPDATA、LOCA
 
 拆分提交 `4f6bbb902a4cf467a01357dfed6f439492cfa82b` 的第二次完整总门从头通过 frozen native rebuild、source quality、build/typecheck、development executable、普通测试、coverage、Chromium `68/68` 与完整 performance；随后在 portable 的工具链 adverse 批次出现一次无 stdout/stderr 的 `spawnSync` 未启动结果，故总门仍退出 `1`，不能把聚焦重跑 `8/8` 通过冒充修复。根因为 Node 默认按测试文件并发运行这组会再次派生 Node/tar 的资源敏感 CLI 测试；长门后一次子进程未实际启动，却被旧断言的 `status !== 0` 误当成被测脚本正常拒绝。portable、platform reliability 与远程 Windows x64 shared preflight 现在统一以 `--test-concurrency=1` 执行该 CLI adverse 分母；没有重试、skip、放宽脚本拒绝合同或减少测试文件。静态 owner 与三个 mutation 反例锁定串行合同，聚焦工具链 `20/20`、platform CLI `30/30`、platform static 及 `60/60` mutations 通过；新候选仍须重新取得一次完整本地总门退出 `0` 后才能推送。
 
+串行候选 `33c0809fcf25af3e7e1eaa8ba4ef36e48d170572` 的下一次总门通过 source/build/typecheck、development executable 与普通测试（Core `1272/1272`、Control Center `166/166`），但在 Core coverage 的默认文件并发下由 12 逻辑核执行机产生 load average `15.47`，七个既有 lifecycle/portable/Codex cleanup 用例统一触发 5 秒或 10 秒超时，故仍退出 `1`。这不是把重跑当修复：Core coverage owner 保留全部 `257` 文件和 `1283` tests、既有 timeout 与 coverage thresholds，只把 instrumentation run 的 worker 上限固定为 `4`；普通并发语义仍由原测试覆盖，performance 仍由独立完整门执行。build-script contract 直接锁定该命令，聚焦 coverage 与新的完整总门仍是推送前置条件。
+
 ## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
 
 输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。
