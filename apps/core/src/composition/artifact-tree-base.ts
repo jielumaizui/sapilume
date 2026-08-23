@@ -19,11 +19,7 @@ export interface ArtifactTreeInput {
   readonly executablePaths?: ReadonlySet<string> | undefined;
 }
 
-export function walkArtifactFilesV1WithOpen(
-  input: ArtifactTreeInput,
-  openRegularFileNoFollow: (path: string) => number,
-  closeRegularFile: (descriptor: number) => void = closeSync,
-): readonly ArtifactFileV1[] {
+export function walkArtifactFilesV1WithOpen(input: ArtifactTreeInput, openRegularFileNoFollow: (path: string) => number): readonly ArtifactFileV1[] {
   const maximumFiles = input.maximumFiles ?? 100_000;
   const maximumFileBytes = input.maximumFileBytes ?? 2 * 1024 ** 3;
   const maximumTotalBytes = input.maximumTotalBytes ?? 4 * 1024 ** 3;
@@ -71,7 +67,7 @@ export function walkArtifactFilesV1WithOpen(
           position += read;
         }
       } finally {
-        closeRegularFile(fd);
+        closeSync(fd);
       }
       const after = lstatSync(absolute, { bigint: true });
       if (after.dev !== metadata.dev || after.ino !== metadata.ino || after.size !== metadata.size || after.mtimeNs !== metadata.mtimeNs) {

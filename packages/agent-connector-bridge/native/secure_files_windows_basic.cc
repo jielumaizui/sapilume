@@ -168,7 +168,7 @@ napi_value windows_open_regular_file_no_follow(napi_env env, napi_callback_info 
   if (!expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path))
     return nullptr;
   napi_value result;
-  if (!windows_native_descriptor(env, &file, false, path, &result))
+  if (!windows_native_descriptor(env, &file, path, &result))
     return nullptr;
   return result;
 }

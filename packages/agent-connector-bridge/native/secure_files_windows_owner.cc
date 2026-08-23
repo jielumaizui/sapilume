@@ -329,7 +329,7 @@ napi_value windows_create_owner_only_regular_file(napi_env env, napi_callback_in
       !seal_windows_owner_only_dacl(env, file.get(), path))
     return nullptr;
   napi_value result;
-  if (!windows_native_descriptor(env, &file, true, path, &result))
+  if (!windows_native_descriptor(env, &file, path, &result))
     return nullptr;
   return result;
 }
@@ -361,7 +361,7 @@ napi_value windows_create_owner_only_scratch_regular_file(napi_env env, napi_cal
       !seal_windows_owner_only_dacl(env, file.get(), path))
     return nullptr;
   napi_value result;
-  if (!windows_native_descriptor(env, &file, true, path, &result))
+  if (!windows_native_descriptor(env, &file, path, &result))
     return nullptr;
   return result;
 }
@@ -434,7 +434,7 @@ napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info
       !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path))
     return nullptr;
   napi_value result;
-  if (!windows_native_descriptor(env, &file, false, path, &result))
+  if (!windows_native_descriptor(env, &file, path, &result))
     return nullptr;
   return result;
 }

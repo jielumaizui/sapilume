@@ -2,6 +2,8 @@
 
 #ifdef _WIN32
 
+#include <uv.h>
+
 namespace sapilume::secure_files {
 
 std::atomic<uint64_t> windows_temporary_file_nonce{0};
@@ -377,17 +379,18 @@ bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& 
   return true;
 }
 
-bool windows_native_descriptor(napi_env env, WindowsHandle* handle, bool writable, const std::string& path,
-                               napi_value* output) {
+bool windows_native_descriptor(napi_env env, WindowsHandle* handle, const std::string& path, napi_value* output) {
   const HANDLE raw = handle->release();
-  const intptr_t descriptor =
-      _open_osfhandle(reinterpret_cast<intptr_t>(raw), _O_BINARY | (writable ? _O_RDWR : _O_RDONLY));
+  // Create the descriptor inside Node's libuv so node:fs uses the same CRT table.
+  const int descriptor = uv_open_osfhandle(raw);
   if (descriptor == -1) {
+    const int error = errno;
     CloseHandle(raw);
-    throw_windows_error(env, "CONNECTOR_PATH_OPEN_FAILED", path, GetLastError());
+    throw_error(env, "CONNECTOR_PATH_OPEN_FAILED",
+                "libuv descriptor conversion failed: " + path + " (" + std::strerror(error) + ")");
     return false;
   }
-  napi_create_int32(env, static_cast<int32_t>(descriptor), output);
+  napi_create_int32(env, descriptor, output);
   return true;
 }
 

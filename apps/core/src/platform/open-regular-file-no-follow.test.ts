@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { closeRegularFileNoFollowSync, openRegularFileNoFollowSync } from './open-regular-file-no-follow.js';
+import { openRegularFileNoFollowSync } from './open-regular-file-no-follow.js';
 
 const roots: string[] = [];
 
@@ -20,7 +20,7 @@ describe('native regular-file no-follow owner', () => {
     try {
       expect(readFileSync(descriptor, 'utf8')).toBe('exact');
     } finally {
-      closeRegularFileNoFollowSync(descriptor);
+      closeSync(descriptor);
     }
   });
 

@@ -1,8 +1,8 @@
 import { createHash, type KeyObject, verify } from 'node:crypto';
-import { fstatSync, lstatSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
 import { z } from 'zod';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import { closeRegularFileNoFollowSync, openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { parseArtifactPathV1, validateArtifactPathSetV1 } from './fs-target-discipline.js';
 
 const PACKAGE_MAGIC = Buffer.from('SAPKG01\0', 'ascii');
@@ -288,6 +288,6 @@ export function readVerifiedSapkg01(input: {
       entries: Object.freeze(entries),
     });
   } finally {
-    closeRegularFileNoFollowSync(fd);
+    closeSync(fd);
   }
 }

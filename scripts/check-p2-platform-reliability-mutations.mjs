@@ -183,10 +183,10 @@ const MUTATIONS = [
     'true',
   ],
   [
-    'native descriptor close owner bypassed',
-    'apps/core/src/platform/open-regular-file-no-follow.ts',
-    'export function closeRegularFileNoFollowSync(descriptor: number): void {\n  secureNativeFiles.closeDescriptor(descriptor);\n}',
-    'export function closeRegularFileNoFollowSync(descriptor: number): void {\n  closeSync(descriptor);\n}',
+    'Windows descriptor bypasses Node libuv owner',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    'const int descriptor = uv_open_osfhandle(raw);',
+    'const int descriptor = _open_osfhandle(reinterpret_cast<intptr_t>(raw), _O_RDONLY);',
   ],
   [
     'Windows directory-creation parent flush access omitted',

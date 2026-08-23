@@ -131,8 +131,7 @@ napi_value windows_regular_file_identity_value(napi_env env, const std::string& 
                                                const WindowsFileSnapshot& snapshot);
 bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& snapshot, napi_value dev,
                                        napi_value ino, napi_value size, napi_value mtime, const std::string& path);
-bool windows_native_descriptor(napi_env env, WindowsHandle* handle, bool writable, const std::string& path,
-                               napi_value* output);
+bool windows_native_descriptor(napi_env env, WindowsHandle* handle, const std::string& path, napi_value* output);
 bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, bool directory);
 bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output);
 bool current_windows_default_owner_sid(napi_env env, const std::string& subject, const char* code,

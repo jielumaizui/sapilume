@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { fchmodSync, fstatSync, fsyncSync, lstatSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import { closeRegularFileNoFollowSync, openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   directoryIdentity,
@@ -337,7 +337,7 @@ function writeOwnerFile(root: DirectoryIdentity, path: string, bytes: Uint8Array
     if (process.platform !== 'win32') fchmodSync(descriptor, 0o600);
     fsyncSync(descriptor);
   } finally {
-    secureNativeFiles.closeDescriptor(descriptor);
+    closeSync(descriptor);
   }
   fsyncDirectory(parent.path);
 }
@@ -359,7 +359,7 @@ function readEntryBytes(path: string, expected: ManifestEntry): Buffer {
     }
     return content;
   } finally {
-    closeRegularFileNoFollowSync(descriptor);
+    closeSync(descriptor);
   }
 }
 /** Publishes the one immutable, manifest-last artifact owned by an operation. */

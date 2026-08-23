@@ -392,33 +392,15 @@ if ((nativeWindowsOwner.match(/flush_windows_handle\(env,[^\n]+, true\)/gu) ?? [
 }
 requireText(nativeApi, 'openRegularFileNoFollow', 'native no-follow descriptor owner is not exported');
 requireText(nativeTypes, 'openRegularFileNoFollow(', 'native no-follow descriptor contract is absent');
-requireText(nativeApi, '{"closeDescriptor", nullptr, close_descriptor', 'native descriptor close owner is not exported');
-requireText(nativeTypes, 'closeDescriptor(descriptor: number): void;', 'native descriptor close contract is absent');
+requireText(nativeWindowsSecurity, '#include <uv.h>', 'Windows descriptor owner does not consume the Node libuv boundary');
+requireText(nativeWindowsSecurity, 'const int descriptor = uv_open_osfhandle(raw);', 'Windows native handle bypasses the Node libuv descriptor owner');
+if (/\b_open_osfhandle\s*\(/u.test(nativeWindowsSecurity)) fail('Windows native addon retains a private-CRT descriptor path');
 requireText(
   nativeWindowsBasic,
   '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
   'Windows no-follow owner does not reject reparse points',
 );
 requireText(noFollowOwner, 'secureNativeFiles.openRegularFileNoFollow(', 'Core no-follow owner bypasses the native descriptor');
-requireText(
-  noFollowOwner,
-  'export function closeRegularFileNoFollowSync(descriptor: number): void {\n  secureNativeFiles.closeDescriptor(descriptor);\n}',
-  'Core no-follow descriptor bypasses its native close owner',
-);
-for (const path of [
-  'apps/core/src/composition/artifact-tree.ts',
-  'apps/core/src/composition/bounded-file-digest.ts',
-  'apps/core/src/composition/package-format.ts',
-]) {
-  requireText(read(path), 'closeRegularFileNoFollowSync', `native no-follow descriptor close owner is bypassed: ${path}`);
-}
-for (const path of [
-  'apps/core/src/composition/artifact-materializer.ts',
-  'apps/core/src/composition/fs-target-discipline.ts',
-  'apps/core/src/composition/lifecycle-operation-artifact.ts',
-]) {
-  requireText(read(path), 'secureNativeFiles.closeDescriptor(', `native mutation descriptor close owner is bypassed: ${path}`);
-}
 for (const path of [
   'apps/core/src/composition/artifact-materializer.ts',
   'apps/core/src/composition/artifact-tree.ts',
