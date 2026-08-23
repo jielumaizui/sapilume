@@ -4,6 +4,8 @@
 
 namespace sapilume::secure_files {
 
+napi_value close_descriptor(napi_env, napi_callback_info);
+
 #ifndef _WIN32
 napi_value assert_directory(napi_env, napi_callback_info);
 napi_value ensure_directory(napi_env, napi_callback_info);

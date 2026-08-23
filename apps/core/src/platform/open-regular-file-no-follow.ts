@@ -1,4 +1,4 @@
-import { close, closeSync, fstat, fstatSync, lstatSync, read, type BigIntStats, type Stats } from 'node:fs';
+import { fstat, fstatSync, lstatSync, read, type BigIntStats, type Stats } from 'node:fs';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 
 function observedIdentity(path: string, requireSingleLink: boolean): BigIntStats {
@@ -17,6 +17,10 @@ function nativeOpen(path: string, requireSingleLink: boolean): number {
 /** Root-anchored no-follow open. Windows rejects every reparse component in native code. */
 export function openRegularFileNoFollowSync(path: string, requireSingleLink = true): number {
   return nativeOpen(path, requireSingleLink);
+}
+
+export function closeRegularFileNoFollowSync(descriptor: number): void {
+  secureNativeFiles.closeDescriptor(descriptor);
 }
 
 export interface NoFollowFileHandle {
@@ -44,7 +48,12 @@ export function openRegularFileNoFollow(path: string, requireSingleLink = true):
       new Promise((resolve, reject) => {
         if (closed) return resolve();
         closed = true;
-        close(descriptor, (error) => (error === null ? resolve() : reject(error)));
+        try {
+          secureNativeFiles.closeDescriptor(descriptor);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
       }),
   };
 }
@@ -52,7 +61,7 @@ export function openRegularFileNoFollow(path: string, requireSingleLink = true):
 export function assertNoFollowDescriptorIdentity(descriptor: number, expected: BigIntStats): void {
   const opened = fstatSync(descriptor, { bigint: true });
   if (opened.dev !== expected.dev || opened.ino !== expected.ino || opened.size !== expected.size || opened.mtimeNs !== expected.mtimeNs) {
-    closeSync(descriptor);
+    closeRegularFileNoFollowSync(descriptor);
     throw new Error('NO_FOLLOW_REGULAR_FILE_CHANGED');
   }
 }

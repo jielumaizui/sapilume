@@ -118,7 +118,8 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
 bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);
 bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,
                             ACCESS_MASK extra_access = 0);
-bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf);
+bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf,
+                         ACCESS_MASK parent_access = 0);
 bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,
                             bool* output);
 bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, WindowsFileSnapshot* output);

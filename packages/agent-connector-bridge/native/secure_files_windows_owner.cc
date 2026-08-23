@@ -168,7 +168,7 @@ napi_value windows_create_owner_only_directory(napi_env env, napi_callback_info 
       !windows_leaf_name(env, leaf_text, &leaf))
     return nullptr;
   WindowsHandle parent;
-  if (!open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||
+  if (!open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||
       !verify_windows_owner_only_dacl(env, parent.get(), parent_path))
     return nullptr;
   WindowsFileSnapshot parent_snapshot{};
@@ -202,7 +202,7 @@ napi_value windows_publish_owner_only_directory(napi_env env, napi_callback_info
   std::wstring staging_leaf;
   std::wstring destination_leaf;
   if (!open_windows_parent(env, staging_path, &staging_parent, &staging_leaf) ||
-      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf))
+      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf, FILE_WRITE_DATA))
     return nullptr;
   WindowsFileSnapshot staging_parent_snapshot{};
   WindowsFileSnapshot destination_parent_snapshot{};
@@ -261,7 +261,7 @@ napi_value windows_create_owner_only_scratch_directory(napi_env env, napi_callba
       !windows_leaf_name(env, leaf_text, &leaf))
     return nullptr;
   WindowsHandle parent;
-  if (!open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||
+  if (!open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||
       !verify_windows_scratch_directory_dacl(env, parent.get(), parent_path))
     return nullptr;
   WindowsFileSnapshot parent_snapshot{};
@@ -448,7 +448,7 @@ napi_value windows_remove_owner_only_regular_file(napi_env env, napi_callback_in
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
-  if (!open_windows_parent(env, path, &parent, &leaf))
+  if (!open_windows_parent(env, path, &parent, &leaf, FILE_WRITE_DATA))
     return nullptr;
   {
     WindowsHandle file;
@@ -485,7 +485,7 @@ napi_value windows_remove_owner_only_artifact_regular_file(napi_env env, napi_ca
   (void)executable;
   WindowsHandle parent;
   std::wstring leaf;
-  if (!open_windows_parent(env, path, &parent, &leaf))
+  if (!open_windows_parent(env, path, &parent, &leaf, FILE_WRITE_DATA))
     return nullptr;
   {
     WindowsHandle file;
@@ -589,7 +589,7 @@ napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_i
   std::wstring staging_leaf;
   std::wstring destination_leaf;
   if (!open_windows_parent(env, staging_path, &staging_parent, &staging_leaf) ||
-      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf))
+      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf, FILE_WRITE_DATA))
     return nullptr;
   WindowsFileSnapshot staging_parent_snapshot{};
   WindowsFileSnapshot destination_parent_snapshot{};
@@ -603,8 +603,9 @@ napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_i
   }
   WindowsHandle staging;
   if (!nt_open(env, nt_create_file(), staging_parent.get(), staging_leaf,
-               FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE | READ_CONTROL, kFileOpen,
-               kFileNonDirectoryFile, staging_path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &staging) ||
+               FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE |
+                   READ_CONTROL,
+               kFileOpen, kFileNonDirectoryFile, staging_path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &staging) ||
       !reparse_free(env, staging.get(), staging_path, "CONNECTOR_PATH_NOT_REGULAR_FILE") ||
       !verify_windows_owner_only_dacl(env, staging.get(), staging_path))
     return nullptr;
@@ -719,7 +720,7 @@ napi_value windows_remove_owner_only_directory_profile(napi_env env, napi_callba
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
-  if (!open_windows_parent(env, path, &parent, &leaf))
+  if (!open_windows_parent(env, path, &parent, &leaf, FILE_WRITE_DATA))
     return nullptr;
   WindowsFileSnapshot parent_snapshot{};
   if (!windows_expected_directory(env, parent.get(), path, args[3], args[4], &parent_snapshot))

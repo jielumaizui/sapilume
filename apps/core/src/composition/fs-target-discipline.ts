@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, readSync, writeSync } from 'node:fs';
+import { fsyncSync, readSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import {
@@ -169,7 +169,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
     const create = scratch ? secureNativeFiles.createOwnerOnlyScratchRegularFile : secureNativeFiles.createOwnerOnlyRegularFile;
     fd = create(input.parent.path, BigInt(input.parent.dev), BigInt(input.parent.ino), input.leafName);
   } catch (error) {
-    if (fd !== null) closeSync(fd);
+    if (fd !== null) secureNativeFiles.closeDescriptor(fd);
     if (isAlreadyExists(error)) throw input.invalid('regular file leaf already exists');
     return rejectFilesystemError(error, input.invalid, 'regular file cannot be created');
   }
@@ -195,7 +195,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
       const descriptor = requireOpen();
       try {
         fsyncSync(descriptor);
-        closeSync(descriptor);
+        secureNativeFiles.closeDescriptor(descriptor);
         fd = null;
         const identity = regularFileIdentity(path, input.invalid, { ownerOnly: true, requireSingleLink: true });
         const parent = scratch
@@ -213,7 +213,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
         if (fd !== null) {
           fd = null;
           try {
-            closeSync(descriptor);
+            secureNativeFiles.closeDescriptor(descriptor);
           } catch {
             /* discard verifies and removes the leaf below */
           }
@@ -223,7 +223,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
     },
     discard(): void {
       if (fd !== null) {
-        closeSync(fd);
+        secureNativeFiles.closeDescriptor(fd);
         fd = null;
       }
       if (!finished) {
@@ -282,7 +282,7 @@ export async function* readOwnerOnlyRegularFileChunks(input: {
       yield read === buffer.length ? buffer : buffer.subarray(0, read);
     }
   } finally {
-    closeSync(fd);
+    secureNativeFiles.closeDescriptor(fd);
   }
   const after = regularFileIdentity(input.expected.path, input.invalid, { ownerOnly: true, requireSingleLink });
   if (!sameRegularFile(after, input.expected)) throw input.invalid('regular file identity changed after read');

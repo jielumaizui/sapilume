@@ -183,6 +183,24 @@ const MUTATIONS = [
     'true',
   ],
   [
+    'native descriptor close owner bypassed',
+    'apps/core/src/platform/open-regular-file-no-follow.ts',
+    'export function closeRegularFileNoFollowSync(descriptor: number): void {\n  secureNativeFiles.closeDescriptor(descriptor);\n}',
+    'export function closeRegularFileNoFollowSync(descriptor: number): void {\n  closeSync(descriptor);\n}',
+  ],
+  [
+    'Windows directory-creation parent flush access omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+    'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||\n      !verify_windows_scratch_directory_dacl',
+    'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||\n      !verify_windows_scratch_directory_dacl',
+  ],
+  [
+    'Windows staging-file flush access omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+    'FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES',
+    'FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES',
+  ],
+  [
     'candidate bootstrap no-follow omitted',
     'apps/core/src/candidate-attestation-main.ts',
     'return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));',

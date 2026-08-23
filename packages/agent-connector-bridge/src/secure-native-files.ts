@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 interface SecureNativeFiles {
+  closeDescriptor(descriptor: number): void;
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
   readFile(

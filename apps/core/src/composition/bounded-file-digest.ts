@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
-import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { fstatSync, lstatSync, readSync } from 'node:fs';
+import { closeRegularFileNoFollowSync, openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 
 export interface BoundedRegularFileDigest {
   readonly bytes: number;
@@ -37,6 +37,6 @@ export function hashBoundedRegularFileNoFollow(path: string, maximumBytes: numbe
       throw invalid('regular file changed while hashing');
     return Object.freeze({ bytes: Number(opened.size), sha256: hash.digest('hex') });
   } finally {
-    closeSync(descriptor);
+    closeRegularFileNoFollowSync(descriptor);
   }
 }

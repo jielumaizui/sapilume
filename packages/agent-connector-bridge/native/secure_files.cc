@@ -2,8 +2,34 @@
 
 namespace sapilume::secure_files {
 
+napi_value close_descriptor(napi_env env, napi_callback_info info) {
+  napi_value args[1];
+  size_t count = 1;
+  int32_t descriptor = -1;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  if (count != 1 || napi_get_value_int32(env, args[0], &descriptor) != napi_ok || descriptor < 0) {
+    throw_error(env, "CONNECTOR_DESCRIPTOR_INVALID", "expected one native descriptor");
+    return nullptr;
+  }
+#ifdef _WIN32
+  const int result = _close(descriptor);
+#else
+  const int result = close(descriptor);
+#endif
+  if (result != 0) {
+    const int error = errno;
+    throw_error(env, "CONNECTOR_DESCRIPTOR_CLOSE_FAILED",
+                "native descriptor close failed: " + std::string(std::strerror(error)));
+    return nullptr;
+  }
+  napi_value output;
+  napi_get_undefined(env, &output);
+  return output;
+}
+
 napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+      {"closeDescriptor", nullptr, close_descriptor, nullptr, nullptr, nullptr, napi_default, nullptr},
 #ifndef _WIN32
       {"assertDirectory", nullptr, assert_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"ensureDirectory", nullptr, ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},

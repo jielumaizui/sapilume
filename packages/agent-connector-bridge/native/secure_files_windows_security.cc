@@ -207,17 +207,19 @@ bool open_windows_directory(napi_env env, const std::string& path, bool create, 
     return false;
   const NtCreateFileFunction create_file = nt_create_file();
   WindowsHandle current;
+  const ACCESS_MASK root_extra_access = segments.empty() ? extra_access : 0;
   if (!nt_open(env, create_file, nullptr, root_name,
-               FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | extra_access, kFileOpen,
+               FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | root_extra_access, kFileOpen,
                kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &current) ||
       !reparse_free(env, current.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY"))
     return false;
-  for (const std::wstring& segment : segments) {
+  for (size_t index = 0; index < segments.size(); ++index) {
     WindowsHandle next;
-    const ACCESS_MASK access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | extra_access |
-                               (create ? FILE_ADD_SUBDIRECTORY : 0);
-    if (!nt_open(env, create_file, current.get(), segment, access, create ? kFileOpenIf : kFileOpen, kFileDirectoryFile,
-                 path, "CONNECTOR_PATH_NOT_DIRECTORY", &next) ||
+    const ACCESS_MASK final_extra_access = index + 1 == segments.size() ? extra_access : 0;
+    const ACCESS_MASK access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE |
+                               final_extra_access | (create ? FILE_ADD_SUBDIRECTORY : 0);
+    if (!nt_open(env, create_file, current.get(), segments[index], access, create ? kFileOpenIf : kFileOpen,
+                 kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &next) ||
         !reparse_free(env, next.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY"))
       return false;
     current = std::move(next);
@@ -226,7 +228,8 @@ bool open_windows_directory(napi_env env, const std::string& path, bool create, 
   return true;
 }
 
-bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf) {
+bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* parent, std::wstring* leaf,
+                         ACCESS_MASK parent_access) {
   std::wstring root_name;
   std::vector<std::wstring> segments;
   if (!windows_segments(env, path, &root_name, &segments))
@@ -244,16 +247,18 @@ bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* p
   segments.pop_back();
   const NtCreateFileFunction create_file = nt_create_file();
   WindowsHandle current;
+  const ACCESS_MASK root_extra_access = segments.empty() ? parent_access : 0;
   if (!nt_open(env, create_file, nullptr, root_name,
-               FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen, kFileDirectoryFile,
-               path, "CONNECTOR_PATH_NOT_DIRECTORY", &current) ||
+               FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | root_extra_access, kFileOpen,
+               kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &current) ||
       !reparse_free(env, current.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY"))
     return false;
-  for (const std::wstring& segment : segments) {
+  for (size_t index = 0; index < segments.size(); ++index) {
     WindowsHandle next;
-    if (!nt_open(env, create_file, current.get(), segment,
-                 FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen,
-                 kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &next) ||
+    const ACCESS_MASK final_extra_access = index + 1 == segments.size() ? parent_access : 0;
+    if (!nt_open(env, create_file, current.get(), segments[index],
+                 FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | final_extra_access,
+                 kFileOpen, kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &next) ||
         !reparse_free(env, next.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY"))
       return false;
     current = std::move(next);

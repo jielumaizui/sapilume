@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readSync, statfsSync, writeSync } from 'node:fs';
+import { fchmodSync, fstatSync, fsyncSync, lstatSync, readSync, statfsSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { assertWindowsOwnerOnlyPath, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { closeRegularFileNoFollowSync, openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
 import { walkArtifactFilesV1, type ArtifactFileV1 } from './artifact-tree.js';
 import {
   directoryIdentity,
@@ -95,8 +95,8 @@ function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: Directo
     if (process.platform !== 'win32') fchmodSync(targetFd, source.modeClass === 'EXECUTABLE_0755' ? 0o700 : 0o600);
     fsyncSync(targetFd);
   } finally {
-    closeSync(sourceFd);
-    closeSync(targetFd);
+    closeRegularFileNoFollowSync(sourceFd);
+    secureNativeFiles.closeDescriptor(targetFd);
   }
   const targetPath = join(stagingRoot.path, ...parsed.components);
   if (process.platform === 'win32') {
