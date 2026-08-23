@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -87,6 +87,40 @@ describe('legacy installation snapshot', () => {
     writeFileSync(outside, 'foreign', { mode: 0o600 });
     symlinkSync(outside, join(root, 'sapilume.db'));
     expect(() => classifyLegacyInstallationRoot(root)).toThrow('unsupported type');
+  });
+
+  it('freezes owner-write WAL sidecars only for the explicit SQLite settlement phase', () => {
+    const root = temporaryRoot();
+    writeFileSync(join(root, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    writeFileSync(join(root, 'sapilume.db-wal'), '', { mode: 0o644 });
+    writeFileSync(join(root, 'sapilume.db-shm'), Buffer.alloc(32 * 1024), { mode: 0o644 });
+
+    expect(() => classifyLegacyInstallationRoot(root)).toThrow('must be settled by its canonical owner');
+    expect(classifyLegacyInstallationRoot(root, { permitDatabaseTransients: true })?.databaseTransients).toEqual([
+      expect.objectContaining({ name: 'sapilume.db-shm', bytes: 32 * 1024 }),
+      expect.objectContaining({ name: 'sapilume.db-wal', bytes: 0 }),
+    ]);
+  });
+
+  it('rejects linked, wider-mode and oversized SQLite sidecars before settlement', () => {
+    const linkedRoot = temporaryRoot();
+    writeFileSync(join(linkedRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    const outside = join(temporaryRoot(), 'outside-wal');
+    writeFileSync(outside, '', { mode: 0o600 });
+    linkSync(outside, join(linkedRoot, 'sapilume.db-wal'));
+    expect(() => classifyLegacyInstallationRoot(linkedRoot, { permitDatabaseTransients: true })).toThrow('unsupported type');
+
+    const widerRoot = temporaryRoot();
+    writeFileSync(join(widerRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    writeFileSync(join(widerRoot, 'sapilume.db-wal'), '', { mode: 0o666 });
+    chmodSync(join(widerRoot, 'sapilume.db-wal'), 0o666);
+    expect(() => classifyLegacyInstallationRoot(widerRoot, { permitDatabaseTransients: true })).toThrow('owner-write');
+
+    const oversizedRoot = temporaryRoot();
+    writeFileSync(join(oversizedRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+    writeFileSync(join(oversizedRoot, 'sapilume.db-shm'), '', { mode: 0o600 });
+    truncateSync(join(oversizedRoot, 'sapilume.db-shm'), 64 * 1024 ** 2 + 1);
+    expect(() => classifyLegacyInstallationRoot(oversizedRoot, { permitDatabaseTransients: true })).toThrow('bounded SQLite');
   });
 
   it.each([

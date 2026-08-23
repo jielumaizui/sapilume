@@ -41,13 +41,9 @@ import { acquireInstallerOperationLock } from './installer-operation-lock.js';
 import { LEGACY_ADOPTION_FENCE_FILENAME } from './legacy-adoption-fence.js';
 import { censusLegacyCredentials } from './legacy-credential-census.js';
 import { bindLegacyDataGeneration, materializeLegacyDataGeneration } from './legacy-data-generation-materializer.js';
+import { classifySettledLegacyInstallationRoot } from './legacy-database-transient-settlement.js';
 import { snapshotLegacyExternalEffects } from './legacy-external-effect-snapshot.js';
-import {
-  applyLegacyPermissionRepairs,
-  classifyLegacyInstallationRoot,
-  type LegacyInstallationSnapshot,
-  verifyLegacySnapshotEntry,
-} from './legacy-installation-snapshot.js';
+import { applyLegacyPermissionRepairs, type LegacyInstallationSnapshot, verifyLegacySnapshotEntry } from './legacy-installation-snapshot.js';
 import { materializeLegacyManagedOutputs } from './legacy-managed-output-materializer.js';
 import { type LegacyAdoptionFence, publishBaselineOperationArtifact, readExternalAssetInventoryBytes } from './lifecycle-baseline-artifact.js';
 import { readBaselineRetirementFacts } from './lifecycle-baseline-recovery.js';
@@ -147,9 +143,7 @@ export class InstallationLifecycleBaselineEngine {
     let externalMutationStarted = false;
     let permissionSnapshot: LegacyInstallationSnapshot | null = null;
     try {
-      const snapshot = classifyLegacyInstallationRoot(this.layout.dataDir, {
-        permitOwnedLifecycleRoots: existing !== null,
-      });
+      const snapshot = classifySettledLegacyInstallationRoot(this.layout.dataDir, existing !== null);
       if (snapshot === null) throw invalid('legacy root is empty');
       applyLegacyPermissionRepairs(snapshot);
       permissionSnapshot = snapshot;

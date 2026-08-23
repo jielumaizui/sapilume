@@ -10,9 +10,8 @@ const REQUIRED_DATABASE = 'sapilume.db';
 const DIRECTORY_ENTRIES = new Set(['backups', 'exports', 'codex-marketplace', 'logs']);
 const CONTROL_FILES = new Set(['installation.identity.json', 'external-change-inventory.json', 'control-center.runtime.json', 'platform-diagnostics.jsonl']);
 const LOCK_DIRECTORIES = new Set(['.sapilume-core.lock', '.sapilume-installer.lock']);
+const DATABASE_TRANSIENTS = new Set(['sapilume.db-wal', 'sapilume.db-shm']);
 const FORBIDDEN_TRANSIENTS = new Set([
-  'sapilume.db-wal',
-  'sapilume.db-shm',
   'sapilume.db-journal',
   'sapilume.db.pre-restore',
   'uninstall.in-progress',
@@ -59,9 +58,41 @@ export interface LegacyInstallationSnapshot {
   readonly root: string;
   readonly rootIdentity: RootIdentityV1;
   readonly database: LegacySnapshotEntry;
+  readonly databaseTransients: readonly LegacyDatabaseTransient[];
   readonly entries: readonly LegacySnapshotEntry[];
   readonly permissionRepairs: readonly LegacyPermissionRepair[];
   readonly lifecyclePrecursor: LegacyLifecyclePrecursor | null;
+}
+
+export interface LegacyDatabaseTransient {
+  readonly name: 'sapilume.db-wal' | 'sapilume.db-shm';
+  readonly path: string;
+  readonly bytes: number;
+  readonly deviceIdDecimal: string;
+  readonly inodeDecimal: string;
+}
+
+function describeDatabaseTransient(path: string, name: LegacyDatabaseTransient['name']): LegacyDatabaseTransient {
+  const metadata = lstatSync(path, { bigint: true });
+  if (metadata.isSymbolicLink() || !metadata.isFile() || metadata.nlink !== 1n) {
+    throw invalid(`${name} has an unsupported type`);
+  }
+  const mode = Number(metadata.mode & 0o7777n);
+  if (process.platform !== 'win32' && mode !== 0o600 && mode !== 0o644) {
+    throw invalid(`${name} is not one historical owner-write transient`);
+  }
+  const bytes = Number(metadata.size);
+  const maximumBytes = name === 'sapilume.db-wal' ? 2 * 1024 ** 3 : 64 * 1024 ** 2;
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > maximumBytes) {
+    throw invalid(`${name} exceeds the bounded SQLite transient denominator`);
+  }
+  return Object.freeze({
+    name,
+    path,
+    bytes,
+    deviceIdDecimal: metadata.dev.toString(),
+    inodeDecimal: metadata.ino.toString(),
+  });
 }
 
 function setPermission(repair: LegacyPermissionRepair, fromMode: number, toMode: number): boolean {
@@ -201,7 +232,10 @@ function describeLifecyclePrecursor(path: string): LegacyLifecyclePrecursor {
 /** Freezes the exact legacy top-level denominator before any E root may be created. */
 export function classifyLegacyInstallationRoot(
   requestedRoot: string,
-  options: { readonly permitOwnedLifecycleRoots?: boolean | undefined } = {},
+  options: {
+    readonly permitOwnedLifecycleRoots?: boolean | undefined;
+    readonly permitDatabaseTransients?: boolean | undefined;
+  } = {},
 ): LegacyInstallationSnapshot | null {
   try {
     lstatSync(resolve(requestedRoot));
@@ -233,6 +267,7 @@ export function classifyLegacyInstallationRoot(
   if (names.length === 0) return null;
   if (names.length > MAX_TOP_LEVEL_ENTRIES || new Set(names).size !== names.length) throw invalid('top-level denominator is oversized or duplicated');
   const entries: LegacySnapshotEntry[] = [];
+  const databaseTransients: LegacyDatabaseTransient[] = [];
   let lifecyclePrecursor: LegacyLifecyclePrecursor | null = null;
   for (const name of names) {
     if (name === LEGACY_ADOPTION_FENCE_FILENAME) {
@@ -247,6 +282,11 @@ export function classifyLegacyInstallationRoot(
       } else {
         describe(join(root, name), name, 'DIRECTORY');
       }
+      continue;
+    }
+    if (DATABASE_TRANSIENTS.has(name)) {
+      if (options.permitDatabaseTransients !== true) throw invalid(`transient ${name} must be settled by its canonical owner first`);
+      databaseTransients.push(describeDatabaseTransient(join(root, name), name as LegacyDatabaseTransient['name']));
       continue;
     }
     if (
@@ -275,6 +315,7 @@ export function classifyLegacyInstallationRoot(
     root,
     rootIdentity: rootIdentityV1(root, invalid, process.platform === 'win32' ? 'win32' : 'darwin'),
     database,
+    databaseTransients: Object.freeze(databaseTransients),
     entries: Object.freeze(entries),
     permissionRepairs: Object.freeze(permissionRepairs),
     lifecyclePrecursor,
