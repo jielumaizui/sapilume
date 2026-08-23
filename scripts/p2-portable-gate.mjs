@@ -64,7 +64,7 @@ function runTests(runtime) {
     () => pnpm('--filter', '@sapilume/control-center', 'exec', 'vitest', 'run', 'src/features/portable-archive/PortableArchivePanel.test.tsx'),
     () => pnpm('exec', 'playwright', 'test', 'tests/e2e/p2-portable-archive.spec.ts'),
     () => checked(join(REPOSITORY_ROOT, 'scripts', 'check-p2-portable-mutations.mjs')),
-    () => checked('--test', ...TOOLCHAIN_TEST_FILES),
+    () => checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES),
   ].every((step) => step());
 }
 

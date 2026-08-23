@@ -466,6 +466,11 @@ requireText(nativeWindowsToken, 'current_windows_token_sid<TOKEN_OWNER, TokenOwn
 requireText(windowsCoreService, 'runtime.pid === taskEnginePid', 'Windows task attribution does not bind the engine process PID');
 
 const sharedPreflightScript = read('scripts/p2-windows-shared-preflight.mjs');
+requireText(
+  sharedPreflightScript,
+  "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_CLI_TESTS)",
+  'shared Windows preflight runs process-spawning CLI tests concurrently',
+);
 for (const command of [
   "['build']",
   "['typecheck']",
@@ -514,6 +519,16 @@ const performanceOwner = read('scripts/p2-platform-reliability-gate.mjs');
 for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']) {
   requireText(performanceOwner, `p2-${child}-gate.mjs`, `platform performance omits ${child}`);
 }
+requireText(
+  performanceOwner,
+  "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS)",
+  'platform reliability gate runs process-spawning CLI tests concurrently',
+);
+requireText(
+  read('scripts/p2-portable-gate.mjs'),
+  "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)",
+  'portable gate runs process-spawning CLI tests concurrently',
+);
 const totalGate = read('scripts/p2-06-local-gate.mjs');
 let priorCommandOffset = -1;
 for (const command of [

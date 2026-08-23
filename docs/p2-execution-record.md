@@ -18,6 +18,8 @@ x64 根修保持同一真实 smoke：child 的 HOME/USERPROFILE、APPDATA、LOCA
 
 首次候选总门在源码质量阶段拒绝 `secure_files_windows_security.cc` 的 `828 > 800` 物理行数；未压缩代码或提高边界，而是把 current process token 的 `TokenUser`/`TokenOwner` 读取拆到单一职责 `secure_files_windows_token.cc`，DACL 语义和调用链不变。拆分后 security owner 为 762 行、token owner 为 53 行，source-quality、聚焦 owner tests 与 57/57 platform mutations 重新通过；该首次总门不记绿。
 
+拆分提交 `4f6bbb902a4cf467a01357dfed6f439492cfa82b` 的第二次完整总门从头通过 frozen native rebuild、source quality、build/typecheck、development executable、普通测试、coverage、Chromium `68/68` 与完整 performance；随后在 portable 的工具链 adverse 批次出现一次无 stdout/stderr 的 `spawnSync` 未启动结果，故总门仍退出 `1`，不能把聚焦重跑 `8/8` 通过冒充修复。根因为 Node 默认按测试文件并发运行这组会再次派生 Node/tar 的资源敏感 CLI 测试；长门后一次子进程未实际启动，却被旧断言的 `status !== 0` 误当成被测脚本正常拒绝。portable、platform reliability 与远程 Windows x64 shared preflight 现在统一以 `--test-concurrency=1` 执行该 CLI adverse 分母；没有重试、skip、放宽脚本拒绝合同或减少测试文件。静态 owner 与三个 mutation 反例锁定串行合同，聚焦工具链 `20/20`、platform CLI `30/30`、platform static 及 `60/60` mutations 通过；新候选仍须重新取得一次完整本地总门退出 `0` 后才能推送。
+
 ## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
 
 输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。

@@ -53,5 +53,5 @@ const commands = [
 for (const args of commands) {
   if (!runtime.pnpm(...args)) fail(`command failed: pnpm ${args.join(' ')}`);
 }
-if (!runtime.checked('--test', ...PLATFORM_CLI_TESTS)) fail('platform CLI shim tests failed');
+if (!runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_CLI_TESTS)) fail('platform CLI shim tests failed');
 process.stdout.write(`${JSON.stringify({ schema: 'P2_WINDOWS_SHARED_PREFLIGHT_RESULT_V1', architecture: process.arch, status: 'PASS' })}\n`);

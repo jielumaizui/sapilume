@@ -45,6 +45,12 @@ const MUTATIONS = [
     "'scripts/install-p2-windows-agent.test.mjs'",
     "'scripts/run-locked-pnpm.test.mjs'",
   ],
+  [
+    'shared Windows CLI shim tests regain file concurrency',
+    'scripts/p2-windows-shared-preflight.mjs',
+    "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_CLI_TESTS)",
+    "runtime.checked('--test', ...PLATFORM_CLI_TESTS)",
+  ],
   ['long receipt retention', '.github/workflows/p2-windows-reusable.yml', 'retention-days: 1', 'retention-days: 30'],
   ['write workflow permission', '.github/workflows/p2-windows-reusable.yml', 'permissions:\n  contents: read', 'permissions:\n  contents: write'],
   [
@@ -253,6 +259,18 @@ const MUTATIONS = [
   ['restore performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-restore-gate.mjs',", ''],
   ['package performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-package-gate.mjs',", ''],
   ['diagnostics performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-diagnostics-gate.mjs'", ''],
+  [
+    'platform CLI tests regain file concurrency',
+    'scripts/p2-platform-reliability-gate.mjs',
+    "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS)",
+    "runtime.checked('--test', ...PLATFORM_TESTS)",
+  ],
+  [
+    'portable toolchain tests regain file concurrency',
+    'scripts/p2-portable-gate.mjs',
+    "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)",
+    "checked('--test', ...TOOLCHAIN_TEST_FILES)",
+  ],
   ['platform closure omitted', 'scripts/p2-06-local-gate.mjs', "['check:p2-platform-reliability'],", ''],
 ];
 

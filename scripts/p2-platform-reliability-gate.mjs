@@ -32,7 +32,7 @@ try {
   else if (process.argv[2] === 'performance') {
     if (!PERFORMANCE_GATES.every((gate) => runtime.checked(gate, 'performance'))) process.exitCode = 1;
   } else if (
-    !runtime.checked('--test', ...PLATFORM_TESTS) ||
+    !runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS) ||
     !runtime.checked(join(ROOT, 'scripts', 'check-p2-platform-reliability.mjs')) ||
     !runtime.checked(join(ROOT, 'scripts', 'check-p2-platform-reliability-mutations.mjs'))
   ) {
