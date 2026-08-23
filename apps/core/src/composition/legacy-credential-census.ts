@@ -90,6 +90,26 @@ function canonicalBackupSecret(secret: string): boolean {
   return decoded.length === 32 && decoded.toString('base64url') === secret;
 }
 
+type ModelCredentialRow = { model_role: 'LLM' | 'EMBEDDING' | 'RERANKER'; credential_ref: string; credential_fingerprint: string };
+
+function legacyModelCredentialRows(database: SqliteDatabase): ModelCredentialRow[] {
+  const columns = new Set(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('uc_cognition_model_profiles')`).map(({ name }) => name));
+  const roleAware = columns.has('model_role');
+  const singleRole = columns.has('processing_location');
+  if (roleAware === singleRole || !columns.has('credential_ref') || !columns.has('credential_fingerprint')) {
+    throw invalid('model credential schema is not one recognized historical contract');
+  }
+  return roleAware
+    ? database.all<ModelCredentialRow>(
+        `SELECT model_role, credential_ref, credential_fingerprint FROM uc_cognition_model_profiles
+         WHERE credential_ref IS NOT NULL ORDER BY model_role, profile_id`,
+      )
+    : database.all<ModelCredentialRow>(
+        `SELECT 'LLM' AS model_role, credential_ref, credential_fingerprint FROM uc_cognition_model_profiles
+         WHERE credential_ref IS NOT NULL ORDER BY profile_id`,
+      );
+}
+
 /** Closes the legacy identity, SQLite references, and native-secret denominator without persisting secret bytes. */
 export async function censusLegacyCredentials(input: {
   readonly dataDir: string;
@@ -129,10 +149,7 @@ export async function censusLegacyCredentials(input: {
       fingerprint: row.secret_hash,
     });
   }
-  for (const row of input.database.all<{ model_role: string; credential_ref: string; credential_fingerprint: string }>(
-    `SELECT model_role, credential_ref, credential_fingerprint FROM uc_cognition_model_profiles
-     WHERE credential_ref IS NOT NULL ORDER BY model_role, profile_id`,
-  )) {
+  for (const row of legacyModelCredentialRows(input.database)) {
     if (!['LLM', 'EMBEDDING', 'RERANKER'].includes(row.model_role) || !/^sha256:[0-9a-f]{64}$/u.test(row.credential_fingerprint))
       throw invalid('model credential owner is malformed');
     mergeExpected(expected, {

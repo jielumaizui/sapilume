@@ -138,13 +138,15 @@ export class InstallationLifecycleBaselineEngine {
     const legacyCoreLock = acquireCoreInstanceLock(this.layout.dataDir);
     const legacyInstallerLock = acquireInstallerOperationLock(this.layout.dataDir);
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
-    let failed = false;
-    let primaryFailure: unknown;
+    let failure: { readonly error: unknown } | null = null;
     let externalMutationStarted = false;
     let permissionSnapshot: LegacyInstallationSnapshot | null = null;
+    let restoreLegacyDatabaseMode: (() => void) | null = null;
     try {
-      const snapshot = classifySettledLegacyInstallationRoot(this.layout.dataDir, existing !== null);
-      if (snapshot === null) throw invalid('legacy root is empty');
+      const classified = classifySettledLegacyInstallationRoot(this.layout.dataDir, existing !== null);
+      if (classified === null) throw invalid('legacy root is empty');
+      const { snapshot, restoreDatabaseMode } = classified;
+      restoreLegacyDatabaseMode = restoreDatabaseMode;
       applyLegacyPermissionRepairs(snapshot);
       permissionSnapshot = snapshot;
       const identityEntry = snapshot.entries.find(({ name }) => name === 'installation.identity.json');
@@ -495,15 +497,21 @@ export class InstallationLifecycleBaselineEngine {
       controlLock = null;
       await this.dependencies.launcher.kickstart();
     } catch (error) {
-      failed = true;
-      primaryFailure = error;
+      failure = { error };
       throw error;
     } finally {
       if (controlLock?.isHeld()) controlLock.release();
       if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
       if (legacyCoreLock.isHeld()) legacyCoreLock.release();
-      if (failed && !externalMutationStarted) {
-        await recoverLegacyPreSwitchState({ primaryFailure, permissionSnapshot, launcher: this.dependencies.launcher, oldDescriptor, oldDefinition });
+      if (failure !== null && !externalMutationStarted) {
+        await recoverLegacyPreSwitchState({
+          primaryFailure: failure.error,
+          permissionSnapshot,
+          restoreLegacyDatabaseMode,
+          launcher: this.dependencies.launcher,
+          oldDescriptor,
+          oldDefinition,
+        });
       }
     }
   }

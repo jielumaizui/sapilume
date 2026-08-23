@@ -27,7 +27,7 @@ describe('legacy SQLite transient settlement', () => {
     writeFileSync(`${path}-shm`, shm, { mode: 0o644 });
 
     const snapshot = classifyLegacyInstallationRoot(root, { permitDatabaseTransients: true })!;
-    settleLegacyDatabaseTransients(snapshot);
+    const restoreDatabaseMode = settleLegacyDatabaseTransients(snapshot);
 
     expect(existsSync(`${path}-wal`)).toBe(false);
     expect(existsSync(`${path}-shm`)).toBe(false);
@@ -35,6 +35,10 @@ describe('legacy SQLite transient settlement', () => {
     const verify = openDatabase(path, 5_000);
     expect(verify.get<{ value: string }>('SELECT value FROM owner_probe')?.value).toBe('preserved');
     verify.close();
+    restoreDatabaseMode();
+    const recovered = openDatabase(path, 5_000);
+    expect(recovered.pragmaValue<string>('journal_mode')).toBe('wal');
+    recovered.close();
   });
 
   it('rejects a sidecar replaced after classification before opening SQLite', () => {

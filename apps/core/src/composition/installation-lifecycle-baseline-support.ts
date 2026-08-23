@@ -37,11 +37,19 @@ export async function waitFor(input: { readonly timeoutMs: number; readonly poll
 export async function recoverLegacyPreSwitchState(input: {
   readonly primaryFailure: unknown;
   readonly permissionSnapshot: LegacyInstallationSnapshot | null;
+  readonly restoreLegacyDatabaseMode: (() => void) | null;
   readonly launcher: CoreServiceController;
   readonly oldDescriptor: CoreServiceDescriptor;
   readonly oldDefinition: string;
 }): Promise<void> {
   const recoveryFailures: unknown[] = [];
+  if (input.restoreLegacyDatabaseMode !== null) {
+    try {
+      input.restoreLegacyDatabaseMode();
+    } catch (error) {
+      recoveryFailures.push(error);
+    }
+  }
   if (input.permissionSnapshot !== null) {
     try {
       restoreLegacyPermissionRepairs(input.permissionSnapshot);

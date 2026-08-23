@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_BINDING_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
+import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { afterEach, describe, expect, it } from 'vitest';
 import { legacyAgentBindingCredentialAccount, legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
@@ -91,6 +92,83 @@ describe('legacy credential census', () => {
           hasBackupArchives: false,
         }),
       ).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs });
+    } finally {
+      value.database.close();
+    }
+  });
+
+  it('classifies the pre-0014 single-role model schema as the canonical LLM credential owner', async () => {
+    const value = await fixture();
+    try {
+      value.database.setForeignKeyEnforcement(false);
+      value.database.exec(`
+        DROP INDEX uc_cognition_model_profiles_single_active;
+        DROP TABLE uc_cognition_model_profiles;
+        CREATE TABLE uc_cognition_model_profiles (
+          profile_id TEXT PRIMARY KEY,
+          adapter_kind TEXT NOT NULL,
+          endpoint_url TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          processing_location TEXT NOT NULL,
+          credential_ref TEXT,
+          credential_fingerprint TEXT,
+          input_budget_tokens INTEGER NOT NULL,
+          output_budget_tokens INTEGER NOT NULL,
+          timeout_ms INTEGER NOT NULL,
+          state TEXT NOT NULL,
+          generation INTEGER NOT NULL,
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL
+        );
+      `);
+      value.database.setForeignKeyEnforcement(true);
+      const service = modelProfileCredentialService('LLM');
+      const account = 'legacy-llm-account';
+      const secret = 'm'.repeat(43);
+      const fingerprint = `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
+      value.database.run(
+        `INSERT INTO uc_cognition_model_profiles
+           (profile_id, adapter_kind, endpoint_url, model_id, processing_location, credential_ref, credential_fingerprint,
+            input_budget_tokens, output_budget_tokens, timeout_ms, state, generation, created_at_ms, updated_at_ms)
+         VALUES ('legacy-llm', 'OPENAI_COMPATIBLE', 'https://example.com/v1', 'legacy', 'REMOTE', ?, ?, 1, 1, 30000, 'active', 1, 1, 1)`,
+        account,
+        fingerprint,
+      );
+      await value.credentials.create(service, account, secret);
+      const refs = [...value.refs, { service, account }].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
+      writeFileSync(
+        join(value.root, 'installation.identity.json'),
+        JSON.stringify({ schemaVersion: 1, installationId: value.installationId, credentialAccounts: refs }),
+        { mode: 0o600 },
+      );
+
+      await expect(
+        censusLegacyCredentials({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          credentials: value.credentials,
+          hasBackupArchives: false,
+        }),
+      ).resolves.toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs });
+    } finally {
+      value.database.close();
+    }
+  });
+
+  it('rejects an ambiguous model credential schema instead of guessing a role contract', async () => {
+    const value = await fixture();
+    try {
+      value.database.exec(`ALTER TABLE uc_cognition_model_profiles ADD COLUMN processing_location TEXT`);
+      await expect(
+        censusLegacyCredentials({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          credentials: value.credentials,
+          hasBackupArchives: false,
+        }),
+      ).rejects.toThrow('not one recognized historical contract');
     } finally {
       value.database.close();
     }

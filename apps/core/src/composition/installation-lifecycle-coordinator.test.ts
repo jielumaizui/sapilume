@@ -235,14 +235,21 @@ describe('installation lifecycle coordinator', () => {
     mkdirSync(join(root, 'logs'), { mode: 0o755 });
     const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
     const installationId = randomUUID();
-    const database = openDatabase(join(root, 'sapilume.db'), 5_000);
+    const databasePath = join(root, 'sapilume.db');
+    const database = openDatabase(databasePath, 5_000);
+    let legacyWal = Buffer.alloc(0);
+    let legacyShm = Buffer.alloc(0);
     try {
       runMigrations(database, defaultMigrationsDir);
       database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
+      legacyWal = readFileSync(`${databasePath}-wal`);
+      legacyShm = readFileSync(`${databasePath}-shm`);
     } finally {
       database.close();
     }
-    chmodSync(join(root, 'sapilume.db'), 0o644);
+    writeFileSync(`${databasePath}-wal`, legacyWal, { mode: 0o644 });
+    writeFileSync(`${databasePath}-shm`, legacyShm, { mode: 0o644 });
+    chmodSync(databasePath, 0o644);
     const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
     const refs = [
       { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
@@ -292,7 +299,11 @@ describe('installation lifecycle coordinator', () => {
     expect(await service.isLoaded()).toBe(true);
     expect(statSync(root).mode & 0o7777).toBe(0o755);
     expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o755);
-    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(0o644);
+    expect(statSync(databasePath).mode & 0o7777).toBe(0o644);
+    const recoveredDatabase = openDatabase(databasePath, 5_000);
+    expect(recoveredDatabase.pragmaValue<string>('journal_mode')).toBe('wal');
+    expect(recoveredDatabase.pragmaValue<string>('quick_check')).toBe('ok');
+    recoveredDatabase.close();
   });
 
   it('restores the exact legacy owners after an unacknowledged baseline target hard crash', async () => {
