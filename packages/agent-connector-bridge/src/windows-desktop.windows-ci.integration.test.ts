@@ -93,7 +93,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       });
       const runtime = await waitForRuntime(runtimePath);
       await expect(service.ownsRuntime(runtime)).resolves.toBe(true);
-      await expect(service.loadedPid()).resolves.toBe(runtime.parentPid);
+      await expect(service.loadedPid()).resolves.toBe(runtime.pid);
 
       await service.uninstall(descriptor);
       expect(service.readInstalledDefinition()).toBeNull();

@@ -118,7 +118,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     ]);
     expect(bridgeClient).toContain('withWindowsCoreStart');
     expect(bridgeClient).not.toMatch(/process\.platform === 'win32'\s*\?\s*operation\(\)/u);
-    expect(windowsService).toContain('runtime.parentPid === taskEnginePid');
+    expect(windowsService).toContain('runtime.pid === taskEnginePid');
     expect(lifecycle).toContain('platform.createCoreLauncher(layout)');
     expect(retainedUninstall).toContain('readInstalledDefinition()');
     expect(retainedUninstall).toContain('loadedPid()');
@@ -167,5 +167,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('verify_windows_scratch_directory_dacl');
     expect(windowsNative).toContain('verify_windows_inherited_scratch_file_dacl');
     expect(windowsNative).toContain('seal_windows_scratch_directory_dacl');
+    expect(windowsNative).toContain('GetTokenInformation(token.get(), TokenOwner');
+    expect(windowsNative).toContain('EqualSid(owner, default_owner.data())');
   });
 });

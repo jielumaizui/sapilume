@@ -136,8 +136,9 @@ bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, 
 bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output);
 bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
 bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
-bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,
-                                    std::vector<BYTE>* system, std::vector<BYTE>* administrators);
+bool current_security_context_owns_windows_path(napi_env env, HANDLE file, const std::string& path,
+                                                std::vector<BYTE>* user, std::vector<BYTE>* system,
+                                                std::vector<BYTE>* administrators);
 bool verify_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
 bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
 bool verify_windows_inherited_scratch_file_dacl(napi_env env, HANDLE file, const std::string& path);

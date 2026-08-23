@@ -202,6 +202,18 @@ const MUTATIONS = [
     '                : static_cast<BYTE>(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);',
     '                : 0;',
   ],
+  [
+    'elevated Windows token default owner rejected',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    'EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data())',
+    'EqualSid(owner, user->data()) || EqualSid(owner, user->data())',
+  ],
+  [
+    'Task Scheduler engine PID compared with parent process',
+    'packages/agent-connector-bridge/src/windows-core-service.ts',
+    'runtime.pid === taskEnginePid',
+    'runtime.parentPid === taskEnginePid',
+  ],
   ['Windows SDK target contract omitted', 'packages/agent-connector-bridge/binding.gyp', '"_WIN32_WINNT=0x0A00"', '"_WIN32_WINNT=0x0601"'],
   [
     'verified headers omitted from Windows receipt',

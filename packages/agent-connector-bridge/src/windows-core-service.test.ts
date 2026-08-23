@@ -181,8 +181,8 @@ describe('Windows Core service', () => {
 
     expect(native.calls).toEqual(['install', 'run', 'stop', 'run']);
     await expect(service.loadedPid()).resolves.toBe(4242);
-    await expect(service.ownsRuntime({ pid: 9876, parentPid: 4242 })).resolves.toBe(true);
-    await expect(service.ownsRuntime({ pid: 4242, parentPid: 9876 })).resolves.toBe(false);
+    await expect(service.ownsRuntime({ pid: 4242, parentPid: 9876 })).resolves.toBe(true);
+    await expect(service.ownsRuntime({ pid: 9876, parentPid: 4242 })).resolves.toBe(false);
     await expect(service.isLoaded()).resolves.toBe(true);
     await service.unload(descriptor());
     await expect(service.isLoaded()).resolves.toBe(false);

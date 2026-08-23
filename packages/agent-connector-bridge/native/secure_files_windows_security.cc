@@ -427,6 +427,39 @@ bool current_windows_user_sid(napi_env env, const std::string& subject, const ch
   return true;
 }
 
+bool current_windows_default_owner_sid(napi_env env, const std::string& subject, const char* code,
+                                       std::vector<BYTE>* output) {
+  WindowsHandle token;
+  HANDLE raw_token = INVALID_HANDLE_VALUE;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token)) {
+    throw_windows_error(env, code, subject, GetLastError());
+    return false;
+  }
+  token = WindowsHandle(raw_token);
+  DWORD bytes = 0;
+  GetTokenInformation(token.get(), TokenOwner, nullptr, 0, &bytes);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(TOKEN_OWNER)) {
+    throw_windows_error(env, code, subject, GetLastError());
+    return false;
+  }
+  std::vector<BYTE> token_bytes(bytes);
+  if (!GetTokenInformation(token.get(), TokenOwner, token_bytes.data(), bytes, &bytes)) {
+    throw_windows_error(env, code, subject, GetLastError());
+    return false;
+  }
+  const auto* owner = reinterpret_cast<const TOKEN_OWNER*>(token_bytes.data());
+  if (!IsValidSid(owner->Owner)) {
+    throw_error(env, code, std::string(code) + ": current Windows default owner SID is invalid");
+    return false;
+  }
+  output->resize(GetLengthSid(owner->Owner));
+  if (!CopySid(static_cast<DWORD>(output->size()), output->data(), owner->Owner)) {
+    throw_windows_error(env, code, subject, GetLastError());
+    return false;
+  }
+  return true;
+}
+
 bool well_known_sid(napi_env env, const std::string& path, WELL_KNOWN_SID_TYPE type, std::vector<BYTE>* output) {
   DWORD bytes = SECURITY_MAX_SID_SIZE;
   output->resize(bytes);
@@ -583,9 +616,12 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
   return verify_windows_owner_only_dacl(env, file, path);
 }
 
-bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,
-                                    std::vector<BYTE>* system, std::vector<BYTE>* administrators) {
+bool current_security_context_owns_windows_path(napi_env env, HANDLE file, const std::string& path,
+                                                std::vector<BYTE>* user, std::vector<BYTE>* system,
+                                                std::vector<BYTE>* administrators) {
+  std::vector<BYTE> default_owner;
   if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", user) ||
+      !current_windows_default_owner_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &default_owner) ||
       !well_known_sid(env, path, WinLocalSystemSid, system) ||
       !well_known_sid(env, path, WinBuiltinAdministratorsSid, administrators))
     return false;
@@ -597,12 +633,12 @@ bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string
     throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, result);
     return false;
   }
-  const bool owned = owner != nullptr && EqualSid(owner, user->data());
+  const bool owned = owner != nullptr && (EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data()));
   if (descriptor != nullptr)
     LocalFree(descriptor);
   if (!owned) {
     throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID",
-                "refusing to change a path not owned by the current Windows user");
+                "refusing to change a path not owned by the current Windows security context");
     return false;
   }
   return true;
@@ -612,7 +648,7 @@ bool verify_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std:
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_user_owns_windows_path(env, file, path, &user, &system, &administrators))
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PACL dacl = nullptr;
@@ -686,7 +722,7 @@ bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::s
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_user_owns_windows_path(env, file, path, &user, &system, &administrators))
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
   const DWORD acl_bytes = sizeof(ACL) + (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(user.data())) +
                           (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(system.data())) +
@@ -715,7 +751,7 @@ bool verify_windows_inherited_scratch_file_dacl(napi_env env, HANDLE file, const
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_user_owns_windows_path(env, file, path, &user, &system, &administrators))
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PACL dacl = nullptr;

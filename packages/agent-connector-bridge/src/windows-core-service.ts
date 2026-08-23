@@ -381,7 +381,7 @@ export class WindowsCoreService implements CoreServiceController {
 
   async ownsRuntime(runtime: { readonly pid: number; readonly parentPid?: number | undefined }): Promise<boolean> {
     const taskEnginePid = await this.loadedPid();
-    return runtime.parentPid !== undefined && taskEnginePid !== null && runtime.parentPid === taskEnginePid;
+    return taskEnginePid !== null && runtime.pid === taskEnginePid;
   }
 
   uninstallRecoveryAction(): string {
