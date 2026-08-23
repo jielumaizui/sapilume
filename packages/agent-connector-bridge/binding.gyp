@@ -7,6 +7,7 @@
         "native/secure_files_posix_base.cc",
         "native/secure_files_posix_owner.cc",
         "native/secure_files_windows_security.cc",
+        "native/secure_files_windows_token.cc",
         "native/secure_files_windows_owner.cc",
         "native/secure_files_windows_owner_entries.cc",
         "native/secure_files_windows_basic.cc",

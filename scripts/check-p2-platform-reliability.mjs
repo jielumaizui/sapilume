@@ -204,6 +204,7 @@ const nativeWindowsBasic = read('packages/agent-connector-bridge/native/secure_f
 const nativeWindowsInternal = read('packages/agent-connector-bridge/native/secure_files_windows_internal.h');
 const nativeWindowsOwner = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
 const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
+const nativeWindowsToken = read('packages/agent-connector-bridge/native/secure_files_windows_token.cc');
 const windowsCoreService = read('packages/agent-connector-bridge/src/windows-core-service.ts');
 const nativeBinding = read('packages/agent-connector-bridge/binding.gyp');
 const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
@@ -460,6 +461,8 @@ requireText(
   'EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data())',
   'Windows DACL owner rejects the current token default owner',
 );
+requireText(nativeWindowsToken, 'GetTokenInformation(token.get(), InformationClass', 'Windows token SID has no native owner');
+requireText(nativeWindowsToken, 'current_windows_token_sid<TOKEN_OWNER, TokenOwner>', 'Windows DACL owner does not read the current token default owner');
 requireText(windowsCoreService, 'runtime.pid === taskEnginePid', 'Windows task attribution does not bind the engine process PID');
 
 const sharedPreflightScript = read('scripts/p2-windows-shared-preflight.mjs');

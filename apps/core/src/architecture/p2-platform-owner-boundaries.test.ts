@@ -167,7 +167,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('verify_windows_scratch_directory_dacl');
     expect(windowsNative).toContain('verify_windows_inherited_scratch_file_dacl');
     expect(windowsNative).toContain('seal_windows_scratch_directory_dacl');
-    expect(windowsNative).toContain('GetTokenInformation(token.get(), TokenOwner');
+    expect(windowsNative).toContain('GetTokenInformation(token.get(), InformationClass');
+    expect(windowsNative).toContain('current_windows_token_sid<TOKEN_OWNER, TokenOwner>');
     expect(windowsNative).toContain('EqualSid(owner, default_owner.data())');
   });
 });

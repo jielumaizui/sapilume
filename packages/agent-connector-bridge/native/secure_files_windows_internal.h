@@ -134,6 +134,8 @@ bool windows_native_descriptor(napi_env env, WindowsHandle* handle, bool writabl
                                napi_value* output);
 bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, bool directory);
 bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output);
+bool current_windows_default_owner_sid(napi_env env, const std::string& subject, const char* code,
+                                       std::vector<BYTE>* output);
 bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
 bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
 bool current_security_context_owns_windows_path(napi_env env, HANDLE file, const std::string& path,

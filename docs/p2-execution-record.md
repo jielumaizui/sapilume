@@ -16,6 +16,8 @@ x64 根修保持同一真实 smoke：child 的 HOME/USERPROFILE、APPDATA、LOCA
 
 同一 shared job 随后在完整五文件 Windows platform preflight 暴露两个新的共同 owner 缺口，故 run 保持失败且未展开 suite。第一，Task Scheduler `IRunningTask::EnginePID` 返回任务引擎/动作进程 PID，Windows service 却与 runtime 的 `parentPid` 比较，真实任务因此被误判为非本任务；修复改为绑定 runtime 自身 `pid`。第二，提升权限的 Windows runner 新建对象时 owner 可以是当前访问令牌的 `TokenOwner`，旧 DACL owner 只接受 `TokenUser`，因而拒绝当前安全上下文创建的 scratch 路径；修复精确读取同一 process token 的 `TokenUser` 与 `TokenOwner`，只接受对象 owner 与二者之一相等，DACL 仍严格限定 current user/SYSTEM/Administrators 三个显式 allow ACE，不接受任意外部 SID、不走 path-based ACL、skip、retry 或放宽验证。platform mutation 分母新增“丢失 token default owner”与“退回 parent PID”两个反例。
 
+首次候选总门在源码质量阶段拒绝 `secure_files_windows_security.cc` 的 `828 > 800` 物理行数；未压缩代码或提高边界，而是把 current process token 的 `TokenUser`/`TokenOwner` 读取拆到单一职责 `secure_files_windows_token.cc`，DACL 语义和调用链不变。拆分后 security owner 为 762 行、token owner 为 53 行，source-quality、聚焦 owner tests 与 57/57 platform mutations 重新通过；该首次总门不记绿。
+
 ## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
 
 输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。
