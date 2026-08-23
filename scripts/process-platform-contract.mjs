@@ -40,6 +40,20 @@ export function nodeGypShim(platform, nodeExecutable, nodeGypEntrypoint) {
   });
 }
 
+export function pnpmShim(platform, nodeExecutable, pnpmEntrypoint) {
+  if (platform === 'win32') {
+    return Object.freeze({
+      filename: 'pnpm.cmd',
+      bytes: Buffer.from(`@echo off\r\n${quotedWindowsCommandArgument(nodeExecutable)} ${quotedWindowsCommandArgument(pnpmEntrypoint)} %*\r\n`, 'utf8'),
+    });
+  }
+  const shellQuote = (value) => `'${value.replaceAll("'", "'\"'\"'")}'`;
+  return Object.freeze({
+    filename: 'pnpm',
+    bytes: Buffer.from(`#!/bin/sh\nexec ${shellQuote(nodeExecutable)} ${shellQuote(pnpmEntrypoint)} "$@"\n`, 'utf8'),
+  });
+}
+
 export function nodeGypNpmConfigPath(platform, shimPath, nodeGypEntrypoint) {
   if (shimPath.length === 0 || nodeGypEntrypoint.length === 0) fail('node-gyp launch path is invalid');
   return platform === 'win32' ? nodeGypEntrypoint : shimPath;

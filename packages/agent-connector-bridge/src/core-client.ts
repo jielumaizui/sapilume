@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
@@ -144,7 +144,7 @@ export function defaultConnectorDataDir(
     const base = options.localAppData ?? process.env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local');
     return win32.join(base, 'Sapilume', 'control', 'runtime');
   }
-  return join(homeDir, 'Library', 'Application Support', 'Sapilume', 'control', 'runtime');
+  return posix.join(homeDir, 'Library', 'Application Support', 'Sapilume', 'control', 'runtime');
 }
 
 /** Stateless vNext client shared by concrete Agent hook/process bridges. */

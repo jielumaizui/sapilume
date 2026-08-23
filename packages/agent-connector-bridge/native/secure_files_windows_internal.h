@@ -17,7 +17,21 @@ inline constexpr ULONG kFileSynchronousIoNonAlert = 0x00000020;
 
 using NtCreateFileFunction = NTSTATUS(NTAPI*)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
                                               PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+using NtSetInformationFileFunction = NTSTATUS(NTAPI*)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
 using RtlNtStatusToDosErrorFunction = ULONG(WINAPI*)(NTSTATUS);
+
+inline constexpr ULONG kNtFileRenameInformation = 10;
+inline constexpr ULONG kNtFileLinkInformation = 11;
+struct NtRelativeNameInformation {
+  BOOLEAN replace_if_exists;
+  HANDLE root_directory;
+  ULONG file_name_length;
+  WCHAR file_name[1];
+};
+static_assert(sizeof(NtRelativeNameInformation) == 24, "NT relative-name ABI drift");
+static_assert(offsetof(NtRelativeNameInformation, root_directory) == 8, "NT relative-name ABI drift");
+static_assert(offsetof(NtRelativeNameInformation, file_name_length) == 16, "NT relative-name ABI drift");
+static_assert(offsetof(NtRelativeNameInformation, file_name) == 20, "NT relative-name ABI drift");
 
 void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error);
 
@@ -91,8 +105,12 @@ struct WindowsFileSnapshot {
 };
 
 bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
+extern std::atomic<uint64_t> windows_temporary_file_nonce;
 NtCreateFileFunction nt_create_file();
+NtSetInformationFileFunction nt_set_information_file();
 DWORD nt_status_to_windows_error(NTSTATUS status);
+bool nt_set_relative_name(napi_env env, HANDLE file, HANDLE parent, const std::wstring& leaf, bool replace_if_exists,
+                          ULONG information_class, const std::string& path, const char* code);
 bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const char* code);
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
              ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output,
@@ -115,6 +133,7 @@ bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& 
 bool windows_native_descriptor(napi_env env, WindowsHandle* handle, bool writable, const std::string& path,
                                napi_value* output);
 bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, bool directory);
+bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output);
 bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
 bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path);
 bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,

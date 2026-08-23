@@ -126,7 +126,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsService).toContain('await this.restartTask(task)');
     expect(windowsNative).toContain('TASK_CREATE : TASK_CREATE_OR_UPDATE');
     expect(windowsTaskContract).toContain('Sapilume.CoreTask.Mutation');
-    expect(windowsNative).toContain('Sapilume.CredentialManager.Mutation');
+    expect(windowsTaskContract).toContain('Sapilume.CredentialManager.Mutation');
+    expect(windowsNative.match(/Sapilume\.CredentialManager\.Mutation/gu)).toBeNull();
     expect(windowsNative).toContain('put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)');
     expect(windowsNative).toContain('put_ExecutionTimeLimit(execution_time_limit.get())');
     expect(windowsNative).toContain('trigger.get()->put_ExecutionTimeLimit(trigger_time_limit.get())');

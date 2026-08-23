@@ -2,7 +2,9 @@
 
 #ifdef _WIN32
 
-#include <secext.h>
+#define SECURITY_WIN32
+#include <sddl.h>
+#include <security.h>
 
 namespace sapilume::secure_files {
 
@@ -98,11 +100,38 @@ bool current_user_identity(napi_env env, std::wstring* output) {
 }
 
 bool matches_current_user_identity(napi_env env, const std::wstring& identity, bool* matches) {
-  std::wstring expected;
-  if (!current_user_identity(env, &expected))
+  std::vector<BYTE> expected;
+  if (!current_windows_user_sid(env, "current Task Scheduler user", "WINDOWS_CORE_SERVICE_IDENTITY_FAILED", &expected))
     return false;
-  *matches = CompareStringOrdinal(identity.data(), static_cast<int>(identity.size()), expected.data(),
-                                  static_cast<int>(expected.size()), TRUE) == CSTR_EQUAL;
+
+  PSID converted = nullptr;
+  if (ConvertStringSidToSidW(identity.c_str(), &converted)) {
+    *matches = IsValidSid(converted) && EqualSid(expected.data(), converted);
+    LocalFree(converted);
+    return true;
+  }
+
+  DWORD sid_bytes = 0;
+  DWORD domain_characters = 0;
+  SID_NAME_USE sid_use = SidTypeUnknown;
+  LookupAccountNameW(nullptr, identity.c_str(), nullptr, &sid_bytes, nullptr, &domain_characters, &sid_use);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || sid_bytes == 0) {
+    *matches = false;
+    return true;
+  }
+  std::vector<BYTE> actual(sid_bytes);
+  std::vector<wchar_t> domain(domain_characters);
+  if (!LookupAccountNameW(nullptr, identity.c_str(), actual.data(), &sid_bytes,
+                          domain.empty() ? nullptr : domain.data(), &domain_characters, &sid_use)) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_NONE_MAPPED) {
+      *matches = false;
+      return true;
+    }
+    throw_windows_error(env, "WINDOWS_CORE_SERVICE_IDENTITY_FAILED", "Task Scheduler principal", error);
+    return false;
+  }
+  *matches = IsValidSid(actual.data()) && EqualSid(expected.data(), actual.data());
   return true;
 }
 
@@ -152,12 +181,8 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   output->least_privilege_run_level = run_level == TASK_RUNLEVEL_LUA;
-  ComPointer<IRegistrationInfo> registration;
-  result = definition.get()->get_RegistrationInfo(registration.out());
-  if (FAILED(result))
-    return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   BSTR metadata = nullptr;
-  result = registration.get()->get_Data(&metadata);
+  result = definition.get()->get_Data(&metadata);
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   const bool metadata_ok = bstr_to_utf8(env, metadata, &output->metadata);
@@ -230,12 +255,8 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   if (trigger_count == 1) {
-    VARIANT trigger_index;
-    VariantInit(&trigger_index);
-    trigger_index.vt = VT_I4;
-    trigger_index.lVal = 1;
     ComPointer<ITrigger> trigger;
-    result = triggers.get()->get_Item(trigger_index, trigger.out());
+    result = triggers.get()->get_Item(1, trigger.out());
     ComPointer<ILogonTrigger> logon_trigger;
     if (SUCCEEDED(result))
       result = trigger.get()->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(logon_trigger.out()));
@@ -337,12 +358,8 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
     throw_error(env, "WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION", "Task does not have exactly one Sapilume action");
     return false;
   }
-  VARIANT index;
-  VariantInit(&index);
-  index.vt = VT_I4;
-  index.lVal = 1;
   ComPointer<IAction> action;
-  result = actions.get()->get_Item(index, action.out());
+  result = actions.get()->get_Item(1, action.out());
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_QUERY_FAILED", definition_ref, result);
   ComPointer<IExecAction> executable;
@@ -523,15 +540,11 @@ bool populate_task_definition(napi_env env, const std::vector<std::string>& valu
   HRESULT result = service->NewTask(0, definition.out());
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
-  ComPointer<IRegistrationInfo> registration;
-  result = definition.get()->get_RegistrationInfo(registration.out());
-  if (FAILED(result))
-    return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
   std::wstring metadata;
   if (!utf8_to_wide(env, values[4], &metadata))
     return false;
   const Bstr metadata_bstr(metadata);
-  result = registration.get()->put_Data(metadata_bstr.get());
+  result = definition.get()->put_Data(metadata_bstr.get());
   if (FAILED(result))
     return task_error(env, "WINDOWS_CORE_SERVICE_INSTALL_FAILED", ref, result);
   std::wstring user_identity;

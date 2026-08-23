@@ -7,6 +7,7 @@ import {
   PNPM_ARTIFACT,
   PNPM_VERSION,
   nodeArtifactFor,
+  nodeImportLibraryArtifactFor,
   runtimeNodeRelativePath,
   toolchainInventoryBytes,
   toolchainDirectoryName,
@@ -39,6 +40,13 @@ test('maps the only supported platform runtime layouts without a shared fallback
   assert.equal(runtimeNodeRelativePath('win32'), 'runtime/node.exe');
   assert.equal(nodeArtifactFor('win32', 'arm64').url, 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-win-arm64.zip');
   assert.equal(PNPM_ARTIFACT.url, 'https://registry.npmjs.org/pnpm/-/pnpm-10.30.3.tgz');
+  assert.deepEqual(nodeImportLibraryArtifactFor('win32', 'x64'), {
+    name: 'node-v24.19.0-win-x64-node.lib',
+    url: 'https://nodejs.org/dist/v24.19.0/win-x64/node.lib',
+    bytes: 2988248,
+    sha256: '63ec831bbf164d1b23197d6fac1944dfb146534e332889ca0755d250e8dedff9',
+  });
+  assert.throws(() => nodeImportLibraryArtifactFor('darwin', 'arm64'), /unsupported Node import library target/u);
   assert.throws(() => runtimeNodeRelativePath('linux'), /unsupported Node toolchain platform/u);
 });
 

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nodeGypNpmConfigPath, nodeGypShim, pathDelimiter, prependExecutableDirectory, windowsRunnerArchitecture } from './process-platform-contract.mjs';
+import {
+  nodeGypNpmConfigPath,
+  nodeGypShim,
+  pathDelimiter,
+  pnpmShim,
+  prependExecutableDirectory,
+  windowsRunnerArchitecture,
+} from './process-platform-contract.mjs';
 
 test('uses the target platform PATH grammar without a POSIX fallback on Windows', () => {
   assert.equal(pathDelimiter('win32'), ';');
@@ -24,6 +31,15 @@ test('publishes a native command shim for the selected platform', () => {
   const posix = nodeGypShim('darwin', '/runtime/node', '/pnpm/node-gyp.js');
   assert.equal(posix.filename, 'node-gyp');
   assert.match(posix.bytes.toString('utf8'), /^#!\/bin\/sh\nexec /u);
+});
+
+test('publishes the exact pnpm entrypoint for descendant package scripts', () => {
+  const windows = pnpmShim('win32', 'C:\\runtime\\node.exe', 'C:\\pnpm\\pnpm.cjs');
+  assert.equal(windows.filename, 'pnpm.cmd');
+  assert.equal(windows.bytes.toString('utf8'), '@echo off\r\n"C:\\runtime\\node.exe" "C:\\pnpm\\pnpm.cjs" %*\r\n');
+  const posix = pnpmShim('darwin', '/runtime/node', '/pnpm/pnpm.cjs');
+  assert.equal(posix.filename, 'pnpm');
+  assert.match(posix.bytes.toString('utf8'), /exec '\/runtime\/node' '\/pnpm\/pnpm\.cjs' "\$@"/u);
 });
 
 test('gives npm the launch form required by each platform', () => {

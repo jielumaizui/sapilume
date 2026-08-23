@@ -119,7 +119,11 @@ if ((reusable.match(/^\s*if: always\(\)$/gmu) ?? []).length !== 2) fail('cell ou
 requireText(reusable, 'scripts/print-node-toolchain-download-contract.mjs', 'exact toolchain download owner is absent');
 requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is absent');
 requireText(reusable, 'contract.nodeHeaders.url', 'independently authenticated Node headers download is absent');
+requireText(reusable, 'contract.nodeImportLibrary.url', 'independently authenticated Node import library download is absent');
 requireText(reusable, '--node-headers-archive', 'verified Node headers do not reach every native-build owner');
+if ((reusable.match(/--node-import-library/gmu) ?? []).length !== 5) {
+  fail('verified Node import library must reach install, preflight, Agent install, suite, and receipt owners');
+}
 for (const [variable, relativePath] of Object.entries({
   SAPILUME_DATA_DIR: 'sapilume-data',
   CODEX_HOME: 'sapilume-codex',
@@ -211,8 +215,12 @@ const processLock = read('apps/core/src/composition/process-directory-lock.ts');
 const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
 const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-files.ts');
 const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
+const buildReceipt = read('scripts/build-with-receipt.mjs');
+const developmentExecutableGeneration = read('scripts/build-development-executable-generation.mjs');
+const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
+requireText(lockedPnpm, 'pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint)', 'descendant pnpm scripts bypass the published resolver');
 requireText(
   lockedPnpm,
   'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
@@ -222,7 +230,8 @@ requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockf
 requireText(lockedPnpm, 'verified Agent package fetch is allowed only for one exact global archive install', 'Agent package fetch boundary is not exact');
 if (existsSync(join(root, 'scripts/install-p2-windows-agent.ps1'))) fail('unverified PowerShell Agent installer remains');
 requireText(reusable, 'scripts/install-p2-windows-agent.mjs', 'Windows workflow does not use the verified Agent installer owner');
-for (const contract of ['--node-archive', '--node-headers-archive']) requireText(reusable, contract, `Agent installer omits ${contract}`);
+for (const contract of ['--node-archive', '--node-headers-archive', '--node-import-library'])
+  requireText(reusable, contract, `Agent installer omits ${contract}`);
 if (agentInstaller.includes('npm.cmd') || agentInstaller.includes('Invoke-RestMethod'))
   fail('Agent installer retains a system npm or download-and-execute path');
 if ((agentInstaller.match(/integrity: 'sha512-/gu) ?? []).length !== 5) fail('five synthetic Agent package integrity pins are not frozen');
@@ -231,6 +240,8 @@ requireText(agentInstaller, "headers: { 'accept-encoding': 'identity' }", 'Agent
 requireText(agentInstaller, 'receivedBytes + value.byteLength > expectedBytes', 'Agent installer buffers an unbounded download before verification');
 requireText(agentInstaller, 'downloaded artifact did not match its pre-pinned digest and byte count', 'Agent installer does not verify bytes before execution');
 requireText(headers, 'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)', 'Node headers do not use their independent artifact owner');
+requireText(headers, 'nodeImportLibraryArtifactFor(process.platform, process.arch)', 'Windows node.lib does not use its architecture artifact owner');
+requireText(headers, "join(release, 'node.lib')", "verified Windows node.lib is not installed at node-gyp's canonical path");
 requireText(headers, "extractTarSelection(archive, 'z', selected, staging, fail)", 'official Node headers extraction is absent');
 requireText(bootstrap, "tarEntries(path, 'z', fail)", 'pnpm archive inspection lost its typed failure owner');
 if (archives.split('split(/\\r?\\n/u)').length !== 3) fail('Windows tar CRLF is not normalized by the archive owner');
@@ -246,8 +257,18 @@ for (const dependentHeader of ['#include <aclapi.h>', '#include <taskschd.h>', '
   const dependentOffset = nativeHeaders.indexOf(dependentHeader);
   if (windowsHeaderOffset < 0 || dependentOffset < windowsHeaderOffset) fail(`Windows header dependency order is invalid: ${dependentHeader}`);
 }
-if (nativeHeaders.includes('#include <secext.h>')) fail('secext.h must be owned by its only symbol consumer');
-requireText(nativeDesktop, '#include <secext.h>', 'Windows identity consumer does not own the secext.h declaration');
+if (nativeHeaders.includes('#include <secext.h>') || nativeDesktop.includes('#include <secext.h>')) {
+  fail('Windows identity consumer must include the supported security.h surface');
+}
+requireText(nativeDesktop, '#define SECURITY_WIN32\n#include <security.h>', 'Windows identity consumer does not select the Win32 SSPI surface');
+requireText(nativeDesktop, 'ConvertStringSidToSidW(identity.c_str()', 'Task Scheduler ownership compares display text instead of Windows SIDs');
+requireText(nativeDesktop, 'definition.get()->get_Data(&metadata)', 'Task metadata is read from the wrong COM owner');
+requireText(nativeDesktop, 'definition.get()->put_Data(metadata_bstr.get())', 'Task metadata is written through the wrong COM owner');
+requireText(nativeDesktop, 'triggers.get()->get_Item(1, trigger.out())', 'Task trigger collection uses the wrong COM index ABI');
+requireText(nativeDesktop, 'actions.get()->get_Item(1, action.out())', 'Task action collection uses the wrong COM index ABI');
+if (/registration\.get\(\)->(?:get|put)_Data|VARIANT (?:trigger_index|index)/u.test(nativeDesktop)) {
+  fail('obsolete Task Scheduler COM access path remains');
+}
 for (const helper of ['leaf_name', 'retained_complete_lines']) {
   requireText(
     nativeHeaders,
@@ -261,8 +282,18 @@ for (const helper of ['leaf_name', 'retained_complete_lines']) {
   }
 }
 if (nativeWindowsCredentials.includes('constexpr wchar_t kCoreTaskMutationMutex')) fail('Windows task mutation mutex has a duplicate definition');
+requireText(nativeWindowsCredentials, '#include <wincred.h>', 'Credential Manager declarations are not owned by their consumer');
+if ((nativeWindowsCredentials.match(/kCredentialMutationMutex/gmu) ?? []).length !== 2) {
+  fail('Credential Manager must consume, not redefine, the shared mutation owner');
+}
+requireText(
+  nativeWindowsCredentials,
+  'WINDOWS_CREDENTIAL_INVALID: credential secret must not be empty',
+  'credential error code is absent from its message contract',
+);
 for (const declaration of [
   'DWORD nt_status_to_windows_error(NTSTATUS status);',
+  'extern std::atomic<uint64_t> windows_temporary_file_nonce;',
   'bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);',
   'bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,',
   'bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,',
@@ -270,6 +301,32 @@ for (const declaration of [
   requireText(nativeWindowsInternal, declaration, `Windows cross-translation-unit declaration is absent: ${declaration}`);
 }
 requireText(nativeWindowsInternal, 'std::vector<BYTE>* administrators);', 'Windows current-user owner declaration is stale');
+for (const abi of [
+  'kNtFileRenameInformation = 10',
+  'kNtFileLinkInformation = 11',
+  'static_assert(sizeof(NtRelativeNameInformation) == 24',
+  'static_assert(offsetof(NtRelativeNameInformation, root_directory) == 8',
+  'static_assert(offsetof(NtRelativeNameInformation, file_name_length) == 16',
+  'static_assert(offsetof(NtRelativeNameInformation, file_name) == 20',
+]) {
+  requireText(nativeWindowsInternal, abi, `minimal NT relative-name ABI is incomplete: ${abi}`);
+}
+requireText(nativeWindowsSecurity, '*root = L"\\\\??\\\\";', 'Windows NT volume root has the wrong object-manager grammar');
+requireText(nativeWindowsSecurity, 'GetProcAddress(module, "NtSetInformationFile")', 'NT relative-name owner is not dynamically resolved');
+requireText(nativeWindowsSecurity, 'error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND', 'Windows missing paths do not preserve ENOENT semantics');
+requireText(
+  nativeWindowsSecurity,
+  ': static_cast<BYTE>(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);',
+  'owner-only directory DACL can strand existing children without inherited owner access',
+);
+requireText(nativeWindowsSecurity, 'header->AceFlags != expected_ace_flags', 'owner-only DACL verification ignores object kind');
+for (const obsolete of ['FILE_LINK_INFO', 'FileLinkInfo', 'FILE_RENAME_INFO', 'FileRenameInfo']) {
+  if (new RegExp(`\\b${obsolete}\\b`, 'u').test(`${nativeWindowsOwner}\n${nativeWindowsBasic}`)) {
+    fail(`obsolete Win32 relative-name path remains: ${obsolete}`);
+  }
+}
+requireText(nativeWindowsOwner, 'kNtFileLinkInformation', 'hard-link publication bypasses the NT relative-name owner');
+requireText(nativeWindowsBasic, 'kNtFileRenameInformation', 'atomic replace bypasses the NT relative-name owner');
 requireText(nativeBinding, '"_WIN32_WINNT=0x0A00"', 'Windows native target does not expose the supported Win10 SDK contract');
 requireText(nativeBinding, '"WINVER=0x0A00"', 'Windows native target does not bind the supported Win10 SDK contract');
 if (/bool windows_leaf_is_absent[\s\S]*?WindowsHandle file;[\s\S]*?WindowsHandle file\(raw\);/u.test(nativeWindowsOwner)) {
@@ -368,6 +425,17 @@ requireText(
   'Windows receipt omits the verified headers artifact',
 );
 requireText(read('scripts/p2-windows-ci-receipt.mjs'), "'shared-preflight'", 'Windows receipt rejects the shared preflight cell');
+requireText(
+  read('scripts/p2-windows-ci-receipt.mjs'),
+  'nodeImportLibraryArtifactSha256: nodeImportLibraryArtifact.sha256',
+  'Windows receipt omits the verified node.lib artifact',
+);
+requireText(buildReceipt, 'relative(repositoryRoot, real)', 'build receipt containment is not platform-native');
+if (buildReceipt.includes('startsWith(`${repositoryRoot}/`)')) fail('build receipt retains a POSIX-only separator check');
+if (developmentExecutableGeneration.includes('metadata.nlink !== 1n')) fail('development executable rejects pnpm hard-linked source artifacts');
+requireText(developmentExecutableGeneration, "new Set(['candidate/main.mjs', 'core/main.mjs'])", 'development executable modes lack an explicit owner');
+requireText(developmentExecutableGeneration, 'before.sha256 !== after.sha256', 'development executable does not detect source mutation during copy');
+requireText(coreClient, "return posix.join(homeDir, 'Library'", 'Darwin default path depends on the host path grammar');
 
 const sharedPreflightScript = read('scripts/p2-windows-shared-preflight.mjs');
 for (const command of [

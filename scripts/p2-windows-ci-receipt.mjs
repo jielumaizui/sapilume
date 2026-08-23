@@ -3,7 +3,7 @@ import { closeSync, constants, fsyncSync, openSync, readFileSync, writeSync } fr
 import { resolve } from 'node:path';
 
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
-import { NODE_HEADERS_ARTIFACT } from './node-toolchain-contract.mjs';
+import { NODE_HEADERS_ARTIFACT, nodeImportLibraryArtifactFor } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { windowsRunnerArchitecture } from './process-platform-contract.mjs';
 
@@ -26,19 +26,21 @@ function parseArguments(argv) {
   const commit = values.get('--commit');
   const runner = values.get('--runner');
   const nodeHeadersArchive = values.get('--node-headers-archive');
+  const nodeImportLibrary = values.get('--node-import-library');
   const toolchainReceipt = values.get('--toolchain-receipt');
   const output = values.get('--output');
   if (
-    values.size !== 6 ||
+    values.size !== 7 ||
     !SUITES.has(suite) ||
     !/^[a-f0-9]{40}$/u.test(commit ?? '') ||
     !['windows-2022', 'windows-11-arm'].includes(runner) ||
     nodeHeadersArchive === undefined ||
+    nodeImportLibrary === undefined ||
     toolchainReceipt === undefined ||
     output === undefined
   )
     fail('invalid receipt fields');
-  return { suite, commit, runner, nodeHeadersArchive, toolchainReceipt, output };
+  return { suite, commit, runner, nodeHeadersArchive, nodeImportLibrary, toolchainReceipt, output };
 }
 
 function writeExclusive(path, bytes) {
@@ -61,6 +63,8 @@ try {
     fail('runner label does not match the tested Windows architecture');
   }
   approvedRegularArtifact(input.nodeHeadersArchive, NODE_HEADERS_ARTIFACT, fail);
+  const nodeImportLibraryArtifact = nodeImportLibraryArtifactFor(process.platform, process.arch);
+  approvedRegularArtifact(input.nodeImportLibrary, nodeImportLibraryArtifact, fail);
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPOSITORY_ROOT, encoding: 'utf8' });
   if (head.status !== 0 || head.stdout.trim() !== input.commit) fail('tested checkout does not match the event commit');
   const toolchain = JSON.parse(readFileSync(input.toolchainReceipt, 'utf8'));
@@ -73,11 +77,12 @@ try {
       commit: input.commit,
       nodeArtifactSha256: toolchain.nodeArtifactSha256,
       nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256,
+      nodeImportLibraryArtifactSha256: nodeImportLibraryArtifact.sha256,
       nodeVersion: toolchain.nodeVersion,
       pnpmArtifactSha256: toolchain.pnpmArtifactSha256,
       pnpmVersion: toolchain.pnpmVersion,
       runner: input.runner,
-      schema: 'P2_WINDOWS_CI_RECEIPT_V2',
+      schema: 'P2_WINDOWS_CI_RECEIPT_V3',
       status: 'PASS',
       suite: input.suite,
       toolchainInventoryDigest: toolchain.toolchainInventoryDigest,

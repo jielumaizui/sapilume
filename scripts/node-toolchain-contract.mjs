@@ -17,6 +17,27 @@ export const NODE_HEADERS_ARTIFACT = Object.freeze({
   sha256: '54f14a297d47ea0794fe272363703d9dc419c96ac68f20d890f98b63754a3e4c',
 });
 
+const NODE_IMPORT_LIBRARY_ARTIFACTS = Object.freeze({
+  'win32/arm64': Object.freeze({
+    name: 'node-v24.19.0-win-arm64-node.lib',
+    url: 'https://nodejs.org/dist/v24.19.0/win-arm64/node.lib',
+    bytes: 2987900,
+    sha256: '88dea6ff6656445ee22ed8843816d8d90d707c3d05228bd0a3ad56ea30e8a395',
+  }),
+  'win32/x64': Object.freeze({
+    name: 'node-v24.19.0-win-x64-node.lib',
+    url: 'https://nodejs.org/dist/v24.19.0/win-x64/node.lib',
+    bytes: 2988248,
+    sha256: '63ec831bbf164d1b23197d6fac1944dfb146534e332889ca0755d250e8dedff9',
+  }),
+});
+
+export function nodeImportLibraryArtifactFor(platform, arch) {
+  const artifact = NODE_IMPORT_LIBRARY_ARTIFACTS[`${platform}/${arch}`];
+  if (artifact === undefined) throw new Error(`unsupported Node import library target: ${platform}/${arch}`);
+  return artifact;
+}
+
 const NODE_ARTIFACTS = Object.freeze({
   'darwin/arm64': Object.freeze({
     name: 'node-v24.19.0-darwin-arm64.tar.xz',

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
-import { nodeGypNpmConfigPath, nodeGypShim, prependExecutableDirectory } from './process-platform-contract.mjs';
+import { nodeGypNpmConfigPath, nodeGypShim, pnpmShim, prependExecutableDirectory } from './process-platform-contract.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -66,6 +66,7 @@ function parseArguments(argv) {
   const args = [...argv];
   let nodeArchive = null;
   let nodeHeadersArchive = null;
+  let nodeImportLibrary = null;
   let allowFrozenLockfileFetch = false;
   let verifiedPackage = null;
   if (args[0] === '--node-archive') {
@@ -76,6 +77,11 @@ function parseArguments(argv) {
   if (args[0] === '--node-headers-archive') {
     nodeHeadersArchive = args[1]?.startsWith('--') === false ? args[1] : null;
     if (nodeHeadersArchive === null) fail('requires an explicit verified Node headers archive after --node-headers-archive');
+    args.splice(0, 2);
+  }
+  if (args[0] === '--node-import-library') {
+    nodeImportLibrary = args[1]?.startsWith('--') === false ? args[1] : null;
+    if (nodeImportLibrary === null) fail('requires an explicit verified Node import library after --node-import-library');
     args.splice(0, 2);
   }
   if (args[0] === '--allow-frozen-lockfile-fetch') {
@@ -94,6 +100,10 @@ function parseArguments(argv) {
   }
   if (args[0] === '--') args.shift();
   if ((nodeArchive === null) !== (nodeHeadersArchive === null)) fail('verified Node runtime and headers archives must be supplied together');
+  if (process.platform === 'win32' && nodeArchive !== null && nodeImportLibrary === null) {
+    fail('verified Windows Node runtime, headers, and import library must be supplied together');
+  }
+  if (process.platform !== 'win32' && nodeImportLibrary !== null) fail('Node import library is valid only for Windows');
   if (args.length === 0) fail('requires pnpm arguments');
   if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
     fail('network fetch is allowed only for an exact frozen-lockfile install');
@@ -102,12 +112,14 @@ function parseArguments(argv) {
     fail('verified Agent package fetch is allowed only for one exact global archive install');
   }
   if (allowFrozenLockfileFetch && verifiedPackage !== null) fail('network fetch exceptions cannot be combined');
-  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs: args, verifiedPackage };
+  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs: args, verifiedPackage };
 }
 
-function prepareHeaders(nodeExecutable, archive, destination) {
+function prepareHeaders(nodeExecutable, archive, nodeImportLibrary, destination) {
   if (archive === null) return join(dirname(destination), 'headers-required-for-native-build');
-  const result = spawnSync(nodeExecutable, [join(REPO_ROOT, 'scripts', 'prepare-node-build-headers.mjs'), '--archive', archive, '--destination', destination], {
+  const argumentsList = [join(REPO_ROOT, 'scripts', 'prepare-node-build-headers.mjs'), '--archive', archive, '--destination', destination];
+  if (nodeImportLibrary !== null) argumentsList.push('--node-import-library', nodeImportLibrary);
+  const result = spawnSync(nodeExecutable, argumentsList, {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024,
@@ -140,7 +152,7 @@ function mayBuildNativeAddons(pnpmArgs) {
 }
 
 function main() {
-  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, pnpmArgs, verifiedPackage } = parseArguments(process.argv.slice(2));
+  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs, verifiedPackage } = parseArguments(process.argv.slice(2));
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
@@ -155,10 +167,14 @@ function main() {
   mkdirSync(shimDirectory, { mode: 0o700 });
   const shim = nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint);
   const nodeGypShimPath = join(shimDirectory, shim.filename);
+  const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);
+  const pnpmShimPath = join(shimDirectory, lockedPnpmShim.filename);
   try {
     writeFileSync(nodeGypShimPath, shim.bytes, { mode: 0o700, flag: 'wx' });
     chmodSync(nodeGypShimPath, 0o700);
-    const headersRoot = prepareHeaders(nodeExecutable, nodeHeadersArchive, join(buildRoot, 'node-headers'));
+    writeFileSync(pnpmShimPath, lockedPnpmShim.bytes, { mode: 0o700, flag: 'wx' });
+    chmodSync(pnpmShimPath, 0o700);
+    const headersRoot = prepareHeaders(nodeExecutable, nodeHeadersArchive, nodeImportLibrary, join(buildRoot, 'node-headers'));
     const result = spawnSync(nodeExecutable, [pnpmEntrypoint, ...pnpmArgs], {
       cwd: process.cwd(),
       env: {

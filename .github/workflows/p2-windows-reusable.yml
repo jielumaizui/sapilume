@@ -70,9 +70,11 @@ jobs:
           New-Item -ItemType Directory -Path $artifacts | Out-Null
           $nodeArchive = Join-Path $artifacts $contract.node.name
           $nodeHeadersArchive = Join-Path $artifacts $contract.nodeHeaders.name
+          $nodeImportLibrary = Join-Path $artifacts $contract.nodeImportLibrary.name
           $pnpmArchive = Join-Path $artifacts $contract.pnpm.name
           Invoke-WebRequest -Uri $contract.node.url -OutFile $nodeArchive
           Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive
+          Invoke-WebRequest -Uri $contract.nodeImportLibrary.url -OutFile $nodeImportLibrary
           Invoke-WebRequest -Uri $contract.pnpm.url -OutFile $pnpmArchive
           & node scripts/bootstrap-node-toolchain.mjs --archive $nodeArchive --pnpm-archive $pnpmArchive
           if ($LASTEXITCODE -ne 0) { throw 'Exact toolchain bootstrap failed' }
@@ -83,6 +85,7 @@ jobs:
           [IO.File]::WriteAllText($receiptPath, "$receipt`n", [Text.UTF8Encoding]::new($false))
           "node_archive=$nodeArchive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "node_headers_archive=$nodeHeadersArchive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "node_import_library=$nodeImportLibrary" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "node_executable=$nodeExecutable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "toolchain_receipt=$receiptPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Install frozen workspace dependencies with the published resolver
@@ -92,6 +95,7 @@ jobs:
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
             --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
+            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' `
             --allow-frozen-lockfile-fetch -- install --frozen-lockfile `
             --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
           if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
@@ -102,7 +106,8 @@ jobs:
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' -- `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
+            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
             run check:p2-windows-shared-preflight
           if ($LASTEXITCODE -ne 0) { throw 'Windows shared preflight failed' }
       - name: Install pinned synthetic Agent CLI
@@ -113,7 +118,8 @@ jobs:
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/install-p2-windows-agent.mjs `
             --suite '${{ inputs.suite }}' `
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}'
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
+            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned synthetic Agent CLI installation failed' }
       - name: Run current canonical suite
         id: suite
@@ -122,7 +128,8 @@ jobs:
         run: |
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' -- `
+            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
+            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
             run check:p2-windows-ci -- '${{ inputs.suite }}'
           if ($LASTEXITCODE -ne 0) { throw 'Windows suite failed' }
       - name: Write same-commit content-free receipt
@@ -134,6 +141,7 @@ jobs:
             --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
             --runner '${{ inputs.runner }}' `
             --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
+            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' `
             --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' --output $output
           if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
           "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

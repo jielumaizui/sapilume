@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
@@ -39,7 +39,16 @@ function repositoryInputsDigest() {
     const path = resolve(repositoryRoot, relativePath);
     if (!existsSync(path)) continue;
     const metadata = lstatSync(path);
-    if (!metadata.isFile() || metadata.isSymbolicLink() || !realpathSync(path).startsWith(`${repositoryRoot}/`)) {
+    const real = realpathSync(path);
+    const repositoryRelative = relative(repositoryRoot, real);
+    if (
+      !metadata.isFile() ||
+      metadata.isSymbolicLink() ||
+      repositoryRelative === '' ||
+      repositoryRelative === '..' ||
+      repositoryRelative.startsWith(`..${sep}`) ||
+      isAbsolute(repositoryRelative)
+    ) {
       throw new Error(`BUILD_RECEIPT_INPUT_INVALID: ${relativePath}`);
     }
     parts.push(`${relativePath}\0`, readFileSync(path), '\0');

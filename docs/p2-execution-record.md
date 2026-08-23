@@ -4,6 +4,20 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-23：`9d3bbea` Windows x64 实机审计回退根修候选
+
+输入为桌面 `sapilume-windows-audit-9d3bbea-20260823.md`（SHA-256 `ebef447c7ab95135d34ed401b27ae36fa9c4f50e448512131bba6dd8f2916bdc`）及其 50 份 evidence；`23-sha256-manifest.txt` 自身 SHA-256 为 `500b5fdd2d47c407432bcbcbbdaa75755aa661f369df7e343ecae33da184513a`，从 evidence 根执行清单校验后全部通过。审计绑定产品/远端同一基线 `9d3bbead08a9a144329520e88cedcd24ebd3e63e`，分母固定为 F-001—F-010；其中 F-010 继续展开为 bridge runtime 的 7 个失败，不把 diagnostic-only patch、一次重跑或后续层未执行伪记为修复。
+
+本批次在原 owner 内形成五组有界根修。Windows native 的 rename 与 hard-link 不再引用 Windows SDK 不存在的 `FILE_LINK_INFO/FileLinkInfo`，统一由动态解析的 `NtSetInformationFile` 和 64-bit ABI/offset static assertions 执行 root-relative `FileRenameInformation=10`、`FileLinkInformation=11`；NT volume root 固定为 `\??\C:\`，缺失 leaf/path 统一保留 `ENOENT`。跨 translation unit 的 nonce、Credential Manager `wincred.h` 与唯一 mutex owner、`SECURITY_WIN32` + `security.h`、TaskDefinition metadata 及 COM collection 的 `long` index 均归位，Task Scheduler 所有权从易漂移的显示文本比较改为 SID 比较，credential typed code 同时进入错误消息。
+
+Windows native build 工具链新增架构绑定的官方 `node.lib` artifact：x64 bytes `2988248` / SHA-256 `63ec831bbf164d1b23197d6fac1944dfb146534e332889ca0755d250e8dedff9`，ARM64 bytes `2987900` / SHA-256 `88dea6ff6656445ee22ed8843816d8d90d707c3d05228bd0a3ad56ea30e8a395`；workflow 下载后仍须由 artifact owner 验名、字节与 digest，随后只发布到本轮私有 headers root 的 `Release/node.lib`。download contract 升至 V3，Windows cell receipt 升至 content-free V3 并绑定该 digest；install、shared preflight、Agent install、suite 与 receipt 五个 consumer 都必须显式传递同一 artifact。锁定 pnpm runner 同时发布 exact pnpm 子脚本入口，root `typecheck` 的 descendant `pnpm -r` 不再回落 PATH。
+
+跨平台脚本不再用 `${repositoryRoot}/` 判断 containment，而用 `path.relative` 的 root-aware 边界；开发可执行包接受 pnpm store hard-link source，但在 copy 前后绑定 dev/ino/size/mtime/content SHA-256 并复核 destination bytes。Windows 无法 round-trip POSIX mode bits，因此 inventory 由唯一显式 entrypoint set 声明 `candidate/main.mjs` 与 `core/main.mjs`，POSIX 仍反向核验真实 `0700/0600`。Darwin 默认 connector path 固定使用 `path.posix`，不再随 Windows host grammar 漂移。
+
+F-010 的三条 replace 失败由上述 NT rename owner 收口；credential message、Task Scheduler current-user 判定、Darwin path 分别在其 canonical owner 修复。DACL 失败的共享根因为 owner-only 目录先换成非继承 ACE 后会撤去既有子文件的继承访问，而后续 no-follow 打开仍需 attributes/synchronize；目录现继承相同的 current user/SYSTEM/Administrators owner-only ACE，文件仍以非继承 protected DACL 单独封印，验证按真实 object kind 检查 flags。没有改成 path-based ACL、宽权限、skip 或测试例外。
+
+本地证据只证明候选的 macOS 侧和静态/突变闭合：锁定 Node `24.19.0` / pnpm `10.30.3` 下 `build`、`typecheck`、`test:development-executable`、bridge 聚焦测试与 platform static 通过，platform mutations 为 `53/53`。一次全量普通测试在 `1271/1272` Core 分母处只暴露旧架构测试仍要求 credential mutex 重复出现在 `.cc` 聚合；断言改为检查唯一 shared header owner 并明确拒绝 `.cc` 重定义，聚焦 `6/6` 通过。最终全量普通测试退出 `0`：Core `1272 passed / 11 skipped`，Control Center `166 passed`；本地 standing、格式和差异门也在提交前复核。Windows MSVC、x64/ARM64 shared preflight、7 个 x64 suites 与物理 Windows 都仍未由本地结果代签。本批次没有 push、remote rerun、实机动作、release、cutover 或当前用户环境变更。
+
 ## 2026-08-22：Windows 静态审计 26 项一次性根修
 
 输入报告为桌面 `sapilume-windows-audit-08f811a0-20260822-2039(1).md`，源码身份绑定远端红灯基线 `08f811a0c7f4a62dc175bee377b4b97ae461da54`。先冻结报告的 26 项分母，再以当前九格裁决复核：`WIN-AUDIT-015` 所针对的旧七 caller `push.paths` 拓扑已经由产品 `d314ee8b340929428eeda2631905f0d083393ee0` 的唯一 orchestrator、2 个 shared preflight 与 7 个 x64 suites 机器依赖整体取代，不能把旧 14-cell 分母恢复为修复；其余 25 项均进入同一有界根修批次，没有用跳过测试、放宽断言、retry 或 fallback 消除红灯。

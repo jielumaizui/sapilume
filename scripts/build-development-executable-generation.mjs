@@ -31,16 +31,34 @@ const builtin = new Set([...builtinModules, ...builtinModules.map((name) => `nod
 
 function assertRegular(path, label) {
   const metadata = lstatSync(path, { bigint: true });
-  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
+  if (!metadata.isFile() || metadata.isSymbolicLink()) {
     throw new Error(`DEVELOPMENT_EXECUTABLE_SOURCE_INVALID: ${label}`);
   }
+  return {
+    dev: metadata.dev,
+    ino: metadata.ino,
+    size: metadata.size,
+    mtimeNs: metadata.mtimeNs,
+    sha256: createHash('sha256').update(readFileSync(path)).digest('hex'),
+  };
 }
 
 function copyRegular(source, destination, executable = false) {
-  assertRegular(source, source);
+  const before = assertRegular(source, source);
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
   copyFileSync(source, destination);
   chmodSync(destination, executable ? 0o700 : 0o600);
+  const after = assertRegular(source, source);
+  if (
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.size !== after.size ||
+    before.mtimeNs !== after.mtimeNs ||
+    before.sha256 !== after.sha256 ||
+    after.sha256 !== createHash('sha256').update(readFileSync(destination)).digest('hex')
+  ) {
+    throw new Error(`DEVELOPMENT_EXECUTABLE_SOURCE_CHANGED: ${source}`);
+  }
 }
 
 function copyTree(sourceRoot, destinationRoot, allow) {
@@ -174,8 +192,11 @@ async function bundle(entryPoint, outfile, assetRelative, plugins = [], executab
   chmodSync(outfile, executable ? 0o700 : 0o600);
 }
 
+const executablePaths = new Set(['candidate/main.mjs', 'core/main.mjs']);
+
 function fileDescriptors(root) {
   const files = [];
+  const seenExecutables = new Set();
   const walk = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
@@ -186,15 +207,23 @@ function fileDescriptors(root) {
       }
       if (!entry.isFile()) throw new Error('DEVELOPMENT_EXECUTABLE_OUTPUT_TYPE');
       const bytes = readFileSync(path);
+      const relativePath = relative(root, path).split(sep).join('/');
+      const executable = executablePaths.has(relativePath);
+      if (executable) seenExecutables.add(relativePath);
+      const actualMode = Number(lstatSync(path, { bigint: true }).mode & 0o777n);
+      if (process.platform !== 'win32' && actualMode !== (executable ? 0o700 : 0o600)) {
+        throw new Error(`DEVELOPMENT_EXECUTABLE_OUTPUT_MODE: ${relativePath}`);
+      }
       files.push({
-        path: relative(root, path).split(sep).join('/'),
+        path: relativePath,
         bytes: bytes.length,
         sha256: createHash('sha256').update(bytes).digest('hex'),
-        modeClass: Number(lstatSync(path, { bigint: true }).mode & 0o777n) === 0o700 ? 'EXECUTABLE_0755' : 'REGULAR_0644',
+        modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644',
       });
     }
   };
   walk(root);
+  if (seenExecutables.size !== executablePaths.size) throw new Error('DEVELOPMENT_EXECUTABLE_ENTRYPOINT_MISSING');
   return files;
 }
 

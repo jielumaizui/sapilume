@@ -40,7 +40,9 @@ bool windows_segments(napi_env env, const std::string& path, std::wstring* root,
     throw_error(env, "CONNECTOR_PATH_NOT_DIRECTORY", "path must be absolute on a local Windows volume");
     return false;
   }
-  *root = L"\\\\??\\" + wide.substr(0, 3);
+  *root = L"\\??\\";
+  root->push_back(wide[0]);
+  root->append(L":\\");
   size_t start = 3;
   while (start <= wide.size()) {
     const size_t end = wide.find_first_of(L"\\\\/", start);
@@ -64,6 +66,13 @@ NtCreateFileFunction nt_create_file() {
   return module == nullptr ? nullptr : reinterpret_cast<NtCreateFileFunction>(GetProcAddress(module, "NtCreateFile"));
 }
 
+NtSetInformationFileFunction nt_set_information_file() {
+  const HMODULE module = GetModuleHandleW(L"ntdll.dll");
+  return module == nullptr
+             ? nullptr
+             : reinterpret_cast<NtSetInformationFileFunction>(GetProcAddress(module, "NtSetInformationFile"));
+}
+
 DWORD nt_status_to_windows_error(NTSTATUS status) {
   const HMODULE module = GetModuleHandleW(L"ntdll.dll");
   const auto convert =
@@ -71,6 +80,39 @@ DWORD nt_status_to_windows_error(NTSTATUS status) {
           ? nullptr
           : reinterpret_cast<RtlNtStatusToDosErrorFunction>(GetProcAddress(module, "RtlNtStatusToDosError"));
   return convert == nullptr ? ERROR_GEN_FAILURE : convert(status);
+}
+
+bool nt_set_relative_name(napi_env env, HANDLE file, HANDLE parent, const std::wstring& leaf, bool replace_if_exists,
+                          ULONG information_class, const std::string& path, const char* code) {
+  if (leaf.empty() || leaf.size() > (ULONG_MAX / sizeof(wchar_t))) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "relative Windows name is invalid");
+    return false;
+  }
+  const NtSetInformationFileFunction set_information = nt_set_information_file();
+  if (set_information == nullptr) {
+    throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtSetInformationFile is unavailable");
+    return false;
+  }
+  const ULONG name_bytes = static_cast<ULONG>(leaf.size() * sizeof(wchar_t));
+  const size_t information_bytes = offsetof(NtRelativeNameInformation, file_name) + name_bytes;
+  if (information_bytes > ULONG_MAX) {
+    throw_error(env, "CONNECTOR_PATH_INVALID", "relative Windows name is too long");
+    return false;
+  }
+  std::vector<BYTE> bytes(information_bytes, 0);
+  auto* information = reinterpret_cast<NtRelativeNameInformation*>(bytes.data());
+  information->replace_if_exists = replace_if_exists ? TRUE : FALSE;
+  information->root_directory = parent;
+  information->file_name_length = name_bytes;
+  std::memcpy(information->file_name, leaf.data(), name_bytes);
+  IO_STATUS_BLOCK status_block{};
+  const NTSTATUS status =
+      set_information(file, &status_block, information, static_cast<ULONG>(bytes.size()), information_class);
+  if (status < 0) {
+    throw_windows_error(env, code, path, nt_status_to_windows_error(status));
+    return false;
+  }
+  return true;
 }
 
 bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const char* code) {
@@ -353,33 +395,33 @@ bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, 
   return false;
 }
 
-bool current_user_sid(napi_env env, const std::string& path, std::vector<BYTE>* output) {
+bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output) {
   WindowsHandle token;
   HANDLE raw_token = INVALID_HANDLE_VALUE;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token)) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    throw_windows_error(env, code, subject, GetLastError());
     return false;
   }
   token = WindowsHandle(raw_token);
   DWORD bytes = 0;
   GetTokenInformation(token.get(), TokenUser, nullptr, 0, &bytes);
   if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(TOKEN_USER)) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    throw_windows_error(env, code, subject, GetLastError());
     return false;
   }
   std::vector<BYTE> token_bytes(bytes);
   if (!GetTokenInformation(token.get(), TokenUser, token_bytes.data(), bytes, &bytes)) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    throw_windows_error(env, code, subject, GetLastError());
     return false;
   }
   const auto* user = reinterpret_cast<const TOKEN_USER*>(token_bytes.data());
   if (!IsValidSid(user->User.Sid)) {
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", "current Windows user SID is invalid");
+    throw_error(env, code, std::string(code) + ": current Windows user SID is invalid");
     return false;
   }
   output->resize(GetLengthSid(user->User.Sid));
   if (!CopySid(static_cast<DWORD>(output->size()), output->data(), user->User.Sid)) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    throw_windows_error(env, code, subject, GetLastError());
     return false;
   }
   return true;
@@ -396,11 +438,28 @@ bool well_known_sid(napi_env env, const std::string& path, WELL_KNOWN_SID_TYPE t
   return true;
 }
 
+bool windows_dacl_ace_flags(napi_env env, HANDLE file, const std::string& path, BYTE* output) {
+  FILE_ATTRIBUTE_TAG_INFO attributes{};
+  if (!GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes))) {
+    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    return false;
+  }
+  if ((attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "refusing to manage a reparse-point DACL");
+    return false;
+  }
+  *output = (attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+                ? 0
+                : static_cast<BYTE>(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
+  return true;
+}
+
 bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path) {
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_user_sid(env, path, &user) || !well_known_sid(env, path, WinLocalSystemSid, &system) ||
+  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &user) ||
+      !well_known_sid(env, path, WinLocalSystemSid, &system) ||
       !well_known_sid(env, path, WinBuiltinAdministratorsSid, &administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -433,6 +492,11 @@ bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string
   bool seen_user = false;
   bool seen_system = false;
   bool seen_administrators = false;
+  BYTE expected_ace_flags = 0;
+  if (!windows_dacl_ace_flags(env, file, path, &expected_ace_flags)) {
+    release_descriptor();
+    return false;
+  }
   for (DWORD index = 0; index < size.AceCount; index += 1) {
     void* raw = nullptr;
     if (!GetAce(dacl, index, &raw)) {
@@ -441,7 +505,7 @@ bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string
       return false;
     }
     const auto* header = reinterpret_cast<const ACE_HEADER*>(raw);
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0) {
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != expected_ace_flags) {
       release_descriptor();
       throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path DACL contains inheritance or a non-allow ACE");
       return false;
@@ -474,7 +538,8 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
   std::vector<BYTE> user;
   std::vector<BYTE> system;
   std::vector<BYTE> administrators;
-  if (!current_user_sid(env, path, &user) || !well_known_sid(env, path, WinLocalSystemSid, &system) ||
+  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &user) ||
+      !well_known_sid(env, path, WinLocalSystemSid, &system) ||
       !well_known_sid(env, path, WinBuiltinAdministratorsSid, &administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -498,10 +563,13 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
                           (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(administrators.data()));
   std::vector<BYTE> bytes(acl_bytes);
   PACL dacl = reinterpret_cast<PACL>(bytes.data());
+  BYTE ace_flags = 0;
+  if (!windows_dacl_ace_flags(env, file, path, &ace_flags))
+    return false;
   if (!InitializeAcl(dacl, acl_bytes, ACL_REVISION) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, 0, FILE_ALL_ACCESS, user.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, 0, FILE_ALL_ACCESS, system.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, 0, FILE_ALL_ACCESS, administrators.data())) {
+      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, user.data()) ||
+      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, system.data()) ||
+      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, administrators.data())) {
     throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
     return false;
   }
@@ -517,7 +585,8 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
 
 bool current_user_owns_windows_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,
                                     std::vector<BYTE>* system, std::vector<BYTE>* administrators) {
-  if (!current_user_sid(env, path, user) || !well_known_sid(env, path, WinLocalSystemSid, system) ||
+  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", user) ||
+      !well_known_sid(env, path, WinLocalSystemSid, system) ||
       !well_known_sid(env, path, WinBuiltinAdministratorsSid, administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;

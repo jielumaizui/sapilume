@@ -231,14 +231,8 @@ napi_value windows_publish_owner_only_directory(napi_env env, napi_callback_info
     throw_error(env, "CONNECTOR_PATH_DESTINATION_EXISTS", "destination directory already exists: " + destination_path);
     return nullptr;
   }
-  std::vector<BYTE> rename_bytes(sizeof(FILE_RENAME_INFO) + destination_leaf.size() * sizeof(wchar_t));
-  auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(rename_bytes.data());
-  rename->ReplaceIfExists = FALSE;
-  rename->RootDirectory = destination_parent.get();
-  rename->FileNameLength = static_cast<DWORD>(destination_leaf.size() * sizeof(wchar_t));
-  std::memcpy(rename->FileName, destination_leaf.data(), rename->FileNameLength);
-  if (!SetFileInformationByHandle(staging.get(), FileRenameInfo, rename, static_cast<DWORD>(rename_bytes.size()))) {
-    throw_windows_error(env, "CONNECTOR_PATH_PUBLISH_FAILED", destination_path, GetLastError());
+  if (!nt_set_relative_name(env, staging.get(), destination_parent.get(), destination_leaf, false,
+                            kNtFileRenameInformation, destination_path, "CONNECTOR_PATH_PUBLISH_FAILED")) {
     return nullptr;
   }
   WindowsHandle published;
@@ -625,14 +619,8 @@ napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_i
     throw_error(env, "CONNECTOR_PATH_DESTINATION_EXISTS", "destination leaf already exists: " + destination_path);
     return nullptr;
   }
-  std::vector<BYTE> link_bytes(sizeof(FILE_LINK_INFO) + destination_leaf.size() * sizeof(wchar_t));
-  auto* link = reinterpret_cast<FILE_LINK_INFO*>(link_bytes.data());
-  link->ReplaceIfExists = FALSE;
-  link->RootDirectory = destination_parent.get();
-  link->FileNameLength = static_cast<DWORD>(destination_leaf.size() * sizeof(wchar_t));
-  std::memcpy(link->FileName, destination_leaf.data(), link->FileNameLength);
-  if (!SetFileInformationByHandle(staging.get(), FileLinkInfo, link, static_cast<DWORD>(link_bytes.size()))) {
-    throw_windows_error(env, "CONNECTOR_PATH_PUBLISH_FAILED", destination_path, GetLastError());
+  if (!nt_set_relative_name(env, staging.get(), destination_parent.get(), destination_leaf, false,
+                            kNtFileLinkInformation, destination_path, "CONNECTOR_PATH_PUBLISH_FAILED")) {
     return nullptr;
   }
   WindowsHandle published;

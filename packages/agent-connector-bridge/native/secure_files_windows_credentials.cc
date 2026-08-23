@@ -2,6 +2,8 @@
 
 #ifdef _WIN32
 
+#include <wincred.h>
+
 namespace sapilume::secure_files {
 
 bool credential_target(napi_env env, const std::string& value, std::wstring* output) {
@@ -18,8 +20,6 @@ bool credential_target(napi_env env, const std::string& value, std::wstring* out
   }
   return true;
 }
-
-constexpr wchar_t kCredentialMutationMutex[] = L"Local\\Sapilume.CredentialManager.Mutation";
 
 napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
@@ -40,7 +40,7 @@ napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   }
   if (credential->CredentialBlob == nullptr || credential->CredentialBlobSize == 0) {
     CredFree(credential);
-    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential secret must not be empty");
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "WINDOWS_CREDENTIAL_INVALID: credential secret must not be empty");
     return nullptr;
   }
   std::string secret(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
@@ -58,7 +58,7 @@ napi_value windows_create_credential(napi_env env, napi_callback_info info) {
   if (!native_task_arguments(env, info, 2, &values))
     return nullptr;
   if (values[1].empty()) {
-    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "credential secret must not be empty");
+    throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "WINDOWS_CREDENTIAL_INVALID: credential secret must not be empty");
     return nullptr;
   }
   if (values[1].size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {

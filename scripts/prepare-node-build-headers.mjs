@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { NODE_HEADERS_ARTIFACT, NODE_VERSION } from './node-toolchain-contract.mjs';
+import { NODE_HEADERS_ARTIFACT, NODE_VERSION, nodeImportLibraryArtifactFor } from './node-toolchain-contract.mjs';
 import { approvedRegularArtifact, extractTarSelection, tarEntries } from './node-toolchain-archive.mjs';
 
 function fail(message) {
@@ -9,12 +9,18 @@ function fail(message) {
 }
 
 function parseArguments(argv) {
-  if (argv.length !== 4 || argv[0] !== '--archive' || argv[2] !== '--destination') {
-    fail('usage: --archive <explicit-node-path> --destination <absent-absolute-headers-root>');
+  const windows = process.platform === 'win32';
+  const expectedLength = windows ? 6 : 4;
+  if (argv.length !== expectedLength || argv[0] !== '--archive' || argv[2] !== '--destination' || (windows && argv[4] !== '--node-import-library')) {
+    fail(
+      windows
+        ? 'usage: --archive <node-headers> --destination <absent-headers-root> --node-import-library <node.lib>'
+        : 'usage: --archive <node-headers> --destination <absent-headers-root>',
+    );
   }
   const destination = resolve(argv[3]);
   if (!isAbsolute(argv[3]) || existsSync(destination)) fail('header destination must be an absent absolute path');
-  return { archive: argv[1], destination };
+  return { archive: argv[1], destination, nodeImportLibrary: windows ? argv[5] : null };
 }
 
 function safeDirectory(path, detail) {
@@ -56,8 +62,12 @@ function expectedTree(files) {
 }
 
 function main() {
-  const { archive: requestedArchive, destination } = parseArguments(process.argv.slice(2));
+  const { archive: requestedArchive, destination, nodeImportLibrary: requestedNodeImportLibrary } = parseArguments(process.argv.slice(2));
   const archive = approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail);
+  const nodeImportLibrary =
+    requestedNodeImportLibrary === null
+      ? null
+      : approvedRegularArtifact(requestedNodeImportLibrary, nodeImportLibraryArtifactFor(process.platform, process.arch), fail);
   const root = `node-v${NODE_VERSION}`;
   const entries = tarEntries(archive, 'z', fail);
   const parent = dirname(destination);
@@ -77,10 +87,16 @@ function main() {
       .filter((entry) => entry !== '')
       .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
     if (actual.join('\n') !== expected.join('\n')) fail('extracted Node headers do not match the verified archive selection');
+    if (nodeImportLibrary !== null) {
+      const release = join(extractedRoot, 'Release');
+      mkdirSync(release, { mode: 0o700 });
+      copyFileSync(nodeImportLibrary, join(release, 'node.lib'));
+      chmodSync(join(release, 'node.lib'), 0o600);
+    }
     renameSync(extractedRoot, destination);
     published = true;
     safeDirectory(destination, 'published header root changed identity');
-    process.stdout.write(`${JSON.stringify({ schema: 'NODE_BUILD_HEADERS_V1', headersRoot: destination })}\n`);
+    process.stdout.write(`${JSON.stringify({ schema: 'NODE_BUILD_HEADERS_V2', headersRoot: destination })}\n`);
   } finally {
     if (!published && existsSync(destination)) rmSync(destination, { recursive: true, force: true });
     if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });

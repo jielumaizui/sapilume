@@ -84,13 +84,15 @@ function parseArguments(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
     const value = argv[index + 1];
-    if (!['--suite', '--node-archive', '--node-headers-archive'].includes(key) || value === undefined || values.has(key)) fail('arguments are invalid');
+    if (!['--suite', '--node-archive', '--node-headers-archive', '--node-import-library'].includes(key) || value === undefined || values.has(key))
+      fail('arguments are invalid');
     values.set(key, value);
   }
-  if (values.size !== 3) fail('suite and verified Node artifacts are required');
+  if (values.size !== 4) fail('suite and verified Node artifacts are required');
   return {
     nodeArchive: resolve(values.get('--node-archive')),
     nodeHeadersArchive: resolve(values.get('--node-headers-archive')),
+    nodeImportLibrary: resolve(values.get('--node-import-library')),
     suite: values.get('--suite'),
   };
 }
@@ -139,7 +141,7 @@ function run(executable, args, environment = process.env) {
   if (result.error !== undefined || result.status !== 0) fail(result.error?.message ?? `child exited ${result.status ?? 'without status'}`);
 }
 
-async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive) {
+async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive, nodeImportLibrary) {
   const digest = pin.integrity.slice('sha512-'.length);
   const bytes = await downloadExact(pin.url, pin.bytes, 'sha512', digest);
   const archive = join(prefix, `${suite}-${pin.version}.tgz`);
@@ -150,6 +152,8 @@ async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchiv
     nodeArchive,
     '--node-headers-archive',
     nodeHeadersArchive,
+    '--node-import-library',
+    nodeImportLibrary,
     '--verified-agent-package',
     archive,
     String(pin.bytes),
@@ -199,7 +203,7 @@ async function installHermes(prefix) {
 async function main() {
   if (process.platform !== 'win32' || process.env.SAPILUME_ALLOW_WINDOWS_CI !== '1') fail('requires an explicitly isolated Windows CI runner');
   requirePublishedNodeRuntime();
-  const { nodeArchive, nodeHeadersArchive, suite } = parseArguments(process.argv.slice(2));
+  const { nodeArchive, nodeHeadersArchive, nodeImportLibrary, suite } = parseArguments(process.argv.slice(2));
   if (!['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'].includes(suite)) fail('unknown suite');
   if (suite === 'core-lifecycle') return;
   const runnerTemp = process.env.RUNNER_TEMP;
@@ -213,7 +217,7 @@ async function main() {
   }
   const pin = agentPackagePin(suite);
   if (pin === null) fail('suite has no package pin');
-  await installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive);
+  await installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive, nodeImportLibrary);
   appendFileSync(process.env.GITHUB_PATH, `${prefix}\n`, 'utf8');
 }
 

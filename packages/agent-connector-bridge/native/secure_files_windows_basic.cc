@@ -264,14 +264,8 @@ napi_value windows_replace_file(napi_env env, napi_callback_info info) {
     SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
     return nullptr;
   }
-  std::vector<unsigned char> rename_bytes(sizeof(FILE_RENAME_INFO) + leaf.size() * sizeof(wchar_t));
-  auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(rename_bytes.data());
-  rename->ReplaceIfExists = TRUE;
-  rename->RootDirectory = parent.get();
-  rename->FileNameLength = static_cast<DWORD>(leaf.size() * sizeof(wchar_t));
-  std::memcpy(rename->FileName, leaf.data(), rename->FileNameLength);
-  if (!SetFileInformationByHandle(file.get(), FileRenameInfo, rename, static_cast<DWORD>(rename_bytes.size()))) {
-    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+  if (!nt_set_relative_name(env, file.get(), parent.get(), leaf, true, kNtFileRenameInformation, path,
+                            "CONNECTOR_PATH_WRITE_FAILED")) {
     FILE_DISPOSITION_INFO discard{TRUE};
     SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
     return nullptr;
