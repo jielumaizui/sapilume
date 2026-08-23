@@ -2,20 +2,20 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { materializeArtifactRoot, type ArtifactMaterializerFile } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { fsyncDirectory, parseArtifactPathV1, rootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import { attestStableRuntime, materializeStableRuntime } from './stable-runtime-materializer.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { materializeExternalAssets } from './external-asset-inventory.js';
 
 const invalid = (detail: string): Error => new Error(`DEVELOPMENT_INSTALL_ARTIFACT_INVALID: ${detail}`);
 
-function sourceFiles(root: string): ArtifactMaterializerFile[] {
-  return walkArtifactFilesV1({ root, invalid }).map((file) => ({
+function sourceFiles(root: string, executablePaths: ReadonlySet<string>): ArtifactMaterializerFile[] {
+  return walkArtifactFilesV1({ root, invalid, executablePaths }).map((file) => ({
     ...file,
     sourcePath: join(root, ...parseArtifactPathV1(file.path, invalid).components),
   }));
@@ -34,7 +34,7 @@ export function planDevelopmentStableArtifacts(input: {
     nodeVersion: input.nodeVersion,
     platform: input.platform,
     arch: input.arch,
-    files: sourceFiles(input.runtimeSourceRoot),
+    files: sourceFiles(input.runtimeSourceRoot, stableRuntimeExecutablePaths(input.platform)),
   });
   const launcher = readUtf8RegularFileNoFollow(input.stableLauncherSourcePath, 192 * 1024);
   return Object.freeze({
@@ -65,7 +65,8 @@ export function materializeDevelopmentInstallArtifacts(input: {
   readonly arch: 'x64' | 'arm64';
   readonly existingStable?: boolean | undefined;
 }) {
-  const runtimeFiles = sourceFiles(input.runtimeSourceRoot);
+  const runtimeExecutablePaths = stableRuntimeExecutablePaths(input.platform);
+  const runtimeFiles = sourceFiles(input.runtimeSourceRoot, runtimeExecutablePaths);
   const runtimeContract = stableRuntimeContract({
     nodeVersion: input.nodeVersion,
     platform: input.platform,
@@ -75,7 +76,11 @@ export function materializeDevelopmentInstallArtifacts(input: {
   const runtime =
     input.existingStable === true
       ? (() => {
-          const actual = walkArtifactFilesV1({ root: input.layout.stableRuntimeRoot, invalid });
+          const actual = walkArtifactFilesV1({
+            root: input.layout.stableRuntimeRoot,
+            invalid,
+            executablePaths: runtimeExecutablePaths,
+          });
           if (
             canonicalJsonScj1(actual, invalid) !==
             canonicalJsonScj1(
@@ -119,7 +124,7 @@ export function materializeDevelopmentInstallArtifacts(input: {
   const launcher = readUtf8RegularFileNoFollow(input.layout.stableLauncherPath, 192 * 1024);
   const launcherDigest = createHash('sha256').update(Buffer.from(launcher.content, 'utf8')).digest('hex');
 
-  const executableFiles = sourceFiles(input.executableSourceRoot);
+  const executableFiles = sourceFiles(input.executableSourceRoot, developmentExecutablePaths());
   const executableContract = developmentExecutableContract({
     platform: input.platform,
     arch: input.arch,

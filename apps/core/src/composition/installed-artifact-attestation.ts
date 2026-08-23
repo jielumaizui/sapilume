@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import type { InstallLayout } from './install-layout.js';
 import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
@@ -55,6 +55,7 @@ export function attestInstalledArtifacts(layout: InstallLayout, payload: Current
   const executableFiles = walkArtifactFilesV1({
     root: pair.executableRoot,
     invalid,
+    executablePaths: developmentExecutablePaths(),
   });
   const executable = developmentExecutableContract({
     platform: pair.platform,

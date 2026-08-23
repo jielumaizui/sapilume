@@ -8,8 +8,13 @@ import { attestInstalledArtifacts } from './installed-artifact-attestation.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+
+const host = {
+  platform: process.platform === 'win32' ? ('win32' as const) : ('darwin' as const),
+  arch: process.arch === 'x64' ? ('x64' as const) : ('arm64' as const),
+};
 
 describe('installed artifact attestation', () => {
   it('reconstructs both immutable inventories and rejects later byte drift', () => {
@@ -17,9 +22,10 @@ describe('installed artifact attestation', () => {
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, join(root, 'installation'));
     mkdirSync(join(layout.stableLauncherPath, '..'), { recursive: true });
     writeFileSync(layout.stableLauncherPath, 'launcher', { mode: 0o600 });
-    mkdirSync(join(layout.stableRuntimeRoot, 'bin'), { recursive: true });
-    writeFileSync(join(layout.stableRuntimeRoot, 'bin', 'node'), 'node', { mode: 0o700 });
-    chmodSync(join(layout.stableRuntimeRoot, 'bin', 'node'), 0o700);
+    const runtimeEntrypoint = host.platform === 'win32' ? 'node.exe' : 'bin/node';
+    mkdirSync(join(layout.stableRuntimeRoot, ...(host.platform === 'win32' ? [] : ['bin'])), { recursive: true });
+    writeFileSync(join(layout.stableRuntimeRoot, ...runtimeEntrypoint.split('/')), 'node', { mode: 0o700 });
+    chmodSync(join(layout.stableRuntimeRoot, ...runtimeEntrypoint.split('/')), 0o700);
     writeFileSync(join(layout.stableRuntimeRoot, 'LICENSE'), 'license', { mode: 0o600 });
     const executableGenerationId = randomUUID();
     const dataGenerationId = randomUUID();
@@ -33,20 +39,20 @@ describe('installed artifact attestation', () => {
     writeFileSync(join(executableRoot, 'control-center', 'index.html'), 'ui', { mode: 0o600 });
     const runtime = stableRuntimeContract({
       nodeVersion: '24.19.0',
-      platform: 'darwin',
-      arch: 'arm64',
+      platform: host.platform,
+      arch: host.arch,
       files: walkArtifactFilesV1({
         root: layout.stableRuntimeRoot,
         invalid: Error,
-        executablePaths: new Set(['bin/node']),
+        executablePaths: stableRuntimeExecutablePaths(host.platform),
       }),
     });
     const executable = developmentExecutableContract({
-      platform: 'darwin',
-      arch: 'arm64',
-      files: walkArtifactFilesV1({ root: executableRoot, invalid: Error, executablePaths: new Set(['core/main.mjs']) }),
+      platform: host.platform,
+      arch: host.arch,
+      files: walkArtifactFilesV1({ root: executableRoot, invalid: Error, executablePaths: developmentExecutablePaths() }),
     });
-    const payload = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE');
+    const payload = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE', host);
     if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
     const pair = payload.launcherControl.installationState.activePair;
     const valid = {
@@ -72,8 +78,8 @@ describe('installed artifact attestation', () => {
             dataGenerationId,
             executableRoot,
             dataDir,
-            executableRootIdentity: rootIdentityV1(executableRoot, Error, 'darwin'),
-            dataDirIdentity: rootIdentityV1(dataDir, Error, 'darwin'),
+            executableRootIdentity: rootIdentityV1(executableRoot, Error, host.platform),
+            dataDirIdentity: rootIdentityV1(dataDir, Error, host.platform),
             entrypointDigest: createHash('sha256').update('core').digest('hex'),
             executableInventoryDigest: executable.executableInventoryDigest,
             buildIdentity: executable.buildIdentity,

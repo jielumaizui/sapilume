@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { materializeDataGeneration } from '../composition/data-generation-materializer.js';
-import { developmentExecutableContract } from '../composition/development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import { materializeExternalAssets } from '../composition/external-asset-inventory.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import type { InstallationArtifactMaterializer } from '../composition/installation-artifact-materializer.js';
 import type { resolveInstallLayout } from '../composition/install-layout.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
-import { stableRuntimeContract } from '../composition/stable-runtime-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from '../composition/stable-runtime-contract.js';
 import { walkArtifactFilesV1 } from '../composition/artifact-tree.js';
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value)).digest('hex');
@@ -31,7 +31,11 @@ export function lifecycleTestMaterializer(layout: ReturnType<typeof resolveInsta
       nodeVersion: '24.19.0',
       platform: 'darwin',
       arch: 'arm64',
-      files: walkArtifactFilesV1({ root: layout.stableRuntimeRoot, invalid: Error }),
+      files: walkArtifactFilesV1({
+        root: layout.stableRuntimeRoot,
+        invalid: Error,
+        executablePaths: stableRuntimeExecutablePaths('darwin'),
+      }),
     });
     return {
       descriptor: {
@@ -56,7 +60,7 @@ export function lifecycleTestMaterializer(layout: ReturnType<typeof resolveInsta
     const contract = developmentExecutableContract({
       platform: 'darwin',
       arch: 'arm64',
-      files: walkArtifactFilesV1({ root, invalid: Error }),
+      files: walkArtifactFilesV1({ root, invalid: Error, executablePaths: developmentExecutablePaths() }),
     });
     return { root, contract };
   };

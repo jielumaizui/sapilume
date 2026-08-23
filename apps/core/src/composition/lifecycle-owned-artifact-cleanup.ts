@@ -4,12 +4,12 @@ import { removeUtf8RegularFileIfMissingOrExact } from '@sapilume/agent-connector
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1, type RootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { cleanupEmptyPortableScratchRoot } from './portable-scratch-discipline.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_OWNED_ARTIFACT_CLEANUP_INVALID: ${detail}`);
 
@@ -24,7 +24,7 @@ export function removeLifecycleExecutable(pair: ActivePair, expectedInventory: U
   const actual = developmentExecutableContract({
     platform: pair.platform,
     arch: pair.arch,
-    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid }),
+    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() }),
   }).inventoryBytes;
   if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('executable inventory drifted before cleanup');
   removeRoot(pair.executableRoot, join(layout.generationsRoot, 'executable'));
@@ -43,7 +43,7 @@ export function removeLifecycleStableRuntime(stable: InstallationLifecyclePayloa
     nodeVersion: stable.nodeVersion,
     platform: stable.platform,
     arch: stable.arch,
-    files: walkArtifactFilesV1({ root: stable.root, invalid }),
+    files: walkArtifactFilesV1({ root: stable.root, invalid, executablePaths: stableRuntimeExecutablePaths(stable.platform) }),
   }).inventoryBytes;
   if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('stable runtime inventory drifted before cleanup');
   removeRoot(stable.root, dirname(stable.root));

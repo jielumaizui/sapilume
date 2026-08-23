@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlin
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   createManagedDestination,
@@ -36,6 +37,7 @@ function root(): string {
 }
 
 const invalid = (detail: string): Error => new Error(`invalid: ${detail}`);
+const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
 
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
@@ -44,19 +46,19 @@ afterEach(() => {
 describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
   it('persists and reopens one canonical ROOT_IDENTITY_V1 without storing its path', () => {
     const path = root();
-    const identity = rootIdentityV1(path, invalid, 'darwin');
+    const identity = rootIdentityV1(path, invalid, hostPlatform);
 
     expect(identity).toEqual({
       schema: 'ROOT_IDENTITY_V1',
-      platform: 'darwin',
+      platform: hostPlatform,
       canonicalPathSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
       deviceIdDecimal: expect.stringMatching(/^[1-9][0-9]*$/u),
       inodeDecimal: expect.stringMatching(/^[1-9][0-9]*$/u),
     });
     expect(JSON.stringify(identity)).not.toContain(path);
-    expect(verifyRootIdentityV1(path, identity, invalid, 'darwin')).toEqual(identity);
-    expect(() => verifyRootIdentityV1(path, { ...identity, inodeDecimal: `0${identity.inodeDecimal}` }, invalid, 'darwin')).toThrow('fields are invalid');
-    expect(() => verifyRootIdentityV1(path, { ...identity, extra: true }, invalid, 'darwin')).toThrow('keys are not exact');
+    expect(verifyRootIdentityV1(path, identity, invalid, hostPlatform)).toEqual(identity);
+    expect(() => verifyRootIdentityV1(path, { ...identity, inodeDecimal: `0${identity.inodeDecimal}` }, invalid, hostPlatform)).toThrow('fields are invalid');
+    expect(() => verifyRootIdentityV1(path, { ...identity, extra: true }, invalid, hostPlatform)).toThrow('keys are not exact');
   });
 
   it('owns the cross-platform SAPILUME_ARTIFACT_PATH_V1 grammar and collision key', () => {
@@ -78,7 +80,13 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     writeFileSync(join(artifactRoot, 'core', 'main.mjs'), 'main', { mode: 0o600 });
     writeFileSync(join(artifactRoot, 'node'), 'node', { mode: 0o700 });
 
-    expect(walkArtifactFilesV1({ root: artifactRoot, invalid })).toEqual([
+    expect(
+      walkArtifactFilesV1({
+        root: artifactRoot,
+        invalid,
+        executablePaths: process.platform === 'win32' ? new Set(['node']) : undefined,
+      }),
+    ).toEqual([
       {
         path: 'core/main.mjs',
         bytes: 4,
@@ -98,15 +106,16 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
 
   it('publishes an owner-only directory atomically and never replaces a collision', () => {
     const parent = root();
+    const nativeParent = secureNativeFiles.ensureOwnerOnlyDirectory(parent);
     const parentIdentity = directoryIdentity(parent, invalid);
     const stagingPath = join(parent, 'generation.staging');
-    mkdirSync(stagingPath, { mode: 0o700 });
+    secureNativeFiles.createOwnerOnlyDirectory(parent, nativeParent.dev, nativeParent.ino, 'generation.staging');
     const staging = directoryIdentity(stagingPath, invalid);
     const destinationPath = join(parent, 'generation');
 
     expect(publishOwnerOnlyDirectory({ staging, destinationPath, parent: parentIdentity, invalid }).path).toBe(destinationPath);
     const secondStagingPath = join(parent, 'second.staging');
-    mkdirSync(secondStagingPath, { mode: 0o700 });
+    secureNativeFiles.createOwnerOnlyDirectory(parent, nativeParent.dev, nativeParent.ino, 'second.staging');
     expect(() =>
       publishOwnerOnlyDirectory({
         staging: directoryIdentity(secondStagingPath, invalid),
@@ -122,7 +131,7 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const previousUmask = process.umask(0o022);
     try {
       enforceOwnerOnlyUmask();
-      expect(process.umask()).toBe(0o077);
+      expect(process.umask()).toBe(process.platform === 'win32' ? 0 : 0o077);
     } finally {
       process.umask(previousUmask);
     }
@@ -132,7 +141,7 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const dataDir = root();
     const leaf = createPortableScratchLeaf(dataDir, randomUUID(), invalid);
 
-    expect(leaf.path).toMatch(/\.sapilume-portable-scratch\/[0-9a-f-]{36}$/u);
+    expect(leaf.path).toBe(join(dataDir, '.sapilume-portable-scratch', leaf.token));
     expect(leaf.identity.path).toBe(leaf.path);
     expect(() => createPortableScratchLeaf(dataDir, leaf.token, invalid)).toThrow('already exists');
   });
@@ -339,10 +348,17 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
       snapshot.finish();
       sidecar.finish();
 
-      expect(statSync(leaf.root.path).mode & 0o777).toBe(0o700);
-      expect(statSync(leaf.path).mode & 0o777).toBe(0o700);
-      expect(statSync(join(leaf.path, 'snapshot.sqlite')).mode & 0o777).toBe(0o600);
-      expect(statSync(join(leaf.path, 'snapshot.sqlite-wal')).mode & 0o777).toBe(0o600);
+      if (process.platform === 'win32') {
+        secureNativeFiles.assertWindowsOwnerOnlyPath(leaf.root.path, true);
+        secureNativeFiles.assertWindowsOwnerOnlyPath(leaf.path, true);
+        secureNativeFiles.assertWindowsOwnerOnlyPath(join(leaf.path, 'snapshot.sqlite'), false);
+        secureNativeFiles.assertWindowsOwnerOnlyPath(join(leaf.path, 'snapshot.sqlite-wal'), false);
+      } else {
+        expect(statSync(leaf.root.path).mode & 0o777).toBe(0o700);
+        expect(statSync(leaf.path).mode & 0o777).toBe(0o700);
+        expect(statSync(join(leaf.path, 'snapshot.sqlite')).mode & 0o777).toBe(0o600);
+        expect(statSync(join(leaf.path, 'snapshot.sqlite-wal')).mode & 0o777).toBe(0o600);
+      }
 
       cleanupPortableScratchLeaf({
         leaf,

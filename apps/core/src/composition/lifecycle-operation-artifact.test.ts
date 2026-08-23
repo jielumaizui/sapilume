@@ -14,6 +14,7 @@ import {
 } from './lifecycle-operation-artifact.js';
 
 const roots: string[] = [];
+const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
@@ -92,7 +93,7 @@ function fixture() {
     manifestPath,
     descriptor: {
       root,
-      rootIdentity: rootIdentityV1(root, Error, 'darwin'),
+      rootIdentity: rootIdentityV1(root, Error, hostPlatform),
       manifestPath,
       manifestBytes: Buffer.byteLength(manifest),
       manifestSha256: sha256(manifest),
@@ -111,17 +112,17 @@ describe('lifecycle operation artifact', () => {
       operationId,
       kind: 'INSTALL',
       operationsRoot,
-      platform: 'darwin',
+      platform: hostPlatform,
       entries,
     });
     expect(attestLifecycleOperationArtifact({ descriptor, operationId, kind: 'INSTALL', operationsRoot })).toHaveLength(3);
-    expect(discoverLifecycleOperationArtifact({ operationId, kind: 'INSTALL', operationsRoot, platform: 'darwin' })).toEqual(descriptor);
+    expect(discoverLifecycleOperationArtifact({ operationId, kind: 'INSTALL', operationsRoot, platform: hostPlatform })).toEqual(descriptor);
     expect(
       publishLifecycleOperationArtifact({
         operationId,
         kind: 'INSTALL',
         operationsRoot,
-        platform: 'darwin',
+        platform: hostPlatform,
         entries,
       }),
     ).toEqual(descriptor);
@@ -130,7 +131,7 @@ describe('lifecycle operation artifact', () => {
         operationId,
         kind: 'INSTALL',
         operationsRoot,
-        platform: 'darwin',
+        platform: hostPlatform,
         entries: installEntries(operationId, 'different'),
       }),
     ).toThrow(/different bytes/u);
@@ -177,7 +178,7 @@ describe('lifecycle operation artifact', () => {
         operationId,
         kind: 'INSTALL',
         operationsRoot: join(installationRoot, 'operations'),
-        platform: 'darwin',
+        platform: hostPlatform,
         entries: [
           {
             path: 'facts.scj1',

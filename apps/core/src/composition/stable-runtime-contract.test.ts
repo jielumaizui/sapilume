@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { stableRuntimeContract, StableRuntimeInvalid } from './stable-runtime-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths, StableRuntimeInvalid } from './stable-runtime-contract.js';
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 const node = { path: 'bin/node', bytes: 4, sha256: sha256('node'), modeClass: 'EXECUTABLE_0755' as const };
 const license = { path: 'LICENSE', bytes: 7, sha256: sha256('license'), modeClass: 'REGULAR_0644' as const };
 
 describe('stable runtime contract', () => {
+  it('owns the executable declaration for each supported platform grammar', () => {
+    expect([...stableRuntimeExecutablePaths('darwin')]).toEqual(['bin/node']);
+    expect([...stableRuntimeExecutablePaths('win32')]).toEqual(['node.exe']);
+  });
+
   it('binds the exact Node/platform/arch tree without an inventory sidecar', () => {
     const contract = stableRuntimeContract({
       nodeVersion: '24.19.0',

@@ -216,6 +216,70 @@ const MUTATIONS = [
     'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||\n      !verify_windows_scratch_directory_dacl',
   ],
   [
+    'Windows published-directory parent DACL read access omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+    'FILE_WRITE_DATA | READ_CONTROL',
+    'FILE_WRITE_DATA',
+  ],
+  [
+    'Windows create collision loses EEXIST normalization',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    '  if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) {\n' +
+      '    throw_error(env, "EEXIST", "EEXIST: already exists: " + path);\n' +
+      '    return;\n' +
+      '  }\n',
+    '',
+  ],
+  [
+    'development install loses executable declarations',
+    'apps/core/src/composition/development-install-artifacts.ts',
+    'sourceFiles(input.executableSourceRoot, developmentExecutablePaths())',
+    'sourceFiles(input.executableSourceRoot, new Set())',
+  ],
+  [
+    'stable launcher loses executable declarations',
+    'apps/core/src/composition/stable-launcher-attestation.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'package upgrade loses executable declarations',
+    'apps/core/src/composition/package-upgrade.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'package activation loses executable declarations',
+    'apps/core/src/composition/package-upgrade-activation.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'installed attestation loses executable declarations',
+    'apps/core/src/composition/installed-artifact-attestation.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'retained uninstall loses executable declarations',
+    'apps/core/src/composition/installation-lifecycle-retained-uninstall.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'lifecycle cleanup loses executable declarations',
+    'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
+    'executablePaths: developmentExecutablePaths()',
+    'executablePaths: new Set()',
+  ],
+  [
+    'foreign Node helper loses Windows executable suffix',
+    'scripts/node-toolchain-test-helper.mjs',
+    "process.platform === 'win32' ? 'node.exe' : 'node'",
+    "'node'",
+  ],
+  ['Windows owner-focused smoke denominator omitted', 'scripts/p2-windows-shared-preflight.mjs', "  'src/composition/fs-target-discipline.test.ts',\n", ''],
+  [
     'Windows staging-file flush access omitted',
     'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
     'FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES',

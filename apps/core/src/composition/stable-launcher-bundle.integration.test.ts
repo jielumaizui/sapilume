@@ -9,8 +9,8 @@ import { installationLifecycleStoreCodec } from './installation-lifecycle-store.
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
 const host = {
@@ -56,7 +56,7 @@ describe('bundled stable launcher', () => {
     const files = walkArtifactFilesV1({
       root: pair.executableRoot,
       invalid,
-      executablePaths: new Set(['core/main.mjs']),
+      executablePaths: developmentExecutablePaths(),
     });
     const contract = developmentExecutableContract({ platform: host.platform, arch: host.arch, files });
     return {
@@ -93,7 +93,11 @@ describe('bundled stable launcher', () => {
     copyFileSync(lockedNode, runtimeNode);
     chmodSync(runtimeNode, 0o700);
     writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
-    const files = walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: new Set(['bin/node']) });
+    const files = walkArtifactFilesV1({
+      root: runtimeRoot,
+      invalid,
+      executablePaths: stableRuntimeExecutablePaths(host.platform),
+    });
     const contract = stableRuntimeContract({ nodeVersion: '24.19.0', platform: host.platform, arch: host.arch, files });
     const stableRuntime = {
       root: runtimeRoot,

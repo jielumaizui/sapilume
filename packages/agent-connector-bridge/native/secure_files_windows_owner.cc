@@ -202,7 +202,8 @@ napi_value windows_publish_owner_only_directory(napi_env env, napi_callback_info
   std::wstring staging_leaf;
   std::wstring destination_leaf;
   if (!open_windows_parent(env, staging_path, &staging_parent, &staging_leaf) ||
-      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf, FILE_WRITE_DATA))
+      !open_windows_parent(env, destination_path, &destination_parent, &destination_leaf,
+                           FILE_WRITE_DATA | READ_CONTROL))
     return nullptr;
   WindowsFileSnapshot staging_parent_snapshot{};
   WindowsFileSnapshot destination_parent_snapshot{};

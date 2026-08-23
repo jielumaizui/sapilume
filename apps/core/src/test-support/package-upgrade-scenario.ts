@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { developmentExecutableContract } from '../composition/development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import { walkArtifactFilesV1 } from '../composition/artifact-tree.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton } from '../composition/installation-lifecycle-lock.js';
@@ -74,7 +74,11 @@ export function createPackageUpgradeScenario(
     previous.activePairBindingId,
   );
   chmodSync(join(previous.dataDir, 'sapilume.db'), 0o600);
-  const previousFiles = walkArtifactFilesV1({ root: previous.executableRoot, invalid });
+  const previousFiles = walkArtifactFilesV1({
+    root: previous.executableRoot,
+    invalid,
+    executablePaths: developmentExecutablePaths(),
+  });
   const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
   const previousEntrypointDigest = previousFiles.find(({ path }) => path === previous.entrypointRelative)?.sha256;
   if (previousEntrypointDigest === undefined) throw new Error('previous entrypoint is absent');

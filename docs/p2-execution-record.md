@@ -4,6 +4,18 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-23：`e559a95` Windows x64 实机诊断有界根修
+
+输入为桌面 `sapilume-e559a95-windows-x64-diagnosis-20260823(1).md` 及其 33 个 evidence 文件；从 evidence 根执行 `99-sha256-manifest.txt` 后全部 SHA-256 校验通过。报告绑定产品基线 `e559a9549c8fa5956edc6daadf085887680abdb5`，并在 Windows 10 x64 实机证明既有 `uv_open_osfhandle` descriptor owner 与 directory flush 行为矩阵 `28/28` 正确；shared preflight 仍被 owner-only directory publish、Windows executable mode 重建、create-collision errno 与 platform CLI helper 四类共同缺口阻断，不能把 native build 或 descriptor 探针通过冒充完整 preflight 通过。
+
+根修保持原 owner。`windows_publish_owner_only_directory` 的 held destination-parent handle 同时请求后续 DACL 复验所需的 `READ_CONTROL` 与最终 flush 所需的 `FILE_WRITE_DATA`，没有向中间祖先扩散写权限或放宽 DACL。Windows `ERROR_ALREADY_EXISTS/ERROR_FILE_EXISTS` 在唯一 native error owner 规范化为 `EEXIST`。development executable 与 stable runtime 的显式 executable path 由各自 contract 模块集中声明，development install、stable launcher、package upgrade、package activation、installed attestation、retained uninstall 与 lifecycle cleanup 的每个 inventory reconstruction consumer 都调用同一声明，不再从 Windows 无意义的 POSIX mode bit 推断。foreign Node test helper 在 Win32 使用 `node.exe`；没有恢复 `_open_osfhandle`、第二 close owner、fallback、retry 或 skip。
+
+Windows 测试形态同步按真实平台参数化：artifact walk 显式声明 executable，owner-only publish fixture 使用 native DACL owner，umask 与 mode 断言在 Win32 改验对应 no-op/DACL 合同，路径断言使用平台 path owner，lifecycle operation/root identity 不再硬编码 Darwin。shared preflight 新增 artifact materializer、filesystem discipline、installed attestation、lifecycle artifact 与 package activation 五个 owner-focused 文件；platform static gate锁定全部生产 consumer，mutation 分母由当前 `70/70` 扩为 `81/81`。
+
+本地锁定 Node `24.19.0` / pnpm `10.30.3` 下：全仓 build、strict typecheck、development executable `1/1`、Core Windows-owner focused `36/36`、bridge focused `29 passed / 1 Windows-only skipped`、platform CLI `17/17`、build contract `7/7`、source quality、standing `16/16`、platform static 与 `81/81` mutations 均通过；全局 adverse behavior `132` 个可执行测试文件、global mutations `236/236` 与最终 P1 global invariants 也通过。正式 `check:p2-platform-reliability` 聚合入口因当前调用没有显式 verified Node runtime/headers archives 而按合同拒绝，不能由上述分项结果代签。普通全仓测试两次都没有本批次 owner 失败，但均未取得完整绿灯：既有 `portable-restore-empty-target` 在文件并发下超过固定 5 秒预算，第二轮另有 Codex fixture `afterEach` 超过 10 秒；前者单文件 `6/6` 通过。没有用重跑、扩大 timeout、收缩 worker、跳过用例或修改无关 owner 伪造闭合。
+
+本批次仅形成未提交工作树修复和本地证据；没有 push、remote CI、物理 Windows 动作、当前用户 profile/Task Scheduler/Credential Manager、release 或 cutover。桌面报告的 Windows x64 实机证据仍只绑定原始 `e559a95`，新工作树必须形成 exact commit 后重新通过同一 x64 shared preflight，才可展开七个 x64 suites；至少一个 x64 物理机验收仍保持独立授权断点。
+
 ## 2026-08-23：macOS-real 与当前用户纵向验收前置根修
 
 在产品 `e559a9549c8fa5956edc6daadf085887680abdb5`、蓝图 `c2526466b761e283b1c1f35250728c9b77533f10` 的双仓 clean 基线上，当前用户只读预检确认旧安装仍由 `~/Library/LaunchAgents/com.sapilume.core.plist` 启动系统 Node `26.5.0` 和仓库 `apps/core/dist/main.js serve`；P2 lifecycle store 与 stable runtime descriptor 尚不存在。旧 `external-change-inventory.json` 只登记 Codex marketplace/plugin 与 Core service，而当前 production lifecycle registry 的目标分母是六个 Agent 的 14 项 native effects。原 baseline snapshot 错误地要求旧登记集合与目标 registry 等长同构，并且该拒绝发生在旧 service unload 后；原 `test:macos-real` runner 又在 opt-in 后随机生成临时 root/keychain/launchd label，无法在执行前报告并绑定精确对象。两者共同使真实验收不具备安全执行条件。

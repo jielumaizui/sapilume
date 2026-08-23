@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 
 export function withForeignNode(run) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'sapilume-node-toolchain-test-'));
-  const foreignNode = join(temporaryDirectory, 'node');
+  const foreignNode = join(temporaryDirectory, process.platform === 'win32' ? 'node.exe' : 'node');
   linkSync(process.execPath, foreignNode);
   try {
     return run(foreignNode);

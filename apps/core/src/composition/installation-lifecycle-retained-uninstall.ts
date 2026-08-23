@@ -6,7 +6,7 @@ import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { removeExternalAssets } from './external-asset-inventory.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
@@ -325,7 +325,7 @@ export class InstallationLifecycleRetainedUninstall {
     const executableInventory = developmentExecutableContract({
       platform: pair.platform,
       arch: pair.arch,
-      files: walkArtifactFilesV1({ root: pair.executableRoot, invalid }),
+      files: walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() }),
     }).inventoryBytes;
     const deletionPlan = buildLifecycleActionPlan('deletion-plan.scj1', [
       {

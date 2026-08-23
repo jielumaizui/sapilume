@@ -236,6 +236,16 @@ const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.t
 const buildReceipt = read('scripts/build-with-receipt.mjs');
 const developmentExecutableGeneration = read('scripts/build-development-executable-generation.mjs');
 const developmentExecutableGenerationTest = read('scripts/build-development-executable-generation.test.mjs');
+const developmentExecutableContractOwner = read('apps/core/src/composition/development-executable-contract.ts');
+const stableRuntimeContractOwner = read('apps/core/src/composition/stable-runtime-contract.ts');
+const developmentInstallArtifacts = read('apps/core/src/composition/development-install-artifacts.ts');
+const stableLauncherAttestation = read('apps/core/src/composition/stable-launcher-attestation.ts');
+const packageUpgrade = read('apps/core/src/composition/package-upgrade.ts');
+const packageUpgradeActivation = read('apps/core/src/composition/package-upgrade-activation.ts');
+const installedArtifactAttestation = read('apps/core/src/composition/installed-artifact-attestation.ts');
+const retainedUninstall = read('apps/core/src/composition/installation-lifecycle-retained-uninstall.ts');
+const lifecycleArtifactCleanup = read('apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts');
+const nodeToolchainTestHelper = read('scripts/node-toolchain-test-helper.mjs');
 const macosRealRunner = read('scripts/run-macos-real-tests.mjs');
 const macosRealScope = read('scripts/macos-real-scope.mjs');
 const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
@@ -400,8 +410,8 @@ requireCount(
 requireCount(
   nativeWindowsOwner,
   'open_windows_parent(env, destination_path, &destination_parent, &destination_leaf, FILE_WRITE_DATA)',
-  2,
-  'Windows publication flush denominator lacks destination-parent write access',
+  1,
+  'Windows regular-file publication flush lacks destination-parent write access',
 );
 requireCount(
   nativeWindowsOwner,
@@ -512,6 +522,32 @@ requireText(buildReceipt, 'relative(repositoryRoot, real)', 'build receipt conta
 if (buildReceipt.includes('startsWith(`${repositoryRoot}/`)')) fail('build receipt retains a POSIX-only separator check');
 if (developmentExecutableGeneration.includes('metadata.nlink !== 1n')) fail('development executable rejects pnpm hard-linked source artifacts');
 requireText(developmentExecutableGeneration, "new Set(['candidate/main.mjs', 'core/main.mjs'])", 'development executable modes lack an explicit owner');
+requireText(
+  nativeWindowsOwner,
+  'FILE_WRITE_DATA | READ_CONTROL',
+  'Windows owner-only directory publication cannot both attest and flush its held destination parent',
+);
+requireText(nativeWindowsSecurity, 'ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS', 'Windows create collisions are not normalized to EEXIST');
+requireText(developmentExecutableContractOwner, 'developmentExecutablePaths', 'development executable path declarations have no shared runtime owner');
+for (const path of ['candidate/main.mjs', 'core/main.mjs']) {
+  requireText(developmentExecutableContractOwner, path, `development executable declaration omits ${path}`);
+}
+for (const [source, name] of [
+  [developmentInstallArtifacts, 'development install artifacts'],
+  [stableLauncherAttestation, 'stable launcher attestation'],
+  [packageUpgrade, 'package upgrade'],
+  [packageUpgradeActivation, 'package upgrade activation'],
+  [installedArtifactAttestation, 'installed artifact attestation'],
+  [retainedUninstall, 'retained uninstall'],
+  [lifecycleArtifactCleanup, 'lifecycle artifact cleanup'],
+]) {
+  requireText(source, 'developmentExecutablePaths()', `${name} loses explicit executable declarations on Windows`);
+}
+requireText(stableRuntimeContractOwner, 'stableRuntimeExecutablePaths', 'stable runtime executable declaration has no shared owner');
+for (const source of [developmentInstallArtifacts, lifecycleArtifactCleanup]) {
+  requireText(source, 'stableRuntimeExecutablePaths(', 'stable runtime inventory loses its executable declaration on Windows');
+}
+requireText(nodeToolchainTestHelper, "process.platform === 'win32' ? 'node.exe' : 'node'", 'foreign Node test helper is not executable on Windows');
 requireText(developmentExecutableGeneration, 'before.sha256 !== after.sha256', 'development executable does not detect source mutation during copy');
 requireText(
   developmentExecutableGenerationTest,
@@ -559,10 +595,15 @@ for (const command of [
   "'src/core-client.test.ts'",
   "'src/windows-desktop.windows-ci.integration.test.ts'",
   "'src/adapters/sqlite/global-schema-current.test.ts'",
+  "'src/composition/artifact-materializer.test.ts'",
+  "'src/composition/fs-target-discipline.test.ts'",
+  "'src/composition/installed-artifact-attestation.test.ts'",
+  "'src/composition/lifecycle-operation-artifact.test.ts'",
   "'src/composition/portable-archive-format.test.ts'",
   "'src/composition/portable-archive-files.test.ts'",
   "'src/composition/installation-lifecycle-store.test.ts'",
   "'src/composition/package-format.test.ts'",
+  "'src/composition/package-upgrade-activation-adverse.test.ts'",
   "'src/composition/package-upgrade-store-contract.test.ts'",
   "'src/composition/doctor.test.ts'",
   "'src/support/diagnostic-registry.test.ts'",

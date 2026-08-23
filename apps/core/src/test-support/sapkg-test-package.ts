@@ -2,6 +2,7 @@ import { createHash, createPublicKey, generateKeyPairSync, sign, type KeyObject 
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { developmentExecutablePaths } from '../composition/development-executable-contract.js';
 import type { SapkgManifestV1 } from '../composition/package-format.js';
 
 export interface SapkgTestFile {
@@ -12,17 +13,20 @@ export interface SapkgTestFile {
 
 export function readSapkgTestFiles(root: string): readonly SapkgTestFile[] {
   const files: SapkgTestFile[] = [];
+  const executablePaths = developmentExecutablePaths();
   const walk = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) walk(path);
-      else if (entry.isFile())
+      else if (entry.isFile()) {
+        const relativePath = relative(root, path).split(sep).join('/');
         files.push({
-          path: relative(root, path).split(sep).join('/'),
+          path: relativePath,
           content: readFileSync(path),
-          modeClass: Number(lstatSync(path, { bigint: true }).mode & 0o777n) === 0o700 ? 'EXECUTABLE_0755' : 'REGULAR_0644',
+          modeClass:
+            executablePaths.has(relativePath) || Number(lstatSync(path, { bigint: true }).mode & 0o777n) === 0o700 ? 'EXECUTABLE_0755' : 'REGULAR_0644',
         });
-      else throw new Error('SAPKG test source contains an unsupported object');
+      } else throw new Error('SAPKG test source contains an unsupported object');
     }
   };
   walk(root);

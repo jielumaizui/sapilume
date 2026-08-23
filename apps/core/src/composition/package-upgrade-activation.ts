@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import {
   InstallationLifecyclePayloadV3Schema,
@@ -119,7 +119,7 @@ function currentExecutableInventory(pair: ActivePair): Buffer {
   const inventory = developmentExecutableContract({
     platform: pair.platform,
     arch: pair.arch,
-    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid }),
+    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() }),
   }).inventoryBytes;
   if (createHash('sha256').update(inventory).digest('hex') !== pair.executableInventoryDigest) {
     throw invalid('executable inventory does not match its pair');

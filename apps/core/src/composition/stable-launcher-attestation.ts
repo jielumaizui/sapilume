@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { basename, join } from 'node:path';
 import { walkArtifactFilesV1WithOpen } from './artifact-tree-base.js';
 import { parseArtifactPathV1, rootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 
@@ -129,7 +129,10 @@ export function attestStableLaunchArtifacts(input: {
   ) {
     throw invalid('Core entrypoint and UI root collide');
   }
-  const executableFiles = walkArtifactFilesV1WithOpen({ root: input.pair.executableRoot, invalid }, openBootstrapRegularFile);
+  const executableFiles = walkArtifactFilesV1WithOpen(
+    { root: input.pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() },
+    openBootstrapRegularFile,
+  );
   const executableContract = developmentExecutableContract({
     platform: input.pair.platform,
     arch: input.pair.arch,

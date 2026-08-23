@@ -13,6 +13,14 @@ export class StableRuntimeInvalid extends Error {
 
 const invalid = (detail: string): StableRuntimeInvalid => new StableRuntimeInvalid(detail);
 
+export function stableRuntimeEntrypoint(platform: 'darwin' | 'win32'): 'bin/node' | 'node.exe' {
+  return platform === 'darwin' ? 'bin/node' : 'node.exe';
+}
+
+export function stableRuntimeExecutablePaths(platform: 'darwin' | 'win32'): ReadonlySet<string> {
+  return new Set([stableRuntimeEntrypoint(platform)]);
+}
+
 export function stableRuntimeContract(input: {
   readonly nodeVersion: string;
   readonly platform: 'darwin' | 'win32';
@@ -46,7 +54,7 @@ export function stableRuntimeContract(input: {
     totalBytes += file.bytes;
     if (totalBytes > 4 * 1024 ** 3) throw invalid('runtime tree exceeds its aggregate byte bound');
   }
-  const entrypointRelative = input.platform === 'darwin' ? 'bin/node' : 'node.exe';
+  const entrypointRelative = stableRuntimeEntrypoint(input.platform);
   if (files.find(({ path }) => path === entrypointRelative)?.modeClass !== 'EXECUTABLE_0755') {
     throw invalid('runtime entrypoint is missing or not executable');
   }

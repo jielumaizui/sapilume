@@ -22,7 +22,7 @@ import { directoryIdentity, rootIdentityV1 } from './fs-target-discipline.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
 import { publishLifecycleOperationArtifact, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
 import { abortPackageUpgradeBeforeActivation, markPackageUpgradeRepairRequired } from './package-upgrade-activation.js';
 
@@ -302,7 +302,11 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   const previousInventoryBytes = developmentExecutableContract({
     platform: previousPair.platform,
     arch: previousPair.arch,
-    files: walkArtifactFilesV1({ root: previousPair.executableRoot, invalid }),
+    files: walkArtifactFilesV1({
+      root: previousPair.executableRoot,
+      invalid,
+      executablePaths: developmentExecutablePaths(),
+    }),
   }).inventoryBytes;
   const previousExecutableInventoryRef = {
     path: 'executable-inventory.scj1' as const,

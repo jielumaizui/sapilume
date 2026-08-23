@@ -17,6 +17,10 @@ void throw_windows_error(napi_env env, const char* code, const std::string& path
     throw_error(env, "ENOENT", "ENOENT: " + path);
     return;
   }
+  if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) {
+    throw_error(env, "EEXIST", "EEXIST: already exists: " + path);
+    return;
+  }
   throw_error(env, code, std::string(code) + ": " + path + " (Windows error " + std::to_string(error) + ")");
 }
 

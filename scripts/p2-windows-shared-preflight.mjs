@@ -14,12 +14,17 @@ const BRIDGE_TESTS = [
 
 const CORE_SMOKE_TESTS = [
   'src/adapters/sqlite/global-schema-current.test.ts',
+  'src/composition/artifact-materializer.test.ts',
   'src/composition/development-executable-contract.test.ts',
+  'src/composition/fs-target-discipline.test.ts',
+  'src/composition/installed-artifact-attestation.test.ts',
+  'src/composition/lifecycle-operation-artifact.test.ts',
   'src/composition/stable-launcher-bundle.integration.test.ts',
   'src/composition/portable-archive-format.test.ts',
   'src/composition/portable-archive-files.test.ts',
   'src/composition/installation-lifecycle-store.test.ts',
   'src/composition/package-format.test.ts',
+  'src/composition/package-upgrade-activation-adverse.test.ts',
   'src/composition/package-upgrade-store-contract.test.ts',
   'src/composition/doctor.test.ts',
   'src/support/diagnostic-registry.test.ts',
