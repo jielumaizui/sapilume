@@ -68,11 +68,41 @@ export class LifecycleExternalEffectRegistry {
     return Object.freeze(result);
   }
 
+  async planSubset(kinds: readonly LifecycleExternalEffect['kind'][], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
+    const requested = new Set(kinds);
+    if (requested.size !== kinds.length) throw invalid('observed effect subset contains a duplicate kind');
+    const owners = this.owners.filter(({ kind }) => requested.has(kind));
+    if (owners.length !== requested.size) throw invalid('observed effect subset has no canonical native owner');
+    const result: LifecycleExternalEffect[] = [];
+    for (const owner of owners) {
+      const effect = await owner.plan(context);
+      validate(effect, owner.kind);
+      result.push(Object.freeze({ ...effect }));
+    }
+    return Object.freeze(result);
+  }
+
   async apply(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
     if (planned.length !== this.owners.length) throw invalid('planned effect denominator differs from the registry');
     for (let index = 0; index < this.owners.length; index += 1) {
       const owner = this.owners[index]!;
       const expected = planned[index]!;
+      validate(expected, owner.kind);
+      await owner.apply(expected, context);
+      const observed = await owner.query(expected.objectRef, context);
+      if (observed === null || !same(observed, expected)) throw invalid(`${owner.kind} did not attest after apply`);
+    }
+    return planned;
+  }
+
+  async applySubset(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
+    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
+    const seen = new Set<LifecycleExternalEffect['kind']>();
+    for (const expected of planned) {
+      if (seen.has(expected.kind)) throw invalid('planned effect subset contains a duplicate kind');
+      seen.add(expected.kind);
+      const owner = owners.get(expected.kind);
+      if (owner === undefined) throw invalid(`missing native owner for ${expected.kind}`);
       validate(expected, owner.kind);
       await owner.apply(expected, context);
       const observed = await owner.query(expected.objectRef, context);
@@ -87,6 +117,22 @@ export class LifecycleExternalEffectRegistry {
     for (let index = 0; index < this.owners.length; index += 1) {
       const owner = this.owners[index]!;
       const effect = expected[index]!;
+      validate(effect, owner.kind);
+      const observed = await owner.query(effect.objectRef, context);
+      if (observed === null || !same(observed, effect)) complete = false;
+    }
+    return complete;
+  }
+
+  async querySubset(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<boolean> {
+    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
+    const seen = new Set<LifecycleExternalEffect['kind']>();
+    let complete = true;
+    for (const effect of expected) {
+      if (seen.has(effect.kind)) throw invalid('expected effect subset contains a duplicate kind');
+      seen.add(effect.kind);
+      const owner = owners.get(effect.kind);
+      if (owner === undefined) throw invalid(`missing native owner for ${effect.kind}`);
       validate(effect, owner.kind);
       const observed = await owner.query(effect.objectRef, context);
       if (observed === null || !same(observed, effect)) complete = false;

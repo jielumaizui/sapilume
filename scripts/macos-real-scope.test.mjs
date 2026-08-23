@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { authorizeMacosRealExecution, buildMacosRealPlan } from './macos-real-scope.mjs';
+
+const input = {
+  platform: 'darwin',
+  uid: 501,
+  repositoryRoot: '/opt/sapilume',
+  nodeExecutable: '/opt/node/bin/node',
+  pnpmEntrypoint: '/opt/pnpm/bin/pnpm.cjs',
+  temporaryParent: tmpdir(),
+  tempRoot: join(tmpdir(), 'sapilume-macos-real-e559a954'),
+  launchdLabel: 'com.sapilume.core.test.e559a954',
+};
+
+test('binds every macOS-real object and child executable to one deterministic plan digest', () => {
+  const first = buildMacosRealPlan(input);
+  const second = buildMacosRealPlan(input);
+  assert.deepEqual(second, first);
+  assert.match(first.planDigest, /^sha256:[0-9a-f]{64}$/u);
+  assert.equal(first.keychainPath, join(input.tempRoot, 'isolated-test.keychain-db'));
+  assert.equal(first.plistPath, join(input.tempRoot, 'Library', 'LaunchAgents', `${input.launchdLabel}.plist`));
+  assert.equal(first.launchdTarget, `gui/${input.uid}/${input.launchdLabel}`);
+  assert.deepEqual(first.childProcess, {
+    executable: input.nodeExecutable,
+    arguments: [input.pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
+  });
+});
+
+test('requires the exact reviewed plan digest and opt-in at execution time', () => {
+  const plan = buildMacosRealPlan(input);
+  assert.throws(() => authorizeMacosRealExecution(plan, undefined, {}), /explicit opt-in/u);
+  assert.throws(() => authorizeMacosRealExecution(plan, `sha256:${'0'.repeat(64)}`, { SAPILUME_ALLOW_MACOS_REAL_TESTS: '1' }), /digest differs/u);
+  assert.doesNotThrow(() =>
+    authorizeMacosRealExecution(plan, plan.planDigest, {
+      SAPILUME_ALLOW_MACOS_REAL_TESTS: '1',
+    }),
+  );
+});
+
+test('rejects a broad temporary root or a production launchd label', () => {
+  assert.throws(() => buildMacosRealPlan({ ...input, tempRoot: tmpdir() }), /dedicated leaf/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, launchdLabel: 'com.sapilume.core' }), /test namespace/u);
+});

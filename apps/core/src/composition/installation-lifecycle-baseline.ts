@@ -131,6 +131,9 @@ export class InstallationLifecycleBaselineEngine {
     const legacyCoreLock = acquireCoreInstanceLock(this.layout.dataDir);
     const legacyInstallerLock = acquireInstallerOperationLock(this.layout.dataDir);
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
+    let failed = false;
+    let primaryFailure: unknown;
+    let externalMutationStarted = false;
     try {
       const snapshot = classifyLegacyInstallationRoot(this.layout.dataDir, {
         permitOwnedLifecycleRoots: existing !== null,
@@ -282,9 +285,6 @@ export class InstallationLifecycleBaselineEngine {
           existingOperation === undefined || ['PREPARING', 'STORE_PREPARED', 'DB_BOUND'].includes(existingOperation?.phasePayload.phase ?? ''),
       });
       const newEffects = await this.dependencies.managedExternalEffects.plan(context);
-      if (oldEffects.length !== newEffects.length || oldEffects.some((effect, index) => effect.kind !== newEffects[index]?.kind)) {
-        throw invalid('legacy and managed external-effect denominators differ');
-      }
       if (
         current.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT' &&
         current.coordinatorPayload.currentOperation.phasePayload.phase === 'PREPARING'
@@ -386,8 +386,9 @@ export class InstallationLifecycleBaselineEngine {
         throw invalid('durable baseline artifact differs from the exact recovery denominator');
       }
       if (phase === 'SERVICE_SWITCH_INTENT') {
+        externalMutationStarted = true;
         await this.dependencies.legacyExternalEffects.remove(oldEffects, context);
-        if (await this.dependencies.legacyExternalEffects.query(oldEffects, context)) {
+        if (await this.dependencies.legacyExternalEffects.querySubset(oldEffects, context)) {
           throw invalid('legacy external effects remained after managed rewrite');
         }
         await this.dependencies.managedExternalEffects.apply(newEffects, context);
@@ -399,7 +400,7 @@ export class InstallationLifecycleBaselineEngine {
           }));
         }
       } else if (
-        (await this.dependencies.legacyExternalEffects.query(oldEffects, context)) ||
+        (await this.dependencies.legacyExternalEffects.querySubset(oldEffects, context)) ||
         !(await this.dependencies.managedExternalEffects.query(newEffects, context))
       ) {
         throw invalid('external effects differ from the switched baseline state');
@@ -485,10 +486,21 @@ export class InstallationLifecycleBaselineEngine {
       controlLock.release();
       controlLock = null;
       await this.dependencies.launcher.kickstart();
+    } catch (error) {
+      failed = true;
+      primaryFailure = error;
+      throw error;
     } finally {
       if (controlLock?.isHeld()) controlLock.release();
       if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
       if (legacyCoreLock.isHeld()) legacyCoreLock.release();
+      if (failed && !externalMutationStarted && this.dependencies.launcher.readInstalledDefinition() === oldDefinition) {
+        try {
+          await this.dependencies.launcher.kickstart();
+        } catch (restartFailure) {
+          throw new AggregateError([primaryFailure, restartFailure], 'baseline pre-switch failure could not restart the exact legacy service');
+        }
+      }
     }
   }
 
@@ -607,7 +619,7 @@ export class InstallationLifecycleBaselineEngine {
         const newEffects = effects('REGISTER');
         const oldEffects = effects('UNREGISTER');
         await this.dependencies.managedExternalEffects.remove(newEffects, context);
-        await this.dependencies.legacyExternalEffects.apply(oldEffects, context);
+        await this.dependencies.legacyExternalEffects.applySubset(oldEffects, context);
 
         const identityActions = actions.filter(({ ownerKind }) => ownerKind === 'IDENTITY');
         const restoreIdentity = (path: string): void => {

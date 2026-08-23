@@ -58,12 +58,15 @@ export async function snapshotLegacyExternalEffects(input: {
   if (serviceEntries.length !== 1 || serviceEntries[0]!.kind !== input.serviceEntry.kind || serviceEntries[0]!.objectRef !== input.serviceEntry.objectRef)
     throw invalid('legacy service journal entry differs');
   const effects = entries.filter(({ kind }) => kind !== 'core-launch-agent' && kind !== 'core-windows-task');
-  const planned = await input.registry.plan(input.context);
+  const planned = await input.registry.planSubset(
+    effects.map(({ kind }) => kind as LifecycleExternalEffect['kind']),
+    input.context,
+  );
   const byKind = new Map(effects.map((entry) => [entry.kind, entry.objectRef]));
   if (planned.length !== effects.length || planned.some((effect) => byKind.get(effect.kind) !== effect.objectRef)) {
     throw invalid('legacy journal denominator differs from canonical native owners');
   }
-  if (input.requireCurrentState !== false && !(await input.registry.query(planned, input.context))) {
+  if (input.requireCurrentState !== false && !(await input.registry.querySubset(planned, input.context))) {
     throw invalid('one or more journaled legacy effects do not match native state');
   }
   return planned;

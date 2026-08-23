@@ -4,6 +4,16 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-23：macOS-real 与当前用户纵向验收前置根修
+
+在产品 `e559a9549c8fa5956edc6daadf085887680abdb5`、蓝图 `c2526466b761e283b1c1f35250728c9b77533f10` 的双仓 clean 基线上，当前用户只读预检确认旧安装仍由 `~/Library/LaunchAgents/com.sapilume.core.plist` 启动系统 Node `26.5.0` 和仓库 `apps/core/dist/main.js serve`；P2 lifecycle store 与 stable runtime descriptor 尚不存在。旧 `external-change-inventory.json` 只登记 Codex marketplace/plugin 与 Core service，而当前 production lifecycle registry 的目标分母是六个 Agent 的 14 项 native effects。原 baseline snapshot 错误地要求旧登记集合与目标 registry 等长同构，并且该拒绝发生在旧 service unload 后；原 `test:macos-real` runner 又在 opt-in 后随机生成临时 root/keychain/launchd label，无法在执行前报告并绑定精确对象。两者共同使真实验收不具备安全执行条件。
+
+根修保持原 owner：`LifecycleExternalEffectRegistry` 新增严格 subset plan/query/apply seam，只允许旧 inventory 实际登记且仍由 canonical native owner 支持的 kind；baseline artifact 继续分别冻结 old subset 与完整 new set，切换按 old remove → new full apply，硬崩 rollback 按 new full remove → old subset apply。baseline 在任何 external effect mutation 前失败时，只在已安装 definition 仍逐字等于旧 definition 的条件下恢复旧 service；一旦外部 mutation 已开始则保持 fail-closed，不猜测恢复。回归覆盖旧 1 项 → 目标 2 项的扩展、硬崩精确回退和 pre-switch 拒绝后旧 service 恢复；真实当前六 Agent 分母仍由 production 14-owner registry 与后续当前用户验收证明。
+
+macOS-real runner 不再拥有随机对象。唯一 `SAPILUME_MACOS_REAL_PLAN_V1` 由调用方预声明的 dedicated temp leaf 与 test-only launchd label确定，冻结 Node/pnpm child executable、keychain、plist、logs、launchd target并生成 SHA-256 plan digest；`execute` 必须同时取得显式 opt-in与逐字匹配的 reviewed digest，临时 root 使用 exclusive create，cleanup 前重验 root dev/ino，child 只执行 plan 内锁定的 Node/pnpm。普通 build-contract test、platform static gate 与四个新 mutation 分别锁定 digest authorization、exclusive root、exact child 和测试分母。
+
+本批次锁定 Node `24.19.0` / pnpm `10.30.3` 下：build-contract `7/7`、strict typecheck PASS、baseline/registry 聚焦 `20/20`、`test:p2-lifecycle` `8 files / 40 tests` PASS、platform reliability `30/30` tests、static PASS、`70/70` mutations killed。普通全仓测试完整退出 `0`：Core `1274 passed / 11 skipped`、Control Center `166/166`，其余 connector workspace 全部通过；standing `16/16`、P1 global invariants 与 `236/236` mutations 也完整通过。该证据只证明验收前置代码候选；尚未运行 `macOS-real`，尚未读取 Keychain secret/Agent真实内容，也未修改当前用户 Agent profile、LaunchAgent、Keychain、安装根或生命周期状态。必须先形成新的产品 exact SHA，再生成绑定该 SHA 的 plan 与当前用户迁移对象清单，并取得下一次明确授权后才可执行。
+
 ## 2026-08-23：Windows 支持收敛为 x64-only 与 remote 第七轮根因
 
 用户明确裁决 Windows ARM64 从未是预期支持目标，不得因极小用户面继续阻断 Sapilume 发布链路。当前支持合同因此收敛为 Windows x64 唯一 `FORMAL_SUPPORT` 目标、Windows ARM64 `NOT_SUPPORTED`；未来 remote 分母从 2 个 shared preflight + 7 个 x64 suites 的 9 cells 改为 1 个 x64 shared preflight + 7 个 x64 suites 的 8 cells。产品删除 active workflow 的 `windows-11-arm` 矩阵、Windows ARM64 Node runtime/`node.lib` 下载合同、runner architecture 映射与 receipt 接受路径；stable runtime 和 development executable 也在进入不受支持依赖前显式拒绝 win32-arm64。历史 ARM64 run、日志、receipt 与 artifact 继续作为当时失败事实保留，不改写、不删除，也不再进入候选绿色分母。

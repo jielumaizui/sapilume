@@ -158,6 +158,20 @@ const MUTATIONS = [
     'npm_config_node_gyp: nodeGypNpmConfigPath(process.platform, nodeGypShimPath, nodeGypEntrypoint)',
     'npm_config_node_gyp: nodeGypShimPath',
   ],
+  ['macOS-real plan authorization omitted', 'scripts/run-macos-real-tests.mjs', '  authorizeMacosRealExecution(plan, command.digest, process.env);\n', ''],
+  [
+    'macOS-real root loses exclusive creation',
+    'scripts/run-macos-real-tests.mjs',
+    'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })',
+    'mkdirSync(plan.tempRoot, { recursive: true, mode: 0o700 })',
+  ],
+  [
+    'macOS-real child bypasses reviewed executable',
+    'scripts/run-macos-real-tests.mjs',
+    'child = spawn(plan.childProcess.executable, plan.childProcess.arguments',
+    "child = spawn('pnpm', plan.childProcess.arguments",
+  ],
+  ['macOS-real contract test omitted', 'package.json', ' scripts/macos-real-scope.test.mjs', ''],
   [
     'descendant pnpm resolver omitted',
     'scripts/run-locked-pnpm.mjs',

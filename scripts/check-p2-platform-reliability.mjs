@@ -236,7 +236,24 @@ const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.t
 const buildReceipt = read('scripts/build-with-receipt.mjs');
 const developmentExecutableGeneration = read('scripts/build-development-executable-generation.mjs');
 const developmentExecutableGenerationTest = read('scripts/build-development-executable-generation.test.mjs');
+const macosRealRunner = read('scripts/run-macos-real-tests.mjs');
+const macosRealScope = read('scripts/macos-real-scope.mjs');
 const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
+requireText(
+  packageJson.scripts['test:build-contract'],
+  'scripts/macos-real-scope.test.mjs',
+  'macOS-real plan contract test is outside the ordinary test denominator',
+);
+requireText(macosRealScope, "schema: 'SAPILUME_MACOS_REAL_PLAN_V1'", 'macOS-real exact plan schema is absent');
+requireText(macosRealScope, 'const planDigest = `sha256:', 'macOS-real plan is not bound to an exact digest');
+requireText(macosRealRunner, 'authorizeMacosRealExecution(plan, command.digest, process.env)', 'macOS-real execution bypasses reviewed plan authorization');
+requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');
+requireText(
+  macosRealRunner,
+  'child = spawn(plan.childProcess.executable, plan.childProcess.arguments',
+  'macOS-real child process differs from the reviewed plan',
+);
+if (/randomUUID|mkdtempSync/u.test(macosRealRunner)) fail('macOS-real runner still chooses post-authorization random objects');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint)', 'descendant pnpm scripts bypass the published resolver');

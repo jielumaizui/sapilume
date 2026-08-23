@@ -15,7 +15,7 @@ import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from './paths.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect } from './lifecycle-external-effects.js';
+import { LifecycleExternalEffectRegistry, type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner } from './lifecycle-external-effects.js';
 import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
@@ -48,6 +48,35 @@ class CrashMatrixLifecycleEffectOwner extends FailingLifecycleEffectOwner {
     this.queries += 1;
     if (this.queries === 3) return Promise.resolve(null);
     return super.query(objectRef);
+  }
+}
+
+class SecondaryLifecycleEffectOwner implements LifecycleExternalEffectNativeOwner {
+  readonly kind = 'claude-code-hooks' as const;
+  private current: LifecycleExternalEffect | null = null;
+
+  constructor(private readonly objectRef = '/managed/claude/settings.json') {}
+
+  plan(): Promise<LifecycleExternalEffect> {
+    return Promise.resolve({
+      kind: this.kind,
+      objectRef: this.objectRef,
+      definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
+    });
+  }
+
+  apply(expected: LifecycleExternalEffect): Promise<void> {
+    this.current = expected;
+    return Promise.resolve();
+  }
+
+  query(objectRef: string): Promise<LifecycleExternalEffect | null> {
+    return Promise.resolve(this.current?.objectRef === objectRef ? this.current : null);
+  }
+
+  remove(): Promise<void> {
+    this.current = null;
+    return Promise.resolve();
   }
 }
 
@@ -177,6 +206,70 @@ describe('installation lifecycle coordinator', () => {
     expect(await effect.query('/isolated/codex/plugin')).toBeNull();
   });
 
+  it('restarts the exact legacy service when a pre-switch baseline check fails after unload', async () => {
+    const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-baseline-preflight-'));
+    roots.push(container);
+    const root = join(container, 'data');
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const layout = resolveInstallLayout({ HOME: join(container, 'home') }, root);
+    const installationId = randomUUID();
+    const database = openDatabase(join(root, 'sapilume.db'), 5_000);
+    try {
+      runMigrations(database, defaultMigrationsDir);
+      database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43119, 1)', installationId);
+    } finally {
+      database.close();
+    }
+    chmodSync(join(root, 'sapilume.db'), 0o600);
+    const account = legacyBootstrapCredentialAccount(realpathSync.native(root));
+    const refs = [
+      { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
+      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
+    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
+    writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs }), {
+      mode: 0o600,
+    });
+    const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+    const legacyDescriptor = {
+      programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
+      environment: {},
+      stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
+      stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
+    };
+    service.seedInstalled(legacyDescriptor);
+    const legacyEffect = new TestLifecycleEffectOwner('/legacy/codex/plugin');
+    await legacyEffect.seed();
+    writeFileSync(
+      join(root, 'external-change-inventory.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: 1,
+        entries: [
+          { kind: 'codex-plugin', objectRef: '/foreign/codex/plugin', action: 'installed', revertAction: 'remove' },
+          { kind: 'core-launch-agent', objectRef: service.definitionPath, action: 'installed', revertAction: 'remove' },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+    const credentials = new InMemorySecureCredentialStore();
+    await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service,
+      credentials,
+      materializer: materializer(layout),
+      legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
+      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner('/managed/codex/plugin')]),
+      migrationsDir: defaultMigrationsDir,
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
+    });
+
+    await expect(coordinator.adoptLegacy()).rejects.toThrow('legacy journal denominator differs from canonical native owners');
+    expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
+    expect(await service.isLoaded()).toBe(true);
+  });
+
   it('restores the exact legacy owners after an unacknowledged baseline target hard crash', async () => {
     const container = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-baseline-rollback-'));
     roots.push(container);
@@ -221,12 +314,13 @@ describe('installation lifecycle coordinator', () => {
     const credentials = new InMemorySecureCredentialStore();
     await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
     const managedEffect = new TestLifecycleEffectOwner('/managed/codex/plugin');
+    const secondaryManagedEffect = new SecondaryLifecycleEffectOwner();
     const coordinator = new InstallationLifecycleCoordinator(layout, {
       launcher: service,
       credentials,
       materializer: materializer(layout),
       legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
-      externalEffects: new LifecycleExternalEffectRegistry([managedEffect]),
+      externalEffects: new LifecycleExternalEffectRegistry([managedEffect, secondaryManagedEffect]),
       migrationsDir: defaultMigrationsDir,
       controlCenterPort: 43119,
       terminalTimeoutMs: 50,
@@ -242,6 +336,7 @@ describe('installation lifecycle coordinator', () => {
     expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
     expect(await legacyEffect.query('/legacy/codex/plugin')).not.toBeNull();
     expect(await managedEffect.query('/managed/codex/plugin')).toBeNull();
+    expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).toBeNull();
     expect(readFileSync(join(root, 'installation.identity.json'), 'utf8')).toBe(identity);
     expect(readFileSync(join(root, 'external-change-inventory.json'), 'utf8')).toBe(inventory);
     expect(existsSync(layout.managedOutputRoot)).toBe(false);
@@ -402,12 +497,13 @@ describe('installation lifecycle coordinator', () => {
     const credentials = new InMemorySecureCredentialStore();
     await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
     const managedEffect = new CrashMatrixLifecycleEffectOwner('/managed/codex/plugin');
+    const secondaryManagedEffect = new SecondaryLifecycleEffectOwner();
     const coordinator = new InstallationLifecycleCoordinator(layout, {
       launcher: service,
       credentials,
       materializer: materializer(layout),
       legacyExternalEffects: new LifecycleExternalEffectRegistry([legacyEffect]),
-      externalEffects: new LifecycleExternalEffectRegistry([managedEffect]),
+      externalEffects: new LifecycleExternalEffectRegistry([managedEffect, secondaryManagedEffect]),
       migrationsDir: defaultMigrationsDir,
       controlCenterPort: 43119,
       terminalTimeoutMs: 2_000,
@@ -440,6 +536,7 @@ describe('installation lifecycle coordinator', () => {
     expect(existsSync(join(root, 'external-change-inventory.json'))).toBe(false);
     expect(await legacyEffect.query('/legacy/codex/plugin')).toBeNull();
     expect(await managedEffect.query('/managed/codex/plugin')).not.toBeNull();
+    expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).not.toBeNull();
   });
 
   it('durably binds the one artifact before the first external effect mutation', async () => {

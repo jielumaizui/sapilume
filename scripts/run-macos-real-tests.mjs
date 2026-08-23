@@ -1,69 +1,96 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
-const authorizationVariable = 'SAPILUME_ALLOW_MACOS_REAL_TESTS';
-if (process.platform !== 'darwin') {
-  throw new Error('test:macos-real is supported only on macOS');
-}
-if (process.env[authorizationVariable] !== '1') {
-  throw new Error(`real macOS integration is opt-in; review its Keychain/launchd scope, then rerun with ${authorizationVariable}=1`);
+import { authorizeMacosRealExecution, buildMacosRealPlan } from './macos-real-scope.mjs';
+
+function requiredEnvironment(name) {
+  const value = process.env[name];
+  if (typeof value !== 'string' || value.length < 1) throw new Error(`MACOS_REAL_SCOPE_INVALID: ${name} is required`);
+  return value;
 }
 
+function parseCommand(argumentsList) {
+  const normalized = argumentsList[0] === '--' ? argumentsList.slice(1) : argumentsList;
+  if (normalized.length === 1 && normalized[0] === 'plan') return { command: 'plan', digest: null };
+  if (normalized.length === 3 && normalized[0] === 'execute' && normalized[1] === '--plan-digest') {
+    return { command: 'execute', digest: normalized[2] };
+  }
+  throw new Error('MACOS_REAL_SCOPE_INVALID: usage: plan | execute --plan-digest <sha256:...>');
+}
+
+const command = parseCommand(process.argv.slice(2));
 const uid = process.getuid?.() ?? 501;
-const runId = `${Date.now().toString(36)}${randomUUID().slice(0, 8)}`.toLowerCase();
-const tempPrefix = 'sapilume-macos-real-';
-const tempRoot = mkdtempSync(join(tmpdir(), tempPrefix));
-const keychainPath = join(tempRoot, 'isolated-test.keychain-db');
-const launchdLabel = `com.sapilume.core.test.${runId}`;
-const launchdTarget = `gui/${uid}/${launchdLabel}`;
+const plan = buildMacosRealPlan({
+  platform: process.platform,
+  uid,
+  repositoryRoot: resolve(import.meta.dirname, '..'),
+  nodeExecutable: process.execPath,
+  pnpmEntrypoint: requiredEnvironment('npm_execpath'),
+  temporaryParent: tmpdir(),
+  tempRoot: requiredEnvironment('SAPILUME_MACOS_REAL_TEMP_ROOT'),
+  launchdLabel: requiredEnvironment('SAPILUME_MACOS_REAL_LAUNCHD_LABEL'),
+});
 
-function cleanup() {
-  spawnSync('launchctl', ['bootout', launchdTarget], { stdio: 'ignore' });
-  spawnSync('/usr/bin/security', ['delete-keychain', keychainPath], { stdio: 'ignore' });
-  rmSync(tempRoot, { recursive: true, force: true });
-}
+if (command.command === 'plan') {
+  process.stdout.write(`${JSON.stringify(plan)}\n`);
+} else {
+  authorizeMacosRealExecution(plan, command.digest, process.env);
+  mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 });
+  const ownedRoot = lstatSync(plan.tempRoot, { bigint: true });
+  if (!ownedRoot.isDirectory() || ownedRoot.isSymbolicLink() || ownedRoot.nlink < 2n) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: newly created temporary root is not one owned directory');
+  }
 
-console.log('Authorized real macOS integration scope:');
-console.log(`- dedicated temporary Keychain: ${keychainPath}`);
-console.log(`- launchd domain and exact label: ${launchdTarget}`);
-console.log(`- temporary plist, process and logs: ${tempRoot}`);
-console.log('- login Keychain, production labels and current Sapilume data are not targets');
+  function cleanup() {
+    spawnSync('launchctl', ['bootout', plan.launchdTarget], { stdio: 'ignore' });
+    spawnSync('/usr/bin/security', ['delete-keychain', plan.keychainPath], { stdio: 'ignore' });
+    try {
+      const current = lstatSync(plan.tempRoot, { bigint: true });
+      if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== ownedRoot.dev || current.ino !== ownedRoot.ino) {
+        throw new Error('temporary root identity drifted; refusing recursive cleanup');
+      }
+      rmSync(plan.tempRoot, { recursive: true, force: false });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+      throw error;
+    }
+  }
 
-let child;
-const signalHandlers = new Map([
-  ['SIGINT', 130],
-  ['SIGTERM', 143],
-]);
-for (const [signal, exitCode] of signalHandlers) {
-  process.once(signal, () => {
-    child?.kill(signal);
-    cleanup();
-    process.exit(exitCode);
-  });
-}
+  process.stdout.write(`Executing authorized macOS-real plan ${plan.planDigest}\n`);
+  process.stdout.write(`${JSON.stringify(plan)}\n`);
 
-try {
-  child = spawn('pnpm', ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'], {
-    cwd: resolve(import.meta.dirname, '..'),
-    env: {
-      ...process.env,
-      SAPILUME_MACOS_REAL_TESTS: '1',
-      SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,
-      SAPILUME_MACOS_REAL_KEYCHAIN: keychainPath,
-      SAPILUME_MACOS_REAL_LAUNCHD_LABEL: launchdLabel,
-    },
-    stdio: 'inherit',
-  });
-  const exitCode = await new Promise((resolveExit, rejectExit) => {
-    child.once('error', rejectExit);
-    child.once('exit', (code, signal) => {
-      resolveExit(code ?? (signal === null ? 1 : 128));
+  let child;
+  for (const [signal, exitCode] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ]) {
+    process.once(signal, () => {
+      child?.kill(signal);
+      cleanup();
+      process.exit(exitCode);
     });
-  });
-  if (exitCode !== 0) process.exitCode = exitCode;
-} finally {
-  cleanup();
+  }
+
+  try {
+    child = spawn(plan.childProcess.executable, plan.childProcess.arguments, {
+      cwd: plan.repositoryRoot,
+      env: {
+        ...process.env,
+        SAPILUME_MACOS_REAL_TESTS: '1',
+        SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
+        SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
+        SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
+      },
+      stdio: 'inherit',
+    });
+    const exitCode = await new Promise((resolveExit, rejectExit) => {
+      child.once('error', rejectExit);
+      child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
+    });
+    if (exitCode !== 0) process.exitCode = exitCode;
+  } finally {
+    cleanup();
+  }
 }
