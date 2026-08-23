@@ -174,6 +174,12 @@ const MUTATIONS = [
   ],
   ['macOS-real contract test omitted', 'package.json', ' scripts/macos-real-scope.test.mjs', ''],
   [
+    'macOS dedicated Keychain path consumed as password',
+    'apps/core/src/platform/macos-platform.ts',
+    'spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w',
+    'spawn /usr/bin/security add-generic-password -s $service -a $account -w $keychain',
+  ],
+  [
     'descendant pnpm resolver omitted',
     'scripts/run-locked-pnpm.mjs',
     '  const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);\n',

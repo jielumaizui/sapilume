@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ADD_GENERIC_PASSWORD_EXPECT_SCRIPT,
   MacosSecureCredentialStore,
   SecureCredentialVerificationFailed,
-  SecurityCommandFailed,
   type SecurityCommand,
+  SecurityCommandFailed,
   type SecurityCommandRunner,
 } from './macos-platform.js';
 
 describe('macOS SecureCredentialStore adapter', () => {
+  it('places a dedicated Keychain before the final prompt-only -w flag', () => {
+    expect(ADD_GENERIC_PASSWORD_EXPECT_SCRIPT).toContain('spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w');
+    expect(ADD_GENERIC_PASSWORD_EXPECT_SCRIPT).not.toContain('spawn /usr/bin/security add-generic-password -s $service -a $account -w $keychain');
+  });
+
   it('passes a Keychain secret as a prompt pair and never through argv', async () => {
     const commands: SecurityCommand[] = [];
     const runner: SecurityCommandRunner = {

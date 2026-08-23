@@ -1,12 +1,11 @@
-import { execFile } from 'node:child_process';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { SecureCredentialAlreadyExists, type CoreLauncher, type InstallLifecyclePlatformAdapter, type SecureCredentialStore } from './platform-adapter.js';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
+import { type InstallLayout, resolveInstallLayout } from '../composition/install-layout.js';
 import { config } from '../config.js';
-import { resolveInstallLayout, type InstallLayout } from '../composition/install-layout.js';
+import { type CoreLauncher, type InstallLifecyclePlatformAdapter, SecureCredentialAlreadyExists, type SecureCredentialStore } from './platform-adapter.js';
 
 const execFileAsync = promisify(execFile);
 const SECURITY_EXPECT_PATH = '/usr/bin/expect';
@@ -17,7 +16,7 @@ const SECURITY_EXPECT_PATH = '/usr/bin/expect';
 // private pseudo-terminal. The parent supplies the prompt data through a
 // private pipe before the PTY exists, so the secret is not in argv, env,
 // stdout or stderr.
-const ADD_GENERIC_PASSWORD_EXPECT_SCRIPT = String.raw`
+export const ADD_GENERIC_PASSWORD_EXPECT_SCRIPT = String.raw`
 set timeout 15
 log_user 0
 set prompt_input [split [read stdin] "\n"]
@@ -29,7 +28,7 @@ set keychain [lindex $prompt_input 3]
 if {$keychain eq ""} {
   spawn /usr/bin/security add-generic-password -s $service -a $account -w
 } else {
-  spawn /usr/bin/security add-generic-password -s $service -a $account -w $keychain
+  spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w
 }
 set prompt_count 0
 expect {

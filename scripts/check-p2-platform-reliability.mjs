@@ -248,6 +248,7 @@ const lifecycleArtifactCleanup = read('apps/core/src/composition/lifecycle-owned
 const nodeToolchainTestHelper = read('scripts/node-toolchain-test-helper.mjs');
 const macosRealRunner = read('scripts/run-macos-real-tests.mjs');
 const macosRealScope = read('scripts/macos-real-scope.mjs');
+const macosPlatform = read('apps/core/src/platform/macos-platform.ts');
 const coreClient = read('packages/agent-connector-bridge/src/core-client.ts');
 requireText(
   packageJson.scripts['test:build-contract'],
@@ -270,6 +271,11 @@ requireText(
   'macOS-real child process differs from the reviewed plan',
 );
 if (/randomUUID|mkdtempSync/u.test(macosRealRunner)) fail('macOS-real runner still chooses post-authorization random objects');
+requireText(
+  macosPlatform,
+  'spawn /usr/bin/security add-generic-password -s $service -a $account $keychain -w',
+  'dedicated Keychain path must precede the final prompt-only -w flag',
+);
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint)', 'descendant pnpm scripts bypass the published resolver');
