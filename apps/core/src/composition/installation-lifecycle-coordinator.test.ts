@@ -91,6 +91,26 @@ class FailingStableUnloadService extends CompletingLifecycleService {
   }
 }
 
+class BootstrapRequiredLifecycleService extends CompletingLifecycleService {
+  private unloaded = false;
+
+  override install(descriptor: CoreServiceDescriptor): Promise<void> {
+    this.unloaded = false;
+    this.seedInstalled(descriptor);
+    return Promise.resolve();
+  }
+
+  override async kickstart(): Promise<void> {
+    if (this.unloaded) throw new Error('test service must be bootstrapped after unload');
+    await super.kickstart();
+  }
+
+  override async unload(): Promise<void> {
+    this.unloaded = true;
+    await super.unload();
+  }
+}
+
 class FailOnceCredentialDeleteStore extends InMemorySecureCredentialStore {
   private failed = false;
   override delete(service: string, account: string): Promise<void> {
@@ -231,7 +251,7 @@ describe('installation lifecycle coordinator', () => {
     writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs }), {
       mode: 0o600,
     });
-    const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+    const service = new BootstrapRequiredLifecycleService(root, layout.lifecycleStorePath);
     const legacyDescriptor = {
       programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
       environment: {},

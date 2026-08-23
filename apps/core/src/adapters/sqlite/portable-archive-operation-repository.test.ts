@@ -110,6 +110,15 @@ function markCutReady(
 }
 
 describe('portable archive operation repository', () => {
+  it('accepts a pre-portable legacy database but rejects a partial portable schema', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'pre-portable-operation.db'));
+    const subject = new SqlitePortableArchiveOperationRepository(database);
+
+    expect(() => subject.assertInstallationLifecycleHandoffReady()).not.toThrow();
+    database.run('CREATE TABLE dl_portable_archive_operations (operation_id TEXT PRIMARY KEY) STRICT');
+    expect(() => subject.assertInstallationLifecycleHandoffReady()).toThrow('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_SCHEMA_INCOMPLETE');
+  });
+
   it('blocks installation handoff while portable archive work is still live', () => {
     const subject = repository();
     expect(() => subject.assertInstallationLifecycleHandoffReady()).not.toThrow();

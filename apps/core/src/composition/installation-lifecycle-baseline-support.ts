@@ -38,6 +38,7 @@ export async function recoverLegacyPreSwitchState(input: {
   readonly primaryFailure: unknown;
   readonly permissionSnapshot: LegacyInstallationSnapshot | null;
   readonly launcher: CoreServiceController;
+  readonly oldDescriptor: CoreServiceDescriptor;
   readonly oldDefinition: string;
 }): Promise<void> {
   const recoveryFailures: unknown[] = [];
@@ -50,7 +51,7 @@ export async function recoverLegacyPreSwitchState(input: {
   }
   if (input.launcher.readInstalledDefinition() === input.oldDefinition) {
     try {
-      await input.launcher.kickstart();
+      await input.launcher.install(input.oldDescriptor);
     } catch (error) {
       recoveryFailures.push(error);
     }

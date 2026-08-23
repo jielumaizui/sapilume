@@ -509,7 +509,7 @@ export class InstallationLifecycleBaselineEngine {
       if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
       if (legacyCoreLock.isHeld()) legacyCoreLock.release();
       if (failed && !externalMutationStarted) {
-        await recoverLegacyPreSwitchState({ primaryFailure, permissionSnapshot, launcher: this.dependencies.launcher, oldDefinition });
+        await recoverLegacyPreSwitchState({ primaryFailure, permissionSnapshot, launcher: this.dependencies.launcher, oldDescriptor, oldDefinition });
       }
     }
   }

@@ -25,6 +25,7 @@ const CIPHER_SUITE = 1;
 const KEY_SLOT = 1;
 const DATABASE_CHUNK = 0x01;
 const FINAL_MANIFEST = 0x7f;
+const ARCHIVE_IO_SEGMENT_BYTES = 16 * 1024;
 
 export const BackupInventorySchema = z
   .object({
@@ -204,8 +205,22 @@ async function writeExactly(handle: Awaited<ReturnType<typeof open>>, buffer: Bu
   }
 }
 
-async function writeRecord(handle: Awaited<ReturnType<typeof open>>, buffers: readonly Buffer[]): Promise<void> {
-  for (const buffer of buffers) await writeExactly(handle, buffer);
+async function writeExactlyAt(handle: Awaited<ReturnType<typeof open>>, buffer: Buffer, position: number): Promise<void> {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, position + offset);
+    if (bytesWritten === 0) throw new BackupArchiveInvalid('archive write made no progress');
+    offset += bytesWritten;
+  }
+}
+
+async function writeRecordAt(handle: Awaited<ReturnType<typeof open>>, buffers: readonly Buffer[], position: number): Promise<number> {
+  let nextPosition = position;
+  for (const buffer of buffers) {
+    await writeExactlyAt(handle, buffer, nextPosition);
+    nextPosition += buffer.length;
+  }
+  return nextPosition;
 }
 
 async function readExactly(handle: Awaited<ReturnType<typeof open>>, buffer: Buffer, position: number, allowEof = false): Promise<boolean> {
@@ -252,18 +267,41 @@ export async function writeBackupArchive(input: {
   };
   let databaseByteLength = 0;
   let chunkCount = 0;
+  let archivePosition = 0;
   try {
     input.onProgress?.(0, databaseStat.size);
-    await writeExactly(destination, header);
-    const chunk = Buffer.allocUnsafe(BACKUP_CHUNK_SIZE_BYTES);
-    for (;;) {
-      const { bytesRead } = await source.read(chunk, 0, chunk.length, databaseByteLength);
-      if (bytesRead === 0) break;
-      const plaintext = chunk.subarray(0, bytesRead);
-      hash.update(plaintext);
-      await writeRecord(destination, encryptRecord(input.key, header, DATABASE_CHUNK, BigInt(chunkCount), plaintext, nextNonce()));
-      databaseByteLength += bytesRead;
+    await writeExactlyAt(destination, header, archivePosition);
+    archivePosition += header.length;
+    const ioSegment = Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES);
+    while (databaseByteLength < databaseStat.size) {
+      const recordBytes = Math.min(BACKUP_CHUNK_SIZE_BYTES, databaseStat.size - databaseByteLength);
+      const metadata = recordMetadata(DATABASE_CHUNK, BigInt(chunkCount), recordBytes);
+      const nonce = nextNonce();
+      const cipher = createCipheriv('aes-256-gcm', input.key, nonce);
+      cipher.setAAD(Buffer.concat([header, metadata]));
+      const recordPosition = archivePosition;
+      const recordHeader = Buffer.alloc(RECORD_HEADER_BYTES);
+      await writeExactlyAt(destination, recordHeader, recordPosition);
+      let recordOffset = 0;
+      while (recordOffset < recordBytes) {
+        const segmentBytes = Math.min(ioSegment.length, recordBytes - recordOffset);
+        const plaintext = ioSegment.subarray(0, segmentBytes);
+        await readExactly(source, plaintext, databaseByteLength + recordOffset);
+        hash.update(plaintext);
+        const ciphertext = cipher.update(plaintext);
+        if (ciphertext.length !== plaintext.length) throw new BackupArchiveInvalid('ciphertext length is not canonical');
+        await writeExactlyAt(destination, ciphertext, recordPosition + RECORD_HEADER_BYTES + recordOffset);
+        recordOffset += segmentBytes;
+      }
+      const final = cipher.final();
+      if (final.length !== 0) throw new BackupArchiveInvalid('ciphertext length is not canonical');
+      metadata.copy(recordHeader, 0);
+      nonce.copy(recordHeader, RECORD_METADATA_BYTES);
+      cipher.getAuthTag().copy(recordHeader, RECORD_METADATA_BYTES + 12);
+      await writeExactlyAt(destination, recordHeader, recordPosition);
+      databaseByteLength += recordBytes;
       chunkCount += 1;
+      archivePosition += RECORD_HEADER_BYTES + recordBytes;
       input.onProgress?.(databaseByteLength, databaseStat.size);
     }
     const manifest = BackupManifestSchema.parse({
@@ -282,7 +320,12 @@ export async function writeBackupArchive(input: {
     if (manifestBytes.length === 0 || manifestBytes.length > FINAL_MANIFEST_MAX_BYTES) {
       throw new BackupArchiveInvalid('manifest exceeds the fixed record budget');
     }
-    await writeRecord(destination, encryptRecord(input.key, header, FINAL_MANIFEST, BigInt(chunkCount), manifestBytes, nextNonce()));
+    archivePosition = await writeRecordAt(
+      destination,
+      encryptRecord(input.key, header, FINAL_MANIFEST, BigInt(chunkCount), manifestBytes, nextNonce()),
+      archivePosition,
+    );
+    if (archivePosition !== (await destination.stat()).size) throw new BackupArchiveInvalid('archive length is not canonical');
     await destination.sync();
     return manifest;
   } finally {
@@ -310,6 +353,8 @@ async function consumeBackupArchive(input: {
   let expectedIndex = 0;
   let sawShortChunk = false;
   const seenNonces = new Set<string>();
+  const ciphertextSegment = Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES);
+  const plaintextRecord = Buffer.allocUnsafe(BACKUP_CHUNK_SIZE_BYTES);
   try {
     input.onProgress?.(0, archiveStat.size);
     const header = Buffer.alloc(HEADER_BYTES);
@@ -333,9 +378,6 @@ async function consumeBackupArchive(input: {
       if (ciphertextLength === 0 || ciphertextLength > limit) {
         throw new BackupArchiveInvalid('record length exceeds its fixed budget');
       }
-      const ciphertext = Buffer.allocUnsafe(ciphertextLength);
-      await readExactly(source, ciphertext, position);
-      position += ciphertextLength;
       let plaintext: Buffer;
       try {
         const nonce = recordHeader.subarray(16, 28);
@@ -345,15 +387,24 @@ async function consumeBackupArchive(input: {
         const decipher = createDecipheriv('aes-256-gcm', input.key, nonce);
         decipher.setAAD(Buffer.concat([header, metadata]));
         decipher.setAuthTag(recordHeader.subarray(28, 44));
-        plaintext = decipher.update(ciphertext);
-        const final = decipher.final();
-        if (final.length !== 0 || plaintext.length !== ciphertextLength) {
-          throw new BackupAuthenticationFailed();
+        let recordOffset = 0;
+        while (recordOffset < ciphertextLength) {
+          const segmentBytes = Math.min(ciphertextSegment.length, ciphertextLength - recordOffset);
+          const ciphertext = ciphertextSegment.subarray(0, segmentBytes);
+          await readExactly(source, ciphertext, position + recordOffset);
+          const decrypted = decipher.update(ciphertext);
+          if (decrypted.length !== ciphertext.length) throw new BackupAuthenticationFailed();
+          decrypted.copy(plaintextRecord, recordOffset);
+          recordOffset += segmentBytes;
         }
+        const final = decipher.final();
+        if (final.length !== 0) throw new BackupAuthenticationFailed();
+        plaintext = plaintextRecord.subarray(0, ciphertextLength);
       } catch (error) {
         if (error instanceof BackupAuthenticationFailed) throw error;
         throw new BackupAuthenticationFailed();
       }
+      position += ciphertextLength;
       if (kind === DATABASE_CHUNK) {
         if (sawShortChunk) throw new BackupArchiveInvalid('only the last database chunk may be short');
         sawShortChunk = plaintext.length < BACKUP_CHUNK_SIZE_BYTES;

@@ -138,6 +138,19 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
 
   /** Proves that installation lifecycle can move this database without carrying live archive work. */
   assertInstallationLifecycleHandoffReady(): void {
+    const tables = this.db
+      .all<{ readonly name: string }>(
+        `SELECT name
+         FROM sqlite_schema
+         WHERE type = 'table'
+           AND name IN ('dl_portable_archive_operations', 'dl_portable_content_pins')
+         ORDER BY name COLLATE BINARY`,
+      )
+      .map(({ name }) => name);
+    if (tables.length === 0) return;
+    if (tables.length !== 2 || tables[0] !== 'dl_portable_archive_operations' || tables[1] !== 'dl_portable_content_pins') {
+      throw new Error('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_SCHEMA_INCOMPLETE');
+    }
     if (this.listDatabaseReplacementCandidates({ limit: 1 }).length !== 0) {
       throw new Error('PORTABLE_ARCHIVE_LIFECYCLE_HANDOFF_BLOCKED');
     }
