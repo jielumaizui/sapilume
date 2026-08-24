@@ -195,7 +195,6 @@ function createRetiredProjectFixture(parent: string): {
       credential_ref TEXT,
       credential_fingerprint TEXT
     );
-    CREATE TABLE uc_credential_cleanup_operations (service TEXT NOT NULL, account TEXT NOT NULL, status TEXT NOT NULL);
   `);
   database.close();
   const account = legacyBootstrapCredentialAccount(realpathSync.native(dataDir));

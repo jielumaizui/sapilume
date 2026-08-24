@@ -110,6 +110,16 @@ function legacyModelCredentialRows(database: SqliteDatabase): ModelCredentialRow
       );
 }
 
+function legacyCredentialCleanupRows(database: SqliteDatabase): CredentialRef[] {
+  const objects = database.all<{ type: string }>(`SELECT type FROM sqlite_schema WHERE name = 'uc_credential_cleanup_operations' ORDER BY type`);
+  if (objects.length === 0) return [];
+  if (objects.length !== 1 || objects[0]!.type !== 'table') throw invalid('credential cleanup owner is not one historical table');
+  return database.all<CredentialRef>(
+    `SELECT service, account FROM uc_credential_cleanup_operations
+     WHERE status != 'COMPLETED' ORDER BY service, account`,
+  );
+}
+
 function deriveLegacyCredentialInventory(input: {
   readonly dataDir: string;
   readonly identityPath: string;
@@ -157,11 +167,7 @@ function deriveLegacyCredentialInventory(input: {
       fingerprint: row.credential_fingerprint,
     });
   }
-  for (const row of input.database.all<{ service: string; account: string }>(
-    `SELECT service, account FROM uc_credential_cleanup_operations
-     WHERE status != 'COMPLETED' ORDER BY service, account`,
-  ))
-    mergeExpected(expected, { ...row, verification: 'PRESENCE', fingerprint: null });
+  for (const row of legacyCredentialCleanupRows(input.database)) mergeExpected(expected, { ...row, verification: 'PRESENCE', fingerprint: null });
 
   const backupRef = { service: BACKUP_KEY_SERVICE, account: BACKUP_KEY_ACCOUNT };
   const identityHasBackup = identity.credentialAccounts.some((ref) => key(ref) === key(backupRef));
