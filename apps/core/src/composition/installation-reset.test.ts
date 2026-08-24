@@ -152,6 +152,7 @@ function createRetiredProjectFixture(parent: string): {
   readonly owners: InstallationResetOwners;
   readonly effect: FakeEffectOwner;
   readonly launcher: FakeLauncher;
+  readonly installedNodePath: string;
   readonly credentials: NoReadCredentialStore;
   readonly refs: readonly { service: string; account: string }[];
 } {
@@ -220,8 +221,9 @@ function createRetiredProjectFixture(parent: string): {
     { mode: 0o600 },
   );
   const launcher = new FakeLauncher(layout.coreServiceDefinitionPath);
+  const installedNodePath = join(parent, 'historical-runtime', 'node');
   launcher.installedDefinition = launcher.renderDefinition({
-    programArguments: [layout.nodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
+    programArguments: [installedNodePath, layout.coreMainPath, 'serve', '--data-dir', layout.dataDir],
     environment: {},
     stdoutPath: join(layout.dataDir, 'logs', 'core.stdout.log'),
     stderrPath: join(layout.dataDir, 'logs', 'core.stderr.log'),
@@ -238,6 +240,7 @@ function createRetiredProjectFixture(parent: string): {
     },
     effect,
     launcher,
+    installedNodePath,
     credentials,
     refs,
   };
@@ -257,10 +260,41 @@ describe('installation reset', () => {
     expect(first.credentialRefs).toEqual(fixture.refs);
     expect(first.externalEffects).toEqual([fixture.effect.current]);
     expect(first.service.present).toBe(true);
+    expect(first.service.programExecutable).toBe(fixture.installedNodePath);
     expect(first.nextState).toBe('READY_FOR_FRESH_INSTALL');
     expect(first.planDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
     expect(first.recoveryDirectory).toBe(join(dirname(first.dataDir), `${basename(first.dataDir)}.reset-recovery-${first.planDigest.slice('sha256:'.length)}`));
     expect(first.stagingDirectory).toBe(join(dirname(first.dataDir), `.${basename(first.dataDir)}.reset-staging-${first.planDigest.slice('sha256:'.length)}`));
+  });
+
+  it('rejects a retired service whose bytes differ anywhere except the installation-time Node executable', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    fixture.launcher.installedDefinition = fixture.launcher.renderDefinition({
+      programArguments: [fixture.installedNodePath, `${fixture.owners.layout.coreMainPath}.foreign`, 'serve', '--data-dir', fixture.owners.layout.dataDir],
+      environment: {},
+      stdoutPath: join(fixture.owners.layout.dataDir, 'logs', 'core.stdout.log'),
+      stderrPath: join(fixture.owners.layout.dataDir, 'logs', 'core.stderr.log'),
+    });
+
+    await expect(planInstallationReset(fixture.owners)).rejects.toThrow('installed native service definition is foreign or changed');
+  });
+
+  it('rejects a non-Node executable even when the rest of the retired service definition is exact', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    fixture.launcher.installedDefinition = fixture.launcher.renderDefinition({
+      programArguments: [
+        join(dirname(fixture.installedNodePath), 'python'),
+        fixture.owners.layout.coreMainPath,
+        'serve',
+        '--data-dir',
+        fixture.owners.layout.dataDir,
+      ],
+      environment: {},
+      stdoutPath: join(fixture.owners.layout.dataDir, 'logs', 'core.stdout.log'),
+      stderrPath: join(fixture.owners.layout.dataDir, 'logs', 'core.stderr.log'),
+    });
+
+    await expect(planInstallationReset(fixture.owners)).rejects.toThrow('installed native service program executable is invalid');
   });
 
   it('archives the exact old root, removes native effects and leaves one empty root ready for the existing install owner', async () => {

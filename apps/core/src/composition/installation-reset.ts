@@ -70,6 +70,7 @@ interface InstallationResetService {
   readonly serviceId: string;
   readonly definitionPath: string;
   readonly definitionDigest: `sha256:${string}`;
+  readonly programExecutable: string;
   readonly present: boolean;
 }
 
@@ -192,13 +193,52 @@ function servicePlan(owners: InstallationResetOwners, descriptor: CoreServiceDes
   const expected = owners.launcher.renderDefinition(descriptor);
   const installed = owners.launcher.readInstalledDefinition();
   if (installed !== null && (!allowed || installed !== expected)) throw invalid('installed native service definition is foreign or changed');
+  const programExecutable = descriptor.programArguments[0];
+  if (programExecutable === undefined || !isAbsolute(programExecutable)) throw invalid('native service program executable is absent or relative');
   return Object.freeze({
     kind: 'macos-launch-agent',
     serviceId: owners.launcher.serviceId,
     definitionPath: owners.launcher.definitionPath,
     definitionDigest: `sha256:${sha256(expected)}`,
+    programExecutable,
     present: installed !== null,
   });
+}
+
+function retiredServiceDescriptor(owners: InstallationResetOwners): CoreServiceDescriptor {
+  const descriptor = legacyServiceDescriptor(owners.layout);
+  const installed = owners.launcher.readInstalledDefinition();
+  if (installed === null || installed === owners.launcher.renderDefinition(descriptor)) return descriptor;
+
+  const marker = '/__sapilume_installation_reset_node__';
+  const renderedMarker = owners.launcher.renderDefinition({
+    ...descriptor,
+    programArguments: [marker, ...descriptor.programArguments.slice(1)],
+  });
+  const markerOffset = renderedMarker.indexOf(marker);
+  if (markerOffset < 0 || markerOffset !== renderedMarker.lastIndexOf(marker)) {
+    throw invalid('native service renderer cannot isolate the historical program executable');
+  }
+  const prefix = renderedMarker.slice(0, markerOffset);
+  const suffix = renderedMarker.slice(markerOffset + marker.length);
+  if (!installed.startsWith(prefix) || !installed.endsWith(suffix) || installed.length <= prefix.length + suffix.length) {
+    throw invalid('installed native service definition is foreign or changed');
+  }
+  const programExecutable = installed.slice(prefix.length, installed.length - suffix.length);
+  if (
+    Buffer.byteLength(programExecutable) > 4096 ||
+    !isAbsolute(programExecutable) ||
+    resolve(programExecutable) !== programExecutable ||
+    basename(programExecutable) !== 'node' ||
+    /[\0\r\n]/u.test(programExecutable)
+  ) {
+    throw invalid('installed native service program executable is invalid');
+  }
+  const historical = { ...descriptor, programArguments: [programExecutable, ...descriptor.programArguments.slice(1)] };
+  if (owners.launcher.renderDefinition(historical) !== installed) {
+    throw invalid('installed native service definition is foreign or changed');
+  }
+  return historical;
 }
 
 async function sourcePlan(
@@ -269,7 +309,7 @@ async function sourcePlan(
       database,
       hasBackupArchives,
     });
-    const descriptor = legacyServiceDescriptor(owners.layout);
+    const descriptor = retiredServiceDescriptor(owners);
     const externalEffects = await snapshotLegacyExternalEffects({
       inventoryPath: join(dataDir, 'external-change-inventory.json'),
       registry: owners.legacyExternalEffects,
@@ -371,8 +411,17 @@ function readSavedPlan(path: string, expectedDigest: string, dataDir: string): I
   return Object.freeze(plan);
 }
 
-function descriptorFor(plan: InstallationResetPlan, layout: InstallLayout): CoreServiceDescriptor {
-  return plan.sourceFamily === 'retired-project-family' ? legacyServiceDescriptor(layout) : stableCoreServiceDescriptor(layout);
+function descriptorFor(plan: InstallationResetPlan, owners: InstallationResetOwners): CoreServiceDescriptor {
+  const retired = plan.sourceFamily === 'retired-project-family';
+  const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout);
+  const descriptor = retired ? { ...current, programArguments: [plan.service.programExecutable, ...current.programArguments.slice(1)] } : current;
+  if (
+    descriptor.programArguments[0] !== plan.service.programExecutable ||
+    `sha256:${sha256(owners.launcher.renderDefinition(descriptor))}` !== plan.service.definitionDigest
+  ) {
+    throw invalid('authorized native service definition cannot be reconstructed exactly');
+  }
+  return descriptor;
 }
 
 function effectsFor(plan: InstallationResetPlan, owners: InstallationResetOwners): LifecycleExternalEffectRegistry {
@@ -428,7 +477,7 @@ export async function executeInstallationReset(
     throw invalid('digest-derived recovery or staging path already exists');
   }
 
-  const descriptor = descriptorFor(planned, input.layout);
+  const descriptor = descriptorFor(planned, input);
   const effects = effectsFor(planned, input);
   let lock: ReturnType<typeof acquireCoreInstanceLock> | null = null;
   let serviceMutationStarted = false;

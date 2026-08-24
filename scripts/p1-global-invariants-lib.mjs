@@ -167,9 +167,11 @@ function retiredProjectResetClassifier(files, productionPaths) {
     source,
   );
   const freshOnly = source.includes("nextState: 'READY_FOR_FRESH_INSTALL'");
-  const exactServiceDispatch = source.includes(
-    "plan.sourceFamily === 'retired-project-family' ? legacyServiceDescriptor(layout) : stableCoreServiceDescriptor(layout)",
-  );
+  const exactServiceDispatch =
+    source.includes("const retired = plan.sourceFamily === 'retired-project-family'") &&
+    source.includes('const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout)') &&
+    source.includes('const descriptor = retired ? { ...current, programArguments:') &&
+    source.includes('[plan.service.programExecutable, ...current.programArguments.slice(1)] } : current');
   const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
   return {
     path: RETIRED_PROJECT_RESET_PATH,
