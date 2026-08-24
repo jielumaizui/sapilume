@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeRepository, failures, fixture, validateAnalysis, validateGovernance } from './p1-global-invariants-test-support.mjs';
+import { analyzeRepository, failures, fixture, p1r05Fixture, validateAnalysis, validateGovernance } from './p1-global-invariants-test-support.mjs';
+
+const RETIRED_RESET_PATH = 'apps/core/src/composition/installation-reset.ts';
+
+function retiredResetClassifierSource(extra = '') {
+  return [
+    "export type SourceFamily = 'retired-project-family' | 'sapilume-global-v1';",
+    "if (!objects.has('uc_projects') || objects.has('sl_schema_metadata') || objects.has('sl_schema_migrations')) throw new Error('mixed');",
+    "const source = { sourceFamily: 'retired-project-family', nextState: 'READY_FOR_FRESH_INSTALL' as const };",
+    "const service = plan.sourceFamily === 'retired-project-family' ? legacyServiceDescriptor(layout) : stableCoreServiceDescriptor(layout);",
+    "const effects = plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;",
+    extra,
+  ].join('\n');
+}
 
 test('accepts a continuous Project baseline without inventing global completion', () => {
   const analysis = analyzeRepository(fixture());
@@ -89,6 +102,27 @@ test('distinguishes retired Project authority from projection implementation ter
   const legacyProjection = fixture();
   legacyProjection['apps/core/src/a.ts'] += '\nexport const message = "legacy projection verified";\n';
   assert.deepEqual(analyzeRepository(legacyProjection).liveLegacy, []);
+});
+
+test('allows only the exact destructive retired-family reset classifier in global production', () => {
+  const valid = p1r05Fixture();
+  valid[RETIRED_RESET_PATH] = retiredResetClassifierSource();
+  assert.deepEqual(failures(valid), []);
+
+  const copied = p1r05Fixture();
+  copied['apps/core/src/composition/retired-runtime.ts'] = retiredResetClassifierSource();
+  assert.match(failures(copied).join('\n'), /Project|legacy/);
+
+  const expanded = p1r05Fixture();
+  expanded[RETIRED_RESET_PATH] = retiredResetClassifierSource("export const ProjectRuntime = 'enabled';");
+  assert.match(failures(expanded).join('\n'), /Project|destructive classifier/);
+
+  const nonFresh = p1r05Fixture();
+  nonFresh[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(
+    "nextState: 'READY_FOR_FRESH_INSTALL' as const",
+    "nextState: 'PROJECT_RUNTIME' as const",
+  );
+  assert.match(failures(nonFresh).join('\n'), /Project|destructive classifier/);
 });
 
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {

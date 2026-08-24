@@ -23,6 +23,7 @@ const PROJECT_TOKEN = new RegExp(
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']);
 const LARGE_FILE_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.c', '.cc', '.cpp', '.h', '.hpp']);
 const TEXT_EXTENSIONS = new Set([...LARGE_FILE_EXTENSIONS, '.css', '.json']);
+const RETIRED_PROJECT_RESET_PATH = 'apps/core/src/composition/installation-reset.ts';
 export const INVARIANT_COMMAND = [
   'node --test scripts/check-p1-global-invariants.test.mjs',
   'node scripts/check-p2-adverse-behavior.mjs',
@@ -152,6 +153,39 @@ function projectOccurrences(path, source) {
   };
   visit(sourceFile);
   return occurrences;
+}
+
+function retiredProjectResetClassifier(files, productionPaths) {
+  const present = productionPaths.includes(RETIRED_PROJECT_RESET_PATH);
+  if (!present) return { path: null, valid: true, projectOccurrences: 0, familyReferences: 0, markerReferences: 0 };
+  const source = files[RETIRED_PROJECT_RESET_PATH];
+  const authorityOccurrences = projectOccurrences(RETIRED_PROJECT_RESET_PATH, source);
+  const familyReferences = source.match(/retired-project-family/gu)?.length ?? 0;
+  const markerReferences = source.match(/objects\.has\('uc_projects'\)/gu)?.length ?? 0;
+  const exactFamily = source.includes("'retired-project-family' | 'sapilume-global-v1'");
+  const exactClassifier = /objects\.has\('uc_projects'\)\s*\|\|\s*objects\.has\('sl_schema_metadata'\)\s*\|\|\s*objects\.has\('sl_schema_migrations'\)/u.test(
+    source,
+  );
+  const freshOnly = source.includes("nextState: 'READY_FOR_FRESH_INSTALL'");
+  const exactServiceDispatch = source.includes(
+    "plan.sourceFamily === 'retired-project-family' ? legacyServiceDescriptor(layout) : stableCoreServiceDescriptor(layout)",
+  );
+  const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
+  return {
+    path: RETIRED_PROJECT_RESET_PATH,
+    valid:
+      authorityOccurrences === 4 &&
+      familyReferences === 4 &&
+      markerReferences === 1 &&
+      exactFamily &&
+      exactClassifier &&
+      freshOnly &&
+      exactServiceDispatch &&
+      exactEffectDispatch,
+    projectOccurrences: authorityOccurrences,
+    familyReferences,
+    markerReferences,
+  };
 }
 
 export function moduleSpecifiers(source) {
@@ -443,14 +477,20 @@ function performanceInventory(files) {
 export function analyzeRepository(files) {
   const productionPaths = sorted(Object.keys(files).filter(isProductionPath));
   const migrations = migrationInventory(files);
+  const retiredProjectReset = retiredProjectResetClassifier(files, productionPaths);
+  const authorityPaths =
+    migrations.mode === 'GLOBAL' && retiredProjectReset.valid && retiredProjectReset.path !== null
+      ? productionPaths.filter((path) => path !== retiredProjectReset.path)
+      : productionPaths;
   const performance = performanceInventory(files);
   performance.mode = migrations.mode;
   return {
     migrations,
-    projects: projectInventory(files, productionPaths),
+    retiredProjectReset,
+    projects: projectInventory(files, authorityPaths),
     dependencies: dependencyInventory(files, productionPaths),
     getWrites: getWriteInventory(files, productionPaths),
-    liveLegacy: liveLegacyInventory(files, productionPaths),
+    liveLegacy: liveLegacyInventory(files, authorityPaths),
     cognitionInheritance: cognitionInheritance(files, productionPaths),
     largeFiles: largeFiles(files, productionPaths),
     focusedRuntimeDependencies: focusedRuntimeDependencies(files),
@@ -516,6 +556,7 @@ export function validateAnalysis(analysis) {
     const first = entries[0]?.path;
     if (first === undefined) failures.push('schema: global family has no migrations');
     if (!analysis.migrations.globalMetadataContract) failures.push('schema: global 0001 lacks family and checksum ledger metadata');
+    if (!analysis.retiredProjectReset.valid) failures.push('project: retired-family reset escaped its exact destructive classifier');
     if (analysis.projects.occurrenceCount > 0) failures.push('project: active global production still contains Project authority');
     if (analysis.dependencies.sccs.length > 0) failures.push('imports: global production graph contains SCCs');
     if (analysis.getWrites.length > 0) failures.push('http: global production retains request-side read repair');
