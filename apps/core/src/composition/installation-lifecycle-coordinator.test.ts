@@ -111,6 +111,26 @@ class BootstrapRequiredLifecycleService extends CompletingLifecycleService {
   }
 }
 
+class DefinitionPresentWithoutRegistrationService extends CompletingLifecycleService {
+  installCalls = 0;
+  kickstartCalls = 0;
+
+  override async install(descriptor: CoreServiceDescriptor): Promise<void> {
+    this.installCalls += 1;
+    if (this.installCalls === 1) {
+      this.seedInstalled(descriptor);
+      await this.unload();
+      throw new Error('simulated bootstrap failure after definition write');
+    }
+    await super.install(descriptor);
+  }
+
+  override async kickstart(): Promise<void> {
+    this.kickstartCalls += 1;
+    throw new Error('registration-absent recovery must bootstrap instead of kickstart');
+  }
+}
+
 class FailOnceCredentialDeleteStore extends InMemorySecureCredentialStore {
   private failed = false;
   override delete(service: string, account: string): Promise<void> {
@@ -610,6 +630,38 @@ describe('installation lifecycle coordinator', () => {
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
     expect(recovered.coordinatorPayload.externalEffects.map(({ kind }) => kind)).toEqual(['codex-plugin']);
     expect(recovered.launcherControl.applicationBarrier.mode).toBe('OPEN');
+  });
+
+  it('reinstalls an exact service definition when registration vanished after bootstrap failed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-bootstrap-resume-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new DefinitionPresentWithoutRegistrationService(root, layout.lifecycleStorePath);
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service,
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: materializer(layout),
+      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
+    });
+
+    await expect(coordinator.install()).rejects.toThrow('simulated bootstrap failure after definition write');
+    const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
+    if (interrupted.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('test install operation absent');
+    expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('RESTART_VERIFYING');
+    expect(service.readInstalledDefinition()).toBe(service.renderDefinition(stableCoreServiceDescriptor(layout)));
+    await expect(service.isLoaded()).resolves.toBe(false);
+
+    await coordinator.resumeInterruptedInstall();
+
+    const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(recovered.coordinatorPayload.currentOperation).toBeNull();
+    expect(recovered.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(service.installCalls).toBe(2);
+    expect(service.kickstartCalls).toBe(0);
   });
 
   it('resumes fresh materialization from the durable PREPARING identities after a process crash', async () => {

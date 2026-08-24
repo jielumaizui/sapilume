@@ -276,8 +276,9 @@ export class InstallationLifecycleCoordinator {
     const expected = this.dependencies.launcher.renderDefinition(descriptor!);
     const installed = this.dependencies.launcher.readInstalledDefinition();
     if (installed === null) await this.dependencies.launcher.install(descriptor!);
-    else if (installed === expected) await this.dependencies.launcher.kickstart();
-    else throw invalid('foreign Core service definition blocks install recovery');
+    else if (installed !== expected) throw invalid('foreign Core service definition blocks install recovery');
+    else if (await this.dependencies.launcher.isLoaded()) await this.dependencies.launcher.kickstart();
+    else await this.dependencies.launcher.install(descriptor!);
     await waitForLifecycleActivation({
       storePath: this.layout.lifecycleStorePath,
       operationId: operationId!,

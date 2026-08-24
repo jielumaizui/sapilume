@@ -101,6 +101,13 @@ export const mutations = [
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
   },
   {
+    name: 'interrupted install restores a missing native service registration',
+    target: 'apps/core/src/composition/installation-lifecycle-coordinator.ts',
+    search: '    else if (await this.dependencies.launcher.isLoaded()) await this.dependencies.launcher.kickstart();',
+    replacement: '    else if (true) await this.dependencies.launcher.kickstart();',
+    suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
+  },
+  {
     name: 'lifecycle focused gate cannot fall back to PATH Node',
     target: 'package.json',
     search: '"test:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs test",',
