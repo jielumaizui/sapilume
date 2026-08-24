@@ -8,6 +8,7 @@ import { SqliteInstallationRepository } from '../adapters/sqlite/installation-re
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { attestExternalAssets } from './external-asset-inventory.js';
+import { rootIdentityV1 } from './root-identity-v1.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
@@ -123,6 +124,15 @@ export class InstallationLifecycleRepairEngine {
     if (current.coordinatorPayload.externalAssets === null) throw invalid('active installation external assets are absent');
     attestExternalAssets(current.coordinatorPayload.externalAssets, this.layout);
     const pair = current.launcherControl.installationState.activePair;
+    const observedPair = {
+      ...pair,
+      executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, pair.platform),
+      dataDirIdentity: rootIdentityV1(pair.dataDir, invalid, pair.platform),
+    };
+    const observedExternalAssets = {
+      ...current.coordinatorPayload.externalAssets,
+      rootIdentity: rootIdentityV1(current.coordinatorPayload.externalAssets.root, invalid, pair.platform),
+    };
     const database = openDatabase(join(pair.dataDir, 'sapilume.db'), 5_000);
     try {
       new SqliteInstallationRepository(database).assertActivePairBinding({
@@ -135,12 +145,13 @@ export class InstallationLifecycleRepairEngine {
       database.close();
     }
     const operationId = randomUUID();
-    const pairRef = { pairId: pair.pairId, pairSha256: stateDigest(pair) };
+    const pairRef = { pairId: observedPair.pairId, pairSha256: stateDigest(observedPair) };
     return this.store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => ({
       ...value,
       launcherControl: {
         ...value.launcherControl,
         storeRevision: value.launcherControl.storeRevision + 1,
+        installationState: { ...value.launcherControl.installationState, activePair: observedPair },
         applicationBarrier: {
           mode: 'CLOSED',
           revision: value.launcherControl.applicationBarrier.revision + 1,
@@ -151,6 +162,7 @@ export class InstallationLifecycleRepairEngine {
       },
       coordinatorPayload: {
         ...value.coordinatorPayload,
+        externalAssets: observedExternalAssets,
         currentOperation: {
           operationId,
           kind: 'REPAIR',

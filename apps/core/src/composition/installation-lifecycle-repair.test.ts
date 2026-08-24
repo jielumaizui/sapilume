@@ -12,6 +12,8 @@ import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js
 import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
 import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 const roots: string[] = [];
 // These are filesystem integration proofs: each test publishes and attests the
@@ -133,6 +135,43 @@ describe('installation lifecycle repair', () => {
     const before = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (before.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test install did not activate');
     const pairId = before.launcherControl.installationState.activePair.pairId;
+    const driftedDevice = before.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal === '1' ? '2' : '1';
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      store.compareAndSwap(before.launcherControl.storeRevision, baton, (value) => {
+        if (value.launcherControl.installationState.mode !== 'ACTIVE' || value.coordinatorPayload.externalAssets === null) {
+          throw new Error('test installation is not active');
+        }
+        return {
+          ...value,
+          launcherControl: {
+            ...value.launcherControl,
+            storeRevision: value.launcherControl.storeRevision + 1,
+            installationState: {
+              ...value.launcherControl.installationState,
+              activePair: {
+                ...value.launcherControl.installationState.activePair,
+                executableRootIdentity: {
+                  ...value.launcherControl.installationState.activePair.executableRootIdentity,
+                  deviceIdDecimal: driftedDevice,
+                },
+                dataDirIdentity: { ...value.launcherControl.installationState.activePair.dataDirIdentity, deviceIdDecimal: driftedDevice },
+              },
+            },
+          },
+          coordinatorPayload: {
+            ...value.coordinatorPayload,
+            externalAssets: {
+              ...value.coordinatorPayload.externalAssets,
+              rootIdentity: { ...value.coordinatorPayload.externalAssets.rootIdentity, deviceIdDecimal: driftedDevice },
+            },
+          },
+        };
+      });
+    } finally {
+      baton.release();
+    }
     const missingCredential = before.coordinatorPayload.credentialRefs[0]!;
     const driftedCredential = before.coordinatorPayload.credentialRefs[1]!;
     await credentials.delete(missingCredential.service, missingCredential.account);
@@ -148,6 +187,9 @@ describe('installation lifecycle repair', () => {
     expect(after.launcherControl.installationState.mode).toBe('ACTIVE');
     if (after.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('repair changed installation mode');
     expect(after.launcherControl.installationState.activePair.pairId).toBe(pairId);
+    expect(after.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+    expect(after.launcherControl.installationState.activePair.dataDirIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+    expect(after.coordinatorPayload.externalAssets?.rootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
     expect(await credentials.read(missingCredential.service, missingCredential.account)).not.toBeNull();
     await expect(credentials.inspect(driftedCredential.service, driftedCredential.account)).resolves.toEqual({
       presence: 'PRESENT',

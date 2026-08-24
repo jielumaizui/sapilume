@@ -61,6 +61,22 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     expect(() => verifyRootIdentityV1(path, { ...identity, extra: true }, invalid, hostPlatform)).toThrow('keys are not exact');
   });
 
+  it('keeps Darwin root identity valid when the boot-scoped device number changes', () => {
+    const path = root();
+    const darwin = rootIdentityV1(path, invalid, 'darwin');
+    const changedDevice = darwin.deviceIdDecimal === '1' ? '2' : '1';
+
+    expect(verifyRootIdentityV1(path, { ...darwin, deviceIdDecimal: changedDevice }, invalid, 'darwin')).toEqual(darwin);
+    expect(() => verifyRootIdentityV1(path, { ...darwin, inodeDecimal: `${BigInt(darwin.inodeDecimal) + 1n}` }, invalid, 'darwin')).toThrow(
+      'does not match the canonical directory',
+    );
+
+    const windows = rootIdentityV1(path, invalid, 'win32');
+    expect(() => verifyRootIdentityV1(path, { ...windows, deviceIdDecimal: changedDevice }, invalid, 'win32')).toThrow(
+      'does not match the canonical directory',
+    );
+  });
+
   it('owns the cross-platform SAPILUME_ARTIFACT_PATH_V1 grammar and collision key', () => {
     expect(parseArtifactPathV1('core/main.mjs', invalid)).toEqual({
       path: 'core/main.mjs',

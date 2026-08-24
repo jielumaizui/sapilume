@@ -186,6 +186,12 @@ const MUTATIONS = [
     'MACOS_KEYCHAIN_ACCESS_FAILED',
   ],
   [
+    'Darwin reboot device observation treated as persistent identity',
+    'apps/core/src/composition/root-identity-v1.ts',
+    "left.platform === 'darwin' || left.deviceIdDecimal === right.deviceIdDecimal",
+    'left.deviceIdDecimal === right.deviceIdDecimal',
+  ],
+  [
     'descendant pnpm resolver omitted',
     'scripts/run-locked-pnpm.mjs',
     '  const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);\n',

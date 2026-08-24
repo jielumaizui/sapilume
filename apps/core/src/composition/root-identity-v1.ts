@@ -49,6 +49,22 @@ export function rootIdentityV1(path: string, invalid: (detail: string) => Error,
   }
 }
 
+/**
+ * Compares the fields that remain stable when a persisted root is reopened.
+ * Darwin can assign a different st_dev number to the same APFS volume after a
+ * reboot, so its canonical path and inode are the persistent identity. Live
+ * descriptor operations still compare the current dev+ino pair within one
+ * boot. Windows keeps the full persisted device+inode comparison.
+ */
+export function samePersistentRootIdentityV1(left: RootIdentityV1, right: RootIdentityV1): boolean {
+  return (
+    left.platform === right.platform &&
+    left.canonicalPathSha256 === right.canonicalPathSha256 &&
+    left.inodeDecimal === right.inodeDecimal &&
+    (left.platform === 'darwin' || left.deviceIdDecimal === right.deviceIdDecimal)
+  );
+}
+
 export function verifyRootIdentityV1(
   path: string,
   value: unknown,
@@ -75,11 +91,7 @@ export function verifyRootIdentityV1(
     throw invalid('root identity fields are invalid');
   }
   const expected = rootIdentityV1(path, invalid, platform);
-  if (
-    object['canonicalPathSha256'] !== expected.canonicalPathSha256 ||
-    object['deviceIdDecimal'] !== expected.deviceIdDecimal ||
-    object['inodeDecimal'] !== expected.inodeDecimal
-  ) {
+  if (!samePersistentRootIdentityV1(object as RootIdentityV1, expected)) {
     throw invalid('root identity does not match the canonical directory');
   }
   return expected;

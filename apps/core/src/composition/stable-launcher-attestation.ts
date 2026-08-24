@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { walkArtifactFilesV1WithOpen } from './artifact-tree-base.js';
-import { parseArtifactPathV1, rootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
+import { parseArtifactPathV1, rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
@@ -51,15 +51,6 @@ function hashRegularFile(path: string): string {
     throw invalid('artifact identity changed during hashing');
   }
   return hash.digest('hex');
-}
-
-function sameRootIdentity(left: ReturnType<typeof rootIdentityV1>, right: ReturnType<typeof rootIdentityV1>): boolean {
-  return (
-    left.platform === right.platform &&
-    left.canonicalPathSha256 === right.canonicalPathSha256 &&
-    left.deviceIdDecimal === right.deviceIdDecimal &&
-    left.inodeDecimal === right.inodeDecimal
-  );
 }
 
 export function attestStableLaunchArtifacts(input: {
@@ -147,10 +138,10 @@ export function attestStableLaunchArtifacts(input: {
   ) {
     throw invalid('active executable inventory does not match the stored pair');
   }
-  if (!sameRootIdentity(rootIdentityV1(input.pair.executableRoot, invalid, input.pair.platform), input.pair.executableRootIdentity)) {
+  if (!samePersistentRootIdentityV1(rootIdentityV1(input.pair.executableRoot, invalid, input.pair.platform), input.pair.executableRootIdentity)) {
     throw invalid('active executable root changed during attestation');
   }
-  if (!sameRootIdentity(rootIdentityV1(input.pair.dataDir, invalid, input.pair.platform), input.pair.dataDirIdentity)) {
+  if (!samePersistentRootIdentityV1(rootIdentityV1(input.pair.dataDir, invalid, input.pair.platform), input.pair.dataDirIdentity)) {
     throw invalid('active data root changed during attestation');
   }
 }

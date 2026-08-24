@@ -249,6 +249,8 @@ const nodeToolchainTestHelper = read('scripts/node-toolchain-test-helper.mjs');
 const macosRealRunner = read('scripts/run-macos-real-tests.mjs');
 const macosRealScope = read('scripts/macos-real-scope.mjs');
 const macosPlatform = read('apps/core/src/platform/macos-platform.ts');
+const rootIdentityOwner = read('apps/core/src/composition/root-identity-v1.ts');
+const lifecycleRepair = read('apps/core/src/composition/installation-lifecycle-repair.ts');
 const macosKeychain = read('packages/agent-connector-bridge/src/macos-keychain.ts');
 const macosKeychainNative = read('packages/agent-connector-bridge/native/secure_files_macos_credentials.cc');
 const bridgeBinding = read('packages/agent-connector-bridge/binding.gyp');
@@ -287,6 +289,16 @@ requireText(
   'macOS Keychain access repair can request interactive authorization for an untrusted caller',
 );
 requireText(macosPlatform, 'installationCredentials(layout: InstallLayout)', 'macOS lifecycle credentials are not bound to the installed stable runtime');
+requireText(
+  rootIdentityOwner,
+  "left.platform === 'darwin' || left.deviceIdDecimal === right.deviceIdDecimal",
+  'Darwin persisted root identity still treats the boot-scoped device number as stable',
+);
+requireText(
+  lifecycleRepair,
+  'executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, pair.platform)',
+  'lifecycle repair does not atomically refresh the current root device observation',
+);
 requireText(macosKeychainNative, 'SecKeychainFindGenericPassword(', 'native macOS Keychain read owner is absent');
 requireText(macosKeychainNative, 'SecKeychainItemDelete(', 'native macOS Keychain delete owner is absent');
 requireText(bridgeBinding, '"-framework Security"', 'native macOS Keychain owner is not linked to Security.framework');

@@ -21,7 +21,7 @@ export interface DirectoryIdentity {
   ino: number | bigint;
 }
 
-export { rootIdentityV1, verifyRootIdentityV1, type RootIdentityV1 } from './root-identity-v1.js';
+export { rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1, type RootIdentityV1 } from './root-identity-v1.js';
 export interface RegularFileIdentity {
   path: string;
   dev: number | bigint;
