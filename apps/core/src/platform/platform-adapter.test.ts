@@ -6,6 +6,10 @@ describe('SecureCredentialStore seam', () => {
     const platform = new FakePlatformAdapter('/tmp/sapilume-test');
 
     expect(await platform.credentials.read('service', 'account')).toBeNull();
+    await expect(new InMemorySecureCredentialStore().inspect('service', 'account')).resolves.toEqual({
+      presence: 'ABSENT',
+      accessPolicy: 'CURRENT',
+    });
     await platform.credentials.create('service', 'account', 'secret');
     expect(await platform.credentials.read('service', 'account')).toBe('secret');
     await expect(platform.credentials.create('service', 'account', 'replacement')).rejects.toThrow('SECURE_CREDENTIAL_ALREADY_EXISTS');

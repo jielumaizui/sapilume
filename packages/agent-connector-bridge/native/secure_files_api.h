@@ -5,8 +5,11 @@
 namespace sapilume::secure_files {
 
 #if defined(__APPLE__)
+napi_value macos_has_credential(napi_env, napi_callback_info);
 napi_value macos_read_credential(napi_env, napi_callback_info);
 napi_value macos_create_credential(napi_env, napi_callback_info);
+napi_value macos_credential_access_is_current(napi_env, napi_callback_info);
+napi_value macos_repair_credential_access(napi_env, napi_callback_info);
 napi_value macos_delete_credential(napi_env, napi_callback_info);
 #else
 napi_value macos_keychain_unavailable(napi_env, napi_callback_info);

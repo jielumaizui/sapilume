@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
-import { MacosKeychain } from '@sapilume/agent-connector-bridge/macos-keychain';
+import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MacosSecureCredentialStore } from './macos-platform.js';
 import type { CoreLaunchDescriptor } from './platform-adapter.js';
@@ -70,6 +70,7 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
     const secret = `roundtrip-${Date.now()}-${'x'.repeat(24)}`;
     try {
       await store.create(service, 'acceptance', secret);
+      await expect(store.inspect(service, 'acceptance')).resolves.toEqual({ presence: 'PRESENT', accessPolicy: 'CURRENT' });
       await expect(store.read(service, 'acceptance')).resolves.toBe(secret);
       await expect(store.create(service, 'acceptance', secret)).rejects.toMatchObject({
         code: 'SECURE_CREDENTIAL_ALREADY_EXISTS',
@@ -78,6 +79,30 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
       await store.delete(service, 'acceptance');
     }
     await expect(store.read(service, 'acceptance')).resolves.toBeNull();
+  });
+
+  it('detects and narrows an extra trusted executable without changing the secret', async () => {
+    const service = `com.sapilume.test.access.${process.pid}`;
+    const account = 'access-repair';
+    const secret = `acl-${Date.now()}-${'x'.repeat(24)}`;
+    const drifted = new MacosSecureCredentialStore(new MacosKeychain(keychainPath, macosKeychainNative, 'darwin', [process.execPath, '/usr/bin/false']));
+    try {
+      await drifted.create(service, account, secret);
+      await expect(store.inspect(service, account)).resolves.toEqual({ presence: 'PRESENT', accessPolicy: 'DRIFTED' });
+      await store.repairAccess(service, account);
+      await expect(store.inspect(service, account)).resolves.toEqual({ presence: 'PRESENT', accessPolicy: 'CURRENT' });
+      await expect(store.read(service, account)).resolves.toBe(secret);
+    } finally {
+      await store.delete(service, account);
+    }
+  });
+
+  it('rejects an untrusted credential read without opening interactive authorization', async () => {
+    const service = `com.sapilume.test.denied.${process.pid}`;
+    const account = 'non-interactive-read';
+    const untrusted = new MacosSecureCredentialStore(new MacosKeychain(keychainPath, macosKeychainNative, 'darwin', ['/usr/bin/false']));
+    await untrusted.create(service, account, `denied-${Date.now()}-${'x'.repeat(24)}`);
+    await expect(store.read(service, account)).rejects.toMatchObject({ code: 'MACOS_KEYCHAIN_READ_FAILED' });
   });
 });
 

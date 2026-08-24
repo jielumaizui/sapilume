@@ -1,5 +1,5 @@
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { removeExternalAssets } from './external-asset-inventory.js';
 import type { InstallLayout } from './install-layout.js';
@@ -42,7 +42,7 @@ export class InstallationLifecycleInstallRollback {
     private readonly layout: InstallLayout,
     private readonly dependencies: {
       readonly launcher: CoreServiceController;
-      readonly credentials: SecureCredentialStore;
+      readonly credentials: InstallationCredentialStore;
       readonly externalEffects: LifecycleExternalEffectRegistry;
     },
   ) {
@@ -152,7 +152,9 @@ export class InstallationLifecycleInstallRollback {
         const ref = value as Record<string, unknown>;
         if (typeof ref['service'] !== 'string' || typeof ref['account'] !== 'string') throw invalid('created credential ref fields are invalid');
         await this.dependencies.credentials.delete(ref['service'], ref['account']);
-        if ((await this.dependencies.credentials.read(ref['service'], ref['account'])) !== null) throw invalid('created credential remained after rollback');
+        if ((await this.dependencies.credentials.inspect(ref['service'], ref['account'])).presence !== 'ABSENT') {
+          throw invalid('created credential remained after rollback');
+        }
       }
 
       const assets = actions.filter(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');

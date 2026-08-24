@@ -277,7 +277,16 @@ if (/randomUUID|mkdtempSync/u.test(macosRealRunner)) fail('macOS-real runner sti
 requireText(macosPlatform, "from '@sapilume/agent-connector-bridge/macos-keychain'", 'Core bypasses the shared macOS Keychain owner');
 requireText(coreClient, "from './macos-keychain.js'", 'Agent bridges bypass the shared macOS Keychain owner');
 requireText(macosKeychain, 'this.native.createMacosCredential(service, account, secret, this.keychainPath', 'macOS secret creation bypasses the native owner');
-requireText(macosKeychainNative, 'SecKeychainAddGenericPassword(', 'native macOS Keychain create owner is absent');
+requireText(macosKeychainNative, 'SecKeychainItemCreateFromContent(', 'native macOS Keychain create owner is absent');
+requireText(macosKeychainNative, 'SecAccessCreate(', 'native macOS Keychain explicit access owner is absent');
+requireText(macosKeychainNative, 'SecKeychainSetUserInteractionAllowed(false)', 'native macOS Keychain owner can still open interactive authorization UI');
+requireText(macosKeychainNative, 'create_password_item(keychain, service, account, secret.value', 'native macOS Keychain access replacement owner is absent');
+requireText(
+  macosKeychainNative,
+  'MACOS_KEYCHAIN_ACCESS_REPAIR_REQUIRES_TRUSTED_CALLER',
+  'macOS Keychain access repair can request interactive authorization for an untrusted caller',
+);
+requireText(macosPlatform, 'installationCredentials(layout: InstallLayout)', 'macOS lifecycle credentials are not bound to the installed stable runtime');
 requireText(macosKeychainNative, 'SecKeychainFindGenericPassword(', 'native macOS Keychain read owner is absent');
 requireText(macosKeychainNative, 'SecKeychainItemDelete(', 'native macOS Keychain delete owner is absent');
 requireText(bridgeBinding, '"-framework Security"', 'native macOS Keychain owner is not linked to Security.framework');

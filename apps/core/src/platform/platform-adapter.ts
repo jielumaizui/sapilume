@@ -7,6 +7,17 @@ export interface SecureCredentialStore {
   delete(service: string, account: string): Promise<void>;
 }
 
+export interface CredentialAccessObservation {
+  readonly presence: 'ABSENT' | 'PRESENT';
+  readonly accessPolicy: 'CURRENT' | 'DRIFTED';
+}
+
+/** Metadata-only lifecycle seam; it never materializes a secret to test presence or ACL health. */
+export interface InstallationCredentialStore extends SecureCredentialStore {
+  inspect(service: string, account: string): Promise<CredentialAccessObservation>;
+  repairAccess(service: string, account: string): Promise<void>;
+}
+
 export class SecureCredentialAlreadyExists extends Error {
   readonly code = 'SECURE_CREDENTIAL_ALREADY_EXISTS';
 
@@ -17,7 +28,7 @@ export class SecureCredentialAlreadyExists extends Error {
 }
 
 /** In-memory implementation of the OS credential boundary for isolated tests. */
-export class InMemorySecureCredentialStore implements SecureCredentialStore {
+export class InMemorySecureCredentialStore implements InstallationCredentialStore {
   private readonly values = new Map<string, string>();
 
   private key(service: string, account: string): string {
@@ -26,6 +37,17 @@ export class InMemorySecureCredentialStore implements SecureCredentialStore {
 
   read(service: string, account: string): Promise<string | null> {
     return Promise.resolve(this.values.get(this.key(service, account)) ?? null);
+  }
+
+  inspect(service: string, account: string): Promise<CredentialAccessObservation> {
+    return Promise.resolve({
+      presence: this.values.has(this.key(service, account)) ? 'PRESENT' : 'ABSENT',
+      accessPolicy: 'CURRENT',
+    });
+  }
+
+  repairAccess(_service: string, _account: string): Promise<void> {
+    return Promise.resolve();
   }
 
   create(service: string, account: string, secret: string): Promise<void> {
@@ -68,6 +90,7 @@ export type CoreLauncher = CoreServiceController;
  */
 export interface InstallLifecyclePlatformAdapter extends PlatformAdapter {
   resolveInstallLayout(env?: NodeJS.ProcessEnv, dataDirOverride?: string): InstallLayout;
+  installationCredentials(layout: InstallLayout): InstallationCredentialStore;
   createCoreLauncher(layout: InstallLayout): CoreLauncher;
 }
 
@@ -75,6 +98,8 @@ export function isInstallLifecyclePlatformAdapter(platform: PlatformAdapter): pl
   return (
     'resolveInstallLayout' in platform &&
     typeof platform.resolveInstallLayout === 'function' &&
+    'installationCredentials' in platform &&
+    typeof platform.installationCredentials === 'function' &&
     'createCoreLauncher' in platform &&
     typeof platform.createCoreLauncher === 'function'
   );

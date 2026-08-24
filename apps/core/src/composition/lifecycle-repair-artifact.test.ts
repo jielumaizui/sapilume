@@ -27,6 +27,7 @@ describe('lifecycle repair artifact', () => {
       serviceWasPresent: true,
       externalEffects: [{ kind: 'codex-plugin', objectRef: 'sapilume@sapilume-local', definitionDigest: `sha256:${'b'.repeat(64)}` }],
       credentialRefsToCreate: [{ service: 'com.sapilume.control-center', account: 'account' }],
+      credentialRefsToRepair: [{ service: 'com.sapilume.connector', account: 'account' }],
     };
     const operationsRoot = join(root, 'operations');
     const descriptor = publishRepairOperationArtifact({ operationsRoot, platform: 'darwin', plan });

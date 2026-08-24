@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
@@ -55,7 +55,7 @@ export class InstallationLifecycleRetainedUninstall {
     private readonly layout: InstallLayout,
     private readonly dependencies: {
       readonly launcher: CoreServiceController;
-      readonly credentials: SecureCredentialStore;
+      readonly credentials: InstallationCredentialStore;
       readonly externalEffects: LifecycleExternalEffectRegistry;
       readonly timeoutMs?: number | undefined;
       readonly pollMs?: number | undefined;
@@ -117,7 +117,9 @@ export class InstallationLifecycleRetainedUninstall {
           }
           for (const ref of refs.values()) {
             await this.dependencies.credentials.delete(ref.service, ref.account);
-            if ((await this.dependencies.credentials.read(ref.service, ref.account)) !== null) throw invalid('credential remained after deletion');
+            if ((await this.dependencies.credentials.inspect(ref.service, ref.account)).presence !== 'ABSENT') {
+              throw invalid('credential remained after deletion');
+            }
             owner.completeCredentialCleanup(ref.service, ref.account, Date.now());
           }
           owner.assertCredentialCleanupTerminal();

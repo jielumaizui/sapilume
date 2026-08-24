@@ -29,6 +29,7 @@ export interface RepairArtifactPlan {
   readonly serviceWasPresent: boolean;
   readonly externalEffects: readonly LifecycleExternalEffect[];
   readonly credentialRefsToCreate: readonly Readonly<{ service: string; account: string }>[];
+  readonly credentialRefsToRepair: readonly Readonly<{ service: string; account: string }>[];
 }
 
 function planEntries(plan: RepairArtifactPlan) {
@@ -50,6 +51,13 @@ function planEntries(plan: RepairArtifactPlan) {
       ownerKind: 'CREDENTIAL' as const,
       actionKind: 'CREATE' as const,
       objectRef: `${service}\u0000${account}`,
+      after: credentialPresenceState(service, account, 'PRESENT'),
+    })),
+    ...plan.credentialRefsToRepair.map(({ service, account }) => ({
+      ownerKind: 'CREDENTIAL' as const,
+      actionKind: 'REPLACE' as const,
+      objectRef: `${service}\u0000${account}`,
+      before: credentialPresenceState(service, account, 'PRESENT'),
       after: credentialPresenceState(service, account, 'PRESENT'),
     })),
   ]);

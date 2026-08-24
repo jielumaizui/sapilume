@@ -3,7 +3,7 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
@@ -54,7 +54,7 @@ export class InstallationLifecycleCoordinator {
     private readonly layout: InstallLayout,
     private readonly dependencies: {
       readonly launcher: CoreServiceController;
-      readonly credentials: SecureCredentialStore;
+      readonly credentials: InstallationCredentialStore;
       readonly materializer: InstallationArtifactMaterializer;
       readonly externalEffects: LifecycleExternalEffectRegistry;
       readonly legacyExternalEffects?: LifecycleExternalEffectRegistry | undefined;
@@ -222,10 +222,11 @@ export class InstallationLifecycleCoordinator {
         await this.dependencies.externalEffects.apply(plannedEffects, context);
         const credentialRefs = facts['createdCredentialRefs'] as Array<{ service: string; account: string }>;
         for (const { service, account } of credentialRefs) {
-          const existing = await this.dependencies.credentials.read(service, account);
-          if (existing === null) await this.dependencies.credentials.create(service, account, randomBytes(32).toString('base64url'));
-          const reopened = await this.dependencies.credentials.read(service, account);
-          if (reopened === null || reopened.length < 32) throw invalid('recoverable credential is absent or invalid');
+          const existing = await this.dependencies.credentials.inspect(service, account);
+          if (existing.presence === 'ABSENT') await this.dependencies.credentials.create(service, account, randomBytes(32).toString('base64url'));
+          if ((await this.dependencies.credentials.inspect(service, account)).presence !== 'PRESENT') {
+            throw invalid('recoverable credential is absent after create');
+          }
         }
         const expectedDefinition = this.dependencies.launcher.renderDefinition(descriptor);
         const definitionDigest = digest(Buffer.from(expectedDefinition, 'utf8'));
@@ -413,7 +414,9 @@ export class InstallationLifecycleCoordinator {
     const context = { installationId: this.store.read()!.launcherControl.installationId };
     const plannedEffects = await this.dependencies.externalEffects.plan(context);
     for (const { service, account } of input.credentialRefs) {
-      if ((await this.dependencies.credentials.read(service, account)) !== null) throw invalid('install credential account already exists');
+      if ((await this.dependencies.credentials.inspect(service, account)).presence !== 'ABSENT') {
+        throw invalid('install credential account already exists');
+      }
     }
     const artifact = publishInstallOperationArtifact({
       layout: this.layout,
@@ -455,8 +458,8 @@ export class InstallationLifecycleCoordinator {
     await this.dependencies.externalEffects.apply(plannedEffects, context);
     for (const { service, account } of input.credentialRefs) {
       await this.dependencies.credentials.create(service, account, randomBytes(32).toString('base64url'));
-      const reopened = await this.dependencies.credentials.read(service, account);
-      if (reopened === null || reopened.length < 32) throw invalid('created credential did not reopen');
+      const created = await this.dependencies.credentials.inspect(service, account);
+      if (created.presence !== 'PRESENT' || created.accessPolicy !== 'CURRENT') throw invalid('created credential policy did not verify');
     }
     const existingStoreInstall = input.installMode !== 'FRESH';
     const quarantined = existingStoreInstall

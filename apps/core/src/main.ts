@@ -494,7 +494,7 @@ function buildInstallationResetOwners(platform: PlatformAdapter): InstallationRe
     layout,
     defaultDataDir,
     launcher: lifecyclePlatform.createCoreLauncher(layout),
-    credentials: lifecyclePlatform.credentials,
+    credentials: lifecyclePlatform.installationCredentials(layout),
     legacyExternalEffects: effects.legacy,
     managedExternalEffects: effects.managed,
   };

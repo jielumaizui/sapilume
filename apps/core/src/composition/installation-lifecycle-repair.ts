@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
@@ -44,7 +44,7 @@ export class InstallationLifecycleRepairEngine {
     private readonly layout: InstallLayout,
     private readonly dependencies: {
       readonly launcher: CoreServiceController;
-      readonly credentials: SecureCredentialStore;
+      readonly credentials: InstallationCredentialStore;
       readonly externalEffects: LifecycleExternalEffectRegistry;
       readonly verifyHealthy: () => Promise<void>;
       readonly stopTimeoutMs?: number | undefined;
@@ -238,20 +238,21 @@ export class InstallationLifecycleRepairEngine {
     if (!same(planned, current.coordinatorPayload.externalEffects)) throw invalid('native external effect plan differs from the store');
     const effectsComplete = await this.dependencies.externalEffects.query(planned, context);
     const missing: Array<{ service: string; account: string }> = [];
+    const accessDrifted: Array<{ service: string; account: string }> = [];
     const bootstrapAccount = installationBootstrapCredentialAccountV2(current.launcherControl.installationId);
     for (const ref of current.coordinatorPayload.credentialRefs) {
-      const secret = await this.dependencies.credentials.read(ref.service, ref.account);
-      if (secret === null) {
+      const observation = await this.dependencies.credentials.inspect(ref.service, ref.account);
+      if (observation.presence === 'ABSENT') {
         const bootstrap = ref.account === bootstrapAccount && (ref.service === CONTROL_CENTER_BOOTSTRAP_SERVICE || ref.service === CONNECTOR_BOOTSTRAP_SERVICE);
         if (!bootstrap) throw invalid(`credential ${ref.service} cannot be reconstructed by repair`);
         missing.push(ref);
-      } else if (secret.length < 1) {
-        throw invalid(`credential ${ref.service} is empty`);
+      } else if (observation.accessPolicy === 'DRIFTED') {
+        accessDrifted.push(ref);
       }
     }
     const repairScope: RepairScope[] = ['SERVICE'];
     if (!effectsComplete) repairScope.push('EXTERNAL_EFFECTS');
-    if (missing.length > 0) repairScope.push('CREDENTIAL_REFS');
+    if (missing.length > 0 || accessDrifted.length > 0) repairScope.push('CREDENTIAL_REFS');
     const stateRef = {
       storeRevision: operation.phasePayload.baseStoreRevision,
       stateSha256: stateDigest(current.launcherControl.installationState),
@@ -267,6 +268,7 @@ export class InstallationLifecycleRepairEngine {
       serviceWasPresent,
       externalEffects: effectsComplete ? [] : planned,
       credentialRefsToCreate: missing,
+      credentialRefsToRepair: accessDrifted,
     };
   }
 
@@ -297,20 +299,28 @@ export class InstallationLifecycleRepairEngine {
       !['CREATE', 'REPLACE'].includes(service[0]!.actionKind)
     )
       throw invalid('repair service action differs');
-    const credentialRefsToCreate = actions
-      .filter(({ ownerKind }) => ownerKind === 'CREDENTIAL')
-      .map(({ objectRef }) => {
-        const [serviceName, account, ...extra] = objectRef.split('\u0000');
-        if (
-          serviceName === undefined ||
-          account === undefined ||
-          extra.length > 0 ||
-          !current.coordinatorPayload.credentialRefs.some((ref) => ref.service === serviceName && ref.account === account)
-        ) {
-          throw invalid('repair credential action differs from the store');
-        }
-        return { service: serviceName, account };
-      });
+    const credentialActions = actions.filter(({ ownerKind }) => ownerKind === 'CREDENTIAL');
+    const parsedCredentialActions = credentialActions.map(({ actionKind, objectRef }) => {
+      const [serviceName, account, ...extra] = objectRef.split('\u0000');
+      if (
+        serviceName === undefined ||
+        account === undefined ||
+        extra.length > 0 ||
+        !['CREATE', 'REPLACE'].includes(actionKind) ||
+        !current.coordinatorPayload.credentialRefs.some((ref) => ref.service === serviceName && ref.account === account)
+      ) {
+        throw invalid('repair credential action differs from the store');
+      }
+      return { actionKind, service: serviceName, account };
+    });
+    const credentialKeys = parsedCredentialActions.map(({ service: serviceName, account }) => `${serviceName}\u0000${account}`);
+    if (new Set(credentialKeys).size !== credentialKeys.length) throw invalid('repair credential action is duplicated');
+    const credentialRefsToCreate = parsedCredentialActions
+      .filter(({ actionKind }) => actionKind === 'CREATE')
+      .map(({ service: serviceName, account }) => ({ service: serviceName, account }));
+    const credentialRefsToRepair = parsedCredentialActions
+      .filter(({ actionKind }) => actionKind === 'REPLACE')
+      .map(({ service: serviceName, account }) => ({ service: serviceName, account }));
     const externalEffects = actions.some(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT') ? current.coordinatorPayload.externalEffects : [];
     const plan: RepairArtifactPlan = {
       operationId: operation.operationId,
@@ -323,6 +333,7 @@ export class InstallationLifecycleRepairEngine {
       serviceWasPresent: service[0]!.actionKind === 'REPLACE',
       externalEffects,
       credentialRefsToCreate,
+      credentialRefsToRepair,
     };
     readRepairOperationArtifact({ descriptor: operation.phasePayload.operationArtifact, operationsRoot, plan });
     if (!same(facts['expectedPair'], plan.expectedPair) || operation.phasePayload.expectedPairRef.pairSha256 !== stateDigest(plan.expectedPair))
@@ -334,9 +345,14 @@ export class InstallationLifecycleRepairEngine {
     const context = { installationId: current.launcherControl.installationId };
     if (plan.externalEffects.length > 0) await this.dependencies.externalEffects.apply(plan.externalEffects, context);
     for (const ref of plan.credentialRefsToCreate) {
-      if ((await this.dependencies.credentials.read(ref.service, ref.account)) === null) {
+      if ((await this.dependencies.credentials.inspect(ref.service, ref.account)).presence === 'ABSENT') {
         await this.dependencies.credentials.create(ref.service, ref.account, randomBytes(32).toString('base64url'));
       }
+    }
+    for (const ref of plan.credentialRefsToRepair) {
+      const observation = await this.dependencies.credentials.inspect(ref.service, ref.account);
+      if (observation.presence !== 'PRESENT') throw invalid('credential disappeared before access repair');
+      if (observation.accessPolicy === 'DRIFTED') await this.dependencies.credentials.repairAccess(ref.service, ref.account);
     }
   }
 
@@ -349,7 +365,9 @@ export class InstallationLifecycleRepairEngine {
     if (!(await this.dependencies.externalEffects.query(current.coordinatorPayload.externalEffects, context)))
       throw invalid('external effects did not repair exactly');
     for (const ref of current.coordinatorPayload.credentialRefs) {
-      if ((await this.dependencies.credentials.read(ref.service, ref.account)) === null) throw invalid('credential remained absent after repair');
+      const observation = await this.dependencies.credentials.inspect(ref.service, ref.account);
+      if (observation.presence !== 'PRESENT') throw invalid('credential remained absent after repair');
+      if (observation.accessPolicy !== 'CURRENT') throw invalid('credential access remained drifted after repair');
     }
   }
 

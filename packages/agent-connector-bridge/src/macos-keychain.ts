@@ -1,8 +1,11 @@
 import { secureNativeFiles } from './secure-native-files.js';
 
 export interface MacosKeychainNative {
+  hasMacosCredential(service: string, account: string, keychainPath: string): boolean;
   readMacosCredential(service: string, account: string, keychainPath: string): string | null;
-  createMacosCredential(service: string, account: string, secret: string, keychainPath: string): void;
+  createMacosCredential(service: string, account: string, secret: string, keychainPath: string, trustedApplicationPaths: readonly string[]): void;
+  macosCredentialAccessIsCurrent(service: string, account: string, keychainPath: string, trustedApplicationPaths: readonly string[]): boolean;
+  repairMacosCredentialAccess(service: string, account: string, keychainPath: string, trustedApplicationPaths: readonly string[]): void;
   deleteMacosCredential(service: string, account: string, keychainPath: string): void;
 }
 
@@ -25,7 +28,13 @@ export class MacosKeychain {
     private readonly keychainPath: string | null = null,
     private readonly native: MacosKeychainNative = secureNativeFiles,
     private readonly platform: NodeJS.Platform = process.platform,
+    private readonly trustedApplicationPaths: readonly string[] = [process.execPath],
   ) {}
+
+  has(service: string, account: string): boolean {
+    assertMacos(this.platform);
+    return this.native.hasMacosCredential(service, account, this.keychainPath ?? '');
+  }
 
   read(service: string, account: string): string | null {
     assertMacos(this.platform);
@@ -34,7 +43,17 @@ export class MacosKeychain {
 
   create(service: string, account: string, secret: string): void {
     assertMacos(this.platform);
-    this.native.createMacosCredential(service, account, secret, this.keychainPath ?? '');
+    this.native.createMacosCredential(service, account, secret, this.keychainPath ?? '', this.trustedApplicationPaths);
+  }
+
+  accessIsCurrent(service: string, account: string): boolean {
+    assertMacos(this.platform);
+    return this.native.macosCredentialAccessIsCurrent(service, account, this.keychainPath ?? '', this.trustedApplicationPaths);
+  }
+
+  repairAccess(service: string, account: string): void {
+    assertMacos(this.platform);
+    this.native.repairMacosCredentialAccess(service, account, this.keychainPath ?? '', this.trustedApplicationPaths);
   }
 
   delete(service: string, account: string): void {

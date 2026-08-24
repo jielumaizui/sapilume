@@ -150,9 +150,30 @@ napi_value init(napi_env env, napi_value exports) {
        macos_keychain_unavailable,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hasMacosCredential", nullptr,
+#if defined(__APPLE__)
+       macos_has_credential,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
       {"createMacosCredential", nullptr,
 #if defined(__APPLE__)
        macos_create_credential,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"macosCredentialAccessIsCurrent", nullptr,
+#if defined(__APPLE__)
+       macos_credential_access_is_current,
+#else
+       macos_keychain_unavailable,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"repairMacosCredentialAccess", nullptr,
+#if defined(__APPLE__)
+       macos_repair_credential_access,
 #else
        macos_keychain_unavailable,
 #endif

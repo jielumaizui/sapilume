@@ -4,17 +4,29 @@ import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { WindowsCoreService } from '@sapilume/agent-connector-bridge/windows-core-service';
 import { WindowsCredentialManager, type WindowsDesktopNative } from '@sapilume/agent-connector-bridge/windows-desktop';
-import { SecureCredentialAlreadyExists, type CoreLauncher, type InstallLifecyclePlatformAdapter, type SecureCredentialStore } from './platform-adapter.js';
+import {
+  type CredentialAccessObservation,
+  type InstallationCredentialStore,
+  SecureCredentialAlreadyExists,
+  type CoreLauncher,
+  type InstallLifecyclePlatformAdapter,
+} from './platform-adapter.js';
 import { resolveWindowsInstallLayout, type InstallLayout } from '../composition/install-layout.js';
 
 const execFileAsync = promisify(execFile);
 
-export class WindowsSecureCredentialStore implements SecureCredentialStore {
+export class WindowsSecureCredentialStore implements InstallationCredentialStore {
   constructor(private readonly credentials: Pick<WindowsCredentialManager, 'read' | 'create' | 'delete'>) {}
 
   async read(service: string, account: string): Promise<string | null> {
     return this.credentials.read(service, account);
   }
+
+  async inspect(service: string, account: string): Promise<CredentialAccessObservation> {
+    return { presence: (await this.read(service, account)) === null ? 'ABSENT' : 'PRESENT', accessPolicy: 'CURRENT' };
+  }
+
+  async repairAccess(_service: string, _account: string): Promise<void> {}
 
   async create(service: string, account: string, secret: string): Promise<void> {
     try {
@@ -36,7 +48,7 @@ export class WindowsSecureCredentialStore implements SecureCredentialStore {
 export class WindowsPlatformAdapter implements InstallLifecyclePlatformAdapter {
   readonly kind = 'windows';
   readonly credentialStoreLabel = 'Credential Manager';
-  readonly credentials: SecureCredentialStore;
+  readonly credentials: WindowsSecureCredentialStore;
 
   constructor(
     readonly platform: NodeJS.Platform = process.platform,
@@ -65,6 +77,10 @@ export class WindowsPlatformAdapter implements InstallLifecyclePlatformAdapter {
 
   resolveInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
     return resolveWindowsInstallLayout(env, dataDirOverride);
+  }
+
+  installationCredentials(_layout: InstallLayout): InstallationCredentialStore {
+    return this.credentials;
   }
 
   createCoreLauncher(layout: InstallLayout): CoreLauncher {

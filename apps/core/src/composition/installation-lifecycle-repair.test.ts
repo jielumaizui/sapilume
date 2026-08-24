@@ -75,15 +75,37 @@ class ArmedRepairService extends CompletingLifecycleService {
   }
 }
 
+class DriftableCredentialStore extends InMemorySecureCredentialStore {
+  readonly accessRepairs: string[] = [];
+  private readonly drifted = new Set<string>();
+
+  markAccessDrift(service: string, account: string): void {
+    this.drifted.add(`${service}\u0000${account}`);
+  }
+
+  override async inspect(service: string, account: string) {
+    const observed = await super.inspect(service, account);
+    return observed.presence === 'PRESENT' && this.drifted.has(`${service}\u0000${account}`)
+      ? ({ presence: 'PRESENT', accessPolicy: 'DRIFTED' } as const)
+      : observed;
+  }
+
+  override async repairAccess(service: string, account: string): Promise<void> {
+    const key = `${service}\u0000${account}`;
+    if (!this.drifted.delete(key)) throw new Error('credential access was not drifted');
+    this.accessRepairs.push(key);
+  }
+}
+
 describe('installation lifecycle repair', () => {
-  it('freezes one repair artifact, restores missing owned effects/credentials, and preserves the exact pair', {
+  it('freezes one repair artifact, restores missing effects/credentials, narrows drifted access, and preserves the exact pair', {
     timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
   }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-'));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
-    const credentials = new InMemorySecureCredentialStore();
+    const credentials = new DriftableCredentialStore();
     const effectOwner = new TestLifecycleEffectOwner();
     const externalEffects = new LifecycleExternalEffectRegistry([effectOwner]);
     const materializer = new DevelopmentFreshInstallMaterializer(layout, {
@@ -112,7 +134,9 @@ describe('installation lifecycle repair', () => {
     if (before.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test install did not activate');
     const pairId = before.launcherControl.installationState.activePair.pairId;
     const missingCredential = before.coordinatorPayload.credentialRefs[0]!;
+    const driftedCredential = before.coordinatorPayload.credentialRefs[1]!;
     await credentials.delete(missingCredential.service, missingCredential.account);
+    credentials.markAccessDrift(driftedCredential.service, driftedCredential.account);
     effectOwner.clear();
 
     await coordinator.repair();
@@ -125,6 +149,11 @@ describe('installation lifecycle repair', () => {
     if (after.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('repair changed installation mode');
     expect(after.launcherControl.installationState.activePair.pairId).toBe(pairId);
     expect(await credentials.read(missingCredential.service, missingCredential.account)).not.toBeNull();
+    await expect(credentials.inspect(driftedCredential.service, driftedCredential.account)).resolves.toEqual({
+      presence: 'PRESENT',
+      accessPolicy: 'CURRENT',
+    });
+    expect(credentials.accessRepairs).toEqual([`${driftedCredential.service}\u0000${driftedCredential.account}`]);
     expect(
       await externalEffects.query(after.coordinatorPayload.externalEffects, {
         installationId: after.launcherControl.installationId,

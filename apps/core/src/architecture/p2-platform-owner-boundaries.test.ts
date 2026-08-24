@@ -88,9 +88,13 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(corePlatform).toContain("from '@sapilume/agent-connector-bridge/macos-keychain'");
     expect(bridgeClient).toContain("from './macos-keychain.js'");
     expect(keychainPort).toContain('createMacosCredential(service, account, secret');
-    expect(nativeOwner).toContain('SecKeychainAddGenericPassword(');
+    expect(nativeOwner).toContain('SecKeychainItemCreateFromContent(');
+    expect(nativeOwner).toContain('SecAccessCreate(');
     expect(nativeOwner).toContain('SecKeychainFindGenericPassword(');
     expect(nativeOwner).toContain('SecKeychainItemDelete(');
+    expect(nativeOwner).toContain('SecKeychainSetUserInteractionAllowed(false)');
+    expect(nativeOwner).toContain('MACOS_KEYCHAIN_ACCESS_REPAIR_REQUIRES_TRUSTED_CALLER');
+    expect(nativeOwner).not.toContain('SecKeychainItemSetAccess(');
     const deleteOwner = nativeOwner.slice(
       nativeOwner.indexOf('napi_value macos_delete_credential'),
       nativeOwner.indexOf('\n}\n\n} // namespace', nativeOwner.indexOf('napi_value macos_delete_credential')),

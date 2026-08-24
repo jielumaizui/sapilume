@@ -176,8 +176,14 @@ const MUTATIONS = [
   [
     'macOS native Keychain create owner omitted',
     'packages/agent-connector-bridge/native/secure_files_macos_credentials.cc',
-    'SecKeychainAddGenericPassword(',
+    'SecKeychainItemCreateFromContent(',
     'SecKeychainFindGenericPassword(',
+  ],
+  [
+    'macOS native Keychain trusted-caller stop omitted',
+    'packages/agent-connector-bridge/native/secure_files_macos_credentials.cc',
+    'MACOS_KEYCHAIN_ACCESS_REPAIR_REQUIRES_TRUSTED_CALLER',
+    'MACOS_KEYCHAIN_ACCESS_FAILED',
   ],
   [
     'descendant pnpm resolver omitted',

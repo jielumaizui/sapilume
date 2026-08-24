@@ -3,24 +3,40 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
-import { MacosKeychain } from '@sapilume/agent-connector-bridge/macos-keychain';
+import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
 import { type InstallLayout, resolveInstallLayout } from '../composition/install-layout.js';
 import { config } from '../config.js';
-import { type CoreLauncher, type InstallLifecyclePlatformAdapter, SecureCredentialAlreadyExists, type SecureCredentialStore } from './platform-adapter.js';
+import {
+  type CoreLauncher,
+  type CredentialAccessObservation,
+  type InstallationCredentialStore,
+  type InstallLifecyclePlatformAdapter,
+  SecureCredentialAlreadyExists,
+  type SecureCredentialStore,
+} from './platform-adapter.js';
 
 const execFileAsync = promisify(execFile);
 
-export type MacosCredentialOwner = Pick<MacosKeychain, 'read' | 'create' | 'delete'>;
+export type MacosCredentialOwner = Pick<MacosKeychain, 'has' | 'read' | 'create' | 'accessIsCurrent' | 'repairAccess' | 'delete'>;
 
 function errorCode(error: unknown): string | null {
   return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
 }
 
-export class MacosSecureCredentialStore implements SecureCredentialStore {
+export class MacosSecureCredentialStore implements InstallationCredentialStore {
   constructor(private readonly owner: MacosCredentialOwner = new MacosKeychain()) {}
 
   async read(service: string, account: string): Promise<string | null> {
     return this.owner.read(service, account);
+  }
+
+  async inspect(service: string, account: string): Promise<CredentialAccessObservation> {
+    if (!this.owner.has(service, account)) return { presence: 'ABSENT', accessPolicy: 'CURRENT' };
+    return { presence: 'PRESENT', accessPolicy: this.owner.accessIsCurrent(service, account) ? 'CURRENT' : 'DRIFTED' };
+  }
+
+  async repairAccess(service: string, account: string): Promise<void> {
+    this.owner.repairAccess(service, account);
   }
 
   async create(service: string, account: string, secret: string): Promise<void> {
@@ -63,6 +79,10 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
 
   resolveInstallLayout(env: NodeJS.ProcessEnv = process.env, dataDirOverride?: string): InstallLayout {
     return resolveInstallLayout(env, dataDirOverride);
+  }
+
+  installationCredentials(layout: InstallLayout): InstallationCredentialStore {
+    return new MacosSecureCredentialStore(new MacosKeychain(null, macosKeychainNative, process.platform, [layout.stableRuntimeEntrypointPath]));
   }
 
   createCoreLauncher(layout: InstallLayout): CoreLauncher {

@@ -110,7 +110,7 @@ export class ProductionInstallationLifecycle {
     const effects = createProductionLifecycleExternalEffectRegistries(this.layout);
     return new InstallationLifecycleCoordinator(this.layout, {
       launcher: this.launcher,
-      credentials: this.platform.credentials,
+      credentials: this.platform.installationCredentials(this.layout),
       materializer: new DevelopmentFreshInstallMaterializer(this.layout, materializerSource(this.layout)),
       externalEffects: effects.managed,
       legacyExternalEffects: effects.legacy,
