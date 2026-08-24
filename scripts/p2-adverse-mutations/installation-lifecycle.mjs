@@ -44,8 +44,8 @@ export const mutations = [
   {
     name: 'public CLI cannot restore the legacy unmanaged serve entrypoint',
     target: 'apps/core/src/main.ts',
-    search: "  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;",
-    replacement: "  const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;",
+    search: "  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;",
+    replacement: "  const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;",
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
   },
   {

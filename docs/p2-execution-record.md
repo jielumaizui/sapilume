@@ -14,6 +14,8 @@
 
 提交前验证已通过原生 addon build、strict typecheck、source quality、platform static gate、reset/rollback/retry/global-family/credential-reference focused tests及完整 `pnpm test`。后者的静默原始日志为 `/private/tmp/sapilume-installation-reset-pnpm-test.log`，SHA-256 `43664cb6c2327dbb9d5b9946cfeda0b9bfb2b694042d4a4776d0cbdbacb50657`；Core `1291 passed / 11 platform-gated skipped`，Control Center `166/166`，其余八个 workspace 全部通过。第一次完整测试暴露 repair 校验误把 repair subset 当作 registry 完整分母，已恢复为 store 的完整 effect denominator 并在同一全量测试中闭合，未缩分母、加 retry/skip 或放宽断言。
 
+产品 `6fe8454522037416e5ce96a7fc983f51c34d7c30` 与蓝图 manifest 精确同步后，从 frozen install 起执行的首个完整 `check:p2-06-local` 通过 source/build/typecheck、普通测试、coverage、Chromium E2E `68/68`、全部 P1/P2 performance、portable/lifecycle/restore/package/diagnostics 与 `132` 个 adverse test files，最后在 global mutation target preflight 正确判红。原始日志 `/private/tmp/sapilume-p2-06-local-6fe8454-20260824.log` 的 SHA-256 为 `6122898e3b260926a1ea619bde084b59eab1980860325cf89ed99360a6ee766c`。失败根因不是产品运行行为：新增公开 `reset` 后，“禁止旧 unmanaged serve 复活”的 mutant 仍逐字绑定旧六命令数组，导致 mutation owner 的 denominator 漂移。根修只把该 mutant 的 search/replacement 同步为包含 `reset` 的七命令数组，仍插入 `serve` 并由同一个 architecture suite 杀死；没有删除 mutant、缩分母、加 skip/retry 或把失败重跑记绿。该修复会形成新的产品 SHA，蓝图、完整本地门和 macOS-real 均须重新绑定。
+
 本节仍没有执行真实当前用户 reset、读取真实用户正文、修改当前 Agent profile/Hook/plugin/MCP/Keychain/LaunchAgent，也没有 cutover、release、push 或 Windows-real。产品提交形成后仍必须先取得绑定 exact SHA 的完整 `check:p2-06-local` 与 `macOS-real`；随后只能生成并报告当前用户只读计划，actual reset 保持第二次独立明确确认断点。
 
 ## 2026-08-24：macOS 当前用户历史基线采用根修
