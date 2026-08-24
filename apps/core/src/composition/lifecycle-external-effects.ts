@@ -30,6 +30,8 @@ export interface LifecycleExternalEffectNativeOwner {
   apply(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
   query(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffect | null>;
   remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
+  /** Removes one journaled retired effect by its exact native identity without requiring current-version bytes. */
+  removeRetired?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
 }
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_EXTERNAL_EFFECT_INVALID: ${detail}`);
@@ -149,6 +151,18 @@ export class LifecycleExternalEffectRegistry {
       if (before !== null && !same(before, effect)) throw invalid(`${effect.kind} changed before cleanup`);
       if (before !== null) await owner.remove(effect, context);
       if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after cleanup`);
+    }
+  }
+
+  async removeRetired(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<void> {
+    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
+    for (const effect of [...expected].reverse()) {
+      const owner = owners.get(effect.kind);
+      if (owner === undefined) throw invalid(`missing native owner for ${effect.kind}`);
+      validate(effect, owner.kind);
+      if (owner.removeRetired === undefined) throw invalid(`missing retired cleanup owner for ${effect.kind}`);
+      await owner.removeRetired(effect, context);
+      if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after retired cleanup`);
     }
   }
 }

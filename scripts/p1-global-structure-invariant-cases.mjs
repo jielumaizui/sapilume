@@ -13,6 +13,8 @@ function retiredResetClassifierSource(extra = '') {
     'const current = retired ? legacyServiceDescriptor(owners.layout) : stableCoreServiceDescriptor(owners.layout);',
     'const descriptor = retired ? { ...current, programArguments: [plan.service.programExecutable, ...current.programArguments.slice(1)] } : current;',
     "const effects = plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects;",
+    "if (planned.sourceFamily === 'retired-project-family') await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId });",
+    'else await effects.remove(planned.externalEffects, { installationId: planned.installationId });',
     extra,
   ].join('\n');
 }
@@ -132,6 +134,13 @@ test('allows only the exact destructive retired-family reset classifier in globa
     'current.programArguments',
   );
   assert.match(failures(currentRuntime).join('\n'), /Project|destructive classifier/);
+
+  const currentCleanup = p1r05Fixture();
+  currentCleanup[RETIRED_RESET_PATH] = retiredResetClassifierSource().replace(
+    'await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId })',
+    'await effects.remove(planned.externalEffects, { installationId: planned.installationId })',
+  );
+  assert.match(failures(currentCleanup).join('\n'), /Project|destructive classifier/);
 });
 
 test('parses static, type-only, export and dynamic imports and rejects a new SCC', () => {

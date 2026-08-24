@@ -99,6 +99,7 @@ export interface InstallationResetPlan {
 const invalid = (detail: string): InstallationResetRefused => new InstallationResetRefused('INSTALLATION_RESET_TARGET_REFUSED', detail);
 const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const same = (left: unknown, right: unknown): boolean => canonicalJsonScj1(left, invalid) === canonicalJsonScj1(right, invalid);
+const failureDetail = (error: unknown): string => (error instanceof Error ? `${error.name}: ${error.message}` : String(error));
 const compareRefs = (left: InstallationResetCredentialRef, right: InstallationResetCredentialRef): number =>
   Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)) || Buffer.compare(Buffer.from(left.account), Buffer.from(right.account));
 
@@ -503,15 +504,6 @@ export async function executeInstallationReset(
     mkdirSync(planned.stagingDirectory, { mode: 0o700 });
     fsyncDirectory(planned.stagingDirectory);
 
-    effectsMutationStarted = planned.externalEffects.length > 0;
-    await effects.remove(planned.externalEffects, { installationId: planned.installationId });
-    if (planned.service.present) {
-      await input.launcher.uninstall(descriptor);
-      if (input.launcher.readInstalledDefinition() !== null || (await input.launcher.loadedPid()) !== null) {
-        throw new Error('native Core service remained after uninstall');
-      }
-    }
-
     const archivedRoot = join(planned.recoveryDirectory, 'installation-root');
     renameSync(planned.dataDir, archivedRoot);
     oldRootMoved = true;
@@ -521,6 +513,19 @@ export async function executeInstallationReset(
     fsyncDirectory(dirname(planned.dataDir));
     lock.release(archivedRoot);
     fsyncDirectory(archivedRoot);
+
+    effectsMutationStarted = planned.externalEffects.length > 0;
+    if (planned.sourceFamily === 'retired-project-family') {
+      await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId });
+    } else {
+      await effects.remove(planned.externalEffects, { installationId: planned.installationId });
+    }
+    if (planned.service.present) {
+      await input.launcher.uninstall(descriptor);
+      if (input.launcher.readInstalledDefinition() !== null || (await input.launcher.loadedPid()) !== null) {
+        throw new Error('native Core service remained after uninstall');
+      }
+    }
 
     for (const ref of planned.credentialRefs) {
       credentialBoundaryCrossed = true;
@@ -536,6 +541,13 @@ export async function executeInstallationReset(
     }
     const rollbackErrors: unknown[] = [];
     const archivedRoot = join(planned.recoveryDirectory, 'installation-root');
+    if (effectsMutationStarted) {
+      try {
+        await effects.applySubset(planned.externalEffects, { installationId: planned.installationId });
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+    }
     try {
       if (freshRootPublished && existsSync(planned.dataDir)) {
         rmSync(planned.dataDir, { recursive: true });
@@ -549,13 +561,6 @@ export async function executeInstallationReset(
     } catch (rollbackError) {
       rollbackErrors.push(rollbackError);
     }
-    if (effectsMutationStarted) {
-      try {
-        await effects.applySubset(planned.externalEffects, { installationId: planned.installationId });
-      } catch (rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-    }
     if (serviceMutationStarted && planned.service.present) {
       try {
         await input.launcher.install(descriptor);
@@ -567,7 +572,7 @@ export async function executeInstallationReset(
     if (rollbackErrors.length > 0) {
       throw new InstallationResetRefused(
         'INSTALLATION_RESET_EXECUTION_FAILED',
-        `reset failed and rollback was incomplete: ${String(new AggregateError(rollbackErrors))}`,
+        `reset failed: ${failureDetail(error)}; rollback was incomplete: ${rollbackErrors.map(failureDetail).join(' | ')}`,
       );
     }
     throw error;

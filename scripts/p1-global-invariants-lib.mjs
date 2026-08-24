@@ -173,17 +173,22 @@ function retiredProjectResetClassifier(files, productionPaths) {
     source.includes('const descriptor = retired ? { ...current, programArguments:') &&
     source.includes('[plan.service.programExecutable, ...current.programArguments.slice(1)] } : current');
   const exactEffectDispatch = source.includes("plan.sourceFamily === 'retired-project-family' ? owners.legacyExternalEffects : owners.managedExternalEffects");
+  const exactRetiredCleanupDispatch =
+    source.includes("if (planned.sourceFamily === 'retired-project-family')") &&
+    source.includes('await effects.removeRetired(planned.externalEffects, { installationId: planned.installationId })') &&
+    source.includes('await effects.remove(planned.externalEffects, { installationId: planned.installationId })');
   return {
     path: RETIRED_PROJECT_RESET_PATH,
     valid:
-      authorityOccurrences === 4 &&
-      familyReferences === 4 &&
+      authorityOccurrences === 5 &&
+      familyReferences === 5 &&
       markerReferences === 1 &&
       exactFamily &&
       exactClassifier &&
       freshOnly &&
       exactServiceDispatch &&
-      exactEffectDispatch,
+      exactEffectDispatch &&
+      exactRetiredCleanupDispatch,
     projectOccurrences: authorityOccurrences,
     familyReferences,
     markerReferences,

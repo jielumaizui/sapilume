@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
@@ -32,6 +32,8 @@ class FakeEffectOwner implements LifecycleExternalEffectNativeOwner {
   readonly kind = 'codex-plugin' as const;
   current: LifecycleExternalEffect | null;
   failNextRemove = false;
+  artifactPath: string | null = null;
+  appliedArtifactBytes = '';
 
   constructor(readonly objectRef: string) {
     this.current = this.effect();
@@ -47,6 +49,10 @@ class FakeEffectOwner implements LifecycleExternalEffectNativeOwner {
 
   apply(expected: LifecycleExternalEffect): Promise<void> {
     this.current = expected;
+    if (this.artifactPath !== null) {
+      mkdirSync(dirname(this.artifactPath), { recursive: true });
+      writeFileSync(this.artifactPath, this.appliedArtifactBytes, { mode: 0o600 });
+    }
     return Promise.resolve();
   }
 
@@ -56,11 +62,16 @@ class FakeEffectOwner implements LifecycleExternalEffectNativeOwner {
 
   remove(): Promise<void> {
     this.current = null;
+    if (this.artifactPath !== null) rmSync(this.artifactPath, { force: true });
     if (this.failNextRemove) {
       this.failNextRemove = false;
       return Promise.reject(new Error('injected external-effect removal failure'));
     }
     return Promise.resolve();
+  }
+
+  removeRetired(): Promise<void> {
+    return this.remove();
   }
 }
 
@@ -70,6 +81,7 @@ class FakeLauncher implements CoreServiceController {
   readonly definitionPath: string;
   installedDefinition: string | null = null;
   loaded = true;
+  failNextInstall = false;
 
   constructor(definitionPath: string) {
     this.definitionPath = definitionPath;
@@ -85,6 +97,11 @@ class FakeLauncher implements CoreServiceController {
 
   install(descriptor: CoreServiceDescriptor): Promise<void> {
     this.installedDefinition = this.renderDefinition(descriptor);
+    if (this.failNextInstall) {
+      this.failNextInstall = false;
+      this.loaded = false;
+      return Promise.reject(new Error('injected disabled launchd bootstrap failure'));
+    }
     this.loaded = true;
     return Promise.resolve();
   }
@@ -344,6 +361,36 @@ describe('installation reset', () => {
     expect(fixture.effect.current).toEqual(plan.externalEffects[0]);
     expect(fixture.launcher.installedDefinition).not.toBeNull();
     expect(fixture.launcher.loaded).toBe(true);
+    expect(fixture.credentials.deleted).toEqual([]);
+  });
+
+  it('restores the exact old root and preserves causal errors when effect removal and service rollback both fail', async () => {
+    const fixture = createRetiredProjectFixture(temporaryParent());
+    const artifactPath = join(fixture.owners.layout.dataDir, 'codex-marketplace', 'plugin.json');
+    mkdirSync(dirname(artifactPath), { recursive: true });
+    writeFileSync(artifactPath, 'retired marketplace bytes', { mode: 0o644 });
+    fixture.effect.artifactPath = artifactPath;
+    fixture.effect.appliedArtifactBytes = 'current marketplace bytes';
+    const rootIdentity = statSync(fixture.owners.layout.dataDir, { bigint: true });
+    const plan = await planInstallationReset(fixture.owners);
+    fixture.effect.failNextRemove = true;
+    fixture.launcher.failNextInstall = true;
+
+    let failure: unknown;
+    try {
+      await executeInstallationReset({ ...fixture.owners, planDigest: plan.planDigest });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toMatchObject({ code: 'INSTALLATION_RESET_EXECUTION_FAILED' });
+    expect(String(failure)).toContain('injected external-effect removal failure');
+    expect(String(failure)).toContain('injected disabled launchd bootstrap failure');
+    expect(readFileSync(artifactPath, 'utf8')).toBe('retired marketplace bytes');
+    expect(statSync(fixture.owners.layout.dataDir, { bigint: true })).toMatchObject({ dev: rootIdentity.dev, ino: rootIdentity.ino });
+    expect(existsSync(plan.recoveryDirectory)).toBe(false);
+    expect(fixture.launcher.installedDefinition).not.toBeNull();
+    expect(fixture.launcher.loaded).toBe(false);
     expect(fixture.credentials.deleted).toEqual([]);
   });
 

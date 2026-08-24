@@ -213,6 +213,45 @@ describeMacosRealCodex('CodexPluginInstaller (macOS real Codex CLI, isolated COD
     expect(calls).toEqual([['plugin', 'remove', 'sapilume@sapilume-local']]);
   });
 
+  it('removes a journaled retired plugin and marketplace without rewriting its historical render', async () => {
+    writeRegisteredConfig();
+    mkdirSync(marketplaceDir, { recursive: true });
+    writeFileSync(join(marketplaceDir, 'historical.txt'), 'retired marketplace bytes');
+    const calls: string[][] = [];
+    const retired = new CodexPluginInstaller(layout, {
+      run: (args) => {
+        calls.push(args);
+        return Promise.resolve('');
+      },
+    });
+
+    await retired.removeRetiredPlugin(codexHome);
+    await retired.removeRetiredMarketplace(codexHome, marketplaceDir);
+
+    expect(calls).toEqual([
+      ['plugin', 'remove', 'sapilume@sapilume-local'],
+      ['plugin', 'marketplace', 'remove', 'sapilume-local'],
+    ]);
+    expect(readFileSync(join(marketplaceDir, 'historical.txt'), 'utf8')).toBe('retired marketplace bytes');
+  });
+
+  it('refuses retired marketplace cleanup when the registered source is another root', async () => {
+    const foreign = join(scratch, 'foreign-marketplace');
+    writeRegisteredConfig(foreign);
+    const calls: string[][] = [];
+    const retired = new CodexPluginInstaller(layout, {
+      run: (args) => {
+        calls.push(args);
+        return Promise.resolve('');
+      },
+    });
+
+    await expect(retired.removeRetiredMarketplace(codexHome, marketplaceDir)).rejects.toThrow(
+      'refusing to remove a retired marketplace registered from another root',
+    );
+    expect(calls).toEqual([]);
+  });
+
   it('fails closed before uninstall when the profile cannot be probed', async () => {
     mkdirSync(codexHome, { recursive: true });
     mkdirSync(join(codexHome, 'config.toml'));

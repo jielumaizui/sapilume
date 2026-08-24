@@ -32,11 +32,13 @@ interface EffectDefinition {
   readonly apply: () => void | Promise<void>;
   readonly query: () => boolean | Promise<boolean>;
   readonly remove: () => void | Promise<void>;
+  readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
 
 function owner(
   kind: LifecycleExternalEffect['kind'],
   define: (context: LifecycleExternalEffectContext) => EffectDefinition,
+  supportsRetiredCleanup = false,
 ): LifecycleExternalEffectNativeOwner {
   const exact = (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): EffectDefinition => {
     const definition = define(context);
@@ -59,6 +61,15 @@ function owner(
     remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
       await exact(expected, context).remove();
     },
+    ...(supportsRetiredCleanup
+      ? {
+          removeRetired: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
+            const definition = exact(expected, context);
+            if (definition.removeRetired === undefined) throw invalid(`${kind} retired cleanup definition is absent`);
+            await definition.removeRetired();
+          },
+        }
+      : {}),
   });
 }
 
@@ -152,26 +163,36 @@ export function createProductionLifecycleExternalEffects(input: {
     Object.freeze({ kind, objectRef, definitionDigest: digest(definition) });
 
   return new LifecycleExternalEffectRegistry([
-    owner('codex-marketplace', () => {
-      const adapter = codex();
-      const definition = adapter.marketplaceDefinition(codexMarketplace);
-      return {
-        effect: effect('codex-marketplace', definition.objectRef, definition),
-        apply: () => adapter.applyMarketplace(input.layout.codexHome, codexMarketplace),
-        query: () => adapter.queryMarketplace(input.layout.codexHome, codexMarketplace),
-        remove: () => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace),
-      };
-    }),
-    owner('codex-plugin', () => {
-      const adapter = codex();
-      const definition = adapter.pluginDefinition();
-      return {
-        effect: effect('codex-plugin', definition.objectRef, definition),
-        apply: () => adapter.applyPlugin(input.layout.codexHome),
-        query: () => adapter.queryPlugin(input.layout.codexHome),
-        remove: () => adapter.removePlugin(input.layout.codexHome),
-      };
-    }),
+    owner(
+      'codex-marketplace',
+      () => {
+        const adapter = codex();
+        const definition = adapter.marketplaceDefinition(codexMarketplace);
+        return {
+          effect: effect('codex-marketplace', definition.objectRef, definition),
+          apply: () => adapter.applyMarketplace(input.layout.codexHome, codexMarketplace),
+          query: () => adapter.queryMarketplace(input.layout.codexHome, codexMarketplace),
+          remove: () => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace),
+          removeRetired: () => adapter.removeRetiredMarketplace(input.layout.codexHome, codexMarketplace),
+        };
+      },
+      true,
+    ),
+    owner(
+      'codex-plugin',
+      () => {
+        const adapter = codex();
+        const definition = adapter.pluginDefinition();
+        return {
+          effect: effect('codex-plugin', definition.objectRef, definition),
+          apply: () => adapter.applyPlugin(input.layout.codexHome),
+          query: () => adapter.queryPlugin(input.layout.codexHome),
+          remove: () => adapter.removePlugin(input.layout.codexHome),
+          removeRetired: () => adapter.removeRetiredPlugin(input.layout.codexHome),
+        };
+      },
+      true,
+    ),
     owner('claude-code-hooks', () => {
       const adapter = claude();
       const definition = adapter.hookDefinition();

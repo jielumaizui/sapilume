@@ -195,6 +195,12 @@ export class CodexPluginInstaller {
     if (before.pluginRegistered) await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
   }
 
+  async removeRetiredPlugin(codexHome: string): Promise<void> {
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.pluginRegistered) await this.runner.run(['plugin', 'remove', CODEX_PLUGIN_ID], codexHome);
+  }
+
   async removeMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {
     const before = await this.probe(codexHome);
     if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
@@ -210,6 +216,17 @@ export class CodexPluginInstaller {
       await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
     }
     for (const artifact of marketplaceRenderArtifactPaths(marketplaceDir)) rmSync(artifact, { recursive: true, force: true });
+  }
+
+  async removeRetiredMarketplace(codexHome: string, marketplaceDir: string): Promise<void> {
+    const before = await this.probe(codexHome);
+    if (before.error !== null) throw new CodexPluginInstallFailed(before.error);
+    if (before.marketplaceRegistered) {
+      if (before.marketplaceSource !== marketplaceDir) {
+        throw new CodexPluginInstallFailed('refusing to remove a retired marketplace registered from another root');
+      }
+      await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
+    }
   }
 
   private probe(codexHome: string): Promise<CodexPluginStatus> {
