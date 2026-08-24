@@ -180,6 +180,12 @@ export class ProductionInstallationLifecycle {
   }
 
   async repair(): Promise<void> {
+    const current = this.store.read();
+    if (current?.coordinatorPayload.currentOperation?.kind === 'REPAIR') {
+      await this.coordinator().repair();
+      this.assertInstalled();
+      return;
+    }
     await this.install();
   }
 

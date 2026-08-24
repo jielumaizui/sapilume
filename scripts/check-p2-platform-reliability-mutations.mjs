@@ -192,6 +192,12 @@ const MUTATIONS = [
     'left.deviceIdDecimal === right.deviceIdDecimal',
   ],
   [
+    'production repair durable resume omitted',
+    'apps/core/src/composition/production-installation-lifecycle.ts',
+    "    if (current?.coordinatorPayload.currentOperation?.kind === 'REPAIR') {\n",
+    '',
+  ],
+  [
     'descendant pnpm resolver omitted',
     'scripts/run-locked-pnpm.mjs',
     '  const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);\n',

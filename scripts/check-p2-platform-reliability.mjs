@@ -251,6 +251,7 @@ const macosRealScope = read('scripts/macos-real-scope.mjs');
 const macosPlatform = read('apps/core/src/platform/macos-platform.ts');
 const rootIdentityOwner = read('apps/core/src/composition/root-identity-v1.ts');
 const lifecycleRepair = read('apps/core/src/composition/installation-lifecycle-repair.ts');
+const productionLifecycle = read('apps/core/src/composition/production-installation-lifecycle.ts');
 const macosKeychain = read('packages/agent-connector-bridge/src/macos-keychain.ts');
 const macosKeychainNative = read('packages/agent-connector-bridge/native/secure_files_macos_credentials.cc');
 const bridgeBinding = read('packages/agent-connector-bridge/binding.gyp');
@@ -298,6 +299,11 @@ requireText(
   lifecycleRepair,
   'executableRootIdentity: rootIdentityV1(pair.executableRoot, invalid, pair.platform)',
   'lifecycle repair does not atomically refresh the current root device observation',
+);
+requireText(
+  productionLifecycle,
+  "current?.coordinatorPayload.currentOperation?.kind === 'REPAIR'",
+  'production repair command cannot resume its own durable operation',
 );
 requireText(macosKeychainNative, 'SecKeychainFindGenericPassword(', 'native macOS Keychain read owner is absent');
 requireText(macosKeychainNative, 'SecKeychainItemDelete(', 'native macOS Keychain delete owner is absent');

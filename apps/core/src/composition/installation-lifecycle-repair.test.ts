@@ -14,6 +14,7 @@ import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/cor
 import { corePackageDir, defaultMigrationsDir, repoRootDir } from './paths.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
+import { ProductionInstallationLifecycle } from './production-installation-lifecycle.js';
 
 const roots: string[] = [];
 // These are filesystem integration proofs: each test publishes and attests the
@@ -97,6 +98,13 @@ class DriftableCredentialStore extends InMemorySecureCredentialStore {
     if (!this.drifted.delete(key)) throw new Error('credential access was not drifted');
     this.accessRepairs.push(key);
   }
+}
+
+function productionRepairSurface(store: InstallationLifecycleStore, coordinator: InstallationLifecycleCoordinator): ProductionInstallationLifecycle {
+  const lifecycle = Object.create(ProductionInstallationLifecycle.prototype) as ProductionInstallationLifecycle;
+  Reflect.set(lifecycle, 'store', store);
+  Reflect.set(lifecycle, 'coordinator', () => coordinator);
+  return lifecycle;
 }
 
 describe('installation lifecycle repair', () => {
@@ -239,7 +247,7 @@ describe('installation lifecycle repair', () => {
     expect(effectCrash.coordinatorPayload.currentOperation?.kind).toBe('REPAIR');
     if (effectCrash.coordinatorPayload.currentOperation?.kind !== 'REPAIR') throw new Error('test repair operation absent');
     expect(effectCrash.coordinatorPayload.currentOperation.phasePayload.phase).toBe('APPLYING');
-    await coordinator.repair();
+    await productionRepairSurface(new InstallationLifecycleStore(layout.lifecycleStorePath), coordinator).repair();
 
     service.arm();
     await expect(coordinator.repair()).rejects.toThrow('simulated repair service crash');
@@ -247,7 +255,7 @@ describe('installation lifecycle repair', () => {
     expect(serviceCrash.coordinatorPayload.currentOperation?.kind).toBe('REPAIR');
     if (serviceCrash.coordinatorPayload.currentOperation?.kind !== 'REPAIR') throw new Error('test repair operation absent');
     expect(serviceCrash.coordinatorPayload.currentOperation.phasePayload.phase).toBe('APPLYING');
-    await coordinator.repair();
+    await productionRepairSurface(new InstallationLifecycleStore(layout.lifecycleStorePath), coordinator).repair();
     expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()!.coordinatorPayload.currentOperation).toBeNull();
   });
 });
