@@ -66,16 +66,14 @@ describe('legacy external-effect snapshot', () => {
       { mode: 0o600 },
     );
     const payload = lifecyclePayloadFixture(root, 'ACTIVE');
-    const pair = payload.launcherControl.installationState.activePair!;
-
     const observed = await snapshotLegacyExternalEffects({
       inventoryPath,
       registry,
-      context: { installationId: payload.launcherControl.installationId, pair },
+      context: { installationId: payload.launcherControl.installationId },
       serviceEntry: { kind: 'core-launch-agent', objectRef: servicePath },
     });
 
     expect(observed.map(({ kind }) => kind)).toEqual(['codex-plugin']);
-    expect(await registry.querySubset(observed, { installationId: payload.launcherControl.installationId, pair })).toBe(true);
+    expect(await registry.querySubset(observed, { installationId: payload.launcherControl.installationId })).toBe(true);
   });
 });

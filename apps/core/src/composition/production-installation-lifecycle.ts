@@ -73,6 +73,23 @@ function materializerSource(layout: InstallLayout): ConstructorParameters<typeof
   };
 }
 
+/** Builds the one managed/legacy registry pair shared by lifecycle and whole-installation reset. */
+export function createProductionLifecycleExternalEffectRegistries(layout: InstallLayout): {
+  readonly managed: ReturnType<typeof createProductionLifecycleExternalEffects>;
+  readonly legacy: ReturnType<typeof createProductionLifecycleExternalEffects>;
+} {
+  const shared = {
+    layout,
+    codexRunner: new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value),
+    hermesRunner: new ProcessHermesCliRunner(),
+    cliTimeoutMs: config.codexCliMutationTimeoutMs.value,
+  };
+  return Object.freeze({
+    managed: createProductionLifecycleExternalEffects(shared),
+    legacy: createProductionLifecycleExternalEffects({ ...shared, surface: 'legacy' }),
+  });
+}
+
 /** The sole production command surface for E's lifecycle owner. */
 export class ProductionInstallationLifecycle {
   private readonly store: InstallationLifecycleStore;
@@ -90,19 +107,13 @@ export class ProductionInstallationLifecycle {
   private readonly platform: InstallLifecyclePlatformAdapter;
 
   private coordinator(): InstallationLifecycleCoordinator {
-    const codexRunner = new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value);
-    const shared = {
-      layout: this.layout,
-      codexRunner,
-      hermesRunner: new ProcessHermesCliRunner(),
-      cliTimeoutMs: config.codexCliMutationTimeoutMs.value,
-    };
+    const effects = createProductionLifecycleExternalEffectRegistries(this.layout);
     return new InstallationLifecycleCoordinator(this.layout, {
       launcher: this.launcher,
       credentials: this.platform.credentials,
       materializer: new DevelopmentFreshInstallMaterializer(this.layout, materializerSource(this.layout)),
-      externalEffects: createProductionLifecycleExternalEffects(shared),
-      legacyExternalEffects: createProductionLifecycleExternalEffects({ ...shared, surface: 'legacy' }),
+      externalEffects: effects.managed,
+      legacyExternalEffects: effects.legacy,
       migrationsDir: defaultMigrationsDir,
       controlCenterPort: this.store.read()?.launcherControl.controlCenterPort ?? config.controlCenterDefaultPort.value,
       terminalTimeoutMs: config.lifecycleNativeTransitionTimeoutMs.value,

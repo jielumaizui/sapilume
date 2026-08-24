@@ -68,15 +68,18 @@ describe('cli arguments', () => {
     expect(() => parseCliArguments(['restore', '--backup', '/tmp/a.sapbk', '--port', '23117'])).toThrow(/only valid with serve/);
   });
 
-  it('requires a two-step digest-bound test-data reset command', () => {
-    expect(parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--plan'])).toEqual({
-      command: 'reset-test-data',
-      flags: { noOpen: false, dataDir: '/tmp/sapilume-test', resetMode: 'plan' },
+  it('requires a two-step digest-bound production reset without a target override', () => {
+    expect(parseCliArguments(['reset', '--plan'])).toEqual({
+      command: 'reset',
+      flags: { noOpen: false, resetMode: 'plan' },
     });
-    expect(parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute', '--plan-digest', 'a'.repeat(64)]).flags).toMatchObject(
-      { resetMode: 'execute', planDigest: 'a'.repeat(64) },
-    );
-    expect(() => parseCliArguments(['dev', 'reset-test-data', '--data-dir', '/tmp/sapilume-test', '--execute'])).toThrow(/requires --plan-digest/);
+    expect(parseCliArguments(['reset', '--execute', '--plan-digest', `sha256:${'a'.repeat(64)}`]).flags).toMatchObject({
+      resetMode: 'execute',
+      planDigest: `sha256:${'a'.repeat(64)}`,
+    });
+    expect(() => parseCliArguments(['reset', '--execute'])).toThrow(/requires --plan-digest/);
+    expect(() => parseCliArguments(['reset', '--execute', '--plan-digest', 'a'.repeat(64)])).toThrow(/canonical sha256/u);
+    expect(() => parseCliArguments(['reset', '--plan', '--data-dir', '/tmp/sapilume-test'])).toThrow(/does not accept --data-dir/);
   });
 
   it('parses the install lifecycle commands', () => {

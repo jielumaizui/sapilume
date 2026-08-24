@@ -128,7 +128,6 @@ describe('installation lifecycle repair', () => {
     expect(
       await externalEffects.query(after.coordinatorPayload.externalEffects, {
         installationId: after.launcherControl.installationId,
-        pair: after.launcherControl.installationState.activePair,
       }),
     ).toBe(true);
   });

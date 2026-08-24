@@ -35,8 +35,7 @@ describe('lifecycle external effect registry', () => {
     const marketplace = new FakeOwner('codex-marketplace', '/profile/marketplace');
     const registry = new LifecycleExternalEffectRegistry([plugin, marketplace]);
     const payload = lifecyclePayloadFixture('/tmp/lifecycle-effects', 'ACTIVE');
-    const pair = payload.launcherControl.installationState.activePair!;
-    const context = { installationId: payload.launcherControl.installationId, pair };
+    const context = { installationId: payload.launcherControl.installationId };
     const planned = await registry.plan(context);
     expect(planned.map(({ kind }) => kind)).toEqual(['codex-marketplace', 'codex-plugin']);
     await expect(registry.apply(planned, context)).resolves.toEqual(planned);

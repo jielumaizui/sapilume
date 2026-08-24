@@ -4,6 +4,18 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-24：生产安装完全重置与 macOS 当前用户验收准备
+
+当前用户旧安装已被精确识别为 retired Project family，而不是可由 ordinary lifecycle adoption 原位升级的 global-v1 安装；继续给 adoption 叠加历史 schema 分支会把旧 runtime 变成永久第二 owner。用户因此批准一个独立、两阶段、digest-bound 的生产安装重置动作。它只接受 macOS 当前用户默认安装根，`reset --plan` 不接受 `--data-dir` 且全程只读，`reset --execute` 只接受计划返回的 canonical `sha256:` digest；Windows x64 与 ARM64 都没有空 adapter 或兼容实现。
+
+唯一 `installation-reset` owner 同时支持 retired Project family 与当前 global-v1 的完整安装归档替换，但不会迁移旧业务数据，也不会预建 UI、第二状态机或新 lifecycle 数据。计划绑定安装根 dev/inode、逐文件 bytes/mode/SHA-256、source family、installation identity、原生 Core service definition、canonical Agent effect denominator 与 credential refs；凭据计划只从 identity/SQLite 或 lifecycle store 推导引用，不读取 Keychain secret。执行先卸载精确 service、持有旧 Core lock、保存 `0600` canonical plan、清除 exact native effects/service，再把旧安装根原子移入 digest-derived sibling recovery，并发布一个空的 `0700` 根交还既有 `install` owner。它不在顶层创建无人消费的 `sapilume.db`，也不自动安装或 cutover。
+
+第一个 credential delete 调用是不可逆边界。边界前任一 service/effect/filesystem 失败都会恢复旧根、重新应用已部分移除的 effect 并重装原 service；边界后失败保留恢复目录和空新根，同一 digest 从 recovery 内不可变计划复验 archived root identity/inventory 后幂等续删。macOS native Keychain delete 同时在唯一 Security.framework owner 内改为只取得 item reference、不 materialize secret bytes，删除后再次查询并只接受 `errSecItemNotFound`。旧 `test-data-reset` 源码、测试、CLI 路径和可靠性门引用在同一切片删除；external-effect context 中从未被生产 owner 消费的 `pair` 字段也随所有 caller 一次性移除，没有 wrapper、fallback、兼容分支、废弃注释或孤岛 import。
+
+提交前验证已通过原生 addon build、strict typecheck、source quality、platform static gate、reset/rollback/retry/global-family/credential-reference focused tests及完整 `pnpm test`。后者的静默原始日志为 `/private/tmp/sapilume-installation-reset-pnpm-test.log`，SHA-256 `43664cb6c2327dbb9d5b9946cfeda0b9bfb2b694042d4a4776d0cbdbacb50657`；Core `1291 passed / 11 platform-gated skipped`，Control Center `166/166`，其余八个 workspace 全部通过。第一次完整测试暴露 repair 校验误把 repair subset 当作 registry 完整分母，已恢复为 store 的完整 effect denominator 并在同一全量测试中闭合，未缩分母、加 retry/skip 或放宽断言。
+
+本节仍没有执行真实当前用户 reset、读取真实用户正文、修改当前 Agent profile/Hook/plugin/MCP/Keychain/LaunchAgent，也没有 cutover、release、push 或 Windows-real。产品提交形成后仍必须先取得绑定 exact SHA 的完整 `check:p2-06-local` 与 `macOS-real`；随后只能生成并报告当前用户只读计划，actual reset 保持第二次独立明确确认断点。
+
 ## 2026-08-24：macOS 当前用户历史基线采用根修
 
 提交前对当前用户旧安装的 metadata-only 预检冻结了一个产品真实生成、但旧分类器无法采用的精确历史形态：installation root、`logs` 与 `codex-marketplace` 为 `0755`，`sapilume.db` 为 `0644`；`control/runtime/platform-diagnostics.jsonl` 已由旧运行时创建，目录为 `0700`、文件为 `0600`。旧 owner 只接受全体 `0700/0600` 且拒绝任何 `control`，因此在不读取真实会话/history 内容的前提下仍会于 external effect mutation 前拒绝合法旧安装。当前用户原安装和旧 service 已逐字恢复，完整预采用副本保存在 `~/Library/Application Support/Sapilume-acceptance-backups/5b28ea7f-pre-adoption`；该副本不导出或读取 Keychain secret。

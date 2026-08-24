@@ -224,7 +224,7 @@ const nativeBinding = read('packages/agent-connector-bridge/binding.gyp');
 const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
 const stableLauncherFiles = read('apps/core/src/composition/stable-launcher-files.ts');
 const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
-const testDataReset = read('apps/core/src/composition/test-data-reset.ts');
+const installationReset = read('apps/core/src/composition/installation-reset.ts');
 const agentAdapterStack = read('apps/core/src/composition/agent-adapter-stack.ts');
 const rootAgentAdapterTest = read('apps/core/src/composition/root-agent-adapter-composition.test.ts');
 const agentInstaller = read('scripts/install-p2-windows-agent.mjs');
@@ -480,7 +480,7 @@ requireText(
   'stable launcher does not load its attested native durability owner',
 );
 requireText(stableLauncherFiles, 'baton.syncDirectory(dirname(path))', 'stable launcher store bypasses baton durability');
-if (/function fsyncDirectory/u.test(testDataReset)) fail('test-data reset retains a private POSIX-only directory flush');
+if (/function fsyncDirectory/u.test(installationReset)) fail('installation reset retains a private POSIX-only directory flush');
 if (agentAdapterStack.includes("process.env['VITEST']")) fail('Agent adapter production assembly retains a test-only probe fallback');
 if ((rootAgentAdapterTest.match(/\.\.\.ISOLATED_AGENT_PROBES/gmu) ?? []).length < 5) {
   fail('ordinary root adapter tests do not inject the single absent-probe owner');

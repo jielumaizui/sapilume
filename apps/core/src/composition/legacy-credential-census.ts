@@ -110,18 +110,16 @@ function legacyModelCredentialRows(database: SqliteDatabase): ModelCredentialRow
       );
 }
 
-/** Closes the legacy identity, SQLite references, and native-secret denominator without persisting secret bytes. */
-export async function censusLegacyCredentials(input: {
+function deriveLegacyCredentialInventory(input: {
   readonly dataDir: string;
   readonly identityPath: string;
   readonly database: SqliteDatabase;
-  readonly credentials: SecureCredentialStore;
   readonly hasBackupArchives: boolean;
-}): Promise<{
+}): {
   readonly installationId: string;
   readonly controlCenterPort: number;
-  readonly refs: readonly CredentialRef[];
-}> {
+  readonly expected: readonly ExpectedCredential[];
+} {
   const identity = strictLegacyIdentity(input.identityPath);
   const installations = input.database.all<{ installation_id: string; control_center_port: number }>(
     'SELECT installation_id, control_center_port FROM app_installations ORDER BY installation_id',
@@ -165,22 +163,56 @@ export async function censusLegacyCredentials(input: {
   ))
     mergeExpected(expected, { ...row, verification: 'PRESENCE', fingerprint: null });
 
-  const backupSecret = await input.credentials.read(BACKUP_KEY_SERVICE, BACKUP_KEY_ACCOUNT);
-  if (backupSecret !== null)
-    mergeExpected(expected, {
-      service: BACKUP_KEY_SERVICE,
-      account: BACKUP_KEY_ACCOUNT,
-      verification: 'BACKUP',
-      fingerprint: null,
-    });
-  if (input.hasBackupArchives && backupSecret === null) throw invalid('backup archives exist but the canonical backup key is absent');
+  const backupRef = { service: BACKUP_KEY_SERVICE, account: BACKUP_KEY_ACCOUNT };
+  const identityHasBackup = identity.credentialAccounts.some((ref) => key(ref) === key(backupRef));
+  if (input.hasBackupArchives && !identityHasBackup) throw invalid('backup archives exist but the canonical backup key reference is absent');
+  if (identityHasBackup) mergeExpected(expected, { ...backupRef, verification: 'BACKUP', fingerprint: null });
 
   const refs = [...expected.values()].sort(compare);
   if (JSON.stringify(identity.credentialAccounts) !== JSON.stringify(refs.map(({ service, account }) => ({ service, account })))) {
     throw invalid('installation identity registry does not exactly close over database and backup owners');
   }
-  for (const ref of refs) {
-    const secret = ref.verification === 'BACKUP' ? backupSecret : await input.credentials.read(ref.service, ref.account);
+  return Object.freeze({
+    installationId: identity.installationId,
+    controlCenterPort: installations[0]!.control_center_port,
+    expected: Object.freeze(refs.map((ref) => Object.freeze({ ...ref }))),
+  });
+}
+
+/** Derives the exact native credential references without asking the native owner for secret bytes. */
+export function inventoryLegacyCredentialRefs(input: {
+  readonly dataDir: string;
+  readonly identityPath: string;
+  readonly database: SqliteDatabase;
+  readonly hasBackupArchives: boolean;
+}): {
+  readonly installationId: string;
+  readonly controlCenterPort: number;
+  readonly refs: readonly CredentialRef[];
+} {
+  const inventory = deriveLegacyCredentialInventory(input);
+  return Object.freeze({
+    installationId: inventory.installationId,
+    controlCenterPort: inventory.controlCenterPort,
+    refs: Object.freeze(inventory.expected.map(({ service, account }) => Object.freeze({ service, account }))),
+  });
+}
+
+/** Closes the legacy identity, SQLite references, and native-secret denominator without persisting secret bytes. */
+export async function censusLegacyCredentials(input: {
+  readonly dataDir: string;
+  readonly identityPath: string;
+  readonly database: SqliteDatabase;
+  readonly credentials: SecureCredentialStore;
+  readonly hasBackupArchives: boolean;
+}): Promise<{
+  readonly installationId: string;
+  readonly controlCenterPort: number;
+  readonly refs: readonly CredentialRef[];
+}> {
+  const inventory = deriveLegacyCredentialInventory(input);
+  for (const ref of inventory.expected) {
+    const secret = await input.credentials.read(ref.service, ref.account);
     if (secret === null || secret.length === 0) throw invalid(`credential ${ref.service}/${ref.account} is absent`);
     if (ref.verification === 'BOOTSTRAP' && secret.length < 32) throw invalid('bootstrap credential is too short');
     if (ref.verification === 'BINDING' && `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}` !== ref.fingerprint) {
@@ -192,8 +224,8 @@ export async function censusLegacyCredentials(input: {
     if (ref.verification === 'BACKUP' && !canonicalBackupSecret(secret)) throw invalid('backup key is not canonical 32-byte base64url');
   }
   return Object.freeze({
-    installationId: identity.installationId,
-    controlCenterPort: installations[0]!.control_center_port,
-    refs: Object.freeze(refs.map(({ service, account }) => Object.freeze({ service, account }))),
+    installationId: inventory.installationId,
+    controlCenterPort: inventory.controlCenterPort,
+    refs: Object.freeze(inventory.expected.map(({ service, account }) => Object.freeze({ service, account }))),
   });
 }

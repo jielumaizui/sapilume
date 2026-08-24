@@ -126,7 +126,6 @@ export class InstallationLifecycleRetainedUninstall {
         }
         await this.dependencies.externalEffects.remove(frozen.externalEffects, {
           installationId: current.launcherControl.installationId,
-          pair,
         });
         if (frozen.externalAssets !== null) removeExternalAssets(frozen.externalAssets, this.layout);
         current = this.advance(current, baton, 'EFFECTS_CLEANED', (value) => ({

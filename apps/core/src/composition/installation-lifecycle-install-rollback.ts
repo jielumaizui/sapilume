@@ -133,7 +133,7 @@ export class InstallationLifecycleInstallRollback {
       ) {
         throw invalid('source installation state differs from the INSTALL phase');
       }
-      const context = { installationId: current.launcherControl.installationId, pair };
+      const context = { installationId: current.launcherControl.installationId };
       const effects = actions
         .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
         .map((action) => {

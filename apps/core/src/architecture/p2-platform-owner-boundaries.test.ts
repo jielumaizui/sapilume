@@ -49,7 +49,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const codexMcp = readFileSync(join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'), 'utf8');
     const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
 
-    expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall']");
+    expect(main).toContain("const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset']");
     expect(main).toContain("openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }");
     expect(bridge).toContain("'Sapilume', 'control', 'runtime'");
     expect(bridge).toContain('readConnectorRuntimeDescriptor');
@@ -91,6 +91,14 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(nativeOwner).toContain('SecKeychainAddGenericPassword(');
     expect(nativeOwner).toContain('SecKeychainFindGenericPassword(');
     expect(nativeOwner).toContain('SecKeychainItemDelete(');
+    const deleteOwner = nativeOwner.slice(
+      nativeOwner.indexOf('napi_value macos_delete_credential'),
+      nativeOwner.indexOf('\n}\n\n} // namespace', nativeOwner.indexOf('napi_value macos_delete_credential')),
+    );
+    expect(deleteOwner).toContain('find_item(');
+    expect(deleteOwner).not.toContain('PasswordContent');
+    expect(deleteOwner).not.toContain('find_password(');
+    expect(deleteOwner).toContain('credential lookup after delete');
     expect(binding).toContain('"-framework Security"');
     expect(`${corePlatform}\n${bridgeClient}`).not.toMatch(/\/usr\/bin\/security|add-generic-password|ADD_GENERIC_PASSWORD_EXPECT_SCRIPT/u);
   });

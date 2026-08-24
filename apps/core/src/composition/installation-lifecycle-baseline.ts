@@ -282,7 +282,7 @@ export class InstallationLifecycleBaselineEngine {
           if (digest(readFileSync(path)) !== sha256) throw invalid('backup digest changed during authentication');
         },
       });
-      const context = { installationId: census.installationId, pair: prepared.pair };
+      const context = { installationId: census.installationId };
       const oldEffects = await snapshotLegacyExternalEffects({
         inventoryPath: inventoryEntry.path,
         registry: this.dependencies.legacyExternalEffects,
@@ -616,7 +616,7 @@ export class InstallationLifecycleBaselineEngine {
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
           planRef: facts['rollbackActionsRef'],
         });
-        const context = { installationId: current.launcherControl.installationId, pair };
+        const context = { installationId: current.launcherControl.installationId };
         const effects = (kind: 'REGISTER' | 'UNREGISTER') =>
           actions
             .filter(({ ownerKind, actionKind }) => ownerKind === 'EXTERNAL_EFFECT' && actionKind === kind)

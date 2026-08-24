@@ -23,20 +23,19 @@ describe('production lifecycle external effects', () => {
       writeFileSync(join(templates, name), `${name}:__SAPILUME_NODE__:__SAPILUME_BRIDGE_MAIN__:__SAPILUME_PLUGIN_VERSION__\n`);
     }
     const payload = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE');
-    const pair = payload.launcherControl.installationState.activePair!;
     const registry = createProductionLifecycleExternalEffects({
       layout,
       codexRunner: unusedCodexRunner,
       cliTimeoutMs: 1_000,
     });
-    const first = await registry.plan({ installationId: payload.launcherControl.installationId, pair });
+    const first = await registry.plan({ installationId: payload.launcherControl.installationId });
     expect(first.map(({ kind }) => kind)).toEqual(LIFECYCLE_EXTERNAL_EFFECT_KINDS);
     expect(first).toHaveLength(14);
     expect(first.every(({ definitionDigest }) => /^sha256:[0-9a-f]{64}$/u.test(definitionDigest))).toBe(true);
     expect(first.find(({ kind }) => kind === 'codex-marketplace')?.objectRef).toBe(join(layout.controlRoot, 'codex-marketplace'));
     expect(first.find(({ kind }) => kind === 'openclaw-plugin-root')?.objectRef.startsWith(layout.controlRoot)).toBe(true);
 
-    const second = await registry.plan({ installationId: randomUUID(), pair });
+    const second = await registry.plan({ installationId: randomUUID() });
     const identityKinds = new Set(LIFECYCLE_EXTERNAL_EFFECT_KINDS.filter((kind) => kind.endsWith('installation-identity')));
     for (let index = 0; index < first.length; index += 1) {
       expect(second[index]!.objectRef).toBe(first[index]!.objectRef);

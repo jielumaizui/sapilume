@@ -112,7 +112,7 @@ export class InstallationLifecycleCoordinator {
     if (operation?.kind !== 'INSTALL') throw invalid('external effect mutation requires an INSTALL operation');
     const pair = payload.launcherControl.installationState.activePair;
     if (pair === null) throw invalid('external effect mutation requires an active target pair');
-    return { installationId: payload.launcherControl.installationId, pair };
+    return { installationId: payload.launcherControl.installationId };
   }
 
   async install(controlCenterPort = this.dependencies.controlCenterPort): Promise<void> {
@@ -410,7 +410,7 @@ export class InstallationLifecycleCoordinator {
     readonly credentialRefs: readonly { service: string; account: string }[];
     readonly removeDataOnRollback: boolean;
   }): Promise<void> {
-    const context = { installationId: this.store.read()!.launcherControl.installationId, pair: input.prepared.pair };
+    const context = { installationId: this.store.read()!.launcherControl.installationId };
     const plannedEffects = await this.dependencies.externalEffects.plan(context);
     for (const { service, account } of input.credentialRefs) {
       if ((await this.dependencies.credentials.read(service, account)) !== null) throw invalid('install credential account already exists');

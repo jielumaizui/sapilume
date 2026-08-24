@@ -11,7 +11,7 @@ import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { defaultMigrationsDir } from './paths.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import { censusLegacyCredentials } from './legacy-credential-census.js';
+import { censusLegacyCredentials, inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -38,6 +38,22 @@ async function fixture() {
 }
 
 describe('legacy credential census', () => {
+  it('derives the exact credential reference denominator without reading secret bytes', async () => {
+    const value = await fixture();
+    try {
+      expect(
+        inventoryLegacyCredentialRefs({
+          dataDir: value.root,
+          identityPath: join(value.root, 'installation.identity.json'),
+          database: value.database,
+          hasBackupArchives: false,
+        }),
+      ).toEqual({ installationId: value.installationId, controlCenterPort: 43123, refs: value.refs });
+    } finally {
+      value.database.close();
+    }
+  });
+
   it('closes the strict identity registry over the database and native credential owner', async () => {
     const value = await fixture();
     try {

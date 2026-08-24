@@ -10,13 +10,12 @@ import { stableCoreServiceDescriptor, type InstallLayout } from './composition/i
 import { startCore, type RunningCore, type StartCoreOptions } from './composition/root.js';
 import { createDefaultPlatformAdapter } from './platform/default-platform.js';
 import { isInstallLifecyclePlatformAdapter, type InstallLifecyclePlatformAdapter, type PlatformAdapter } from './platform/platform-adapter.js';
-import { executeTestDataReset, planTestDataReset } from './composition/test-data-reset.js';
-import { defaultMigrationsDir } from './composition/paths.js';
+import { executeInstallationReset, planInstallationReset, type InstallationResetOwners } from './composition/installation-reset.js';
 import type { ActivePair, InstallationLifecyclePayload } from './composition/installation-lifecycle-contract.js';
 import { InstallationLifecycleStore } from './composition/installation-lifecycle-store.js';
 import { canonicalJsonScj1 } from './support/canonical-json.js';
 import { attestStableCoreActivation } from './composition/lifecycle-activation.js';
-import { ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
+import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
 import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
 import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
 
@@ -136,7 +135,7 @@ export interface CliFlags {
 }
 
 export interface CliInvocation {
-  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall' | 'reset-test-data';
+  command: 'serve' | 'open' | 'doctor' | 'restore' | 'install' | 'repair' | 'uninstall' | 'reset';
   flags: CliFlags;
 }
 
@@ -153,6 +152,7 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--data-dir') {
+      if (command === 'reset') throw new Error('reset does not accept --data-dir');
       flags.dataDir = requiredValue(args, index, '--data-dir');
       index += 1;
     } else if (arg === '--port') {
@@ -178,18 +178,18 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
       flags.backupPath = requiredValue(args, index, '--backup');
       index += 1;
     } else if (arg === '--plan' || arg === '--execute') {
-      if (command === 'reset-test-data') {
-        if (flags.resetMode !== undefined) throw new Error(`${arg} is only valid once with dev reset-test-data`);
+      if (command === 'reset') {
+        if (flags.resetMode !== undefined) throw new Error(`${arg} is only valid once with reset`);
         flags.resetMode = arg === '--plan' ? 'plan' : 'execute';
       } else if (command === 'uninstall') {
         if (flags.deleteMode !== undefined) throw new Error(`${arg} is only valid once with uninstall --delete-data`);
         flags.deleteMode = arg === '--plan' ? 'plan' : 'execute';
       } else {
-        throw new Error(`${arg} is only valid with dev reset-test-data or uninstall --delete-data`);
+        throw new Error(`${arg} is only valid with reset or uninstall --delete-data`);
       }
     } else if (arg === '--plan-digest') {
-      if (command !== 'reset-test-data' && command !== 'uninstall') {
-        throw new Error('--plan-digest is only valid with dev reset-test-data or uninstall --delete-data');
+      if (command !== 'reset' && command !== 'uninstall') {
+        throw new Error('--plan-digest is only valid with reset or uninstall --delete-data');
       }
       flags.planDigest = requiredValue(args, index, '--plan-digest');
       index += 1;
@@ -214,12 +214,15 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
   if (command === 'restore' && flags.backupPath === undefined) {
     throw new Error('restore requires --backup FILE');
   }
-  if (command === 'reset-test-data') {
-    if (flags.dataDir === undefined || flags.resetMode === undefined) {
-      throw new Error('dev reset-test-data requires --data-dir and exactly one of --plan/--execute');
+  if (command === 'reset') {
+    if (flags.resetMode === undefined) {
+      throw new Error('reset requires exactly one of --plan/--execute');
     }
     if (flags.resetMode === 'execute' && flags.planDigest === undefined) {
-      throw new Error('dev reset-test-data --execute requires --plan-digest');
+      throw new Error('reset --execute requires --plan-digest');
+    }
+    if (flags.resetMode === 'execute' && !/^sha256:[0-9a-f]{64}$/u.test(flags.planDigest ?? '')) {
+      throw new Error('reset --execute requires one canonical sha256:<64 lowercase hex> plan digest');
     }
     if (flags.resetMode === 'plan' && flags.planDigest !== undefined) {
       throw new Error('--plan-digest is not valid with --plan');
@@ -244,13 +247,10 @@ function parseFlags(args: string[], command: CliInvocation['command']): CliFlags
 
 export function parseCliArguments(args: string[]): CliInvocation {
   const first = args[0];
-  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall'] as const;
+  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;
   let command: CliInvocation['command'];
   let flagArgs: string[];
-  if (first === 'dev' && args[1] === 'reset-test-data') {
-    command = 'reset-test-data';
-    flagArgs = args.slice(2);
-  } else if (first === 'dev' && args[1] === 'serve') {
+  if (first === 'dev' && args[1] === 'serve') {
     command = 'serve';
     flagArgs = args.slice(2);
   } else if (first === undefined || first.startsWith('-')) {
@@ -291,8 +291,8 @@ function usage(): string {
     '  sapilume uninstall [--data-dir DIR]  (supported host platform)',
     '  sapilume uninstall --delete-data --plan [--data-dir DIR]',
     '  sapilume uninstall --delete-data --execute --plan-digest SHA256 [--data-dir DIR]',
-    '  sapilume dev reset-test-data --data-dir DIR --plan',
-    '  sapilume dev reset-test-data --data-dir DIR --execute --plan-digest SHA256',
+    '  sapilume reset --plan',
+    '  sapilume reset --execute --plan-digest SHA256',
   ].join('\n');
 }
 
@@ -475,8 +475,8 @@ async function main(): Promise<void> {
     await commandDoctor(flags);
   } else if (command === 'restore') {
     await commandRestore(flags);
-  } else if (command === 'reset-test-data') {
-    commandResetTestData(flags);
+  } else if (command === 'reset') {
+    await commandInstallationReset(flags);
   } else if (command === 'install' || command === 'repair' || command === 'uninstall') {
     await commandInstallLifecycle(command, flags);
   } else {
@@ -485,32 +485,38 @@ async function main(): Promise<void> {
   }
 }
 
-function commandResetTestData(flags: CliFlags): void {
-  const dataDir = flags.dataDir;
-  if (dataDir === undefined || flags.resetMode === undefined) {
-    throw new Error('reset-test-data flags were not validated');
-  }
+function buildInstallationResetOwners(platform: PlatformAdapter): InstallationResetOwners {
+  const lifecyclePlatform = requireInstallLifecyclePlatform(platform);
+  const defaultDataDir = lifecyclePlatform.defaultDataDir();
+  const layout = lifecyclePlatform.resolveInstallLayout(process.env, defaultDataDir);
+  const effects = createProductionLifecycleExternalEffectRegistries(layout);
+  return {
+    layout,
+    defaultDataDir,
+    launcher: lifecyclePlatform.createCoreLauncher(layout),
+    credentials: lifecyclePlatform.credentials,
+    legacyExternalEffects: effects.legacy,
+    managedExternalEffects: effects.managed,
+  };
+}
+
+export function planInstallationResetCommand(platform: PlatformAdapter) {
+  return planInstallationReset(buildInstallationResetOwners(platform));
+}
+
+export function executeInstallationResetCommand(planDigest: string, platform: PlatformAdapter) {
+  return executeInstallationReset({ ...buildInstallationResetOwners(platform), planDigest });
+}
+
+async function commandInstallationReset(flags: CliFlags): Promise<void> {
+  if (flags.resetMode === undefined) throw new Error('reset flags were not validated');
   const platform = createDefaultPlatformAdapter();
   if (flags.resetMode === 'plan') {
-    console.log(
-      JSON.stringify(
-        planTestDataReset({
-          dataDir,
-          defaultProductionDataDir: platform.defaultDataDir(),
-        }),
-        null,
-        2,
-      ),
-    );
+    console.log(JSON.stringify(await planInstallationResetCommand(platform), null, 2));
     return;
   }
-  const result = executeTestDataReset({
-    dataDir,
-    planDigest: flags.planDigest!,
-    defaultProductionDataDir: platform.defaultDataDir(),
-    migrationsDir: defaultMigrationsDir,
-  });
-  console.log(JSON.stringify(result, null, 2));
+  if (flags.planDigest === undefined) throw new Error('reset authorization digest is absent');
+  console.log(JSON.stringify(await executeInstallationResetCommand(flags.planDigest, platform), null, 2));
 }
 
 async function commandInstallLifecycle(command: 'install' | 'repair' | 'uninstall', flags: CliFlags): Promise<void> {

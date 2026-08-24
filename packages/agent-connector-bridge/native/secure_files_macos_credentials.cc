@@ -114,6 +114,13 @@ OSStatus find_password(SecKeychainRef keychain, const std::string& service, cons
                                         secret->out(), item->out());
 }
 
+OSStatus find_item(SecKeychainRef keychain, const std::string& service, const std::string& account,
+                   ItemReference* item) {
+  return SecKeychainFindGenericPassword(keychain, static_cast<UInt32>(service.size()), service.data(),
+                                        static_cast<UInt32>(account.size()), account.data(), nullptr, nullptr,
+                                        item->out());
+}
+
 } // namespace
 
 napi_value macos_read_credential(napi_env env, napi_callback_info info) {
@@ -219,10 +226,8 @@ napi_value macos_delete_credential(napi_env env, napi_callback_info info) {
   SecKeychainRef keychain = nullptr;
   if (!open_keychain(env, keychain_path, &owned, &keychain))
     return nullptr;
-  UInt32 secret_length = 0;
-  PasswordContent secret;
   ItemReference item;
-  const OSStatus status = find_password(keychain, service, account, &secret_length, &secret, &item);
+  const OSStatus status = find_item(keychain, service, account, &item);
   if (status == errSecItemNotFound) {
     napi_value result;
     napi_get_undefined(env, &result);
@@ -233,6 +238,14 @@ napi_value macos_delete_credential(napi_env env, napi_callback_info info) {
   const OSStatus delete_status = SecKeychainItemDelete(item.get());
   if (delete_status != errSecSuccess)
     return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "SecKeychainItemDelete", delete_status), nullptr;
+  ItemReference remaining;
+  const OSStatus verify_status = find_item(keychain, service, account, &remaining);
+  if (verify_status == errSecSuccess) {
+    throw_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential remained after delete");
+    return nullptr;
+  }
+  if (verify_status != errSecItemNotFound)
+    return status_error(env, "MACOS_KEYCHAIN_DELETE_FAILED", "credential lookup after delete", verify_status), nullptr;
   napi_value result;
   napi_get_undefined(env, &result);
   return result;

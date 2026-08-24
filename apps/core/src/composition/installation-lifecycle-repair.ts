@@ -233,7 +233,7 @@ export class InstallationLifecycleRepairEngine {
     const operation = current.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'REPAIR' || current.launcherControl.installationState.mode !== 'ACTIVE') throw invalid('repair diagnosis context is invalid');
     const pair = current.launcherControl.installationState.activePair;
-    const context: LifecycleExternalEffectContext = { installationId: current.launcherControl.installationId, pair };
+    const context: LifecycleExternalEffectContext = { installationId: current.launcherControl.installationId };
     const planned = await this.dependencies.externalEffects.plan(context);
     if (!same(planned, current.coordinatorPayload.externalEffects)) throw invalid('native external effect plan differs from the store');
     const effectsComplete = await this.dependencies.externalEffects.query(planned, context);
@@ -331,7 +331,7 @@ export class InstallationLifecycleRepairEngine {
   }
 
   private async applyPlan(current: CurrentInstallationLifecyclePayload, plan: RepairArtifactPlan): Promise<void> {
-    const context = { installationId: current.launcherControl.installationId, pair: plan.expectedPair };
+    const context = { installationId: current.launcherControl.installationId };
     if (plan.externalEffects.length > 0) await this.dependencies.externalEffects.apply(plan.externalEffects, context);
     for (const ref of plan.credentialRefsToCreate) {
       if ((await this.dependencies.credentials.read(ref.service, ref.account)) === null) {
@@ -340,12 +340,12 @@ export class InstallationLifecycleRepairEngine {
     }
   }
 
-  private async verifyPlan(current: CurrentInstallationLifecyclePayload, plan: RepairArtifactPlan, expectedDefinition: string): Promise<void> {
+  private async verifyPlan(current: CurrentInstallationLifecyclePayload, _plan: RepairArtifactPlan, expectedDefinition: string): Promise<void> {
     if (this.dependencies.launcher.readInstalledDefinition() !== expectedDefinition) throw invalid('Core service definition did not repair exactly');
     attestInstalledArtifacts(this.layout, current);
     if (current.coordinatorPayload.externalAssets === null) throw invalid('external assets disappeared during repair');
     attestExternalAssets(current.coordinatorPayload.externalAssets, this.layout);
-    const context = { installationId: current.launcherControl.installationId, pair: plan.expectedPair };
+    const context = { installationId: current.launcherControl.installationId };
     if (!(await this.dependencies.externalEffects.query(current.coordinatorPayload.externalEffects, context)))
       throw invalid('external effects did not repair exactly');
     for (const ref of current.coordinatorPayload.credentialRefs) {
