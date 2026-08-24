@@ -59,14 +59,14 @@ export class DevelopmentFreshInstallMaterializer {
   }
 
   prepare(input: FreshMaterializationInput): PreparedFreshInstall {
-    return this.prepareFresh(input, false);
+    return this.prepareFresh(input, undefined);
   }
 
-  prepareFreshReinstall(input: FreshMaterializationInput): PreparedFreshInstall {
-    return this.prepareFresh(input, true);
+  prepareFreshReinstall(input: FreshMaterializationInput & { readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'] }): PreparedFreshInstall {
+    return this.prepareFresh(input, input.existingStableLauncher);
   }
 
-  private prepareFresh(input: FreshMaterializationInput, existingStable: boolean): PreparedFreshInstall {
+  private prepareFresh(input: FreshMaterializationInput, existingStableLauncher: PreparedFreshInstall['stableLauncher'] | undefined): PreparedFreshInstall {
     const artifacts = materializeDevelopmentInstallArtifacts({
       layout: this.layout,
       executableGenerationId: input.executableGenerationId,
@@ -76,7 +76,7 @@ export class DevelopmentFreshInstallMaterializer {
       nodeVersion: this.source.nodeVersion,
       platform: this.source.platform,
       arch: this.source.arch,
-      existingStable,
+      existingStableLauncher,
     });
     const data = materializeDataGeneration({
       generationsRoot: this.layout.generationsRoot,
@@ -121,6 +121,7 @@ export class DevelopmentFreshInstallMaterializer {
   prepareRetained(input: {
     readonly pairId: string;
     readonly executableGenerationId: string;
+    readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'];
     readonly retained: {
       readonly dataGenerationId: string;
       readonly activePairBindingId: string;
@@ -147,7 +148,7 @@ export class DevelopmentFreshInstallMaterializer {
       nodeVersion: this.source.nodeVersion,
       platform: this.source.platform,
       arch: this.source.arch,
-      existingStable: true,
+      existingStableLauncher: input.existingStableLauncher,
     });
     const pair: ActivePair = {
       pairId: input.pairId,

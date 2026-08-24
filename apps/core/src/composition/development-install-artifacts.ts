@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { materializeArtifactRoot, type ArtifactMaterializerFile } from './artifact-materializer.js';
@@ -13,6 +13,35 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { materializeExternalAssets } from './external-asset-inventory.js';
 
 const invalid = (detail: string): Error => new Error(`DEVELOPMENT_INSTALL_ARTIFACT_INVALID: ${detail}`);
+const launcherDigest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
+
+function materializeStableLauncher(input: {
+  readonly path: string;
+  readonly content: string;
+  readonly existing: { readonly path: string; readonly digest: string; readonly contractVersion: 1 } | undefined;
+}): void {
+  if (input.existing === undefined) {
+    createUtf8RegularFileIfMissingOrExact(input.path, input.content);
+    return;
+  }
+  if (input.existing.path !== input.path || input.existing.contractVersion !== 1) {
+    throw invalid('existing stable launcher descriptor differs');
+  }
+  let current: ReturnType<typeof readUtf8RegularFileNoFollow> | null = null;
+  try {
+    current = readUtf8RegularFileNoFollow(input.path, 192 * 1024);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const targetDigest = launcherDigest(input.content);
+  if (current !== null) {
+    const currentDigest = launcherDigest(current.content);
+    if (currentDigest === targetDigest) return;
+    if (currentDigest !== input.existing.digest) throw invalid('existing stable launcher differs from lifecycle owner');
+    removeUtf8RegularFileIfExact(input.path, current.content);
+  }
+  createUtf8RegularFileIfMissingOrExact(input.path, input.content);
+}
 
 function sourceFiles(root: string, executablePaths: ReadonlySet<string>): ArtifactMaterializerFile[] {
   return walkArtifactFilesV1({ root, invalid, executablePaths }).map((file) => ({
@@ -48,7 +77,7 @@ export function planDevelopmentStableArtifacts(input: {
     },
     stableLauncher: {
       path: input.layout.stableLauncherPath,
-      digest: createHash('sha256').update(Buffer.from(launcher.content, 'utf8')).digest('hex'),
+      digest: launcherDigest(launcher.content),
       contractVersion: 1 as const,
     },
   });
@@ -63,7 +92,7 @@ export function materializeDevelopmentInstallArtifacts(input: {
   readonly nodeVersion: string;
   readonly platform: 'darwin' | 'win32';
   readonly arch: 'x64' | 'arm64';
-  readonly existingStable?: boolean | undefined;
+  readonly existingStableLauncher?: { readonly path: string; readonly digest: string; readonly contractVersion: 1 } | undefined;
 }) {
   const runtimeExecutablePaths = stableRuntimeExecutablePaths(input.platform);
   const runtimeFiles = sourceFiles(input.runtimeSourceRoot, runtimeExecutablePaths);
@@ -74,7 +103,7 @@ export function materializeDevelopmentInstallArtifacts(input: {
     files: runtimeFiles,
   });
   const runtime =
-    input.existingStable === true
+    input.existingStableLauncher !== undefined
       ? (() => {
           const actual = walkArtifactFilesV1({
             root: input.layout.stableRuntimeRoot,
@@ -119,10 +148,14 @@ export function materializeDevelopmentInstallArtifacts(input: {
 
   const launcherSource = readUtf8RegularFileNoFollow(input.stableLauncherSourcePath, 192 * 1024);
   secureNativeFiles.ensureOwnerOnlyDirectory(join(input.layout.controlRoot, 'launcher'));
-  createUtf8RegularFileIfMissingOrExact(input.layout.stableLauncherPath, launcherSource.content);
+  materializeStableLauncher({
+    path: input.layout.stableLauncherPath,
+    content: launcherSource.content,
+    existing: input.existingStableLauncher,
+  });
   fsyncDirectory(join(input.layout.controlRoot, 'launcher'));
   const launcher = readUtf8RegularFileNoFollow(input.layout.stableLauncherPath, 192 * 1024);
-  const launcherDigest = createHash('sha256').update(Buffer.from(launcher.content, 'utf8')).digest('hex');
+  const materializedLauncherDigest = launcherDigest(launcher.content);
 
   const executableFiles = sourceFiles(input.executableSourceRoot, developmentExecutablePaths());
   const executableContract = developmentExecutableContract({
@@ -166,7 +199,7 @@ export function materializeDevelopmentInstallArtifacts(input: {
     },
     stableLauncher: {
       path: input.layout.stableLauncherPath,
-      digest: launcherDigest,
+      digest: materializedLauncherDigest,
       contractVersion: 1 as const,
     },
     externalAssets,

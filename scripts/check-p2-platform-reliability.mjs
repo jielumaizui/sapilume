@@ -239,6 +239,7 @@ const developmentExecutableGenerationTest = read('scripts/build-development-exec
 const developmentExecutableContractOwner = read('apps/core/src/composition/development-executable-contract.ts');
 const stableRuntimeContractOwner = read('apps/core/src/composition/stable-runtime-contract.ts');
 const developmentInstallArtifacts = read('apps/core/src/composition/development-install-artifacts.ts');
+const lifecycleInstallPreparation = read('apps/core/src/composition/installation-lifecycle-install-preparation.ts');
 const stableLauncherAttestation = read('apps/core/src/composition/stable-launcher-attestation.ts');
 const packageUpgrade = read('apps/core/src/composition/package-upgrade.ts');
 const packageUpgradeActivation = read('apps/core/src/composition/package-upgrade-activation.ts');
@@ -261,6 +262,15 @@ requireText(
   'scripts/macos-real-scope.test.mjs',
   'macOS-real plan contract test is outside the ordinary test denominator',
 );
+requireText(developmentInstallArtifacts, 'currentDigest !== input.existing.digest', 'retained reinstall no longer rejects a foreign stable launcher');
+requireText(
+  developmentInstallArtifacts,
+  'removeUtf8RegularFileIfExact(input.path, current.content)',
+  'retained reinstall overwrites the stable launcher outside its exact owner',
+);
+if ((lifecycleInstallPreparation.match(/existingStableLauncher: current\.launcherControl\.stableLauncher/gmu) ?? []).length !== 2) {
+  fail('fresh/retained reinstall does not bind the previous stable launcher descriptor');
+}
 requireText(macosRealScope, "schema: 'SAPILUME_MACOS_REAL_PLAN_V1'", 'macOS-real exact plan schema is absent');
 requireText(macosRealScope, 'productCommit,', 'macOS-real plan is not bound to an exact product SHA');
 requireText(macosRealScope, 'const planDigest = `sha256:', 'macOS-real plan is not bound to an exact digest');

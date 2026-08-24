@@ -12,10 +12,15 @@ export interface InstallationArtifactMaterializer {
     readonly dataGenerationId: string;
     readonly activePairBindingId: string;
   }): PreparedFreshInstall;
-  prepareFreshReinstall?(input: Parameters<InstallationArtifactMaterializer['prepare']>[0]): PreparedFreshInstall;
+  prepareFreshReinstall?(
+    input: Parameters<InstallationArtifactMaterializer['prepare']>[0] & {
+      readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'];
+    },
+  ): PreparedFreshInstall;
   prepareRetained(input: {
     readonly pairId: string;
     readonly executableGenerationId: string;
+    readonly existingStableLauncher: PreparedFreshInstall['stableLauncher'];
     readonly retained: Extract<
       InstallationLifecyclePayload['launcherControl']['installationState'],
       { mode: 'UNINSTALLED_DATA_RETAINED' }

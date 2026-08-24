@@ -197,13 +197,17 @@ export class InstallationLifecycleInstallPreparation {
               if (sourceState?.mode !== 'UNINSTALLED_DATA_DELETED') throw invalid('fresh reinstall source state changed');
               const prepare = this.dependencies.materializer.prepareFreshReinstall;
               if (prepare === undefined) throw invalid('fresh reinstall materializer is absent');
-              return prepare.call(this.dependencies.materializer, freshInput);
+              return prepare.call(this.dependencies.materializer, {
+                ...freshInput,
+                existingStableLauncher: current.launcherControl.stableLauncher,
+              });
             })()
           : (() => {
               if (sourceState?.mode !== 'UNINSTALLED_DATA_RETAINED') throw invalid('retained source state changed');
               return this.dependencies.materializer.prepareRetained({
                 pairId: identities.pairId,
                 executableGenerationId: identities.executableGenerationId,
+                existingStableLauncher: current.launcherControl.stableLauncher,
                 retained: sourceState.retainedDataGeneration,
               });
             })();

@@ -261,6 +261,29 @@ const MUTATIONS = [
     'sourceFiles(input.executableSourceRoot, new Set())',
   ],
   [
+    'retained reinstall accepts a foreign stable launcher',
+    'apps/core/src/composition/development-install-artifacts.ts',
+    'currentDigest !== input.existing.digest',
+    'false',
+  ],
+  [
+    'retained reinstall bypasses exact stable launcher removal',
+    'apps/core/src/composition/development-install-artifacts.ts',
+    'removeUtf8RegularFileIfExact(input.path, current.content)',
+    'createUtf8RegularFileIfMissingOrExact(input.path, current.content)',
+  ],
+  [
+    'retained reinstall loses the previous stable launcher descriptor',
+    'apps/core/src/composition/installation-lifecycle-install-preparation.ts',
+    '              return this.dependencies.materializer.prepareRetained({\n' +
+      '                pairId: identities.pairId,\n' +
+      '                executableGenerationId: identities.executableGenerationId,\n' +
+      '                existingStableLauncher: current.launcherControl.stableLauncher,',
+    '              return this.dependencies.materializer.prepareRetained({\n' +
+      '                pairId: identities.pairId,\n' +
+      '                executableGenerationId: identities.executableGenerationId,',
+  ],
+  [
     'stable launcher loses executable declarations',
     'apps/core/src/composition/stable-launcher-attestation.ts',
     'executablePaths: developmentExecutablePaths()',
