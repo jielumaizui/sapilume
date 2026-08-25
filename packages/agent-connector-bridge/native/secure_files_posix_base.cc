@@ -210,12 +210,12 @@ napi_value read_file(napi_env env, napi_callback_info info) {
 }
 
 napi_value open_regular_file_no_follow(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &require_single_link))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
@@ -231,7 +231,7 @@ napi_value open_regular_file_no_follow(napi_env env, napi_callback_info info) {
     throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "regular file identity is invalid: " + path);
     return nullptr;
   }
-  if (!expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path))
+  if (!expected_regular_identity(env, status, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   napi_value result;
   napi_create_int32(env, file.release(), &result);
@@ -472,6 +472,15 @@ uint64_t mtime_ns(const struct stat& status) {
          static_cast<uint64_t>(status.st_mtimespec.tv_nsec);
 #else
   return static_cast<uint64_t>(status.st_mtim.tv_sec) * 1000000000ULL + static_cast<uint64_t>(status.st_mtim.tv_nsec);
+#endif
+}
+
+uint64_t change_ns(const struct stat& status) {
+#if defined(__APPLE__)
+  return static_cast<uint64_t>(status.st_ctimespec.tv_sec) * 1000000000ULL +
+         static_cast<uint64_t>(status.st_ctimespec.tv_nsec);
+#else
+  return static_cast<uint64_t>(status.st_ctim.tv_sec) * 1000000000ULL + static_cast<uint64_t>(status.st_ctim.tv_nsec);
 #endif
 }
 

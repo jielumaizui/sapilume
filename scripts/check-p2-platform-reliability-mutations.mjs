@@ -84,6 +84,18 @@ const MUTATIONS = [
     "SAPILUME_DATA_DIR = Join-Path $env:USERPROFILE 'sapilume-data'",
   ],
   [
+    'Windows temporary root escape',
+    '.github/workflows/p2-windows-reusable.yml',
+    "TEMP = Join-Path $env:RUNNER_TEMP 'sapilume-temp'",
+    "TEMP = Join-Path $env:USERPROFILE 'sapilume-temp'",
+  ],
+  [
+    'stable launcher rejoins parallel Core smoke',
+    'scripts/p2-windows-shared-preflight.mjs',
+    "const CORE_SERIAL_TESTS = ['src/composition/stable-launcher-bundle.integration.test.ts'];",
+    'const CORE_SERIAL_TESTS = [];',
+  ],
+  [
     'runner environment publication omitted',
     '.github/workflows/p2-windows-reusable.yml',
     '            "$($entry.Key)=$($entry.Value)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append\n',
@@ -220,6 +232,36 @@ const MUTATIONS = [
     'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
     '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
     'true',
+  ],
+  [
+    'Windows regular-file ChangeTime identity omitted',
+    'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+    'output->change_ns =\n      basic.ChangeTime.QuadPart',
+    'output->change_ns =\n      basic.LastWriteTime.QuadPart',
+  ],
+  [
+    'shared regular-file identity ignores same-tick replacement',
+    'apps/core/src/composition/fs-target-discipline.ts',
+    'left.mtimeNs === right.mtimeNs && left.changeNs === right.changeNs',
+    'left.mtimeNs === right.mtimeNs',
+  ],
+  [
+    'portable export reuses pre-link staging identity',
+    'apps/core/src/composition/portable-archive-export.ts',
+    'unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid)',
+    'unlinkRegularFileNoFollow(staged.path, staged, invalid)',
+  ],
+  [
+    'backup reuses pre-link staging identity',
+    'apps/core/src/composition/backup-restore.ts',
+    'unlinkPublishedStagingRegularFileNoFollow(archiveTemporary, publishedFile, backupInvalid)',
+    'unlinkRegularFileNoFollow(archiveTemporary, staged, backupInvalid)',
+  ],
+  [
+    'support bundle reuses pre-link staging identity',
+    'apps/core/src/composition/support-bundle.ts',
+    'unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid)',
+    'unlinkRegularFileNoFollow(staged.path, staged, invalid)',
   ],
   [
     'Windows descriptor bypasses Node libuv owner',

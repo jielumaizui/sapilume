@@ -19,6 +19,7 @@ import {
   publishOwnerOnlyDirectory,
   readOwnerOnlyRegularFileChunks,
   reopenPortableTarget,
+  unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
 } from './fs-target-discipline.js';
 import {
@@ -237,6 +238,9 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     expect(published.ino).toBe(staged.ino);
     expect(directoryIdentity(outputRoot, invalid).path).toBe(destination.parent.path);
     expect(() => publishRegularFileNoFollow({ stagingPath: staged.path, stagingIdentity: staged, destination, invalid })).toThrow('invalid:');
+    unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid);
+    expect(existsSync(staged.path)).toBe(false);
+    expect(existsSync(published.path)).toBe(true);
   });
 
   it('accepts a user-spelled uppercase portable extension without changing the durable leaf', () => {

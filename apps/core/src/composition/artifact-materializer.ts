@@ -136,6 +136,7 @@ export function removeOwnedArtifactTree(staging: DirectoryIdentity, parent: Dire
         metadata.ino,
         Number(metadata.size),
         metadata.mtimeNs,
+        metadata.ctimeNs,
         process.platform !== 'win32' && mode === 0o700,
       );
     }

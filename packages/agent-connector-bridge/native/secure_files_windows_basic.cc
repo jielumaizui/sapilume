@@ -142,12 +142,12 @@ napi_value windows_read_file(napi_env env, napi_callback_info info) {
 }
 
 napi_value windows_open_regular_file_no_follow(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &require_single_link))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
@@ -165,7 +165,7 @@ napi_value windows_open_regular_file_no_follow(napi_env env, napi_callback_info 
     throw_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", "regular file has an unexpected hard link: " + path);
     return nullptr;
   }
-  if (!expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path))
+  if (!expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   napi_value result;
   if (!windows_native_descriptor(env, &file, path, &result))

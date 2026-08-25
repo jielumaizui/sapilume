@@ -95,7 +95,7 @@ async function removeRollbackBackup(backupRoot: string, receipt: NonNullable<Pac
   if (Number(inspected.identity.sizeBytesDecimal) !== receipt.backupBytes || inspected.identity.archiveSha256 !== receipt.backupSha256)
     throw invalid('rollback backup changed before cleanup');
   const metadata = lstatSync(path, { bigint: true });
-  secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs);
+  secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs);
 }
 
 function removeUncommittedRollbackBackup(backupRoot: string, operationId: string): void {
@@ -111,7 +111,7 @@ function removeUncommittedRollbackBackup(backupRoot: string, operationId: string
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
       throw invalid('uncommitted rollback artifact is not one direct regular file');
     }
-    secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs);
+    secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs);
   }
 }
 

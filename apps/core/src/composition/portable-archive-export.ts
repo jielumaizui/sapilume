@@ -28,6 +28,7 @@ import {
   readOwnerOnlyRegularFileChunks,
   reserveOwnerOnlyRegularFile,
   sameDirectory,
+  unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
   type RegularFileIdentity,
 } from './fs-target-discipline.js';
@@ -590,7 +591,7 @@ export class PortableArchiveExportCoordinator {
         publishedIdentity.fill(0);
       }
       try {
-        unlinkRegularFileNoFollow(staged.path, staged, invalid);
+        unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid);
         cleanupPortableScratchLeaf({
           leaf: scratch,
           ownedLeafNames: PORTABLE_SCRATCH_FILES,

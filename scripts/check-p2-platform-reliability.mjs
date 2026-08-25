@@ -153,10 +153,30 @@ for (const [variable, relativePath] of Object.entries({
   APPDATA: 'sapilume-user-profile/AppData/Roaming',
   LOCALAPPDATA: 'sapilume-user-profile/AppData/Local',
   NPM_CONFIG_USERCONFIG: 'sapilume-user-profile/npmrc',
+  TEMP: 'sapilume-temp',
+  TMP: 'sapilume-temp',
 })) {
   requireText(reusable, `${variable} = Join-Path $env:RUNNER_TEMP '${relativePath}'`, `${variable} escaped runner.temp`);
 }
 requireText(reusable, '$env:GITHUB_ENV', 'isolated runner environment is not published to later steps');
+const windowsSharedPreflight = read('scripts/p2-windows-shared-preflight.mjs');
+requireText(
+  windowsSharedPreflight,
+  "const CORE_SERIAL_TESTS = ['src/composition/stable-launcher-bundle.integration.test.ts'];",
+  'stable launcher integration lost its isolated Core preflight denominator',
+);
+requireText(
+  windowsSharedPreflight,
+  "['--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...CORE_SERIAL_TESTS]",
+  'stable launcher integration again contends with the parallel Core smoke set',
+);
+if (
+  windowsSharedPreflight
+    .slice(windowsSharedPreflight.indexOf('const CORE_SMOKE_TESTS'), windowsSharedPreflight.indexOf('const CORE_SERIAL_TESTS'))
+    .includes('stable-launcher-bundle')
+) {
+  fail('stable launcher integration remains in the parallel Core smoke set');
+}
 
 for (const match of reusable.matchAll(/^\s*uses:\s*([^\s#]+)/gmu)) {
   const action = match[1];
@@ -233,6 +253,10 @@ const processLock = read('apps/core/src/composition/process-directory-lock.ts');
 const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
 const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-files.ts');
 const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
+const fsTargetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
+const portableArchiveExport = read('apps/core/src/composition/portable-archive-export.ts');
+const backupRestore = read('apps/core/src/composition/backup-restore.ts');
+const supportBundle = read('apps/core/src/composition/support-bundle.ts');
 const buildReceipt = read('scripts/build-with-receipt.mjs');
 const developmentExecutableGeneration = read('scripts/build-development-executable-generation.mjs');
 const developmentExecutableGenerationTest = read('scripts/build-development-executable-generation.test.mjs');
@@ -486,6 +510,17 @@ requireText(
   'Windows no-follow owner does not reject reparse points',
 );
 requireText(noFollowOwner, 'secureNativeFiles.openRegularFileNoFollow(', 'Core no-follow owner bypasses the native descriptor');
+requireText(nativeTypes, 'readonly changeNs: bigint;', 'native regular-file identity omits change time');
+requireText(nativeWindowsSecurity, 'output->change_ns =\n      basic.ChangeTime.QuadPart', 'Windows regular-file identity omits handle-bound ChangeTime');
+requireText(nativePosixBase, 'uint64_t change_ns(const struct stat& status)', 'POSIX regular-file identity omits ctime');
+requireText(fsTargetDiscipline, 'left.changeNs === right.changeNs', 'shared regular-file identity ignores same-size same-mtime replacement');
+for (const [source, detail] of [
+  [portableArchiveExport, 'portable archive export'],
+  [backupRestore, 'backup publication'],
+  [supportBundle, 'support bundle publication'],
+]) {
+  requireText(source, 'unlinkPublishedStagingRegularFileNoFollow(', `${detail} reuses the pre-link staging identity during cleanup`);
+}
 for (const path of [
   'apps/core/src/composition/artifact-materializer.ts',
   'apps/core/src/composition/artifact-tree.ts',

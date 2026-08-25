@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { rootIdentityV1 } from './fs-target-discipline.js';
 import {
   attestLifecycleOperationArtifact,
   discoverLifecycleOperationArtifact,
@@ -18,10 +17,6 @@ const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwi
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
-
-function sha256(content: string): string {
-  return createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
-}
 
 function installEntries(operationId: string, marker: string) {
   const service = Buffer.from(marker, 'utf8');
@@ -64,40 +59,22 @@ function fixture() {
   roots.push(installationRoot);
   const operationsRoot = join(installationRoot, 'operations');
   const operationId = randomUUID();
-  const root = join(operationsRoot, operationId);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  chmodSync(operationsRoot, 0o700);
-  chmodSync(root, 0o700);
   const contents = installEntries(operationId, 'fixed');
-  for (const item of contents) writeFileSync(join(root, item.path), item.content, { mode: 0o600 });
-  const manifest = canonicalJsonScj1(
-    {
-      schema: 'LIFECYCLE_OPERATION_ARTIFACT_MANIFEST_V1',
-      operationId,
-      kind: 'INSTALL',
-      entries: contents.map(({ path, contentSchema, content }) => ({
-        path,
-        contentSchema,
-        bytes: content.length,
-        sha256: createHash('sha256').update(content).digest('hex'),
-      })),
-    },
-    Error,
-  );
-  const manifestPath = join(root, 'manifest.scj1');
-  writeFileSync(manifestPath, manifest, { mode: 0o600 });
+  // Adverse cleanup fixtures must begin from the exact production owner. On
+  // Windows chmod cannot create the protected owner-only DACL required here.
+  const descriptor = publishLifecycleOperationArtifact({
+    operationId,
+    kind: 'INSTALL',
+    operationsRoot,
+    platform: hostPlatform,
+    entries: contents,
+  });
   return {
     operationId,
     operationsRoot,
-    root,
-    manifestPath,
-    descriptor: {
-      root,
-      rootIdentity: rootIdentityV1(root, Error, hostPlatform),
-      manifestPath,
-      manifestBytes: Buffer.byteLength(manifest),
-      manifestSha256: sha256(manifest),
-    },
+    root: descriptor.root,
+    manifestPath: descriptor.manifestPath,
+    descriptor,
   };
 }
 

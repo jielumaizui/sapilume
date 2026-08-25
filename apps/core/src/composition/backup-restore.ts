@@ -23,6 +23,7 @@ import {
   fsyncDirectory,
   publishRegularFileNoFollow,
   regularFileIdentity,
+  unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
   type TargetDestination,
 } from './fs-target-discipline.js';
@@ -332,7 +333,7 @@ export async function createBackup(
     });
     published = true;
     onProgress?.({ phase: 'PUBLISH', processedBytes: 0, totalBytes: publishedFile.size });
-    unlinkRegularFileNoFollow(archiveTemporary, staged, backupInvalid);
+    unlinkPublishedStagingRegularFileNoFollow(archiveTemporary, publishedFile, backupInvalid);
     fsyncDirectory(destination.parent.path);
     if (destination.managed) pruneManagedBackups(deps.dataDir);
     return { path: destination.path, createdAtMs, sizeBytes: publishedFile.size };

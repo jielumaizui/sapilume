@@ -14,7 +14,7 @@ interface SecureNativeFiles {
     readonly size: number;
     readonly mtimeMs: number;
   };
-  openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, requireSingleLink: boolean): number;
+  openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, requireSingleLink: boolean): number;
   appendBoundedFile(path: string, content: string, maxBytes: number, retainedBytes: number): void;
   replaceFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;
@@ -38,9 +38,9 @@ interface SecureNativeFiles {
   createOwnerOnlyRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
   createOwnerOnlyScratchRegularFile(parentPath: string, dev: bigint, ino: bigint, leafName: string): number;
   stabilizeOwnerOnlyScratchRegularFile(path: string, requireSingleLink: boolean): NativeRegularFileIdentity;
-  openOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, requireSingleLink: boolean): number;
-  removeOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint): void;
-  removeOwnerOnlyArtifactRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, executable: boolean): void;
+  openOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, requireSingleLink: boolean): number;
+  removeOwnerOnlyRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint): void;
+  removeOwnerOnlyArtifactRegularFile(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, executable: boolean): void;
   ownerOnlyLeafIsAbsent(path: string, dev: bigint, ino: bigint): boolean;
   publishOwnerOnlyRegularFile(
     stagingPath: string,
@@ -49,6 +49,7 @@ interface SecureNativeFiles {
     ino: bigint,
     size: number,
     mtimeNs: bigint,
+    changeNs: bigint,
     parentDev: bigint,
     parentIno: bigint,
   ): NativeRegularFileIdentity;
@@ -97,6 +98,8 @@ export interface NativeDirectoryIdentity {
 export interface NativeRegularFileIdentity extends NativeDirectoryIdentity {
   readonly size: number;
   readonly mtimeNs: bigint;
+  /** POSIX ctime / Windows ChangeTime; an in-process anti-replacement identity, never a portable receipt field. */
+  readonly changeNs: bigint;
 }
 
 export interface WindowsCoreTaskRecord {

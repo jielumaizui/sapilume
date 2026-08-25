@@ -28,6 +28,8 @@ export interface RegularFileIdentity {
   ino: number | bigint;
   size: number;
   mtimeNs: bigint;
+  /** POSIX ctime / Windows ChangeTime. Transient path identity, never a portable receipt field. */
+  changeNs: bigint;
 }
 
 export interface OwnerOnlyRegularFileWriter {
@@ -128,6 +130,7 @@ export function findOwnerOnlyRegularFile(
       ino: opened.ino,
       size: opened.size,
       mtimeNs: opened.mtimeNs,
+      changeNs: opened.changeNs,
     };
   } catch (error) {
     if (error instanceof Error && ((error as NodeJS.ErrnoException).code === 'ENOENT' || error.message.startsWith('ENOENT:'))) return null;
@@ -136,6 +139,10 @@ export function findOwnerOnlyRegularFile(
 }
 
 function sameRegularFile(left: RegularFileIdentity, right: RegularFileIdentity): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs && left.changeNs === right.changeNs;
+}
+
+function sameRegularFileAfterLink(left: RegularFileIdentity, right: RegularFileIdentity): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs;
 }
 
@@ -235,7 +242,14 @@ export function createOwnerOnlyRegularFileWriter(input: {
           throw input.invalid('regular file parent identity changed before discard');
         }
         try {
-          secureNativeFiles.removeOwnerOnlyRegularFile(identity.path, BigInt(identity.dev), BigInt(identity.ino), identity.size, identity.mtimeNs);
+          secureNativeFiles.removeOwnerOnlyRegularFile(
+            identity.path,
+            BigInt(identity.dev),
+            BigInt(identity.ino),
+            identity.size,
+            identity.mtimeNs,
+            identity.changeNs,
+          );
         } catch (error) {
           rejectFilesystemError(error, input.invalid, 'regular file discard failed');
         }
@@ -272,7 +286,15 @@ export async function* readOwnerOnlyRegularFileChunks(input: {
   const requireSingleLink = input.requireSingleLink ?? true;
   const before = regularFileIdentity(input.expected.path, input.invalid, { ownerOnly: true, requireSingleLink });
   if (!sameRegularFile(before, input.expected)) throw input.invalid('regular file identity changed before reopen');
-  const fd = secureNativeFiles.openOwnerOnlyRegularFile(before.path, BigInt(before.dev), BigInt(before.ino), before.size, before.mtimeNs, requireSingleLink);
+  const fd = secureNativeFiles.openOwnerOnlyRegularFile(
+    before.path,
+    BigInt(before.dev),
+    BigInt(before.ino),
+    before.size,
+    before.mtimeNs,
+    before.changeNs,
+    requireSingleLink,
+  );
   try {
     for (let position = 0; position < before.size; ) {
       const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, before.size - position));
@@ -318,10 +340,12 @@ export function publishRegularFileNoFollow(input: {
       BigInt(staging.ino),
       staging.size,
       staging.mtimeNs,
+      staging.changeNs,
       BigInt(parent.dev),
       BigInt(parent.ino),
     );
-    if (!sameRegularFile(staging, published) || !sameDirectory(parent, directoryIdentity(dirname(published.path), input.invalid))) {
+    // Creating the destination hard link legitimately advances ctime/ChangeTime.
+    if (!sameRegularFileAfterLink(staging, published) || !sameDirectory(parent, directoryIdentity(dirname(published.path), input.invalid))) {
       throw input.invalid('single-file publication identity changed');
     }
     return published;
@@ -335,10 +359,20 @@ export function unlinkRegularFileNoFollow(path: string, expected: RegularFileIde
   const current = regularFileIdentity(path, invalid, { ownerOnly: true });
   if (!sameRegularFile(current, expected)) throw invalid('regular file identity changed before cleanup');
   try {
-    secureNativeFiles.removeOwnerOnlyRegularFile(current.path, BigInt(current.dev), BigInt(current.ino), current.size, current.mtimeNs);
+    secureNativeFiles.removeOwnerOnlyRegularFile(current.path, BigInt(current.dev), BigInt(current.ino), current.size, current.mtimeNs, current.changeNs);
   } catch (error) {
     rejectFilesystemError(error, invalid, 'regular file cleanup failed');
   }
+}
+
+/** Removes the old name after no-replace hard-link publication advanced the inode's change time. */
+export function unlinkPublishedStagingRegularFileNoFollow(stagingPath: string, published: RegularFileIdentity, invalid: (detail: string) => Error): void {
+  if (stagingPath === published.path || dirname(stagingPath) !== dirname(published.path)) {
+    throw invalid('published staging path is not one distinct sibling');
+  }
+  // The native publish result is the post-link identity of the same inode, so
+  // it is also the only valid cleanup identity for the old sibling name.
+  unlinkRegularFileNoFollow(stagingPath, published, invalid);
 }
 
 export function sameDirectory(

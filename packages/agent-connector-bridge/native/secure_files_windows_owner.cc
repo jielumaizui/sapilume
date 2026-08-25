@@ -419,12 +419,12 @@ napi_value windows_stabilize_owner_only_scratch_regular_file(napi_env env, napi_
 }
 
 napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &require_single_link))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   WindowsHandle file;
   if (!open_windows_owner_only_path(env, path, false, FILE_READ_DATA | READ_CONTROL, &file) ||
@@ -432,7 +432,7 @@ napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info
     return nullptr;
   WindowsFileSnapshot snapshot{};
   if (!windows_snapshot(env, file.get(), path, &snapshot) ||
-      !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path))
+      !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   napi_value result;
   if (!windows_native_descriptor(env, &file, path, &result))
@@ -441,11 +441,11 @@ napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info
 }
 
 napi_value windows_remove_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[5];
-  size_t count = 5;
+  napi_value args[6];
+  size_t count = 6;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
-  if (count != 5 || !string_argument(env, args[0], &path))
+  if (count != 6 || !string_argument(env, args[0], &path))
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
@@ -460,7 +460,7 @@ napi_value windows_remove_owner_only_regular_file(napi_env env, napi_callback_in
       return nullptr;
     WindowsFileSnapshot snapshot{};
     if (!windows_snapshot(env, file.get(), path, &snapshot) ||
-        !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path))
+        !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))
       return nullptr;
     FILE_DISPOSITION_INFO disposition{TRUE};
     if (!SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition, sizeof(disposition))) {
@@ -476,12 +476,12 @@ napi_value windows_remove_owner_only_regular_file(napi_env env, napi_callback_in
 }
 
 napi_value windows_remove_owner_only_artifact_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool executable = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &executable))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &executable))
     return nullptr;
   (void)executable;
   WindowsHandle parent;
@@ -497,7 +497,7 @@ napi_value windows_remove_owner_only_artifact_regular_file(napi_env env, napi_ca
       return nullptr;
     WindowsFileSnapshot snapshot{};
     if (!windows_snapshot(env, file.get(), path, &snapshot) || snapshot.links != 1 ||
-        !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], path)) {
+        !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path)) {
       if (snapshot.links != 1) {
         throw_error(env, "CONNECTOR_PATH_OWNER_ONLY_INVALID", "artifact file has an unexpected hard link: " + path);
       }
@@ -578,12 +578,12 @@ napi_value windows_owner_only_leaf_is_absent(napi_env env, napi_callback_info in
 }
 
 napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[8];
-  size_t count = 8;
+  napi_value args[9];
+  size_t count = 9;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string staging_path;
   std::string destination_path;
-  if (count != 8 || !string_argument(env, args[0], &staging_path) || !string_argument(env, args[1], &destination_path))
+  if (count != 9 || !string_argument(env, args[0], &staging_path) || !string_argument(env, args[1], &destination_path))
     return nullptr;
   WindowsHandle staging_parent;
   WindowsHandle destination_parent;
@@ -595,7 +595,7 @@ napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_i
   WindowsFileSnapshot staging_parent_snapshot{};
   WindowsFileSnapshot destination_parent_snapshot{};
   if (!windows_directory_snapshot(env, staging_parent.get(), staging_path, &staging_parent_snapshot) ||
-      !windows_expected_directory(env, destination_parent.get(), destination_path, args[6], args[7],
+      !windows_expected_directory(env, destination_parent.get(), destination_path, args[7], args[8],
                                   &destination_parent_snapshot) ||
       staging_parent_snapshot.dev != destination_parent_snapshot.dev ||
       staging_parent_snapshot.ino != destination_parent_snapshot.ino) {
@@ -612,7 +612,8 @@ napi_value windows_publish_owner_only_regular_file(napi_env env, napi_callback_i
     return nullptr;
   WindowsFileSnapshot staging_snapshot{};
   if (!windows_snapshot(env, staging.get(), staging_path, &staging_snapshot) || staging_snapshot.links != 1 ||
-      !expected_windows_regular_identity(env, staging_snapshot, args[2], args[3], args[4], args[5], staging_path))
+      !expected_windows_regular_identity(env, staging_snapshot, args[2], args[3], args[4], args[5], args[6],
+                                         staging_path))
     return nullptr;
   bool absent = false;
   if (!windows_leaf_is_absent(env, destination_parent.get(), destination_leaf, destination_path, &absent))

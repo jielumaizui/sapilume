@@ -34,7 +34,6 @@ type Operation = NonNullable<
   InstallationLifecyclePayload['coordinatorPayload']['currentOperation'] | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
 >;
 type Artifact = NonNullable<Operation['phasePayload']['operationArtifact']>;
-
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_ENTRY_BYTES = 512 * 1024 ** 2;
 const MAX_TOTAL_BYTES = 1024 ** 3;
@@ -763,7 +762,7 @@ export function removeLifecycleOperationArtifact(input: {
     const path = join(root.path, ...parseArtifactPathV1(relative, invalid).components);
     const metadata = lstatSync(path, { bigint: true });
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) throw invalid('artifact changed before deletion');
-    secureNativeFiles.removeOwnerOnlyArtifactRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, false);
+    secureNativeFiles.removeOwnerOnlyArtifactRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs, false);
   }
   const directories = new Set<string>();
   for (const { path } of entries) {
@@ -792,6 +791,7 @@ export function removeLifecycleOperationArtifact(input: {
     manifestMetadata.ino,
     Number(manifestMetadata.size),
     manifestMetadata.mtimeNs,
+    manifestMetadata.ctimeNs,
     false,
   );
   const operations = directoryIdentity(input.operationsRoot, invalid);

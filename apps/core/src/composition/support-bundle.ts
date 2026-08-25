@@ -6,6 +6,7 @@ import {
   createOwnerOnlyRegularFileWriter,
   publishRegularFileNoFollow,
   readOwnerOnlyRegularFileChunks,
+  unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
 } from './fs-target-discipline.js';
 import { scanSupportBundle } from './support-redaction.js';
@@ -197,7 +198,7 @@ export class SupportBundleService {
         destination,
         invalid,
       });
-      unlinkRegularFileNoFollow(staged.path, staged, invalid);
+      unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid);
       staged = null;
       return { path: published.path, bytes: published.size, preview };
     } catch (error) {

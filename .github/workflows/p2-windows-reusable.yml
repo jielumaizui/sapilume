@@ -37,6 +37,8 @@ jobs:
             APPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Roaming'
             LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Local'
             NPM_CONFIG_USERCONFIG = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/npmrc'
+            TEMP = Join-Path $env:RUNNER_TEMP 'sapilume-temp'
+            TMP = Join-Path $env:RUNNER_TEMP 'sapilume-temp'
           }
           foreach ($entry in $environment.GetEnumerator()) {
             [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
@@ -45,7 +47,8 @@ jobs:
           @(
             $environment.SAPILUME_DATA_DIR, $environment.CODEX_HOME, $environment.CLAUDE_CONFIG_DIR,
             $environment.OPENCODE_CONFIG_DIR, $environment.HERMES_HOME, $environment.CLINE_HOME,
-            $environment.OPENCLAW_STATE_DIR, $environment.USERPROFILE, $environment.APPDATA, $environment.LOCALAPPDATA
+            $environment.OPENCLAW_STATE_DIR, $environment.USERPROFILE, $environment.APPDATA, $environment.LOCALAPPDATA,
+            $environment.TEMP
           ) | ForEach-Object { New-Item -ItemType Directory -Path $_ -Force | Out-Null }
           New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') -Force | Out-Null
       - name: Checkout exact event commit

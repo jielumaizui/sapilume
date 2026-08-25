@@ -129,7 +129,7 @@ export function cleanupPortableScratchLeaf(input: {
   const files = verifyPortableScratchFiles(input);
   try {
     for (const file of files.values()) {
-      secureNativeFiles.removeOwnerOnlyRegularFile(file.path, BigInt(file.dev), BigInt(file.ino), file.size, file.mtimeNs);
+      secureNativeFiles.removeOwnerOnlyRegularFile(file.path, BigInt(file.dev), BigInt(file.ino), file.size, file.mtimeNs, file.changeNs);
     }
     secureNativeFiles.removeOwnerOnlyScratchDirectory(
       input.leaf.path,
@@ -201,6 +201,7 @@ export function verifyPortableScratchFiles(input: {
         ino: identity.ino,
         size: identity.size,
         mtimeNs: identity.mtimeNs,
+        changeNs: identity.changeNs,
       });
     }
     if ([...required].some((name) => !files.has(name))) {

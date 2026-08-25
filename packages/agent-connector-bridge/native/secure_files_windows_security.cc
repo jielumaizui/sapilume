@@ -296,6 +296,11 @@ bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, Window
   ULARGE_INTEGER write_time{};
   write_time.HighPart = information.ftLastWriteTime.dwHighDateTime;
   write_time.LowPart = information.ftLastWriteTime.dwLowDateTime;
+  FILE_BASIC_INFO basic{};
+  if (!GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic))) {
+    throw_windows_error(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path, GetLastError());
+    return false;
+  }
   constexpr uint64_t kWindowsToUnixEpochHundredNanoseconds = 116444736000000000ULL;
   output->dev = information.dwVolumeSerialNumber;
   output->ino = index.QuadPart;
@@ -306,6 +311,10 @@ bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, Window
   output->mtime_ns = write_time.QuadPart < kWindowsToUnixEpochHundredNanoseconds
                          ? 0
                          : (write_time.QuadPart - kWindowsToUnixEpochHundredNanoseconds) * 100;
+  output->change_ns =
+      basic.ChangeTime.QuadPart < static_cast<LONGLONG>(kWindowsToUnixEpochHundredNanoseconds)
+          ? 0
+          : static_cast<uint64_t>(basic.ChangeTime.QuadPart - kWindowsToUnixEpochHundredNanoseconds) * 100;
   output->links = information.nNumberOfLinks;
   return true;
 }
@@ -363,24 +372,29 @@ napi_value windows_regular_file_identity_value(napi_env env, const std::string& 
   napi_set_named_property(env, result, "size", value);
   napi_create_bigint_uint64(env, snapshot.mtime_ns, &value);
   napi_set_named_property(env, result, "mtimeNs", value);
+  napi_create_bigint_uint64(env, snapshot.change_ns, &value);
+  napi_set_named_property(env, result, "changeNs", value);
   return result;
 }
 
 bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& snapshot, napi_value dev,
-                                       napi_value ino, napi_value size, napi_value mtime, const std::string& path) {
+                                       napi_value ino, napi_value size, napi_value mtime, napi_value change,
+                                       const std::string& path) {
   uint64_t expected_dev = 0;
   uint64_t expected_ino = 0;
   uint64_t expected_mtime = 0;
+  uint64_t expected_change = 0;
   double expected_size = 0;
   if (!bigint_argument(env, dev, &expected_dev) || !bigint_argument(env, ino, &expected_ino) ||
       napi_get_value_double(env, size, &expected_size) != napi_ok || !bigint_argument(env, mtime, &expected_mtime) ||
-      expected_size < 0 || expected_size > static_cast<double>(INT64_MAX) ||
-      std::floor(expected_size) != expected_size) {
+      !bigint_argument(env, change, &expected_change) || expected_size < 0 ||
+      expected_size > static_cast<double>(INT64_MAX) || std::floor(expected_size) != expected_size) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "invalid regular file identity");
     return false;
   }
   if (snapshot.dev != expected_dev || snapshot.ino != expected_ino ||
-      snapshot.size != static_cast<uint64_t>(expected_size) || snapshot.mtime_ns != expected_mtime) {
+      snapshot.size != static_cast<uint64_t>(expected_size) || snapshot.mtime_ns != expected_mtime ||
+      snapshot.change_ns != expected_change) {
     throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
     return false;
   }

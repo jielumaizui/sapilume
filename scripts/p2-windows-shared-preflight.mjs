@@ -19,7 +19,6 @@ const CORE_SMOKE_TESTS = [
   'src/composition/fs-target-discipline.test.ts',
   'src/composition/installed-artifact-attestation.test.ts',
   'src/composition/lifecycle-operation-artifact.test.ts',
-  'src/composition/stable-launcher-bundle.integration.test.ts',
   'src/composition/portable-archive-format.test.ts',
   'src/composition/portable-archive-files.test.ts',
   'src/composition/installation-lifecycle-store.test.ts',
@@ -29,6 +28,10 @@ const CORE_SMOKE_TESTS = [
   'src/composition/doctor.test.ts',
   'src/support/diagnostic-registry.test.ts',
 ];
+
+// The stable launcher copies and executes the full locked runtime. Keep its
+// original per-test timeout, but do not contend with the other Core files.
+const CORE_SERIAL_TESTS = ['src/composition/stable-launcher-bundle.integration.test.ts'];
 
 const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs', 'scripts/install-p2-windows-agent.test.mjs'];
 
@@ -53,6 +56,7 @@ const commands = [
   ['test:development-executable'],
   ['--filter', '@sapilume/agent-connector-bridge', 'exec', 'vitest', 'run', ...BRIDGE_TESTS],
   ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...CORE_SMOKE_TESTS],
+  ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...CORE_SERIAL_TESTS],
 ];
 
 for (const args of commands) {

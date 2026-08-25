@@ -101,6 +101,7 @@ struct WindowsFileSnapshot {
   uint64_t size;
   uint64_t mtime_ms;
   uint64_t mtime_ns;
+  uint64_t change_ns;
   uint32_t links;
 };
 
@@ -130,7 +131,8 @@ napi_value windows_directory_identity_value(napi_env env, const std::string& pat
 napi_value windows_regular_file_identity_value(napi_env env, const std::string& path,
                                                const WindowsFileSnapshot& snapshot);
 bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& snapshot, napi_value dev,
-                                       napi_value ino, napi_value size, napi_value mtime, const std::string& path);
+                                       napi_value ino, napi_value size, napi_value mtime, napi_value change,
+                                       const std::string& path);
 bool windows_native_descriptor(napi_env env, WindowsHandle* handle, const std::string& path, napi_value* output);
 bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, bool directory);
 bool current_windows_user_sid(napi_env env, const std::string& subject, const char* code, std::vector<BYTE>* output);

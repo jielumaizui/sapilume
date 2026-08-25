@@ -101,25 +101,28 @@ napi_value regular_file_identity_value(napi_env env, const std::string& path, co
   napi_set_named_property(env, result, "size", value);
   napi_create_bigint_uint64(env, mtime_ns(status), &value);
   napi_set_named_property(env, result, "mtimeNs", value);
+  napi_create_bigint_uint64(env, change_ns(status), &value);
+  napi_set_named_property(env, result, "changeNs", value);
   return result;
 }
 
 bool expected_regular_identity(napi_env env, const struct stat& status, napi_value dev, napi_value ino, napi_value size,
-                               napi_value mtime, const std::string& path) {
+                               napi_value mtime, napi_value change, const std::string& path) {
   uint64_t expected_dev = 0;
   uint64_t expected_ino = 0;
   uint64_t expected_mtime = 0;
+  uint64_t expected_change = 0;
   double expected_size = 0;
   if (!bigint_argument(env, dev, &expected_dev) || !bigint_argument(env, ino, &expected_ino) ||
       napi_get_value_double(env, size, &expected_size) != napi_ok || !bigint_argument(env, mtime, &expected_mtime) ||
-      expected_size < 0 || expected_size > static_cast<double>(INT64_MAX) ||
-      std::floor(expected_size) != expected_size) {
+      !bigint_argument(env, change, &expected_change) || expected_size < 0 ||
+      expected_size > static_cast<double>(INT64_MAX) || std::floor(expected_size) != expected_size) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "invalid regular file identity");
     return false;
   }
   if (static_cast<uint64_t>(status.st_dev) != expected_dev || static_cast<uint64_t>(status.st_ino) != expected_ino ||
       static_cast<uint64_t>(status.st_size) != static_cast<uint64_t>(expected_size) ||
-      mtime_ns(status) != expected_mtime) {
+      mtime_ns(status) != expected_mtime || change_ns(status) != expected_change) {
     throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
     return false;
   }
@@ -406,12 +409,12 @@ napi_value stabilize_owner_only_scratch_regular_file(napi_env env, napi_callback
 }
 
 napi_value open_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &require_single_link))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
@@ -424,7 +427,7 @@ napi_value open_owner_only_regular_file(napi_env env, napi_callback_info info) {
   }
   struct stat status{};
   if (!owner_only_regular_file(env, file.get(), path, require_single_link, &status) ||
-      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path))
+      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   napi_value result;
   napi_create_int32(env, file.release(), &result);
@@ -432,11 +435,11 @@ napi_value open_owner_only_regular_file(napi_env env, napi_callback_info info) {
 }
 
 napi_value remove_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[5];
-  size_t count = 5;
+  napi_value args[6];
+  size_t count = 6;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
-  if (count != 5 || !string_argument(env, args[0], &path))
+  if (count != 6 || !string_argument(env, args[0], &path))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
@@ -451,7 +454,7 @@ napi_value remove_owner_only_regular_file(napi_env env, napi_callback_info info)
   }
   struct stat status{};
   if (!owner_only_regular_file(env, file.get(), path, false, &status) ||
-      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path))
+      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   if (unlinkat(parent.get(), leaf.c_str(), 0) != 0 || fsync(parent.get()) != 0) {
     throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path);
@@ -463,12 +466,12 @@ napi_value remove_owner_only_regular_file(napi_env env, napi_callback_info info)
 }
 
 napi_value remove_owner_only_artifact_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[6];
-  size_t count = 6;
+  napi_value args[7];
+  size_t count = 7;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool executable = false;
-  if (count != 6 || !string_argument(env, args[0], &path) || !bool_argument(env, args[5], &executable))
+  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &executable))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
@@ -483,7 +486,7 @@ napi_value remove_owner_only_artifact_regular_file(napi_env env, napi_callback_i
   }
   struct stat status{};
   if (!owner_only_artifact_regular_file(env, file.get(), path, executable, &status) ||
-      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], path))
+      !expected_regular_identity(env, status, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
   if (unlinkat(parent.get(), leaf.c_str(), 0) != 0 || fsync(parent.get()) != 0) {
     throw_errno(env, "CONNECTOR_PATH_DELETE_FAILED", path);
@@ -528,16 +531,16 @@ napi_value leaf_is_absent(napi_env env, napi_callback_info info) {
 }
 
 napi_value publish_owner_only_regular_file(napi_env env, napi_callback_info info) {
-  napi_value args[8];
-  size_t count = 8;
+  napi_value args[9];
+  size_t count = 9;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string staging_path;
   std::string destination_path;
   uint64_t expected_parent_dev = 0;
   uint64_t expected_parent_ino = 0;
-  if (count != 8 || !string_argument(env, args[0], &staging_path) ||
-      !string_argument(env, args[1], &destination_path) || !bigint_argument(env, args[6], &expected_parent_dev) ||
-      !bigint_argument(env, args[7], &expected_parent_ino))
+  if (count != 9 || !string_argument(env, args[0], &staging_path) ||
+      !string_argument(env, args[1], &destination_path) || !bigint_argument(env, args[7], &expected_parent_dev) ||
+      !bigint_argument(env, args[8], &expected_parent_ino))
     return nullptr;
   FileDescriptor staging_parent;
   FileDescriptor destination_parent;
@@ -570,7 +573,7 @@ napi_value publish_owner_only_regular_file(napi_env env, napi_callback_info info
   }
   struct stat status{};
   if (!owner_only_regular_file(env, staging.get(), staging_path, true, &status) ||
-      !expected_regular_identity(env, status, args[2], args[3], args[4], args[5], staging_path))
+      !expected_regular_identity(env, status, args[2], args[3], args[4], args[5], args[6], staging_path))
     return nullptr;
   struct stat destination_status{};
   if (fstatat(destination_parent.get(), destination_leaf.c_str(), &destination_status, AT_SYMLINK_NOFOLLOW) == 0 ||

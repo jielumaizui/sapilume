@@ -11,7 +11,15 @@ function observedIdentity(path: string, requireSingleLink: boolean): BigIntStats
 
 function nativeOpen(path: string, requireSingleLink: boolean): number {
   const observed = observedIdentity(path, requireSingleLink);
-  return secureNativeFiles.openRegularFileNoFollow(path, observed.dev, observed.ino, Number(observed.size), observed.mtimeNs, requireSingleLink);
+  return secureNativeFiles.openRegularFileNoFollow(
+    path,
+    observed.dev,
+    observed.ino,
+    Number(observed.size),
+    observed.mtimeNs,
+    observed.ctimeNs,
+    requireSingleLink,
+  );
 }
 
 /** Root-anchored no-follow open. Windows rejects every reparse component in native code. */
@@ -51,7 +59,13 @@ export function openRegularFileNoFollow(path: string, requireSingleLink = true):
 
 export function assertNoFollowDescriptorIdentity(descriptor: number, expected: BigIntStats): void {
   const opened = fstatSync(descriptor, { bigint: true });
-  if (opened.dev !== expected.dev || opened.ino !== expected.ino || opened.size !== expected.size || opened.mtimeNs !== expected.mtimeNs) {
+  if (
+    opened.dev !== expected.dev ||
+    opened.ino !== expected.ino ||
+    opened.size !== expected.size ||
+    opened.mtimeNs !== expected.mtimeNs ||
+    opened.ctimeNs !== expected.ctimeNs
+  ) {
     closeSync(descriptor);
     throw new Error('NO_FOLLOW_REGULAR_FILE_CHANGED');
   }
