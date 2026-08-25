@@ -14,7 +14,13 @@
 
 本地验证在锁定 Node `24.19.0` / pnpm `10.30.3` 下完成：相关 filesystem/lifecycle/stable-launcher 聚焦分母先后 `28/28` 与 publication consumer `40/40` 通过；全仓 build、strict typecheck、source quality、普通测试全部通过，Core `1300 passed / 11 platform-gated skipped`、Control Center `166/166`；platform static 通过、platform mutations `96/96`、锁定工具链 global adverse aggregate 与 mutations `237/237` 通过，`git diff --check` 为零。Mnemos pre-commit guard 没有触发风险。macOS 只能编译 POSIX translation unit，Windows `ChangeTime`、DACL fixture、临时 root 与 preflight 调度仍必须由新产品 exact SHA 在真实 x64 上重新证明。
 
-因此 standing 继续是 `P2_06I_WINDOWS_VALIDATION_IN_PROGRESS`：本节只闭合旧 `09b5516` 证据揭示的代码根因和本地候选资格，不宣称 P2-I 或 Windows 版已经通过。下一步仍须先取得同一新 commit 的 x64 shared preflight，再由机器依赖展开六个 Agent 与 Core lifecycle，共 `8` 个 remote cells；随后在至少一台 x64 物理机重跑同一 shared preflight/验收并提交新 manifest。当前没有 push、release、cutover，也没有修改 Windows 当前用户 credential/profile/startup。
+产品根修提交 `31b801a137710211d0d50b5e795baa9167a98f8e` 推送后触发 exact-SHA orchestrator run `32820707791` / shared job `97717973118`。exact checkout、锁定工具链、frozen install、Windows native build、workspace build/typecheck、stable runtime 与 bridge `32/32` 全部通过；Core shared 子集为 `70 passed / 1 failed`，七个 suite 被 shared machine dependency 正确跳过。唯一失败仍是 `fs-target-discipline` 的同长度原位覆写反例：真实 Windows 可在极短窗口内保持同一 file ID、size、mtime 与 `FILE_BASIC_INFO.ChangeTime`，证明 transient metadata identity 只能识别对象替换，不能独立识别同一对象的内容改写。失败 artifact `p2-shared-preflight-X64-31b801a137710211d0d50b5e795baa9167a98f8e` 的 GitHub 上传 SHA-256 为 `80f211f3413174394e413b5c9ca9ad489283f13dc80a27417b8032805f42718b`；旧失败保持失败，不以重跑覆盖。
+
+后续根修仍在单一 regular-file owner 内完成：staging writer 在写入时增量计算 exact content SHA-256，并只把它附着在 process-local transient identity；publication、独立读取与 cleanup 在 identity-pinned descriptor 上复算摘要，摘要或前后 metadata 任一漂移即 fail closed。Windows verification descriptor 不共享写权限，使摘要校验与 native remove 之间不能插入并发 writer；删除在 held descriptor 下发起，descriptor 关闭后再 flush parent，以兼容 delete-pending 语义。跨平台 durable receipt、发现 identity 与业务状态均未新增摘要字段，没有第二 identity owner、fallback、retry、timeout、skip 或兼容分支。静态门新增 staging digest、同 identity rewrite rejection 与 Windows no-write-share 三项真实 consumer 断言，platform mutation 分母增至 `99/99`。
+
+该修复的本地验证已通过 build、strict typecheck、source quality、普通全仓测试（Core `1300 passed / 11 platform-gated skipped`、Control Center `166/166`）、platform static、platform mutations `99/99`，以及锁定 Node `24.19.0` / pnpm `10.30.3` 的 global adverse aggregate 与 mutations `237/237`；`git diff --check` 为零。macOS 侧不能代签 Windows share mode、delete-pending 与 MSVC/runtime 行为，新提交仍须取得真实 x64 exact-SHA shared preflight 和随后七个 suite。
+
+因此 standing 继续是 `P2_06I_WINDOWS_VALIDATION_IN_PROGRESS`，不宣称 P2-I 或 Windows 版已经通过。下一步是提交并推送上述修复，先取得同一新 commit 的 x64 shared preflight，再由机器依赖展开六个 Agent 与 Core lifecycle，共 `8` 个 remote cells；随后仍须在至少一台 x64 物理机重跑同一 shared preflight/验收并提交新 manifest。当前没有 release、cutover，也没有修改 Windows 当前用户 credential/profile/startup。
 
 ## 2026-08-25：重启后 APFS root identity、durable repair resume 与当前用户 retained-data 重装闭环
 

@@ -5,14 +5,15 @@
 namespace sapilume::secure_files {
 
 bool open_windows_owner_only_path(napi_env env, const std::string& path, bool directory, ACCESS_MASK access,
-                                  WindowsHandle* output) {
+                                  WindowsHandle* output,
+                                  ULONG share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) {
   WindowsHandle parent;
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
     return false;
   if (!nt_open(env, nt_create_file(), parent.get(), leaf, access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen,
-               directory ? kFileDirectoryFile : kFileNonDirectoryFile, path, "WINDOWS_OWNER_ONLY_DACL_INVALID",
-               output) ||
+               directory ? kFileDirectoryFile : kFileNonDirectoryFile, path, "WINDOWS_OWNER_ONLY_DACL_INVALID", output,
+               nullptr, share_access) ||
       !reparse_free(env, output->get(), path, "WINDOWS_OWNER_ONLY_DACL_INVALID"))
     return false;
   return true;
@@ -427,7 +428,8 @@ napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info
   if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   WindowsHandle file;
-  if (!open_windows_owner_only_path(env, path, false, FILE_READ_DATA | READ_CONTROL, &file) ||
+  if (!open_windows_owner_only_path(env, path, false, FILE_READ_DATA | READ_CONTROL, &file,
+                                    FILE_SHARE_READ | FILE_SHARE_DELETE) ||
       !verify_windows_owner_only_dacl(env, file.get(), path))
     return nullptr;
   WindowsFileSnapshot snapshot{};

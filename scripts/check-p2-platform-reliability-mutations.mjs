@@ -246,6 +246,24 @@ const MUTATIONS = [
     'left.mtimeNs === right.mtimeNs',
   ],
   [
+    'staging writer content digest omitted',
+    'apps/core/src/composition/fs-target-discipline.ts',
+    "return { ...identity, contentSha256: contentHash.digest('hex') };",
+    'return identity;',
+  ],
+  [
+    'same-identity rewritten staging cleanup accepted',
+    'apps/core/src/composition/fs-target-discipline.ts',
+    'if (assertRegularFileContent(expected, invalid, false, remove)) fsyncDirectory(dirname(current.path));',
+    'if (assertRegularFileContent(expected, invalid, false, remove)) return;',
+  ],
+  [
+    'Windows content verification permits concurrent writes',
+    'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+    'FILE_SHARE_READ | FILE_SHARE_DELETE) ||',
+    'FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) ||',
+  ],
+  [
     'portable export reuses pre-link staging identity',
     'apps/core/src/composition/portable-archive-export.ts',
     'unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid)',

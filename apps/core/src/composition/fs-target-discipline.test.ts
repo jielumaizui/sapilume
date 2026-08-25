@@ -196,7 +196,14 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
         requiredLeafNames: ['snapshot.sqlite'],
         invalid,
       }).get('snapshot.sqlite'),
-    ).toMatchObject(snapshot);
+    ).toMatchObject({
+      path: snapshot.path,
+      dev: snapshot.dev,
+      ino: snapshot.ino,
+      size: snapshot.size,
+      mtimeNs: snapshot.mtimeNs,
+      changeNs: snapshot.changeNs,
+    });
     writeFileSync(join(leaf.path, 'foreign'), 'not an operation artifact');
     expect(() =>
       verifyPortableScratchFiles({

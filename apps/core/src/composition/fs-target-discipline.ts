@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, fsyncSync, readSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
@@ -8,10 +9,11 @@ import {
   portableDirectoryIdentityScj1,
   portableTargetPathToken,
 } from '../modules/data-lifecycle/portable-archive-facts.js';
+
 export {
+  type ArtifactPathV1,
   parseArtifactPathV1,
   validateArtifactPathSetV1,
-  type ArtifactPathV1,
 } from './artifact-path-v1.js';
 
 /** Shared filesystem identity, publication, permission and managed-target owner. */
@@ -21,7 +23,7 @@ export interface DirectoryIdentity {
   ino: number | bigint;
 }
 
-export { rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1, type RootIdentityV1 } from './root-identity-v1.js';
+export { type RootIdentityV1, rootIdentityV1, samePersistentRootIdentityV1, verifyRootIdentityV1 } from './root-identity-v1.js';
 export interface RegularFileIdentity {
   path: string;
   dev: number | bigint;
@@ -30,6 +32,8 @@ export interface RegularFileIdentity {
   mtimeNs: bigint;
   /** POSIX ctime / Windows ChangeTime. Transient path identity, never a portable receipt field. */
   changeNs: bigint;
+  /** Present only when the current process produced and hashed the exact bytes. Never a portable receipt field. */
+  contentSha256?: string;
 }
 
 export interface OwnerOnlyRegularFileWriter {
@@ -181,6 +185,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
     return rejectFilesystemError(error, input.invalid, 'regular file cannot be created');
   }
   let finished = false;
+  const contentHash = createHash('sha256');
   const requireOpen = (): number => {
     if (fd === null || finished) throw input.invalid('regular file writer is closed');
     return fd;
@@ -197,6 +202,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
         if (written <= 0) throw input.invalid('regular file write made no progress');
         offset += written;
       }
+      contentHash.update(bytes);
     },
     finish(): RegularFileIdentity {
       const descriptor = requireOpen();
@@ -212,7 +218,7 @@ export function createOwnerOnlyRegularFileWriter(input: {
           throw input.invalid('regular file parent identity changed after close');
         }
         finished = true;
-        return identity;
+        return { ...identity, contentSha256: contentHash.digest('hex') };
       } catch (error) {
         // A failed fsync/close is not a finished artifact.  Keep its identity
         // removable by discard() so the owning operation cannot strand a
@@ -295,19 +301,62 @@ export async function* readOwnerOnlyRegularFileChunks(input: {
     before.changeNs,
     requireSingleLink,
   );
+  const contentHash = input.expected.contentSha256 === undefined ? null : createHash('sha256');
   try {
     for (let position = 0; position < before.size; ) {
       const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, before.size - position));
       const read = readSync(fd, buffer, 0, buffer.length, position);
       if (read <= 0) throw input.invalid('regular file read made no progress');
       position += read;
-      yield read === buffer.length ? buffer : buffer.subarray(0, read);
+      const chunk = read === buffer.length ? buffer : buffer.subarray(0, read);
+      contentHash?.update(chunk);
+      yield chunk;
     }
   } finally {
     closeSync(fd);
   }
   const after = regularFileIdentity(input.expected.path, input.invalid, { ownerOnly: true, requireSingleLink });
   if (!sameRegularFile(after, input.expected)) throw input.invalid('regular file identity changed after read');
+  if (contentHash !== null && contentHash.digest('hex') !== input.expected.contentSha256) {
+    throw input.invalid('regular file content changed before read');
+  }
+}
+
+function assertRegularFileContent(
+  expected: RegularFileIdentity,
+  invalid: (detail: string) => Error,
+  requireSingleLink: boolean,
+  whileWriteDenied?: () => void,
+): boolean {
+  if (expected.contentSha256 === undefined) return false;
+  const before = regularFileIdentity(expected.path, invalid, { ownerOnly: true, requireSingleLink });
+  if (!sameRegularFile(before, expected)) throw invalid('regular file identity changed before content verification');
+  const fd = secureNativeFiles.openOwnerOnlyRegularFile(
+    before.path,
+    BigInt(before.dev),
+    BigInt(before.ino),
+    before.size,
+    before.mtimeNs,
+    before.changeNs,
+    requireSingleLink,
+  );
+  try {
+    const hash = createHash('sha256');
+    for (let position = 0; position < before.size; ) {
+      const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, before.size - position));
+      const read = readSync(fd, buffer, 0, buffer.length, position);
+      if (read <= 0) throw invalid('regular file content verification made no progress');
+      position += read;
+      hash.update(read === buffer.length ? buffer : buffer.subarray(0, read));
+    }
+    if (hash.digest('hex') !== expected.contentSha256) throw invalid('regular file content changed');
+    const after = regularFileIdentity(expected.path, invalid, { ownerOnly: true, requireSingleLink });
+    if (!sameRegularFile(after, expected)) throw invalid('regular file identity changed after content verification');
+    whileWriteDenied?.();
+  } finally {
+    closeSync(fd);
+  }
+  return true;
 }
 
 /**
@@ -328,6 +377,7 @@ export function publishRegularFileNoFollow(input: {
   if (!sameRegularFile(staging, input.stagingIdentity)) {
     throw input.invalid('staging regular file identity changed');
   }
+  assertRegularFileContent(input.stagingIdentity, input.invalid, true);
   const parent = publicationDirectoryIdentity(dirname(input.destination.path), input.invalid);
   if (!sameDirectory(parent, input.destination.parent) || !sameDirectory(parent, publicationDirectoryIdentity(dirname(staging.path), input.invalid))) {
     throw input.invalid('single-file publication parent identity changed');
@@ -348,7 +398,7 @@ export function publishRegularFileNoFollow(input: {
     if (!sameRegularFileAfterLink(staging, published) || !sameDirectory(parent, directoryIdentity(dirname(published.path), input.invalid))) {
       throw input.invalid('single-file publication identity changed');
     }
-    return published;
+    return input.stagingIdentity.contentSha256 === undefined ? published : { ...published, contentSha256: input.stagingIdentity.contentSha256 };
   } catch (error) {
     return rejectFilesystemError(error, input.invalid, 'single-file publication could not link staged bytes');
   }
@@ -359,7 +409,10 @@ export function unlinkRegularFileNoFollow(path: string, expected: RegularFileIde
   const current = regularFileIdentity(path, invalid, { ownerOnly: true });
   if (!sameRegularFile(current, expected)) throw invalid('regular file identity changed before cleanup');
   try {
-    secureNativeFiles.removeOwnerOnlyRegularFile(current.path, BigInt(current.dev), BigInt(current.ino), current.size, current.mtimeNs, current.changeNs);
+    const remove = () =>
+      secureNativeFiles.removeOwnerOnlyRegularFile(current.path, BigInt(current.dev), BigInt(current.ino), current.size, current.mtimeNs, current.changeNs);
+    if (assertRegularFileContent(expected, invalid, false, remove)) fsyncDirectory(dirname(current.path));
+    else remove();
   } catch (error) {
     rejectFilesystemError(error, invalid, 'regular file cleanup failed');
   }

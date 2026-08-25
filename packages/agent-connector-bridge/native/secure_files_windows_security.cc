@@ -140,7 +140,7 @@ bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const ch
 
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
              ULONG disposition, ULONG options, const std::string& display_path, const char* code, WindowsHandle* output,
-             ULONG_PTR* creation_information) {
+             ULONG_PTR* creation_information, ULONG share_access) {
   if (create_file == nullptr) {
     throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtCreateFile is unavailable");
     return false;
@@ -160,9 +160,9 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
   attributes.Attributes = OBJ_CASE_INSENSITIVE;
   IO_STATUS_BLOCK status_block{};
   HANDLE handle = INVALID_HANDLE_VALUE;
-  const NTSTATUS status = create_file(&handle, access, &attributes, &status_block, nullptr, FILE_ATTRIBUTE_NORMAL,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, disposition,
-                                      options | kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
+  const NTSTATUS status =
+      create_file(&handle, access, &attributes, &status_block, nullptr, FILE_ATTRIBUTE_NORMAL, share_access,
+                  disposition, options | kFileOpenReparsePoint | kFileSynchronousIoNonAlert, nullptr, 0);
   if (status < 0 || handle == INVALID_HANDLE_VALUE) {
     throw_windows_error(env, code, display_path, nt_status_to_windows_error(status));
     return false;

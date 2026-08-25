@@ -514,6 +514,13 @@ requireText(nativeTypes, 'readonly changeNs: bigint;', 'native regular-file iden
 requireText(nativeWindowsSecurity, 'output->change_ns =\n      basic.ChangeTime.QuadPart', 'Windows regular-file identity omits handle-bound ChangeTime');
 requireText(nativePosixBase, 'uint64_t change_ns(const struct stat& status)', 'POSIX regular-file identity omits ctime');
 requireText(fsTargetDiscipline, 'left.changeNs === right.changeNs', 'shared regular-file identity ignores same-size same-mtime replacement');
+requireText(fsTargetDiscipline, "contentSha256: contentHash.digest('hex')", 'staging writer omits its exact content digest');
+requireText(
+  fsTargetDiscipline,
+  'if (assertRegularFileContent(expected, invalid, false, remove)) fsyncDirectory(dirname(current.path));',
+  'staging cleanup can remove same-identity rewritten content',
+);
+requireText(nativeWindowsOwner, 'FILE_SHARE_READ | FILE_SHARE_DELETE', 'Windows content verification does not deny concurrent writes on its held descriptor');
 for (const [source, detail] of [
   [portableArchiveExport, 'portable archive export'],
   [backupRestore, 'backup publication'],
