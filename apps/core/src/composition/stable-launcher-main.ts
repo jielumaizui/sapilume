@@ -26,9 +26,13 @@ function stableNativeDurability(input: {
   if (typeof loaded.syncDirectory !== 'function' || typeof loaded.syncRegularFile !== 'function') {
     throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
   }
+  if (process.platform === 'win32' && typeof loaded.windowsProcessIdentity !== 'function') {
+    throw new Error('STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID');
+  }
   return {
     syncDirectory: (path) => loaded.syncDirectory!(path),
     syncRegularFile: (path) => loaded.syncRegularFile!(path),
+    ...(process.platform === 'win32' ? { windowsProcessIdentity: (pid: number) => loaded.windowsProcessIdentity!(pid) } : {}),
   };
 }
 

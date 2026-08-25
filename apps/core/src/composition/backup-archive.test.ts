@@ -15,6 +15,7 @@ import {
   BackupKeyMissing,
   ensureBackupKey,
   inspectBackupArchive,
+  openOwnerOnlyOutputFile,
   readBackupKey,
   restoreBackupArchiveToFile,
   writeBackupArchive,
@@ -49,6 +50,28 @@ function manifest() {
 }
 
 describe('SAPBK02 chunked archive', () => {
+  it('closes a newly opened output when Windows owner-only sealing fails', async () => {
+    const failure = new Error('seal failed');
+    let closed = false;
+
+    await expect(
+      openOwnerOnlyOutputFile({
+        openFile: () =>
+          Promise.resolve({
+            close: () => {
+              closed = true;
+              return Promise.resolve();
+            },
+          }),
+        windows: true,
+        seal: () => {
+          throw failure;
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(closed).toBe(true);
+  });
+
   it('streams multiple authenticated chunks and validates the final manifest', async () => {
     const directory = temporaryDirectory();
     const databasePath = join(directory, 'source.db');

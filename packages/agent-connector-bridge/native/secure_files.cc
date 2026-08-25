@@ -12,6 +12,7 @@ napi_value init(napi_env env, napi_value exports) {
        nullptr},
       {"appendBoundedFile", nullptr, append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceFile", nullptr, replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"replaceOwnerOnlyFile", nullptr, replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"createFileIfMissingOrExact", nullptr, create_file_if_missing_or_exact, nullptr, nullptr, nullptr, napi_default,
        nullptr},
       {"removeFileIfExact", nullptr, remove_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -70,6 +71,8 @@ napi_value init(napi_env env, napi_value exports) {
        nullptr},
       {"appendBoundedFile", nullptr, windows_append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceFile", nullptr, windows_replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"replaceOwnerOnlyFile", nullptr, windows_replace_owner_only_file, nullptr, nullptr, nullptr, napi_default,
+       nullptr},
       {"createFileIfMissingOrExact", nullptr, windows_create_file_if_missing_or_exact, nullptr, nullptr, nullptr,
        napi_default, nullptr},
       {"removeFileIfExact", nullptr, windows_remove_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -225,6 +228,13 @@ napi_value init(napi_env env, napi_value exports) {
        windows_desktop_unavailable,
 #else
        windows_remove_core_task_if_exact,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"windowsProcessIdentity", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_process_identity,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
   };

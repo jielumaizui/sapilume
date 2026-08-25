@@ -49,6 +49,7 @@ function runSuite(root, mutation) {
       'run',
       ...(mutation.coverage === true ? ['--coverage'] : []),
       ...(mutation.suite === null ? [] : [mutation.suite]),
+      ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
     ],
     {
       encoding: 'utf8',
@@ -148,14 +149,18 @@ function validateMutationTargets(mutations) {
   }
 }
 
-export function runP2AdverseMutationGate(mutations) {
+function runMutationGate(mutations, buildPackages) {
   validateMutationTargets(mutations);
   const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
   try {
     materialize(scratch);
-    buildPackage(scratch, '@sapilume/agent-connector-bridge');
-    buildPackage(scratch, '@sapilume/core');
-    cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'), resolve(scratch, 'apps/core/dist/development-executable'), { recursive: true });
+    if (buildPackages) {
+      buildPackage(scratch, '@sapilume/agent-connector-bridge');
+      buildPackage(scratch, '@sapilume/core');
+      cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'), resolve(scratch, 'apps/core/dist/development-executable'), { recursive: true });
+    } else {
+      cpSync(resolve(REPOSITORY_ROOT, 'packages/agent-connector-bridge/build'), resolve(scratch, 'packages/agent-connector-bridge/build'), { recursive: true });
+    }
 
     for (const mutation of mutations) {
       const baseline = runSuite(scratch, mutation);
@@ -181,4 +186,16 @@ export function runP2AdverseMutationGate(mutations) {
   }
 
   console.log(`P2 adverse mutation gate: PASS (${mutations.length} mutations killed)`);
+}
+
+export function runP2AdverseMutationGate(mutations) {
+  runMutationGate(mutations, true);
+}
+
+/** Source-only mutations use already-built dependencies and must select one bounded TypeScript behavior. */
+export function runP2SourceAdverseMutationGate(mutations) {
+  if (mutations.some(({ target, testNamePattern }) => !target.endsWith('.ts') || typeof testNamePattern !== 'string' || testNamePattern.length === 0)) {
+    throw new Error('P2 source mutation requires one TypeScript target and one exact test-name pattern');
+  }
+  runMutationGate(mutations, false);
 }

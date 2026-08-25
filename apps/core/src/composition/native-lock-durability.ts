@@ -5,4 +5,5 @@ import type { ProcessDirectoryLockDurability } from './process-directory-lock.js
 export const nativeLockDurability: ProcessDirectoryLockDurability = {
   syncDirectory: (path) => secureNativeFiles.syncDirectory(path),
   syncRegularFile: (path) => secureNativeFiles.syncRegularFile(path),
+  windowsProcessIdentity: (pid) => secureNativeFiles.windowsProcessIdentity(pid),
 };

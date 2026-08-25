@@ -17,6 +17,7 @@ interface SecureNativeFiles {
   openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, requireSingleLink: boolean): number;
   appendBoundedFile(path: string, content: string, maxBytes: number, retainedBytes: number): void;
   replaceFile(path: string, content: string): void;
+  replaceOwnerOnlyFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;
   removeFileIfExact(path: string, content: string): void;
   describeDirectory(path: string, ownerOnly: boolean): NativeDirectoryIdentity;
@@ -87,6 +88,7 @@ interface SecureNativeFiles {
   runWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   stopWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   removeWindowsCoreTaskIfExact(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
+  windowsProcessIdentity(pid: number): string | null;
 }
 
 export interface NativeDirectoryIdentity {

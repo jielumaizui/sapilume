@@ -88,6 +88,15 @@ export function replaceUtf8RegularFileNoFollow(path: string, content: string): v
   }
 }
 
+/** Atomically replaces one stable owner-only file, sealing its Windows DACL before publication. */
+export function replaceOwnerOnlyUtf8RegularFileNoFollow(path: string, content: string): void {
+  try {
+    secureNativeFiles.replaceOwnerOnlyFile(path, content);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}
+
 /** Creates a file only when absent; an existing file must match byte-for-byte. */
 export function createUtf8RegularFileIfMissingOrExact(path: string, content: string): boolean {
   try {

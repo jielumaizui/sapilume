@@ -52,6 +52,30 @@ const MUTATIONS = [
     "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_EVENT:' + value + '\\\\n');",
   ],
   [
+    'stable launcher atomic replacement regains remove then create',
+    'apps/core/src/composition/package-upgrade-activation.ts',
+    '  replaceOwnerOnlyUtf8RegularFileNoFollow(stored.path, target.content);\n',
+    '  removeUtf8RegularFileIfExact(stored.path, current.content);\n  createUtf8RegularFileIfMissingOrExact(stored.path, target.content);\n',
+  ],
+  [
+    'Windows stable replacement publishes before owner-only sealing',
+    'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+    '  if (owner_only && !seal_windows_owner_only_dacl(env, file.get(), path)) {\n',
+    '  if (false) {\n',
+  ],
+  [
+    'Windows stale lock regains process.kill liveness fallback',
+    'apps/core/src/composition/process-directory-lock.ts',
+    [
+      "  if (process.platform === 'win32') {",
+      '    const identity = systemProcessIdentity(owner.pid, durability);',
+      '    return identity !== null && identity === owner.processIdentity;',
+      '  }',
+      '',
+    ].join('\n'),
+    '',
+  ],
+  [
     'x64 suite repeats shared typecheck',
     'scripts/p2-windows-ci-suite.mjs',
     "for (const args of [['build'], ...commands])",
@@ -358,8 +382,8 @@ const MUTATIONS = [
   [
     'package activation loses executable declarations',
     'apps/core/src/composition/package-upgrade-activation.ts',
-    'executablePaths: developmentExecutablePaths()',
-    'executablePaths: new Set()',
+    'walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() })',
+    'walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: new Set() })',
   ],
   [
     'installed attestation loses executable declarations',
@@ -512,6 +536,24 @@ const MUTATIONS = [
     "checked('--test', ...TOOLCHAIN_TEST_FILES)",
   ],
   ['platform closure omitted', 'scripts/p2-06-local-gate.mjs', "['check:p2-platform-reliability'],", ''],
+  [
+    'process lock identity returns to PowerShell',
+    'apps/core/src/composition/process-directory-lock.ts',
+    'durability.windowsProcessIdentity(pid)',
+    "spawnSync('powershell.exe', ['-Command', 'Get-CimInstance Win32_Process'])",
+  ],
+  [
+    'exited Windows process regains a stale lock identity',
+    'packages/agent-connector-bridge/native/secure_files_windows_process.cc',
+    '  if (wait == WAIT_OBJECT_0)\n    return absent;\n',
+    '',
+  ],
+  [
+    'process liveness returns to exit-code checks',
+    'packages/agent-connector-bridge/native/secure_files_windows_process.cc',
+    'WaitForSingleObject(process.get(), 0)',
+    'GetExitCodeProcess(process.get(), &exit_code)',
+  ],
 ];
 
 function replaceExactly(source, search, replacement, name) {
@@ -559,4 +601,63 @@ try {
   process.stdout.write(`P2 platform mutation gate: PASS (${MUTATIONS.length} mutations killed)\n`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
+}
+
+// Cross-platform behavioral proofs for crash recovery and handle ownership.
+// The adverse runner requires the unmutated suite to pass before each mutated
+// suite must fail.
+const { runP2AdverseMutationGate, runP2SourceAdverseMutationGate } = await import('./p2-adverse-mutation-runner.mjs');
+runP2SourceAdverseMutationGate([
+  {
+    name: 'missing stable launcher resume does not publish the pinned target',
+    target: 'apps/core/src/composition/package-upgrade-activation.ts',
+    search: '    createUtf8RegularFileIfMissingOrExact(stored.path, target.content);\n',
+    replacement: '',
+    suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    testNamePattern: 'resumes when the old exact launcher was removed before the target was published',
+  },
+  {
+    name: 'DACL seal failure leaks the opened output handle',
+    target: 'apps/core/src/composition/backup-archive.ts',
+    search: '    await handle.close();\n',
+    replacement: '',
+    suite: 'src/composition/backup-archive.test.ts',
+    testNamePattern: 'closes a newly opened output when Windows owner-only sealing fails',
+  },
+]);
+
+// Windows-only behavioral proof: the persisted owner DWORD boundary and the
+// full activation behaviors must be killed by executable test failures, never
+// by text inspection alone.
+if (process.platform === 'win32') {
+  runP2AdverseMutationGate([
+    {
+      name: 'persisted lock owner drops the Windows DWORD pid boundary',
+      target: 'apps/core/src/composition/process-directory-lock.ts',
+      search: "      (process.platform === 'win32' && value.pid! > 4294967295) ||\n",
+      replacement: '',
+      suite: 'src/composition/windows-process-identity.test.ts',
+    },
+    {
+      name: 'package upgrade keeps the retired stable launcher',
+      target: 'apps/core/src/composition/package-upgrade-activation.ts',
+      search: '      ? replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher)\n',
+      replacement: '      ? current.launcherControl.stableLauncher\n',
+      suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+    {
+      name: 'stable launcher foreign drift is overwritten',
+      target: 'apps/core/src/composition/package-upgrade-activation.ts',
+      search: "  if (currentDigest !== stored.digest) throw invalid('stable launcher drifted from the lifecycle owner before replacement');\n",
+      replacement: '',
+      suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+    {
+      name: 'stable launcher replacement is not projected to the lifecycle store',
+      target: 'apps/core/src/composition/package-upgrade-activation.ts',
+      search: '        stableLauncher: replacedStableLauncher,\n',
+      replacement: '',
+      suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+  ]);
 }

@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import {
+  createUtf8RegularFileIfMissingOrExact,
+  readUtf8RegularFileNoFollow,
+  replaceOwnerOnlyUtf8RegularFileNoFollow,
+} from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
@@ -25,7 +30,7 @@ import {
 import { removeLifecycleDataGeneration, removeLifecycleExecutable } from './lifecycle-owned-artifact-cleanup.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
-import { directoryIdentity, ownerOnlyDirectoryIdentity } from './fs-target-discipline.js';
+import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity } from './fs-target-discipline.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
 
@@ -34,6 +39,61 @@ const digest = (value: unknown): string =>
   createHash('sha256')
     .update(Buffer.from(canonicalJsonScj1(value, invalid), 'utf8'))
     .digest('hex');
+
+const WINDOWS_STABLE_LAUNCHER_ARTIFACT = 'core/stable-launcher.cjs';
+const utf8Digest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
+
+/**
+ * Windows-only owner for the one atomic stable-launcher replacement after a
+ * target attested. The artifact bytes are pinned by the activated generation
+ * inventory; a launcher that drifted from the lifecycle owner fails closed
+ * instead of being overwritten. Idempotent: an already-exact launcher is left
+ * untouched so a resumed finalize can converge to the same terminal CAS.
+ */
+function replaceStableLauncherForActivatedTarget(
+  active: ActivePair,
+  stored: { readonly path: string; readonly digest: string; readonly contractVersion: 1 },
+): { readonly path: string; readonly digest: string; readonly contractVersion: 1 } {
+  const inventory = walkArtifactFilesV1({ root: active.executableRoot, invalid, executablePaths: developmentExecutablePaths() });
+  const contract = developmentExecutableContract({ platform: active.platform, arch: active.arch, files: inventory });
+  if (contract.executableInventoryDigest !== active.executableInventoryDigest) {
+    throw invalid('activated executable inventory diverged before stable launcher replacement');
+  }
+  const artifact = inventory.find(({ path }) => path === WINDOWS_STABLE_LAUNCHER_ARTIFACT);
+  if (artifact === undefined) throw invalid('activated generation does not carry the stable launcher artifact');
+  return replaceOwnedStableLauncherBytes(stored, {
+    path: join(active.executableRoot, 'core', 'stable-launcher.cjs'),
+    digest: artifact.sha256,
+  });
+}
+
+/** Internal crash-recovery seam for the installation-scoped launcher owner. */
+export function replaceOwnedStableLauncherBytes(
+  stored: { readonly path: string; readonly digest: string; readonly contractVersion: 1 },
+  targetArtifact: { readonly path: string; readonly digest: string },
+): { readonly path: string; readonly digest: string; readonly contractVersion: 1 } {
+  const target = readUtf8RegularFileNoFollow(targetArtifact.path, 192 * 1024);
+  if (utf8Digest(target.content) !== targetArtifact.digest) {
+    throw invalid('stable launcher artifact content diverged from the activated inventory');
+  }
+  let current: ReturnType<typeof readUtf8RegularFileNoFollow>;
+  try {
+    current = readUtf8RegularFileNoFollow(stored.path, 192 * 1024);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    createUtf8RegularFileIfMissingOrExact(stored.path, target.content);
+    fsyncDirectory(dirname(stored.path));
+    return { path: stored.path, digest: targetArtifact.digest, contractVersion: 1 };
+  }
+  const currentDigest = utf8Digest(current.content);
+  if (currentDigest === targetArtifact.digest) {
+    return { path: stored.path, digest: targetArtifact.digest, contractVersion: 1 };
+  }
+  if (currentDigest !== stored.digest) throw invalid('stable launcher drifted from the lifecycle owner before replacement');
+  replaceOwnerOnlyUtf8RegularFileNoFollow(stored.path, target.content);
+  fsyncDirectory(dirname(stored.path));
+  return { path: stored.path, digest: targetArtifact.digest, contractVersion: 1 };
+}
 
 type PackageOperation = Extract<NonNullable<InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']>, { kind: 'PACKAGE_UPGRADE' }>;
 
@@ -361,6 +421,10 @@ export async function finalizePackageUpgradeActivation(input: {
   }
   if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt === null || current.launcherControl.launcherView !== null)
     throw invalid('target finalization context is invalid');
+  const replacedStableLauncher =
+    process.platform === 'win32'
+      ? replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher)
+      : current.launcherControl.stableLauncher;
   const descriptor = value.phasePayload.operationArtifact!;
   const artifactState = lifecycleOperationArtifactState({
     descriptor,
@@ -405,6 +469,7 @@ export async function finalizePackageUpgradeActivation(input: {
       launcherControl: {
         ...live.launcherControl,
         storeRevision: finalStoreRevision,
+        stableLauncher: replacedStableLauncher,
         operationalHealth: 'HEALTHY',
         applicationBarrier: {
           mode: 'OPEN',

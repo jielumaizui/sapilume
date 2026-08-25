@@ -239,6 +239,7 @@ const nativeWindowsInternal = read('packages/agent-connector-bridge/native/secur
 const nativeWindowsOwner = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
 const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
 const nativeWindowsToken = read('packages/agent-connector-bridge/native/secure_files_windows_token.cc');
+const nativeWindowsProcess = read('packages/agent-connector-bridge/native/secure_files_windows_process.cc');
 const windowsCoreService = read('packages/agent-connector-bridge/src/windows-core-service.ts');
 const nativeBinding = read('packages/agent-connector-bridge/binding.gyp');
 const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
@@ -573,7 +574,33 @@ for (const path of [
   requireText(read(path), 'cliProcessInvocation(', `Windows CLI shim owner is bypassed: ${path}`);
 }
 requireText(processLock, 'processIdentity', 'process lock does not bind PID incarnation');
-requireText(processLock, 'Get-CimInstance Win32_Process', 'Windows process identity owner is absent');
+requireText(processLock, 'durability.windowsProcessIdentity(', 'process lock does not consume the native Windows process identity owner');
+requireText(processLock, "(process.platform === 'win32' && value.pid! > 4294967295) ||", 'persisted lock owner accepts a non-DWORD pid on Windows');
+requireText(processLock, "'/bin/ps'", 'POSIX process identity owner is absent');
+if (/powershell\.exe|Get-CimInstance|wmic|cmd\.exe/u.test(processLock)) {
+  fail('process lock regained an external Windows process identity owner');
+}
+requireText(nativeWindowsProcess, 'OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)', 'waitable limited-query handle absent');
+requireText(nativeWindowsProcess, 'GetProcessTimes(', 'Windows process identity does not read the process creation time');
+requireText(nativeWindowsProcess, 'WaitForSingleObject(process.get(), 0)', 'Windows process identity does not wait on the process handle');
+requireText(nativeWindowsProcess, 'WAIT_TIMEOUT', 'Windows process identity does not treat WAIT_TIMEOUT as alive');
+if (/GetExitCodeProcess|STILL_ACTIVE/u.test(nativeWindowsProcess)) {
+  fail('Windows process identity regained exit-code liveness (259 is a real exit code)');
+}
+requireText(nativeTypes, 'windowsProcessIdentity(pid: number): string | null', 'native Windows process identity type is absent');
+requireText(nativeApi, '"windowsProcessIdentity"', 'native Windows process identity is not registered');
+requireText(nativeBinding, 'native/secure_files_windows_process.cc', 'Windows process identity translation unit is not built');
+requireText(windowsSharedPreflight, "'src/composition/windows-process-identity.test.ts'", 'identity equivalence test outside shared preflight');
+requireText(read('apps/core/src/composition/native-lock-durability.ts'), 'secureNativeFiles.windowsProcessIdentity(pid)', 'Core bypasses native owner');
+requireText(packageUpgradeActivation, 'replaceStableLauncherForActivatedTarget(', 'package upgrade finalize does not replace the Windows stable launcher');
+requireText(packageUpgradeActivation, 'stable launcher drifted from the lifecycle owner before replacement', 'no fail-closed on foreign drift');
+requireText(packageUpgradeActivation, 'stableLauncher: replacedStableLauncher,', 'stable launcher replacement is not projected to the lifecycle store');
+requireText(
+  packageUpgradeActivation,
+  'files: walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() })',
+  'package activation inventory loses its executable-declared walk',
+);
+requireText(developmentExecutableGeneration, "join(stagingRoot, 'core', 'stable-launcher.cjs')", 'Windows generation lacks the launcher artifact');
 requireText(processMemory, 'Get-Process -Id $env:SAPILUME_RSS_PID', 'Windows resident-memory owner is absent');
 requireText(processMemory, 'Get-CimInstance Win32_Process', 'Windows child-memory owner is absent');
 for (const path of [
@@ -764,5 +791,7 @@ for (const command of [
   if (offset <= priorCommandOffset) fail(`H total gate omits or reorders ${command}`);
   priorCommandOffset = offset;
 }
+
+await import('./check-p2-windows-launcher-reliability.mjs');
 
 process.stdout.write('P2 platform reliability static check: PASS\n');

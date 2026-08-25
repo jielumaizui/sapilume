@@ -46,7 +46,15 @@ function sameFiles(left: readonly ArtifactFileV1[], right: readonly ArtifactFile
 
 function copyVerifiedFile(source: ArtifactMaterializerFile, stagingRoot: DirectoryIdentity): void {
   const parsed = parseArtifactPathV1(source.path, invalid);
-  const parentPath = join(stagingRoot.path, ...parsed.components.slice(0, -1));
+  const parentComponents = parsed.components.slice(0, -1);
+  const parentPath = join(stagingRoot.path, ...parentComponents);
+  if (process.platform === 'win32') {
+    // ensureOwnerOnlyDirectory only seals the leaf; intermediate levels of a
+    // nested parent must each carry the protected Sapilume DACL for cleanup.
+    for (let depth = 1; depth < parentComponents.length; depth += 1) {
+      secureNativeFiles.ensureOwnerOnlyDirectory(join(stagingRoot.path, ...parentComponents.slice(0, depth)));
+    }
+  }
   secureNativeFiles.ensureOwnerOnlyDirectory(parentPath);
   const parent = directoryIdentity(parentPath, invalid);
   const targetFd = secureNativeFiles.createOwnerOnlyRegularFile(parent.path, BigInt(parent.dev), BigInt(parent.ino), parsed.components.at(-1)!);

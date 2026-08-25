@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { lstat, open, stat } from 'node:fs/promises';
 import { z } from 'zod';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { SecureCredentialAlreadyExists, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from '../adapters/sqlite/migrations.js';
 import { canonicalJson as canonicalJsonShared } from '../support/canonical-json.js';
@@ -26,6 +27,26 @@ const KEY_SLOT = 1;
 const DATABASE_CHUNK = 0x01;
 const FINAL_MANIFEST = 0x7f;
 const ARCHIVE_IO_SEGMENT_BYTES = 16 * 1024;
+
+interface ClosableOutputHandle {
+  close(): Promise<void>;
+}
+
+/** Internal owner for opening and immediately sealing one Windows output file. */
+export async function openOwnerOnlyOutputFile<T extends ClosableOutputHandle>(input: {
+  readonly openFile: () => Promise<T>;
+  readonly windows: boolean;
+  readonly seal: () => void;
+}): Promise<T> {
+  const handle = await input.openFile();
+  try {
+    if (input.windows) input.seal();
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
 
 export const BackupInventorySchema = z
   .object({
@@ -253,7 +274,17 @@ export async function writeBackupArchive(input: {
   }
   const header = buildHeader();
   const source = await open(input.databasePath, 'r');
-  const destination = await open(input.archivePath, 'wx', 0o600);
+  let destination: Awaited<ReturnType<typeof open>>;
+  try {
+    destination = await openOwnerOnlyOutputFile({
+      openFile: () => open(input.archivePath, 'wx', 0o600),
+      windows: process.platform === 'win32',
+      seal: () => secureNativeFiles.sealWindowsOwnerOnlyPath(input.archivePath, false),
+    });
+  } catch (error) {
+    await source.close();
+    throw error;
+  }
   const hash = createHash('sha256');
   const usedNonces = new Set<string>();
   const nextNonce = (): Buffer => {
@@ -469,7 +500,11 @@ export async function restoreBackupArchiveToFile(input: {
   maxSchemaVersion: number;
   onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
 }): Promise<BackupManifest> {
-  const destination = await open(input.databasePath, 'wx', 0o600);
+  const destination = await openOwnerOnlyOutputFile({
+    openFile: () => open(input.databasePath, 'wx', 0o600),
+    windows: process.platform === 'win32',
+    seal: () => secureNativeFiles.sealWindowsOwnerOnlyPath(input.databasePath, false),
+  });
   try {
     const manifest = await consumeBackupArchive({
       key: input.key,

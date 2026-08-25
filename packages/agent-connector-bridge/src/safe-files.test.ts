@@ -11,6 +11,7 @@ import {
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
   removeUtf8RegularFileIfMissingOrExact,
+  replaceOwnerOnlyUtf8RegularFileNoFollow,
   replaceUtf8RegularFileNoFollow,
   assertWindowsOwnerOnlyPath,
   sealWindowsOwnerOnlyPath,
@@ -81,6 +82,17 @@ describe('connector no-follow file boundary', () => {
     const configured = join(root, 'configured.json');
     replaceUtf8RegularFileNoFollow(configured, 'Sapilume\n');
     expect(readFileSync(configured, 'utf8')).toBe('Sapilume\n');
+  });
+
+  it('atomically publishes a stable owner-only replacement', () => {
+    const root = directory();
+    const launcher = join(root, 'sapilume-stable-launcher.cjs');
+    writeFileSync(launcher, '// previous launcher\n');
+
+    replaceOwnerOnlyUtf8RegularFileNoFollow(launcher, '// candidate launcher\n');
+
+    expect(readFileSync(launcher, 'utf8')).toBe('// candidate launcher\n');
+    if (process.platform === 'win32') assertWindowsOwnerOnlyPath(launcher, false);
   });
 
   it('replaces a hard-linked profile entry without changing the linked target', () => {

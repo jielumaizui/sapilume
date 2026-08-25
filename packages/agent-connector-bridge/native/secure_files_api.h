@@ -55,6 +55,7 @@ napi_value windows_read_file(napi_env, napi_callback_info);
 napi_value windows_open_regular_file_no_follow(napi_env, napi_callback_info);
 napi_value windows_append_bounded_file(napi_env, napi_callback_info);
 napi_value windows_replace_file(napi_env, napi_callback_info);
+napi_value windows_replace_owner_only_file(napi_env, napi_callback_info);
 napi_value windows_create_file_if_missing_or_exact(napi_env, napi_callback_info);
 napi_value windows_remove_file_if_exact(napi_env, napi_callback_info);
 napi_value windows_describe_directory(napi_env, napi_callback_info);
@@ -92,6 +93,7 @@ napi_value windows_replace_core_task_if_exact(napi_env, napi_callback_info);
 napi_value windows_run_core_task(napi_env, napi_callback_info);
 napi_value windows_stop_core_task(napi_env, napi_callback_info);
 napi_value windows_remove_core_task_if_exact(napi_env, napi_callback_info);
+napi_value windows_process_identity(napi_env, napi_callback_info);
 #endif
 
 napi_value init(napi_env env, napi_value exports);

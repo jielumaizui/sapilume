@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
@@ -231,6 +232,7 @@ export async function createAuthenticatedRollbackBackup(input: {
   const snapshotPath = join(input.scratchRoot, input.snapshotLeaf);
   try {
     await input.liveDatabase.backup(snapshotPath);
+    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(snapshotPath, false);
     if (!(await databaseFileIntegrityOk(snapshotPath))) {
       throw new BackupArchiveInvalid('rollback snapshot failed integrity validation');
     }

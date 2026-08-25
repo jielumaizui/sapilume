@@ -233,7 +233,7 @@ napi_value windows_append_bounded_file(napi_env env, napi_callback_info info) {
   return result;
 }
 
-napi_value windows_replace_file(napi_env env, napi_callback_info info) {
+napi_value windows_replace_file_impl(napi_env env, napi_callback_info info, bool owner_only) {
   napi_value args[2];
   size_t count = 2;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
@@ -259,6 +259,14 @@ napi_value windows_replace_file(napi_env env, napi_callback_info info) {
     SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
     return nullptr;
   }
+  // The replacement is a stable Sapilume artifact. Seal the temporary file
+  // before publication so no crash-visible destination ever inherits a weaker
+  // dynamic-child DACL from its parent.
+  if (owner_only && !seal_windows_owner_only_dacl(env, file.get(), path)) {
+    FILE_DISPOSITION_INFO discard{TRUE};
+    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    return nullptr;
+  }
   if (!windows_regular_or_missing_at(env, parent.get(), leaf, path)) {
     FILE_DISPOSITION_INFO discard{TRUE};
     SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
@@ -273,6 +281,14 @@ napi_value windows_replace_file(napi_env env, napi_callback_info info) {
   napi_value result;
   napi_get_undefined(env, &result);
   return result;
+}
+
+napi_value windows_replace_file(napi_env env, napi_callback_info info) {
+  return windows_replace_file_impl(env, info, false);
+}
+
+napi_value windows_replace_owner_only_file(napi_env env, napi_callback_info info) {
+  return windows_replace_file_impl(env, info, true);
 }
 
 napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_info info) {

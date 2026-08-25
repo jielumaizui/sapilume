@@ -24,8 +24,10 @@ const CORE_SMOKE_TESTS = [
   'src/composition/installation-lifecycle-store.test.ts',
   'src/composition/package-format.test.ts',
   'src/composition/package-upgrade-activation-adverse.test.ts',
+  'src/composition/package-upgrade-launcher-swap.test.ts',
   'src/composition/package-upgrade-store-contract.test.ts',
   'src/composition/doctor.test.ts',
+  'src/composition/windows-process-identity.test.ts',
   'src/support/diagnostic-registry.test.ts',
 ];
 

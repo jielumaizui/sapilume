@@ -286,6 +286,12 @@ try {
   copyTree(join(repoRoot, 'apps', 'control-center', 'dist'), join(stagingRoot, 'control-center'), (path) => !path.startsWith('.vite/'));
   copyTree(join(repoRoot, 'integrations', 'codex-marketplace'), join(stagingRoot, 'agent-assets', 'codex-marketplace'), () => true);
   writeFileSync(join(stagingRoot, 'package.json'), '{"version":"0.0.0"}\n', { mode: 0o600, flag: 'wx' });
+  // The Windows upgrade owner replaces the installation-scoped stable launcher
+  // from the activated generation; macOS generations stay byte-identical and
+  // never consume this entry.
+  if (platform === 'win32') {
+    copyRegular(join(coreRoot, 'dist', 'stable-launcher.cjs'), join(stagingRoot, 'core', 'stable-launcher.cjs'));
+  }
 
   const contract = contractModule.developmentExecutableContract({
     platform,

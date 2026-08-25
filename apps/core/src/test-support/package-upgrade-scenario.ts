@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { developmentExecutableContract, developmentExecutablePaths } from '../composition/development-executable-contract.js';
@@ -48,6 +49,10 @@ export function createPackageUpgradeScenario(
   const installationRoot = realpathSync.native(createdRoot);
   const controlRoot = join(installationRoot, 'control');
   mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
+  mkdirSync(join(controlRoot, 'launcher'), { recursive: true, mode: 0o700 });
+  const previousLauncherContent = '// Sapilume previous stable launcher (isolated test fixture)\n';
+  writeFileSync(join(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs'), previousLauncherContent, { mode: 0o600 });
+  const previousLauncherDigest = createHash('sha256').update(Buffer.from(previousLauncherContent, 'utf8')).digest('hex');
   let payload = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
   if (payload.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture is not active');
   const previous = payload.launcherControl.installationState.activePair;
@@ -61,6 +66,19 @@ export function createPackageUpgradeScenario(
     mode: 0o600,
   });
   mkdirSync(previous.dataDir, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') {
+    // Windows cleanup owners require the protected Sapilume DACL; plain
+    // mkdir/chmod leaves the default inherited DACL on fixture trees.
+    secureNativeFiles.ensureOwnerOnlyDirectory(join(installationRoot, 'generations'));
+    secureNativeFiles.ensureOwnerOnlyDirectory(join(installationRoot, 'generations', 'executable'));
+    secureNativeFiles.ensureOwnerOnlyDirectory(previous.executableRoot);
+    secureNativeFiles.ensureOwnerOnlyDirectory(join(previous.executableRoot, 'core'));
+    secureNativeFiles.ensureOwnerOnlyDirectory(join(previous.executableRoot, 'control-center'));
+    secureNativeFiles.ensureOwnerOnlyDirectory(join(installationRoot, 'generations', 'data'));
+    secureNativeFiles.ensureOwnerOnlyDirectory(previous.dataDir);
+    secureNativeFiles.sealWindowsOwnerOnlyPath(join(previous.executableRoot, 'core', 'main.mjs'), false);
+    secureNativeFiles.sealWindowsOwnerOnlyPath(join(previous.executableRoot, 'control-center', 'index.html'), false);
+  }
   const liveDatabase = openDatabase(join(previous.dataDir, 'sapilume.db'), 5_000);
   runMigrations(liveDatabase, defaultMigrationsDir);
   liveDatabase.run(
@@ -74,6 +92,12 @@ export function createPackageUpgradeScenario(
     previous.activePairBindingId,
   );
   chmodSync(join(previous.dataDir, 'sapilume.db'), 0o600);
+  if (process.platform === 'win32') {
+    for (const entry of readdirSync(previous.dataDir)) {
+      const entryPath = join(previous.dataDir, entry);
+      if (lstatSync(entryPath).isFile()) secureNativeFiles.sealWindowsOwnerOnlyPath(entryPath, false);
+    }
+  }
   const previousFiles = walkArtifactFilesV1({
     root: previous.executableRoot,
     invalid,
@@ -101,6 +125,7 @@ export function createPackageUpgradeScenario(
         },
       },
       stableRuntime: { ...payload.launcherControl.stableRuntime, platform, arch },
+      stableLauncher: { ...payload.launcherControl.stableLauncher, digest: previousLauncherDigest },
     },
     coordinatorPayload: {
       ...payload.coordinatorPayload,
