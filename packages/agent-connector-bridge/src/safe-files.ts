@@ -4,8 +4,9 @@ export class ConnectorPathRejected extends Error {
   constructor(
     readonly code: string,
     path: string,
+    nativeMessage?: string,
   ) {
-    super(`${code}: ${path}`);
+    super(nativeMessage ?? `${code}: ${path}`);
     this.name = 'ConnectorPathRejected';
   }
 }
@@ -18,14 +19,15 @@ export interface RegularFileSnapshot {
 }
 
 function translateNativePathError(error: unknown, path: string): never {
-  const candidate = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  const nativeError = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
+  const candidate = nativeError?.code;
   const code = typeof candidate === 'string' ? candidate : 'CONNECTOR_PATH_OPERATION_FAILED';
   if (code === 'ENOENT') {
     const missing = new Error(`ENOENT: ${path}`) as NodeJS.ErrnoException;
     missing.code = 'ENOENT';
     throw missing;
   }
-  throw new ConnectorPathRejected(code, path);
+  throw new ConnectorPathRejected(code, path, nativeError?.message);
 }
 
 /** Rejects a directory that cannot be reached solely through real directory handles. */

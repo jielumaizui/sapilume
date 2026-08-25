@@ -6,6 +6,7 @@ const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
 const BRIDGE_TESTS = [
   'src/core-client.test.ts',
+  'src/safe-files-error.test.ts',
   'src/safe-files.test.ts',
   'src/windows-desktop.test.ts',
   'src/windows-core-service.test.ts',

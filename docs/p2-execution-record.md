@@ -4,6 +4,16 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-25：exact-SHA shared preflight 的 owner-only HANDLE 权限根修
+
+产品 `f179eecd464bc3c24a6c9b0ecd667135a8105c1b` 的 GitHub orchestrator run `32864243820` 在唯一 x64 shared preflight 阶段失败，因此七个后续 x64 suite 没有展开。失败不是 launcher bytes、package store 或测试超时：`replaceOwnerOnlyFile` 创建 same-parent temporary file 时只申请写入、属性、同步与删除权限，随后同一 canonical owner 却要在该 HANDLE 上读取 owner/DACL 并调用 `SetSecurityInfo` 密封 protected owner-only DACL；HANDLE 缺少 `READ_CONTROL | WRITE_DAC`，Windows 返回 access denied。TypeScript public wrapper 又把 native `(Windows error 5)` 丢弃，只留下泛化的 `WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE: <path>`，使远端日志隐藏了决定性 OS 原因。
+
+根修保持一个 publication owner：只有 `owner_only` replacement 的 temporary HANDLE 额外申请 `READ_CONTROL | WRITE_DAC`，普通 `replaceFile` 的访问合同不变；DACL 仍在原子 publication 之前由既有 `seal_windows_owner_only_dacl` 密封并复验，没有 path-based ACL、fallback、retry、timeout 或第二置换路径。connector error boundary 同时保留 native error message，使下一次真实 Windows 失败能在 GitHub 日志中直接暴露 Win32 error。静态门锁定 HANDLE 权限，行为门锁定 error detail，shared preflight 明确纳入新 wrapper 测试；对应两个 mutation 均被杀死。
+
+本机 TDD 先得到静态门“未申请 DACL control rights”和 public wrapper 丢失 `Windows error 5` 的两个红灯，再完成绿色。锁定 Node `24.19.0` 下 platform static 通过、static mutations `106/106` 与跨平台 adverse mutations `3/3` killed，platform CLI `17/17`；bridge 全套为 `48 passed / 3 Windows-only skipped`。普通全仓 `pnpm test` 从 build-contract 和 development executable 起完整退出 `0`，Core `1303 passed / 23 platform/real-gated skipped`、Control Center `166/166`，其余 workspace package 全部通过；strict typecheck、source quality、普通 build 与 `git diff --check` 也通过。macOS build 仍有 18 个既有 deprecated Security.framework warnings；本机缺少 formal stable-runtime gate 要求的已验证 Node runtime archive 与 headers archive，因此没有把已安装 runtime 冒充该 archive-bound gate 的通过证据。
+
+该本机结果不能编译或执行 `_WIN32` translation unit，也不能代签 MSVC、Win32 HANDLE access mask、DACL 或真实 launcher activation。standing 继续是 `P2_06I_WINDOWS_VALIDATION_IN_PROGRESS`；本批次先形成本地提交，不 push、不触发 GitHub、不触碰物理 Windows、当前用户 Windows 环境、release 或 cutover。下一步须经用户确认后推送同一 exact SHA，先重跑 x64 shared preflight，再由机器依赖决定是否展开其余七个 x64 suite。
+
 ## 2026-08-25：Windows 回收补丁进入唯一产品源码仓后的反向根修
 
 用户明确裁决 Sapilume 产品源码的唯一 owner 是 `/Users/zhuwei/sapilume`；Windows checkout 与桌面目录 `sapilume-p2i-windows-final-6cf0069-20260825-221807` 只提供 evidence/patch input，不是源码真值。桌面累计 patch 从产品 baseline `5173b1f5e787d29c6b8e4e083b169e72e0dc2a19` 应用为本机未提交 diff 后接受重新审查，没有复制 Windows 工作树、没有把桌面目录加入 runtime/build owner，也没有 push、remote CI、物理 Windows、当前用户环境、cutover 或 release。

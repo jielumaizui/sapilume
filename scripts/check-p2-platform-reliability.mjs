@@ -711,6 +711,7 @@ for (const command of [
   "['build:stable-runtime']",
   "['test:development-executable']",
   "'src/safe-files.test.ts'",
+  "'src/safe-files-error.test.ts'",
   "'src/core-client.test.ts'",
   "'src/windows-desktop.windows-ci.integration.test.ts'",
   "'src/adapters/sqlite/global-schema-current.test.ts'",

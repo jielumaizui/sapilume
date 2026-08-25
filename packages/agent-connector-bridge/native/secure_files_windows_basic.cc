@@ -248,10 +248,11 @@ napi_value windows_replace_file_impl(napi_env env, napi_callback_info info, bool
   const std::wstring temporary = L"." + leaf + L".sapilume-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                                  std::to_wstring(windows_temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) +
                                  L".tmp";
+  const ACCESS_MASK security_access = owner_only ? READ_CONTROL | WRITE_DAC : 0;
   WindowsHandle file;
   if (!nt_open(env, nt_create_file(), parent.get(), temporary,
-               FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE, kFileCreate, kFileNonDirectoryFile, path,
-               "CONNECTOR_PATH_WRITE_FAILED", &file) ||
+               FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access, kFileCreate,
+               kFileNonDirectoryFile, path, "CONNECTOR_PATH_WRITE_FAILED", &file) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_WRITE_FAILED"))
     return nullptr;
   if (!write_windows_file(env, file.get(), path, content) || !FlushFileBuffers(file.get())) {

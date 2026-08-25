@@ -64,6 +64,12 @@ const MUTATIONS = [
     '  if (false) {\n',
   ],
   [
+    'Windows stable replacement drops the DACL control rights from its temporary handle',
+    'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+    'FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access',
+    'FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE',
+  ],
+  [
     'Windows stale lock regains process.kill liveness fallback',
     'apps/core/src/composition/process-directory-lock.ts',
     [
@@ -623,6 +629,15 @@ runP2SourceAdverseMutationGate([
     replacement: '',
     suite: 'src/composition/backup-archive.test.ts',
     testNamePattern: 'closes a newly opened output when Windows owner-only sealing fails',
+  },
+  {
+    name: 'native Windows error detail is discarded at the connector boundary',
+    target: 'packages/agent-connector-bridge/src/safe-files.ts',
+    search: '  throw new ConnectorPathRejected(code, path, nativeError?.message);\n',
+    replacement: '  throw new ConnectorPathRejected(code, path);\n',
+    package: '@sapilume/agent-connector-bridge',
+    suite: 'src/safe-files-error.test.ts',
+    testNamePattern: 'preserves the native Windows error detail when owner-only publication fails',
   },
 ]);
 
