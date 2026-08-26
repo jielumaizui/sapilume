@@ -14,6 +14,8 @@ Mac 反向审查发现 Windows 报告遗漏了正式 source-quality 红灯：新
 
 锁定工具链复验通过：platform CLI `34/34`、bridge Windows credential `3/3`、platform static PASS、platform mutations `111/111` 与 adverse mutations `3/3` killed；build、strict typecheck、source quality、`git diff --check` 通过。完整 `pnpm test` 退出 `0`：Core `1303 passed / 23 platform/real-gated skipped`、Control Center `166/166`，其余 workspace packages 全绿。macOS native build 仍有 `18` 个既有 deprecated Security.framework warnings，不属于本批次回归。
 
+首个 Mac 整合提交 `03c4f125276e7cb81da2ed7ddf39c8cced452603` 推送后触发 exact-SHA GitHub run `32934315741`。checkout、锁定工具链、frozen install、Windows native build、workspace build/typecheck、stable runtime、bridge、Core shared 子集、package launcher swap `5/5` 与 Windows process identity `9/9` 均通过；shared preflight 只在 `install-p2-windows-agent.test.mjs` 的静态源码断言失败，因此七个正式 suite 按 orchestrator 合同全部未展开。根因是断言把 `pin.integrity` 与 `pin.name` 之间的源码换行写死为 `LF`，而 GitHub Windows checkout 使用 `CRLF`；生产 installer 合同没有失败。测试 owner 改为精确接受 `LF`/`CRLF` 两种文本换行，不改生产逻辑、workflow、分母、timeout、skip 或 retry；旧 run 保持失败并由后续新 SHA 从头验证。
+
 本批次不是 P2-06I 闭合。旧 exact SHA `743829e` 的 GitHub run `32869433390` 只有 shared preflight 通过，七个正式 suite 全部失败；物理机候选的七个同构 suite 也全部为非零，且 workflow 明确把 Cline/Hermes/OpenClaw/OpenCode 的 Core full coverage 放在正式分母内。因此约 `100` 个 Core Windows 失败、Core lifecycle `24` 个失败、Claude/Codex 各 `2` 个失败及 Cline/OpenClaw `5000 ms` 超时不能以“基线相同”剔除。当前提交只形成下一次 exact-SHA 第二阶段候选；必须先由 GitHub 同一 run 重跑 `1 + 7` 个 x64 cells，再在物理 Windows 对同一 SHA 继续根修并终验。`main` 合入、closure manifest、release 与 cutover 均保持 pending。
 
 ## 2026-08-25：exact-SHA shared preflight 的 owner-only HANDLE 权限根修

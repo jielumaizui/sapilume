@@ -58,7 +58,7 @@ test('download response owner bounds streamed bytes before buffering an artifact
 test('runs the pinned package build scripts only for the exact pinned package inside the isolated prefix PATH', () => {
   const source = readFileSync(new URL('./install-p2-windows-agent.mjs', import.meta.url), 'utf8');
   assert.match(source, /`--allow-build=\$\{pin\.name\}`/u, 'pinned package build scripts are not explicitly approved');
-  assert.match(source, /pin\.integrity,\n\s+pin\.name,/u, 'the verified package contract does not bind the pinned package name');
+  assert.match(source, /pin\.integrity,\r?\n\s+pin\.name,/u, 'the verified package contract does not bind the pinned package name');
   assert.match(
     source,
     /childEnvironment\[pathKey\] = `\$\{prefix\}\$\{delimiter\}\$\{childEnvironment\[pathKey\] \?\? ''\}`/u,
