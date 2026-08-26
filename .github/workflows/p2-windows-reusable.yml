@@ -132,7 +132,7 @@ jobs:
             --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
             --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
             --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
-            run check:p2-windows-ci -- '${{ inputs.suite }}'
+            run check:p2-windows-ci '${{ inputs.suite }}'
           if ($LASTEXITCODE -ne 0) { throw 'Windows suite failed' }
       - name: Write same-commit content-free receipt
         id: receipt

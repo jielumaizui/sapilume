@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { agentPackagePin, hermesInstallerPin, readExactResponse, verifyArtifact } from './install-p2-windows-agent.mjs';
+import { agentPackagePin, hermesInstallerPin, readExactResponse, verifyArtifact, windowsPowerShellEnvironment } from './install-p2-windows-agent.mjs';
 
 test('freezes every synthetic npm Agent CLI to one canonical artifact identity', () => {
   const suites = ['claude-code', 'cline', 'codex', 'openclaw', 'opencode'];
@@ -76,4 +76,19 @@ test('pins LF checkout config for the Hermes installer child without touching ho
   assert.match(source, /GIT_CONFIG_COUNT: '1'/u, 'Hermes installer child git config is unbounded');
   assert.match(source, /GIT_CONFIG_KEY_0: 'core\.autocrlf'/u, 'Hermes installer child does not pin core.autocrlf');
   assert.match(source, /GIT_CONFIG_VALUE_0: 'false'/u, 'Hermes installer child does not disable host autocrlf');
+});
+
+test('runs Windows suites without forwarding pnpm option delimiters into the suite owner', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/p2-windows-reusable.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /run check:p2-windows-ci '\$\{\{ inputs\.suite \}\}'/u);
+  assert.doesNotMatch(workflow, /run check:p2-windows-ci --/u);
+});
+
+test('pins Windows PowerShell children to the built-in module owner', () => {
+  const ambient = { PSModulePath: 'C:\\foreign-modules', UNRELATED: 'preserved' };
+  const child = windowsPowerShellEnvironment(ambient, 'C:\\Windows', { GIT_CONFIG_COUNT: '1' });
+  assert.equal(child.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules');
+  assert.equal(child.UNRELATED, 'preserved');
+  assert.equal(child.GIT_CONFIG_COUNT, '1');
+  assert.equal(ambient.PSModulePath, 'C:\\foreign-modules');
 });

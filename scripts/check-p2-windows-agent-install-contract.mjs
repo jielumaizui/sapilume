@@ -20,6 +20,8 @@ export function checkP2WindowsAgentInstallContract(root, fail) {
   requireText(lockedPnpm, 'args[6] === `--allow-build=${name}`', 'verified Agent install does not bind build-script approval to the pinned package', fail);
   if (existsSync(join(root, 'scripts/install-p2-windows-agent.ps1'))) fail('unverified PowerShell Agent installer remains');
   requireText(reusable, 'scripts/install-p2-windows-agent.mjs', 'Windows workflow does not use the verified Agent installer owner', fail);
+  requireText(reusable, "run check:p2-windows-ci '${{ inputs.suite }}'", 'Windows workflow does not forward the exact suite argument', fail);
+  if (reusable.includes('run check:p2-windows-ci --')) fail('Windows workflow forwards a pnpm option delimiter into the suite owner');
   for (const contract of ['--node-archive', '--node-headers-archive', '--node-import-library']) {
     requireText(reusable, contract, `Agent installer omits ${contract}`, fail);
   }
@@ -51,4 +53,13 @@ export function checkP2WindowsAgentInstallContract(root, fail) {
   );
   requireText(agentInstaller, "GIT_CONFIG_KEY_0: 'core.autocrlf'", 'Hermes installer child does not pin core.autocrlf', fail);
   requireText(agentInstaller, "GIT_CONFIG_VALUE_0: 'false'", 'Hermes installer child inherits the host autocrlf config', fail);
+  requireText(
+    agentInstaller,
+    "environment[modulePathKey] = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')",
+    'Windows PowerShell children inherit a foreign module path',
+    fail,
+  );
+  if ((agentInstaller.match(/windowsPowerShellEnvironment\(process\.env/gu) ?? []).length !== 2) {
+    fail('not every Windows PowerShell child uses the built-in module owner');
+  }
 }

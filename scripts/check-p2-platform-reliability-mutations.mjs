@@ -278,6 +278,18 @@ const MUTATIONS = [
   ],
   ['Hermes installer child inherits the host autocrlf config', 'scripts/install-p2-windows-agent.mjs', "      GIT_CONFIG_VALUE_0: 'false',\n", ''],
   [
+    'Windows suite receives a pnpm option delimiter',
+    '.github/workflows/p2-windows-reusable.yml',
+    "run check:p2-windows-ci '${{ inputs.suite }}'",
+    "run check:p2-windows-ci -- '${{ inputs.suite }}'",
+  ],
+  [
+    'Windows PowerShell child inherits ambient modules',
+    'scripts/install-p2-windows-agent.mjs',
+    "environment[modulePathKey] = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')",
+    'environment[modulePathKey] = baseEnvironment[modulePathKey]',
+  ],
+  [
     'native Windows reparse rejection omitted',
     'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
     '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',

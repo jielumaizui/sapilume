@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
@@ -73,6 +73,13 @@ export function verifyArtifact(bytes, expectedBytes, algorithm, expectedDigest) 
       .update(bytes)
       .digest(algorithm === 'sha512' ? 'base64' : 'hex') === expectedDigest
   );
+}
+
+export function windowsPowerShellEnvironment(baseEnvironment, systemRoot, additions = {}) {
+  const environment = { ...baseEnvironment, ...additions };
+  const modulePathKey = Object.keys(environment).find((key) => key.toLowerCase() === 'psmodulepath') ?? 'PSModulePath';
+  environment[modulePathKey] = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
+  return environment;
 }
 
 function fail(message) {
@@ -182,7 +189,7 @@ async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchiv
   const powerShell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // The version check must validate the CLI under the published Node runtime,
   // never under whatever ambient Node happens to lead the host PATH.
-  const checkEnvironment = { ...process.env, SAPILUME_AGENT_CLI: executable };
+  const checkEnvironment = windowsPowerShellEnvironment(process.env, process.env.SystemRoot ?? 'C:\\Windows', { SAPILUME_AGENT_CLI: executable });
   checkEnvironment[pathKey] = `${dirname(process.execPath)}${delimiter}${checkEnvironment[pathKey] ?? ''}`;
   run(powerShell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '& $env:SAPILUME_AGENT_CLI --version'], checkEnvironment);
 }
@@ -212,12 +219,11 @@ async function installHermes(prefix) {
       '-HermesHome',
       process.env.HERMES_HOME,
     ],
-    {
-      ...process.env,
+    windowsPowerShellEnvironment(process.env, process.env.SystemRoot ?? 'C:\\Windows', {
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'core.autocrlf',
       GIT_CONFIG_VALUE_0: 'false',
-    },
+    }),
   );
   const scripts = join(process.env.HERMES_HOME, 'hermes-agent', 'venv', 'Scripts');
   run(checkedFile(join(scripts, 'hermes.exe')), ['--version']);
