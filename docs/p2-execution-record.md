@@ -4,6 +4,18 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-08-26：Windows x64 第一阶段缺陷回收、Mac 反向审查与第二阶段候选
+
+物理 Windows 10 x64 证据目录 `sapilume-p2i-windows-final-743829e-20260826-001721` 绑定产品 baseline `743829eb49580d2a9a31358ecf14b816866b7bb9` 与 Windows 候选 `12d39c46adcabc93dbd1086549f97f80cf9af044`。目录列入 `SHA256SUMS` 的 `69/69` 个文件均按原始字节复验通过；累计 patch `22-CUMULATIVE.patch` 的 SHA-256 为 `0d760227a8ff10b7c6260ceec726640aa1d4befb06ce2bfaa1a0e87729dcf387`，在 baseline 上通过 `git apply --check --whitespace=error-all`，并与候选 tree 一致。证据文档 `21-CHANGED-FILES.md` 误写为 `+160/-14`，真实 patch 与 `01-FINAL-REPORT.md` 均为 `7` 文件、`+200/-48`；该文档不一致不改变补丁字节，但不能宣称证据包完全自洽。
+
+第一阶段确认并在既有 owner 上修复五个 Windows-only 根因：隔离 global prefix 未进入 pnpm child `PATH`；pnpm 10 的 build-script approval 未与钉死包名绑定；显式 connector `homeDir` 被 ambient `LOCALAPPDATA` 覆盖；Hermes checkout 继承宿主 `core.autocrlf=true`；OpenClaw version check 使用 ambient Node。对应实现把精确 `--allow-build=<pinned name>` 纳入 locked-pnpm 合同，只给 installer child 注入隔离 `PATH` 与 `core.autocrlf=false`，并让 version check 优先使用 published Node；没有修改宿主 Git 配置、依赖 pin、workflow、timeout、测试断言、当前用户 profile 或启动项。
+
+Mac 反向审查发现 Windows 报告遗漏了正式 source-quality 红灯：新增静态断言把 `scripts/check-p2-platform-reliability.mjs` 从 `799` 行推到 `813` 行，超过既有 `800` 行上限。修复没有提高阈值或压缩断言，而是把 Windows Agent install 静态合同拆到独立 `check-p2-windows-agent-install-contract.mjs`，主 owner 回到 `788` 行；所有原断言与六个新增反例继续生效。旧 repository-local pnpm toolchain 另有 `18` 个既有 Python `.pyc` 污染，已整体移到 `/private/tmp` 可恢复备份，并从钉死 Node `24.19.0` / pnpm `10.30.3` 归档重建；没有把污染目录冒充绿色工具链。
+
+锁定工具链复验通过：platform CLI `34/34`、bridge Windows credential `3/3`、platform static PASS、platform mutations `111/111` 与 adverse mutations `3/3` killed；build、strict typecheck、source quality、`git diff --check` 通过。完整 `pnpm test` 退出 `0`：Core `1303 passed / 23 platform/real-gated skipped`、Control Center `166/166`，其余 workspace packages 全绿。macOS native build 仍有 `18` 个既有 deprecated Security.framework warnings，不属于本批次回归。
+
+本批次不是 P2-06I 闭合。旧 exact SHA `743829e` 的 GitHub run `32869433390` 只有 shared preflight 通过，七个正式 suite 全部失败；物理机候选的七个同构 suite 也全部为非零，且 workflow 明确把 Cline/Hermes/OpenClaw/OpenCode 的 Core full coverage 放在正式分母内。因此约 `100` 个 Core Windows 失败、Core lifecycle `24` 个失败、Claude/Codex 各 `2` 个失败及 Cline/OpenClaw `5000 ms` 超时不能以“基线相同”剔除。当前提交只形成下一次 exact-SHA 第二阶段候选；必须先由 GitHub 同一 run 重跑 `1 + 7` 个 x64 cells，再在物理 Windows 对同一 SHA 继续根修并终验。`main` 合入、closure manifest、release 与 cutover 均保持 pending。
+
 ## 2026-08-25：exact-SHA shared preflight 的 owner-only HANDLE 权限根修
 
 产品 `f179eecd464bc3c24a6c9b0ecd667135a8105c1b` 的 GitHub orchestrator run `32864243820` 在唯一 x64 shared preflight 阶段失败，因此七个后续 x64 suite 没有展开。失败不是 launcher bytes、package store 或测试超时：`replaceOwnerOnlyFile` 创建 same-parent temporary file 时只申请写入、属性、同步与删除权限，随后同一 canonical owner 却要在该 HANDLE 上读取 owner/DACL 并调用 `SetSecurityInfo` 密封 protected owner-only DACL；HANDLE 缺少 `READ_CONTROL | WRITE_DAC`，Windows 返回 access denied。TypeScript public wrapper 又把 native `(Windows error 5)` 丢弃，只留下泛化的 `WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE: <path>`，使远端日志隐藏了决定性 OS 原因。

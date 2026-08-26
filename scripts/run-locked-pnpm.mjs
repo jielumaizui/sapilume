@@ -36,20 +36,21 @@ function exactFrozenInstall(args) {
   return frozen;
 }
 
-function exactVerifiedPackageInstall(args, archive) {
+function exactVerifiedPackageInstall(args, archive, name) {
   const runnerTemp = process.env.RUNNER_TEMP;
   if (runnerTemp === undefined) return false;
   const prefix = resolve(runnerTemp, 'sapilume-agent-cli');
   return (
-    args.length === 7 &&
+    args.length === 8 &&
     args[0] === 'add' &&
     args[1] === '--global' &&
     args[2] === '--global-dir' &&
     resolve(args[3]) === resolve(prefix, 'global') &&
     args[4] === '--global-bin-dir' &&
     resolve(args[5]) === prefix &&
+    args[6] === `--allow-build=${name}` &&
     dirname(archive) === prefix &&
-    resolve(args[6]) === archive
+    resolve(args[7]) === archive
   );
 }
 
@@ -92,11 +93,15 @@ function parseArguments(argv) {
     const archive = args[1] === undefined ? null : resolve(args[1]);
     const bytes = Number(args[2]);
     const integrity = args[3];
+    const name = args[4];
     if (archive === null || !Number.isSafeInteger(bytes) || bytes < 1 || typeof integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+=*$/u.test(integrity)) {
       fail('verified Agent package contract is invalid');
     }
-    verifiedPackage = { archive, bytes, integrity };
-    args.splice(0, 4);
+    if (typeof name !== 'string' || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu.test(name)) {
+      fail('verified Agent package contract is invalid');
+    }
+    verifiedPackage = { archive, bytes, integrity, name };
+    args.splice(0, 5);
   }
   if (args[0] === '--') args.shift();
   if ((nodeArchive === null) !== (nodeHeadersArchive === null)) fail('verified Node runtime and headers archives must be supplied together');
@@ -108,7 +113,7 @@ function parseArguments(argv) {
   if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
     fail('network fetch is allowed only for an exact frozen-lockfile install');
   }
-  if (verifiedPackage !== null && !exactVerifiedPackageInstall(args, verifiedPackage.archive)) {
+  if (verifiedPackage !== null && !exactVerifiedPackageInstall(args, verifiedPackage.archive, verifiedPackage.name)) {
     fail('verified Agent package fetch is allowed only for one exact global archive install');
   }
   if (allowFrozenLockfileFetch && verifiedPackage !== null) fail('network fetch exceptions cannot be combined');

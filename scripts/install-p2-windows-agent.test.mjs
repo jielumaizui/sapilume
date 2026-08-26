@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { agentPackagePin, hermesInstallerPin, readExactResponse, verifyArtifact } from './install-p2-windows-agent.mjs';
@@ -52,4 +53,27 @@ test('download response owner bounds streamed bytes before buffering an artifact
   );
   await assert.rejects(readExactResponse(oversized, exact.length), /exceeded its pre-pinned byte count/u);
   assert.equal(cancelled, true);
+});
+
+test('runs the pinned package build scripts only for the exact pinned package inside the isolated prefix PATH', () => {
+  const source = readFileSync(new URL('./install-p2-windows-agent.mjs', import.meta.url), 'utf8');
+  assert.match(source, /`--allow-build=\$\{pin\.name\}`/u, 'pinned package build scripts are not explicitly approved');
+  assert.match(source, /pin\.integrity,\n\s+pin\.name,/u, 'the verified package contract does not bind the pinned package name');
+  assert.match(
+    source,
+    /childEnvironment\[pathKey\] = `\$\{prefix\}\$\{delimiter\}\$\{childEnvironment\[pathKey\] \?\? ''\}`/u,
+    'the pnpm child does not inherit the isolated prefix on PATH',
+  );
+  assert.match(
+    source,
+    /checkEnvironment\[pathKey\] = `\$\{dirname\(process\.execPath\)\}\$\{delimiter\}\$\{checkEnvironment\[pathKey\] \?\? ''\}`/u,
+    'the CLI version check does not run under the published Node runtime',
+  );
+});
+
+test('pins LF checkout config for the Hermes installer child without touching host git config', () => {
+  const source = readFileSync(new URL('./install-p2-windows-agent.mjs', import.meta.url), 'utf8');
+  assert.match(source, /GIT_CONFIG_COUNT: '1'/u, 'Hermes installer child git config is unbounded');
+  assert.match(source, /GIT_CONFIG_KEY_0: 'core\.autocrlf'/u, 'Hermes installer child does not pin core.autocrlf');
+  assert.match(source, /GIT_CONFIG_VALUE_0: 'false'/u, 'Hermes installer child does not disable host autocrlf');
 });

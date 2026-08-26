@@ -139,7 +139,9 @@ export function defaultConnectorDataDir(
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? homedir();
   if (platform === 'win32') {
-    const base = options.localAppData ?? process.env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local');
+    // An explicit homeDir is the caller-owned root and wins over the ambient
+    // LOCALAPPDATA; the environment is consulted only for the default call.
+    const base = options.localAppData ?? (options.homeDir === undefined ? process.env['LOCALAPPDATA'] : undefined) ?? win32.join(homeDir, 'AppData', 'Local');
     return win32.join(base, 'Sapilume', 'control', 'runtime');
   }
   return posix.join(homeDir, 'Library', 'Application Support', 'Sapilume', 'control', 'runtime');

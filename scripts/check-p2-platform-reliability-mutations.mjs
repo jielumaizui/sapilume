@@ -252,11 +252,31 @@ const MUTATIONS = [
     'Agent package fetch is allowed',
   ],
   [
+    'verified Agent install build-script approval unbound',
+    'scripts/run-locked-pnpm.mjs',
+    'args[6] === `--allow-build=${name}`',
+    "args[6].startsWith('--allow-build=')",
+  ],
+  [
     'Hermes installer integrity pin omitted',
     'scripts/install-p2-windows-agent.mjs',
     "sha256: '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba'",
     "sha256: '" + '0'.repeat(64) + "'",
   ],
+  ['Agent package build-script approval omitted', 'scripts/install-p2-windows-agent.mjs', '      `--allow-build=${pin.name}`,\n', ''],
+  [
+    'Agent installer pnpm child loses the isolated prefix PATH',
+    'scripts/install-p2-windows-agent.mjs',
+    "  childEnvironment[pathKey] = `${prefix}${delimiter}${childEnvironment[pathKey] ?? ''}`;\n",
+    '',
+  ],
+  [
+    'Agent CLI version check uses ambient Node',
+    'scripts/install-p2-windows-agent.mjs',
+    "  checkEnvironment[pathKey] = `${dirname(process.execPath)}${delimiter}${checkEnvironment[pathKey] ?? ''}`;\n",
+    '',
+  ],
+  ['Hermes installer child inherits the host autocrlf config', 'scripts/install-p2-windows-agent.mjs', "      GIT_CONFIG_VALUE_0: 'false',\n", ''],
   [
     'native Windows reparse rejection omitted',
     'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
@@ -673,6 +693,14 @@ if (process.platform === 'win32') {
       search: '        stableLauncher: replacedStableLauncher,\n',
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+    {
+      name: 'Windows connector data root ignores the explicit home directory owner',
+      target: 'packages/agent-connector-bridge/src/core-client.ts',
+      search: "options.localAppData ?? (options.homeDir === undefined ? process.env['LOCALAPPDATA'] : undefined) ??",
+      replacement: "options.localAppData ?? process.env['LOCALAPPDATA'] ??",
+      package: '@sapilume/agent-connector-bridge',
+      suite: 'src/core-client.windows-credential.test.ts',
     },
   ]);
 }
