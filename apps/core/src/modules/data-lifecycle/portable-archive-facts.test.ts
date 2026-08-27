@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,6 +15,9 @@ import {
 function invalid(): never {
   throw new Error('invalid portable archive fact');
 }
+
+/** One normalized absolute parent spelling per host; identical to '/portable-output' on POSIX. */
+const portableOutputParent = resolve('/portable-output');
 
 describe('portable archive durable facts', () => {
   it('uses one strict cross-platform leaf grammar for every durable target token', () => {
@@ -33,7 +38,7 @@ describe('portable archive durable facts', () => {
       expect(isPortableArchiveLeafName(value)).toBe(false);
     }
     expect(isPortableArchiveLeafName('archive.sappa')).toBe(true);
-    expect(() => portableTargetPathToken({ parentPath: '/portable-output', leafName: 'CON.sappa' })).toThrow('portable target leaf is invalid');
+    expect(() => portableTargetPathToken({ parentPath: portableOutputParent, leafName: 'CON.sappa' })).toThrow('portable target leaf is invalid');
   });
 
   it('round-trips only exact directory and regular-file identities', () => {
@@ -45,12 +50,12 @@ describe('portable archive durable facts', () => {
   });
 
   it('persists a normalized target spelling without treating it as a resolved target identity', () => {
-    const token = portableTargetPathToken({ parentPath: '/portable-output', leafName: 'archive.sappa' });
+    const token = portableTargetPathToken({ parentPath: portableOutputParent, leafName: 'archive.sappa' });
     expect(parsePortableTargetPathToken(token, invalid)).toEqual({
-      parentPath: '/portable-output',
+      parentPath: portableOutputParent,
       leafName: 'archive.sappa',
     });
-    expect(() => portableTargetPathToken({ parentPath: '/portable-output/../elsewhere', leafName: 'archive.sappa' })).toThrow(
+    expect(() => portableTargetPathToken({ parentPath: `${portableOutputParent}/../elsewhere`, leafName: 'archive.sappa' })).toThrow(
       'portable target parent path is invalid',
     );
     expect(() => parsePortableTargetPathToken('not-a-token', invalid)).toThrow('invalid portable archive fact');

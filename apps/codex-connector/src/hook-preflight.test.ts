@@ -166,8 +166,9 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     return {
       dataDir,
       codexHome,
-      // Keep kickstart tests off the machine's real LaunchAgent.
-      coreServiceDefinitionPath: join(dir, 'no-such-agent.plist'),
+      // Keep kickstart tests off the machine's real LaunchAgent / Task
+      // Scheduler entry: a well-formed but never-registered service target.
+      coreServiceDefinitionPath: process.platform === 'win32' ? '\\Sapilume.Core.HookPreflightTest.Missing' : join(dir, 'no-such-agent.plist'),
       credentialReader: (service, _account) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BINDING_CREDENTIAL),
       hostProcessIdentityReader: () => ({
         pid: 300,
@@ -379,7 +380,9 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(markers.length).toBeGreaterThanOrEqual(1);
     const marker = markers.at(-1) as Record<string, unknown>;
     expect(marker['eventKind']).toBe('USER_PROMPT_SUBMITTED');
-    expect(marker['errorCode']).toBe('CORE_LAUNCH_AGENT_MISSING');
+    // The missing-service code is platform-owned: launchd on macOS, Task
+    // Scheduler on Windows (core-client.ts withDesktopCoreAvailability).
+    expect(marker['errorCode']).toBe(process.platform === 'win32' ? 'CORE_WINDOWS_TASK_MISSING' : 'CORE_LAUNCH_AGENT_MISSING');
     expect(JSON.stringify(marker)).not.toContain('Reply with exactly: ok');
     expect(JSON.stringify(marker)).not.toContain(promptEvent().sessionId);
 

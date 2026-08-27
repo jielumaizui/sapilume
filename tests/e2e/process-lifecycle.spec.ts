@@ -4,23 +4,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runE2ECleanup, spawnOwnedE2EProcess, TestProcessResourceOwner, waitForProcessMessage } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 
 test('credential broker exits when its owning IPC channel disappears', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-e2e-resource-owner-'));
-  const socketPath = join(dataDir, 'credential.sock');
+  const socketPath = credentialSocketPathFor(dataDir);
   const owner = new TestProcessResourceOwner();
   const broker = spawnOwnedE2EProcess(owner, [credentialBrokerScript, socketPath], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   try {
     await waitForProcessMessage(broker, 'credential-broker-ready');
-    expect(existsSync(socketPath)).toBe(true);
+    // Named pipes are not filesystem objects; the socket file assertions only
+    // have an observable on hosts where the channel is a unix socket.
+    if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(true);
     const exited = new Promise<void>((resolveExit) => broker.once('exit', () => resolveExit()));
     broker.disconnect();
     await exited;
-    expect(existsSync(socketPath)).toBe(false);
+    if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(false);
   } finally {
     await runE2ECleanup('credential broker disconnect proof', [() => owner.close(), () => rmSync(dataDir, { recursive: true, force: true })]);
   }

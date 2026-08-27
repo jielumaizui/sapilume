@@ -13,6 +13,7 @@ import {
   type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * F1-02 E2E: real manual file import, scoped grant separation and Settings
@@ -142,7 +143,7 @@ async function navigateTo(page: Page, path: string) {
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
   installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f102-e2e-'));
-  credentialSocketPath = join(installationRoot, 'credential.sock');
+  credentialSocketPath = credentialSocketPathFor(installationRoot);
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });

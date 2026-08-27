@@ -35,14 +35,17 @@ function readTomlSection(content: string, sectionHeader: string): Map<string, st
     if (!inSection || trimmed.length === 0 || trimmed.startsWith('#')) {
       continue;
     }
-    const match = /^([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)$/.exec(trimmed);
+    // The official CLI writes Windows paths as TOML literal strings (single
+    // quotes, no escapes); both string forms are valid TOML and must parse.
+    const match = /^([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|true|false)$/.exec(trimmed);
     if (match?.[1] === undefined || match[2] === undefined) {
       throw new Error(`unsupported Codex TOML value in [${sectionHeader}] at line ${index + 1}`);
     }
     if (values.has(match[1])) {
       throw new Error(`duplicate Codex TOML key ${match[1]} in [${sectionHeader}]`);
     }
-    const value = match[2].startsWith('"') ? (JSON.parse(match[2]) as unknown) : match[2];
+    const rawValue = match[2];
+    const value = rawValue.startsWith('"') ? (JSON.parse(rawValue) as unknown) : rawValue.startsWith("'") ? rawValue.slice(1, -1) : rawValue;
     if (typeof value !== 'string') {
       throw new Error(`invalid Codex TOML string at line ${index + 1}`);
     }

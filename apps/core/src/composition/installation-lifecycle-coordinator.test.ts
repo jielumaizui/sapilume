@@ -31,6 +31,16 @@ afterEach(() => {
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value)).digest('hex');
 
+/** Host-faithful lifecycle identity: tests must describe the platform they actually run on. */
+const HOST_PLATFORM: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin';
+
+/**
+ * POSIX assertions keep their exact mode values. Windows represents only the
+ * owner-write bit in stat mode, so every writable chmod profile collapses to
+ * the exact host value 0o666 there.
+ */
+const expectedMode = (posix: number): number => (process.platform === 'win32' ? 0o666 : posix);
+
 class FailingLifecycleEffectOwner extends TestLifecycleEffectOwner {
   private failed = false;
   override apply(expected: LifecycleExternalEffect): Promise<void> {
@@ -317,9 +327,9 @@ describe('installation lifecycle coordinator', () => {
     await expect(coordinator.adoptLegacy()).rejects.toThrow('legacy journal denominator differs from canonical native owners');
     expect(service.readInstalledDefinition()).toBe(service.renderDefinition(legacyDescriptor));
     expect(await service.isLoaded()).toBe(true);
-    expect(statSync(root).mode & 0o7777).toBe(0o755);
-    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o755);
-    expect(statSync(databasePath).mode & 0o7777).toBe(0o644);
+    expect(statSync(root).mode & 0o7777).toBe(expectedMode(0o755));
+    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(expectedMode(0o755));
+    expect(statSync(databasePath).mode & 0o7777).toBe(expectedMode(0o644));
     const recoveredDatabase = openDatabase(databasePath, 5_000);
     expect(recoveredDatabase.pragmaValue<string>('journal_mode')).toBe('wal');
     expect(recoveredDatabase.pragmaValue<string>('quick_check')).toBe('ok');
@@ -597,9 +607,9 @@ describe('installation lifecycle coordinator', () => {
     expect(await legacyEffect.query('/legacy/codex/plugin')).toBeNull();
     expect(await managedEffect.query('/managed/codex/plugin')).not.toBeNull();
     expect(await secondaryManagedEffect.query('/managed/claude/settings.json')).not.toBeNull();
-    expect(statSync(root).mode & 0o7777).toBe(0o700);
-    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o700);
-    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(0o600);
+    expect(statSync(root).mode & 0o7777).toBe(expectedMode(0o700));
+    expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(expectedMode(0o700));
+    expect(statSync(join(root, 'sapilume.db')).mode & 0o7777).toBe(expectedMode(0o600));
     expect(readFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), 'utf8')).toBe('{}\n');
   });
 
@@ -853,8 +863,8 @@ describe('installation lifecycle coordinator', () => {
     expect(retained.coordinatorPayload.credentialRefs).toEqual([]);
     expect(retained.coordinatorPayload.externalEffects).toEqual([]);
     expect(retained.coordinatorPayload.terminalReceipts).toHaveLength(2);
-    expect(() => rootIdentityV1(executableRoot, Error, 'darwin')).toThrow();
-    expect(rootIdentityV1(dataDir, Error, 'darwin')).toBeDefined();
+    expect(() => rootIdentityV1(executableRoot, Error, HOST_PLATFORM)).toThrow();
+    expect(rootIdentityV1(dataDir, Error, HOST_PLATFORM)).toBeDefined();
 
     await coordinator.reinstallRetained();
     const reinstalled = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;

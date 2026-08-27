@@ -1,0 +1,87 @@
+export const WINDOWS_PHASE2_MUTATIONS = [
+  [
+    'Windows connector loopback calls return to the stalled fetch transport',
+    'packages/agent-connector-bridge/src/core-client.ts',
+    'const win32Response = await windowsLoopbackJson({\n        port: this.port,',
+    '',
+  ],
+  [
+    'Windows runtime identity probe returns to the stalled fetch transport',
+    'packages/agent-connector-bridge/src/core-client.ts',
+    [
+      "if (process.platform === 'win32') {",
+      "    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
+    ].join('\n'),
+    '',
+  ],
+  ['export staging fsync leaves the shared native owner', 'apps/core/src/composition/export-target.ts', 'secureNativeFiles.syncRegularFile(path);', ''],
+  [
+    'export manifest paths return to host separators',
+    'apps/core/src/composition/export-target.ts',
+    'const relative = posix.join(subdirectory, fileName);',
+    'const relative = join(subdirectory, fileName);',
+  ],
+  [
+    'lifecycle artifact nested parents stay unsealed',
+    'apps/core/src/composition/lifecycle-operation-artifact-parent.ts',
+    'for (let depth = 1; depth < parentComponents.length; depth += 1)',
+    'for (let depth = 1; depth < 0; depth += 1)',
+  ],
+  [
+    'data generation owner file loses its Windows seal',
+    'apps/core/src/composition/data-generation-materializer.ts',
+    ['', "  if (process.platform === 'win32') sealWindowsOwnerOnlyPath(join(dataDir, 'data-generation-owner.scj1'), false);", ''].join('\n'),
+    '',
+  ],
+  [
+    'SQLite sidecars evade lifecycle cleanup adoption',
+    'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
+    "for (const sidecar of ['sapilume.db-wal', 'sapilume.db-shm'])",
+    'for (const sidecar of [] as string[])',
+  ],
+  [
+    'Windows owner-only sealing accepts a foreign hard link',
+    'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+    '    if (snapshot.links != 1) {\n      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "owner-only file must have exactly one link: " + path);',
+    '    if (snapshot.links < 1) {\n      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "owner-only file must have exactly one link: " + path);',
+  ],
+  ['portable restore read pass leaks journal handles on failure', 'apps/core/src/composition/portable-restore-read-pass.ts', 'inventory.discard();', ''],
+  [
+    'legacy-copied database loses its Windows seal',
+    'apps/core/src/composition/legacy-data-generation-materializer.ts',
+    "    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);\n",
+    '',
+  ],
+  ['gate runtime lets node-gyp pollute the verified pnpm tree', 'scripts/p2-gate-runtime.mjs', "        PYTHONDONTWRITEBYTECODE: '1',\n", ''],
+  [
+    'external CLI child inherits test-runner markers',
+    'apps/core/src/adapters/agent-connector/cli-process-invocation.ts',
+    "    if (key === 'VITEST' || key.startsWith('VITEST_')) delete childEnvironment[key];\n",
+    '',
+  ],
+  [
+    'Windows Agent cell lets an ambient foreign CLI override the bound suite',
+    'apps/core/src/test-support/windows-agent-cell.ts',
+    'if (probe.activeSuite !== undefined) {',
+    'if (probe.activeSuite === undefined) {',
+  ],
+  [
+    'core lifecycle skips Playwright browser provisioning',
+    '.github/workflows/p2-windows-reusable.yml',
+    'exec playwright install chromium',
+    'exec playwright --version',
+  ],
+  [
+    'core lifecycle receipt drops its Playwright browser inventory',
+    'scripts/p2-windows-ci-receipt.mjs',
+    "if (input.suite === 'core-lifecycle') {",
+    "if (input.suite === 'never') {",
+  ],
+  ['Codex TOML literal strings rejected again', 'apps/core/src/adapters/codex/codex-plugin-probe.ts', "|'[^']*'", ''],
+  [
+    'Codex marketplace render stops JSON-escaping placeholder values',
+    'apps/core/src/adapters/codex/codex-plugin-installer.ts',
+    'JSON.stringify(resolveValue(this.layout)).slice(1, -1)',
+    'resolveValue(this.layout)',
+  ],
+];

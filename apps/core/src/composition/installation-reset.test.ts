@@ -88,7 +88,18 @@ class FakeLauncher implements CoreServiceController {
   }
 
   renderDefinition(descriptor: CoreServiceDescriptor): string {
-    return JSON.stringify(descriptor);
+    // The real Windows service definition is Task XML, whose path text keeps
+    // backslashes verbatim; JSON.stringify would escape them as \\ and break
+    // the production prefix/suffix slice around the historical Node path.
+    // Render as plain newline-joined text so installed bytes round-trip exactly.
+    return [
+      ...descriptor.programArguments,
+      ...Object.entries(descriptor.environment)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => `${key}=${value}`),
+      descriptor.stdoutPath,
+      descriptor.stderrPath,
+    ].join('\n');
   }
 
   readInstalledDefinition(): string | null {

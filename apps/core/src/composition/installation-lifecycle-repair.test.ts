@@ -29,22 +29,17 @@ afterEach(() => {
 function testRuntimeRoot(): string {
   const runtime = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-test-runtime-'));
   roots.push(runtime);
+  const isWindows = process.platform === 'win32';
   const bin = join(runtime, 'bin');
-  mkdirSync(bin, { recursive: true, mode: 0o700 });
-  const node = join(bin, 'node');
+  if (!isWindows) mkdirSync(bin, { recursive: true, mode: 0o700 });
+  const node = isWindows ? join(runtime, 'node.exe') : join(bin, 'node');
   copyFileSync(
-    join(
-      repoRootDir,
-      '.sapilume-toolchains',
-      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
-      'runtime',
-      process.platform === 'win32' ? 'node.exe' : 'bin/node',
-    ),
+    join(repoRootDir, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`, 'runtime', isWindows ? 'node.exe' : 'bin/node'),
     node,
   );
   const license = join(runtime, 'LICENSE');
   writeFileSync(license, 'synthetic runtime license fixture', { mode: 0o600 });
-  chmodSync(bin, 0o700);
+  if (!isWindows) chmodSync(bin, 0o700);
   chmodSync(node, 0o700);
   chmodSync(license, 0o600);
   return runtime;
@@ -123,7 +118,7 @@ describe('installation lifecycle repair', () => {
       runtimeRoot: testRuntimeRoot(),
       stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
       nodeVersion: '24.19.0',
-      platform: 'darwin',
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
       arch: process.arch === 'x64' ? 'x64' : 'arm64',
       migrationsDir: defaultMigrationsDir,
     });
@@ -142,8 +137,13 @@ describe('installation lifecycle repair', () => {
     await coordinator.install();
     const before = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     if (before.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test install did not activate');
-    const pairId = before.launcherControl.installationState.activePair.pairId;
-    const driftedDevice = before.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal === '1' ? '2' : '1';
+    const pairId = before.launcherControl.installationState.activePair.pairId; // A lone device-id drift is a macOS-only scenario: Darwin can reassign
+    // st_dev across reboots while the inode persists, which is why the root
+    // identity owner tolerates it there. On Windows the persisted identity
+    // deliberately keeps the full device+inode comparison, so this drift has
+    // no faithful construction and repair must instead fail closed on it.
+    const driftedDevice =
+      process.platform === 'win32' ? null : before.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal === '1' ? '2' : '1';
     const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
     const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
     try {
@@ -162,9 +162,12 @@ describe('installation lifecycle repair', () => {
                 ...value.launcherControl.installationState.activePair,
                 executableRootIdentity: {
                   ...value.launcherControl.installationState.activePair.executableRootIdentity,
-                  deviceIdDecimal: driftedDevice,
+                  ...(driftedDevice === null ? {} : { deviceIdDecimal: driftedDevice }),
                 },
-                dataDirIdentity: { ...value.launcherControl.installationState.activePair.dataDirIdentity, deviceIdDecimal: driftedDevice },
+                dataDirIdentity: {
+                  ...value.launcherControl.installationState.activePair.dataDirIdentity,
+                  ...(driftedDevice === null ? {} : { deviceIdDecimal: driftedDevice }),
+                },
               },
             },
           },
@@ -172,7 +175,10 @@ describe('installation lifecycle repair', () => {
             ...value.coordinatorPayload,
             externalAssets: {
               ...value.coordinatorPayload.externalAssets,
-              rootIdentity: { ...value.coordinatorPayload.externalAssets.rootIdentity, deviceIdDecimal: driftedDevice },
+              rootIdentity: {
+                ...value.coordinatorPayload.externalAssets.rootIdentity,
+                ...(driftedDevice === null ? {} : { deviceIdDecimal: driftedDevice }),
+              },
             },
           },
         };
@@ -195,9 +201,11 @@ describe('installation lifecycle repair', () => {
     expect(after.launcherControl.installationState.mode).toBe('ACTIVE');
     if (after.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('repair changed installation mode');
     expect(after.launcherControl.installationState.activePair.pairId).toBe(pairId);
-    expect(after.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
-    expect(after.launcherControl.installationState.activePair.dataDirIdentity.deviceIdDecimal).not.toBe(driftedDevice);
-    expect(after.coordinatorPayload.externalAssets?.rootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+    if (driftedDevice !== null) {
+      expect(after.launcherControl.installationState.activePair.executableRootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+      expect(after.launcherControl.installationState.activePair.dataDirIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+      expect(after.coordinatorPayload.externalAssets?.rootIdentity.deviceIdDecimal).not.toBe(driftedDevice);
+    }
     expect(await credentials.read(missingCredential.service, missingCredential.account)).not.toBeNull();
     await expect(credentials.inspect(driftedCredential.service, driftedCredential.account)).resolves.toEqual({
       presence: 'PRESENT',
@@ -211,6 +219,73 @@ describe('installation lifecycle repair', () => {
     ).toBe(true);
   });
 
+  it.skipIf(process.platform !== 'win32')(
+    'fails closed on a persisted Windows root device identity drift',
+    {
+      timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS,
+    },
+    async () => {
+      // The darwin sibling tolerates a lone st_dev drift (APFS reassigns it
+      // across reboots); Windows keeps the full device+inode comparison, so the
+      // same drift must refuse the repair instead of healing it.
+      const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-drift-'));
+      roots.push(root);
+      const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+      const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+      const credentials = new InMemorySecureCredentialStore();
+      const materializer = new DevelopmentFreshInstallMaterializer(layout, {
+        executableRoot: join(corePackageDir, 'dist', 'development-executable'),
+        runtimeRoot: testRuntimeRoot(),
+        stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
+        nodeVersion: '24.19.0',
+        platform: 'win32',
+        arch: 'x64',
+        migrationsDir: defaultMigrationsDir,
+      });
+      const coordinator = new InstallationLifecycleCoordinator(layout, {
+        launcher: service,
+        credentials,
+        materializer,
+        externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
+        controlCenterPort: 43119,
+        terminalTimeoutMs: 2_000,
+        terminalPollIntervalMs: 1,
+        verifyHealthy: async () => {
+          expect(await service.isLoaded()).toBe(true);
+        },
+      });
+      await coordinator.install();
+      const before = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+      if (before.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test install did not activate');
+      const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+      const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+      try {
+        store.compareAndSwap(before.launcherControl.storeRevision, baton, (value) => {
+          if (value.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test installation is not active');
+          const pair = value.launcherControl.installationState.activePair;
+          const drifted = pair.executableRootIdentity.deviceIdDecimal === '1' ? '2' : '1';
+          return {
+            ...value,
+            launcherControl: {
+              ...value.launcherControl,
+              storeRevision: value.launcherControl.storeRevision + 1,
+              installationState: {
+                ...value.launcherControl.installationState,
+                activePair: {
+                  ...pair,
+                  executableRootIdentity: { ...pair.executableRootIdentity, deviceIdDecimal: drifted },
+                },
+              },
+            },
+          };
+        });
+      } finally {
+        baton.release();
+      }
+      await expect(coordinator.repair()).rejects.toThrow(/root identity/u);
+    },
+  );
+
   it('resumes the same repair artifact after effect and service crash boundaries', { timeout: FILESYSTEM_INTEGRATION_TIMEOUT_MS }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-repair-crash-'));
     roots.push(root);
@@ -223,7 +298,7 @@ describe('installation lifecycle repair', () => {
       runtimeRoot: testRuntimeRoot(),
       stableLauncherPath: join(corePackageDir, 'dist', 'stable-launcher.cjs'),
       nodeVersion: '24.19.0',
-      platform: 'darwin',
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
       arch: process.arch === 'x64' ? 'x64' : 'arm64',
       migrationsDir: defaultMigrationsDir,
     });

@@ -797,7 +797,14 @@ describe('core lifecycle', () => {
     });
     running.push(core);
 
-    renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
+    if (process.platform === 'win32') {
+      // Windows forbids renaming an open SQLite handle. The EBUSY attests the
+      // handle is held by Core; the launcher must still open the Control Center
+      // against the locked database path without opening SQLite itself.
+      expect(() => renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'))).toThrow(/^EBUSY/u);
+    } else {
+      renameSync(join(dataDir, 'sapilume.db'), join(dataDir, 'sapilume.db.held-by-core'));
+    }
     const opened = await openControlCenter({ runtimeRoot: dataDir }, launcherPlatform);
 
     expect(opened.canonicalUrl).toBe(core.url);

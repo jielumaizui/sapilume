@@ -18,6 +18,7 @@ import {
   waitForProcessMessage,
   type ProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 let dataDir: string, runtimeRoot: string, installationRoot: string;
 let canonicalUrl: string;
@@ -300,7 +301,7 @@ test.beforeEach(async () => {
   isolatedWorkDir = join(installationRoot, 'isolated-work');
   for (const path of [codexHome, isolatedWorkDir]) mkdirSync(path, { recursive: true });
   writeFileSync(join(codexHome, 'installation_id'), `${isolatedCodexInstallationId}\n`);
-  credentialSocketPath = join(installationRoot, 'credential.sock');
+  credentialSocketPath = credentialSocketPathFor(installationRoot);
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });

@@ -44,18 +44,24 @@ describe('legacy installation snapshot', () => {
 
     const snapshot = classifyLegacyInstallationRoot(root)!;
 
-    expect(
-      snapshot.permissionRepairs.map(({ path, observedMode, targetMode }) => ({
-        path: relative(snapshot.root, path) || '.',
-        observedMode,
-        targetMode,
-      })),
-    ).toEqual([
-      { path: '.', observedMode: 0o755, targetMode: 0o700 },
-      { path: 'codex-marketplace', observedMode: 0o755, targetMode: 0o700 },
-      { path: 'logs', observedMode: 0o755, targetMode: 0o700 },
-      { path: 'sapilume.db', observedMode: 0o644, targetMode: 0o600 },
-    ]);
+    // POSIX mode repairs are a macOS vocabulary; on Windows the classifier
+    // freezes the layout without mode repairs, so the list must be empty.
+    if (process.platform === 'win32') {
+      expect(snapshot.permissionRepairs).toEqual([]);
+    } else {
+      expect(
+        snapshot.permissionRepairs.map(({ path, observedMode, targetMode }) => ({
+          path: relative(snapshot.root, path) || '.',
+          observedMode,
+          targetMode,
+        })),
+      ).toEqual([
+        { path: '.', observedMode: 0o755, targetMode: 0o700 },
+        { path: 'codex-marketplace', observedMode: 0o755, targetMode: 0o700 },
+        { path: 'logs', observedMode: 0o755, targetMode: 0o700 },
+        { path: 'sapilume.db', observedMode: 0o644, targetMode: 0o600 },
+      ]);
+    }
     expect(snapshot.lifecyclePrecursor?.diagnostics?.name).toBe('control/runtime/platform-diagnostics.jsonl');
   });
 
@@ -68,6 +74,13 @@ describe('legacy installation snapshot', () => {
     chmodSync(join(root, 'logs'), 0o700);
     chmodSync(join(root, 'sapilume.db'), 0o664);
 
+    if (process.platform === 'win32') {
+      // Windows has no POSIX mode drift to freeze: the repair list is empty and
+      // applying it must be a verified no-op that touches nothing.
+      expect(snapshot.permissionRepairs).toEqual([]);
+      expect(() => applyLegacyPermissionRepairs(snapshot)).not.toThrow();
+      return;
+    }
     expect(() => applyLegacyPermissionRepairs(snapshot)).toThrow('permission repair mode changed');
     expect(statSync(root).mode & 0o7777).toBe(0o755);
     expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(0o700);
@@ -110,11 +123,15 @@ describe('legacy installation snapshot', () => {
     linkSync(outside, join(linkedRoot, 'sapilume.db-wal'));
     expect(() => classifyLegacyInstallationRoot(linkedRoot, { permitDatabaseTransients: true })).toThrow('unsupported type');
 
-    const widerRoot = temporaryRoot();
-    writeFileSync(join(widerRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
-    writeFileSync(join(widerRoot, 'sapilume.db-wal'), '', { mode: 0o666 });
-    chmodSync(join(widerRoot, 'sapilume.db-wal'), 0o666);
-    expect(() => classifyLegacyInstallationRoot(widerRoot, { permitDatabaseTransients: true })).toThrow('owner-write');
+    // The wider-mode construction is POSIX-only: Windows cannot express a mode
+    // wider than the frozen historical owner-write denominator.
+    if (process.platform !== 'win32') {
+      const widerRoot = temporaryRoot();
+      writeFileSync(join(widerRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
+      writeFileSync(join(widerRoot, 'sapilume.db-wal'), '', { mode: 0o666 });
+      chmodSync(join(widerRoot, 'sapilume.db-wal'), 0o666);
+      expect(() => classifyLegacyInstallationRoot(widerRoot, { permitDatabaseTransients: true })).toThrow('owner-write');
+    }
 
     const oversizedRoot = temporaryRoot();
     writeFileSync(join(oversizedRoot, 'sapilume.db'), 'legacy-database', { mode: 0o600 });
@@ -135,6 +152,12 @@ describe('legacy installation snapshot', () => {
     if (target === 'directory') {
       mkdirSync(join(root, 'logs'), { mode });
       chmodSync(join(root, 'logs'), mode);
+    }
+    if (process.platform === 'win32') {
+      // Mode width is unobservable on Windows: classification freezes the exact
+      // layout without owner-only rejections or repairs.
+      expect(classifyLegacyInstallationRoot(root)?.permissionRepairs).toEqual([]);
+      return;
     }
     expect(() => classifyLegacyInstallationRoot(root)).toThrow(/owner-only/u);
   });

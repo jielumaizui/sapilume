@@ -9,7 +9,14 @@ import { PosixCodexProbe } from './posix-codex-probe.js';
 // the fixture enough scheduling headroom to test behavior rather than load.
 const PROCESS_FIXTURE_TIMEOUT_MS = 10_000;
 
-describe('POSIX Codex probe', () => {
+// PosixCodexProbe is the darwin/linux-only owner: its fixtures are real
+// extension-less shell scripts spawned through a ':'-joined PATH plus plutil,
+// which no Windows host can execute. The Windows denominator is carried by
+// windows-codex-probe.test.ts, so the POSIX owner suites stay anchored to
+// POSIX hosts instead of being deleted from it.
+const describePosix = describe.skipIf(process.platform === 'win32');
+
+describePosix('POSIX Codex probe', () => {
   let dir: string;
   let binDir: string;
   let originalPath: string | undefined;
@@ -218,7 +225,7 @@ describe('POSIX Codex probe', () => {
   });
 });
 
-describe('PosixCodexProbe installation identity', () => {
+describePosix('PosixCodexProbe installation identity', () => {
   it('reads the codex installation_id from the codex home', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'sapilume-probe-home-'));
     const originalPath = process.env['PATH'];

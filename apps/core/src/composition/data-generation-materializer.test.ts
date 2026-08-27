@@ -31,7 +31,8 @@ describe('data generation materializer', () => {
     });
     expect(result.schemaVersion).toBe(31);
     expect(readdirSync(result.dataDir)).toEqual(['data-generation-owner.scj1', 'sapilume.db']);
-    expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(0o600);
+    // POSIX attests the exact 0o600; Windows synthesizes 0o666 for an owner-writable file.
+    expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(process.platform === 'win32' ? 0o666 : 0o600);
     const database = openDatabase(join(result.dataDir, 'sapilume.db'), 5_000);
     expect(new SqliteInstallationRepository(database).get()).toMatchObject({
       installationId,

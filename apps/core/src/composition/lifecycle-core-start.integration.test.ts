@@ -101,7 +101,14 @@ describe('lifecycle-owned Core startup', () => {
       },
     });
     running.push(core);
-    expect((await fetch(new URL('/health/live', core.url))).status).toBe(200);
+    // Liveness is probed over the sanctioned direct-loopback path (the DNS-
+    // rebinding guard admits 127.0.0.1 for /health/live). The canonical
+    // per-installation .localhost origin is still asserted below via
+    // openControlCenter; Windows Server CI resolvers do not resolve arbitrary
+    // *.localhost names, which would make this probe OS-build dependent.
+    const healthUrl = new URL('/health/live', core.url);
+    if (process.platform === 'win32') healthUrl.hostname = '127.0.0.1';
+    expect((await fetch(healthUrl)).status).toBe(200);
     const runtimeRoot = join(controlRoot, 'runtime');
     expect(existsSync(join(runtimeRoot, 'control-center.runtime.json'))).toBe(true);
     expect(existsSync(join(pair.dataDir, 'control-center.runtime.json'))).toBe(false);

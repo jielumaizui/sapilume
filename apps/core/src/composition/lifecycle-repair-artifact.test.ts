@@ -14,7 +14,11 @@ import {
 describe('lifecycle repair artifact', () => {
   it('freezes and reconstructs the exact service/effect/credential repair denominator', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-repair-artifact-'));
-    const payload = lifecyclePayloadFixture(root, 'ACTIVE');
+    const hostPlatform: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin';
+    const payload = lifecyclePayloadFixture(root, 'ACTIVE', {
+      platform: hostPlatform,
+      arch: process.arch === 'x64' ? 'x64' : 'arm64',
+    });
     const expectedPair = payload.launcherControl.installationState.activePair!;
     const plan: RepairArtifactPlan = {
       operationId: randomUUID(),
@@ -30,9 +34,9 @@ describe('lifecycle repair artifact', () => {
       credentialRefsToRepair: [{ service: 'com.sapilume.connector', account: 'account' }],
     };
     const operationsRoot = join(root, 'operations');
-    const descriptor = publishRepairOperationArtifact({ operationsRoot, platform: 'darwin', plan });
+    const descriptor = publishRepairOperationArtifact({ operationsRoot, platform: hostPlatform, plan });
     expect(() => readRepairOperationArtifact({ descriptor, operationsRoot, plan })).not.toThrow();
-    expect(discoverRepairOperationArtifact({ operationsRoot, platform: 'darwin', operationId: plan.operationId })).toEqual(descriptor);
+    expect(discoverRepairOperationArtifact({ operationsRoot, platform: hostPlatform, operationId: plan.operationId })).toEqual(descriptor);
     expect(() =>
       readRepairOperationArtifact({
         descriptor,

@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { checkClassification } from './check-p2-restore-schema-classification.mjs';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+// fileURLToPath: URL.pathname keeps a leading slash on Windows drive letters.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const REGISTRY = join(ROOT, 'scripts/p2-restore-schema-classification.v1.json');
 const MIGRATIONS = join(ROOT, 'db/global-migrations');
 const directories = [];

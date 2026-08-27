@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
-import { extractNodeSelection, extractTarSelection, tarEntries, tarEntriesFromListings, validatedNodeArchive } from './node-toolchain-archive.mjs';
+import {
+  archiveTools,
+  extractNodeSelection,
+  extractTarSelection,
+  tarEntries,
+  tarEntriesFromListings,
+  validatedNodeArchive,
+} from './node-toolchain-archive.mjs';
 
 function fail(detail) {
   throw new Error(detail);
@@ -62,7 +69,9 @@ test('inspects and extracts a bounded offline tar selection', () => {
     mkdirSync(join(source, 'package', 'bin'), { recursive: true, mode: 0o700 });
     mkdirSync(destination, { mode: 0o700 });
     writeFileSync(join(source, 'package', 'bin', 'pnpm.cjs'), 'offline fixture', { mode: 0o600 });
-    const created = spawnSync('/usr/bin/tar', ['-czf', archive, '-C', source, 'package'], { encoding: 'utf8' });
+    // The fixture is packed by the same platform-owned archiver the production
+    // extraction contract resolves (tar.exe on Windows, /usr/bin/tar elsewhere).
+    const created = spawnSync(archiveTools().tar, ['-czf', archive, '-C', source, 'package'], { encoding: 'utf8' });
     assert.equal(created.status, 0, created.stderr);
 
     const entries = tarEntries(archive, 'z', fail);

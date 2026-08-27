@@ -31,6 +31,22 @@ describe('Agent CLI process invocation', () => {
     expect(invocation.args.join(' ')).not.toContain('cline');
   });
 
+  it('strips test-runner markers from the external CLI environment on Windows', () => {
+    // The pinned openclaw CLI silences its stdout when process.env.VITEST is
+    // set; an external Agent CLI must never see our runner's markers.
+    const invocation = cliProcessInvocation({
+      executable: 'openclaw',
+      args: ['plugins', 'list', '--json'],
+      environment: { PATH: 'C:\\npm', VITEST: 'true', VITEST_WORKER_ID: '3', KEEP_ME: '1' },
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+    });
+    expect(invocation.env['VITEST']).toBeUndefined();
+    expect(invocation.env['VITEST_WORKER_ID']).toBeUndefined();
+    expect(invocation.env['KEEP_ME']).toBe('1');
+    expect(invocation.env['PATH']).toBe('C:\\npm');
+  });
+
   it('keeps POSIX execution direct and recognizes only the typed Windows absence marker', () => {
     const environment = { PATH: '/usr/bin' };
     expect(cliProcessInvocation({ executable: 'hermes', args: ['--version'], environment, platform: 'darwin' })).toEqual({

@@ -37,11 +37,18 @@ export function cliProcessInvocation(input: {
   if ((input.platform ?? process.platform) !== 'win32') {
     return { executable: input.executable, args: input.args, env: input.environment };
   }
+  // The spawned Agent CLI is an external product, not a vitest citizen: the
+  // openclaw CLI probes process.env.VITEST and silences its stdout under it,
+  // which starves the wrapper of the inspect JSON on any test-runner host.
+  const childEnvironment = { ...input.environment };
+  for (const key of Object.keys(childEnvironment)) {
+    if (key === 'VITEST' || key.startsWith('VITEST_')) delete childEnvironment[key];
+  }
   return {
     executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_CLI_SCRIPT],
     env: {
-      ...input.environment,
+      ...childEnvironment,
       SAPILUME_AGENT_CLI_COMMAND_JSON: JSON.stringify(input.executable),
       SAPILUME_AGENT_CLI_ARGS_JSON: JSON.stringify(input.args),
     },

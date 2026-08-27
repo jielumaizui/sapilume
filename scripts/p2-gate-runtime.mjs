@@ -36,6 +36,12 @@ export function createP2GateRuntime(input) {
         npm_config_update_notifier: 'false',
         npm_config_audit: 'false',
         npm_config_fund: 'false',
+        // Gate-spawned builds also drive node-gyp, whose gyp Python imports
+        // live inside the verified published pnpm tree. Without this guard
+        // Python drops __pycache__ bytecode into that tree and the next
+        // toolchain inventory check fails (run-locked-pnpm carries the same
+        // guard for its own children).
+        PYTHONDONTWRITEBYTECODE: '1',
         PNPM_HOME: '',
         COREPACK_HOME: '',
         ...input.env,

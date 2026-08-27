@@ -10,8 +10,12 @@ import { CodexPluginInstaller, marketplaceRenderArtifactPaths } from './codex-pl
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 import { WindowsCodexProbe } from './platform/windows-codex-probe.js';
 import { terminateWindowsProcessTree } from './platform/windows-process-tree.js';
+import { windowsAgentCellOwns } from '../../test-support/windows-agent-cell.js';
 
 const windowsCiEnabled = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
+// The pinned codex CLI is installed only in the Codex agent CI cell; in the other
+// agents' coverage cells it is absent by design, so this suite skips there.
+const cellOwnsCli = windowsAgentCellOwns('codex');
 
 function waitForClose(closed: Promise<void>, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -23,7 +27,7 @@ function waitForClose(closed: Promise<void>, timeoutMs: number): Promise<void> {
   });
 }
 
-describe.skipIf(!windowsCiEnabled)('Codex Windows remote-CI integration', () => {
+describe.skipIf(!windowsCiEnabled || !cellOwnsCli)('Codex Windows remote-CI integration', () => {
   let scratch: string;
   let codexHome: string;
   let marketplaceDir: string;
@@ -42,7 +46,7 @@ describe.skipIf(!windowsCiEnabled)('Codex Windows remote-CI integration', () => 
     timeout: 180_000,
   }, async () => {
     const initial = await new WindowsCodexProbe(30_000, scratch, codexHome).probeCodex();
-    expect(initial.cli.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(initial.cli).toEqual({ version: '0.147.0', error: null });
 
     const expected = {
       nodePath: process.execPath,

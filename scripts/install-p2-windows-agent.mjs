@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
@@ -75,8 +75,23 @@ export function verifyArtifact(bytes, expectedBytes, algorithm, expectedDigest) 
   );
 }
 
+export function windowsPowerShellEnvironment(baseEnvironment, systemRoot, additions = {}) {
+  const environment = { ...baseEnvironment, ...additions };
+  const modulePathKey = Object.keys(environment).find((key) => key.toLowerCase() === 'psmodulepath') ?? 'PSModulePath';
+  environment[modulePathKey] = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
+  return environment;
+}
+
 function fail(message) {
   throw new Error(`P2_WINDOWS_AGENT_INSTALL_FAILED: ${message}`);
+}
+
+function writeAgentCellIdentity(prefix, suite, executable, sourceIdentity) {
+  writeFileSync(
+    join(prefix, 'agent-cell.json'),
+    `${JSON.stringify({ schema: 'P2_WINDOWS_AGENT_CELL_V1', suite, executable: realpathSync.native(executable), sourceIdentity })}\n`,
+    { flag: 'wx', mode: 0o600 },
+  );
 }
 
 function parseArguments(argv) {
@@ -146,58 +161,98 @@ async function installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchiv
   const bytes = await downloadExact(pin.url, pin.bytes, 'sha512', digest);
   const archive = join(prefix, `${suite}-${pin.version}.tgz`);
   writeFileSync(archive, bytes, { flag: 'wx', mode: 0o600 });
-  run(process.execPath, [
-    join(REPO_ROOT, 'scripts', 'run-locked-pnpm.mjs'),
-    '--node-archive',
-    nodeArchive,
-    '--node-headers-archive',
-    nodeHeadersArchive,
-    '--node-import-library',
-    nodeImportLibrary,
-    '--verified-agent-package',
-    archive,
-    String(pin.bytes),
-    pin.integrity,
-    '--',
-    'add',
-    '--global',
-    '--global-dir',
-    join(prefix, 'global'),
-    '--global-bin-dir',
-    prefix,
-    archive,
-  ]);
+  // pnpm refuses a global install whose bin directory is absent from its own
+  // PATH, so the locked pnpm child must see the isolated prefix itself.
+  const childEnvironment = { ...process.env };
+  const pathKey = Object.keys(childEnvironment).find((key) => key.toLowerCase() === 'path') ?? 'Path';
+  childEnvironment[pathKey] = `${prefix}${delimiter}${childEnvironment[pathKey] ?? ''}`;
+  run(
+    process.execPath,
+    [
+      join(REPO_ROOT, 'scripts', 'run-locked-pnpm.mjs'),
+      '--node-archive',
+      nodeArchive,
+      '--node-headers-archive',
+      nodeHeadersArchive,
+      '--node-import-library',
+      nodeImportLibrary,
+      '--verified-agent-package',
+      archive,
+      String(pin.bytes),
+      pin.integrity,
+      pin.name,
+      '--',
+      'add',
+      '--global',
+      '--global-dir',
+      join(prefix, 'global'),
+      '--global-bin-dir',
+      prefix,
+      `--allow-build=${pin.name}`,
+      archive,
+    ],
+    childEnvironment,
+  );
   const executable = checkedFile(join(prefix, pin.executable));
   const powerShell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  run(powerShell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '& $env:SAPILUME_AGENT_CLI --version'], {
-    ...process.env,
-    SAPILUME_AGENT_CLI: executable,
-  });
+  // The version check must validate the CLI under the published Node runtime,
+  // never under whatever ambient Node happens to lead the host PATH.
+  const checkEnvironment = windowsPowerShellEnvironment(process.env, process.env.SystemRoot ?? 'C:\\Windows', { SAPILUME_AGENT_CLI: executable });
+  checkEnvironment[pathKey] = `${dirname(process.execPath)}${delimiter}${checkEnvironment[pathKey] ?? ''}`;
+  run(powerShell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '& $env:SAPILUME_AGENT_CLI --version'], checkEnvironment);
+  writeAgentCellIdentity(prefix, suite, executable, `${pin.name}@${pin.version}`);
 }
 
 async function installHermes(prefix) {
   const bytes = await downloadExact(HERMES_PIN.url, HERMES_PIN.bytes, 'sha256', HERMES_PIN.sha256);
   const installer = join(prefix, 'hermes-install.ps1');
   writeFileSync(installer, bytes, { flag: 'wx', mode: 0o600 });
+  // Git for Windows defaults system-wide core.autocrlf=true, which leaves the
+  // managed clone dirty before the pinned checkout. The pinned installer
+  // overwrites the GIT_CONFIG_* environment triplet with its own entry, so an
+  // env-pair pin never reaches the clone. GIT_CONFIG_GLOBAL survives that
+  // clobber: git reads our Sapilume-owned file instead of the host's
+  // ~/.gitconfig, and its core.autocrlf=false overrides the system config. Any
+  // `git config --global` the installer writes lands in our file, never in the
+  // host configuration.
+  const gitConfig = join(prefix, 'hermes-gitconfig');
+  writeFileSync(gitConfig, '[core]\n\tautocrlf = false\n', { flag: 'wx', mode: 0o600 });
   const powerShell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  run(powerShell, [
-    '-NoLogo',
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-    installer,
-    '-Commit',
-    HERMES_PIN.commit,
-    '-SkipSetup',
-    '-NonInteractive',
-    '-HermesHome',
-    process.env.HERMES_HOME,
-  ]);
+  run(
+    powerShell,
+    [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      installer,
+      '-Commit',
+      HERMES_PIN.commit,
+      '-SkipSetup',
+      '-NonInteractive',
+      '-HermesHome',
+      process.env.HERMES_HOME,
+    ],
+    windowsPowerShellEnvironment(process.env, process.env.SystemRoot ?? 'C:\\Windows', {
+      GIT_CONFIG_GLOBAL: gitConfig,
+    }),
+  );
   const scripts = join(process.env.HERMES_HOME, 'hermes-agent', 'venv', 'Scripts');
   run(checkedFile(join(scripts, 'hermes.exe')), ['--version']);
+  // Behavioral proof that the pinned global git config kept the managed clone
+  // clean through the pinned checkout: any tracked-file drift (the CRLF dirt
+  // class that aborts the pinned checkout) fails here. The installer's own new
+  // artifacts (its untracked bin/) are not tracked-file drift.
+  const cloneStatus = spawnSync('git', ['-C', join(process.env.HERMES_HOME, 'hermes-agent'), 'status', '--porcelain', '--untracked-files=no'], {
+    encoding: 'utf8',
+  });
+  if (cloneStatus.error !== undefined || cloneStatus.status !== 0 || cloneStatus.stdout !== '') {
+    fail('Hermes managed clone has tracked-file drift after the pinned checkout');
+  }
   appendFileSync(process.env.GITHUB_PATH, `${scripts}\n`, 'utf8');
+  writeAgentCellIdentity(prefix, 'hermes', join(scripts, 'hermes.exe'), HERMES_PIN.commit);
 }
 
 async function main() {

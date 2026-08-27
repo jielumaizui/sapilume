@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { portableTestArchive } from '../test-support/portable-archive-test-support.js';
@@ -12,6 +13,15 @@ import { portableRestoreStagingIdentity } from './portable-archive-restore.js';
 import type { WebSessions } from './web-sessions.js';
 
 const fixtures: ReturnType<typeof createPortableRestoreFixture>[] = [];
+
+/**
+ * The real staging writer seals the owner-only database leaf on Windows; a
+ * test that simulates crash-partial bytes must reproduce that DACL so the
+ * lifecycle cleanup owner accepts its own fixture. No-op off Windows.
+ */
+const sealOwnerOnly = (path: string): void => {
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+};
 
 afterEach(() => {
   while (fixtures.length > 0) fixtures.pop()!.cleanup();
@@ -199,6 +209,7 @@ describe('portable archive restore coordinator', () => {
         platform: value.pair.platform,
       });
       writeFileSync(join(root.dataDir, 'sapilume.db'), 'partial-crash-bytes', { mode: 0o600 });
+      sealOwnerOnly(join(root.dataDir, 'sapilume.db'));
     }
     await expect(
       value.makeCoordinator().confirm({

@@ -1,22 +1,21 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { createManagedDestination, inside, type TargetDestination } from './fs-target-discipline.js';
 import { EXPORT_STAGING_NAME, ExportDestinationInvalid, ExportDiskSpaceInsufficient, ExportIntegrityViolation, SAFE_FILE_NAME } from './export-contract.js';
 
 /**
  * The export publisher's own filesystem shell (P2-01E): the shared target
  * discipline lives in fs-target-discipline.ts; this module keeps only the
- * export-specific pieces (staging sweep, ENOSPC mapping, file fsync and the
- * same-filesystem destination rule for the rename-based publish).
+ * export-specific pieces (staging sweep, ENOSPC mapping and the
+ * same-filesystem destination rule for the rename-based publish). File
+ * durability is delegated to the single native owner: reopening a staged file
+ * read-only to sync it is rejected with EPERM by Windows, and only the native
+ * owner opens the handle with the access each platform requires.
  */
 export function fsyncFile(path: string): void {
-  const fd = openSync(path, constants.O_RDONLY);
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
+  secureNativeFiles.syncRegularFile(path);
 }
 
 /** A staging write that fills the filesystem mid-run is the typed disk failure. */
@@ -64,7 +63,10 @@ export function safeStagingRelativePath(stagingDir: string, fileName: string, su
   if (!SAFE_FILE_NAME.test(fileName)) {
     throw new ExportIntegrityViolation(`owner emitted an unsafe export file name: ${fileName}`);
   }
-  const relative = join(subdirectory, fileName);
+  // The manifest is a portable artifact: its paths keep POSIX separators on
+  // every host so the bytes reconcile cross-platform. join() still resolves
+  // the forward-slash spelling to the host layout for the actual write.
+  const relative = posix.join(subdirectory, fileName);
   const absolute = resolve(join(stagingDir, relative));
   if (absolute !== join(stagingDir, relative) || !inside(absolute, stagingDir)) {
     throw new ExportIntegrityViolation('export file path escapes the staging directory');

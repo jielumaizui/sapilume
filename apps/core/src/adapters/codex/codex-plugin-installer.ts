@@ -34,6 +34,15 @@ const PLACEHOLDERS = {
   __SAPILUME_PLUGIN_VERSION__: (layout: CodexPluginLayout) => layout.pluginVersion ?? CODEX_COMPATIBILITY_POLICY.expectedPluginVersion,
 } as const;
 
+/**
+ * The official CLI records the marketplace source in the extended-length
+ * (\\?\-prefixed) form on Windows; only realpathSync.native round-trips it —
+ * the JS realpath mangles it into a bare drive letter.
+ */
+function canonicalPath(path: string): string {
+  return realpathSync.native(path);
+}
+
 const RENDERING_SUFFIX = '.rendering';
 const PREVIOUS_SUFFIX = '.previous';
 const TEMPLATE_OUTPUTS = [
@@ -68,7 +77,10 @@ export class CodexPluginInstaller {
     const files = TEMPLATE_OUTPUTS.map(([sourceRelative, outputRelative]) => {
       let content = readFileSync(join(this.layout.templatesDir, sourceRelative), 'utf8');
       for (const [placeholder, resolveValue] of Object.entries(PLACEHOLDERS)) {
-        content = content.replaceAll(placeholder, resolveValue(this.layout));
+        // Templates embed placeholders inside JSON string literals; the value
+        // must arrive JSON-escaped or a Windows path's backslashes corrupt the
+        // document (identity on POSIX spellings).
+        content = content.replaceAll(placeholder, JSON.stringify(resolveValue(this.layout)).slice(1, -1));
       }
       return Object.freeze({ path: join(targetDir, outputRelative), content });
     });
@@ -167,7 +179,7 @@ export class CodexPluginInstaller {
     }
     this.assertRenderedMarketplace(marketplaceDir);
     if (!observed.marketplaceRegistered) return false;
-    if (observed.marketplaceSource === null || realpathSync(observed.marketplaceSource) !== realpathSync(marketplaceDir)) {
+    if (observed.marketplaceSource === null || canonicalPath(observed.marketplaceSource) !== canonicalPath(marketplaceDir)) {
       throw new CodexPluginInstallFailed('registered marketplace points to another root');
     }
     return true;
@@ -210,7 +222,7 @@ export class CodexPluginInstaller {
     }
     this.assertRenderedMarketplace(marketplaceDir);
     if (before.marketplaceRegistered) {
-      if (before.marketplaceSource === null || realpathSync(before.marketplaceSource) !== realpathSync(marketplaceDir)) {
+      if (before.marketplaceSource === null || canonicalPath(before.marketplaceSource) !== canonicalPath(marketplaceDir)) {
         throw new CodexPluginInstallFailed('refusing to remove a marketplace registered from another root');
       }
       await this.runner.run(['plugin', 'marketplace', 'remove', CODEX_MARKETPLACE_NAME], codexHome);
@@ -308,8 +320,8 @@ export class CodexPluginInstaller {
     let observedMarketplace: string;
     let expectedMarketplace: string;
     try {
-      observedMarketplace = realpathSync(status.marketplaceSource);
-      expectedMarketplace = realpathSync(marketplaceDir);
+      observedMarketplace = canonicalPath(status.marketplaceSource);
+      expectedMarketplace = canonicalPath(marketplaceDir);
     } catch (error) {
       throw new CodexPluginInstallFailed(`cannot resolve the registered marketplace source: ${error instanceof Error ? error.message : String(error)}`);
     }

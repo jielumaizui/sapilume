@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
 import { SourceDirectorySyncService } from '../../application/source-directory-sync.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -34,6 +34,28 @@ import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
+
+// Windows cannot make a directory unreadable from Node: chmod has no DACL
+// semantics and DACL denies are not enforceable for this host's token. The
+// unreadable-subtree test therefore injects the exact enumeration failure the
+// scan walker must survive, through the one filesystem port it lists with.
+// The switch stays disarmed outside that test's fault window, so every other
+// call passes through to the real readdir byte-for-byte.
+const unreadableEnumeration = vi.hoisted(() => ({ armed: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    readdir: ((path: unknown, options?: unknown) => {
+      if (unreadableEnumeration.armed && String(path).split(/[\\/]/u).pop() === 'sealed') {
+        const error = new Error(`EPERM: operation not permitted, scandir '${String(path)}'`) as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        return Promise.reject(error);
+      }
+      return (actual.readdir as (path: unknown, options?: unknown) => unknown)(path, options);
+    }) as typeof actual.readdir,
+  };
+});
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -417,7 +439,13 @@ describe('global SourceEvidence directory owner', () => {
     const removed = before.find((entry) => entry.relativePath === 'removed.md')!;
 
     rmSync(join(root, 'removed.md'));
-    chmodSync(join(root, 'sealed'), 0o000);
+    // POSIX makes the subtree unreadable with chmod 0o000; on Windows the same
+    // enumeration failure is injected through the mocked filesystem port above.
+    if (process.platform === 'win32') {
+      unreadableEnumeration.armed = true;
+    } else {
+      chmodSync(join(root, 'sealed'), 0o000);
+    }
     try {
       const second = service.requestDirectoryScan({ bindingId: binding.bindingId });
       await driveScans(sourceEvidence.directorySync);
@@ -434,6 +462,7 @@ describe('global SourceEvidence directory owner', () => {
       const sealed = sourceEvidence.directorySync.directoryEntries(binding.bindingId).find((entry) => entry.relativePath === 'sealed');
       expect(sealed).toMatchObject({ lastOutcome: 'BLOCKING_GAP' });
     } finally {
+      unreadableEnumeration.armed = false;
       chmodSync(join(root, 'sealed'), 0o755);
     }
   });

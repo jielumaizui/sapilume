@@ -49,6 +49,13 @@ class E2EPlatformAdapter {
     return resolveE2EInstallLayout(root);
   }
 
+  // The broker store is the installation credential owner for the isolated e2e
+  // host; this completes the lifecycle platform contract (the production gate
+  // requires it before any install/open mutation).
+  installationCredentials(_layout) {
+    return this.credentials;
+  }
+
   createCoreLauncher(layout) {
     return new E2ECoreService(layout);
   }

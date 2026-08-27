@@ -7,7 +7,9 @@ import { canonicalizeCwdIdentity } from './cwd-identity.js';
 
 describe('canonicalizeCwdIdentity', () => {
   it('uses the real filesystem identity for an existing directory', () => {
-    expect(canonicalizeCwdIdentity('/tmp')).toBe(realpathSync.native('/tmp'));
+    // '/tmp' is the POSIX anchor; Windows anchors on its own existing temp root.
+    const existing = process.platform === 'win32' ? tmpdir() : '/tmp';
+    expect(canonicalizeCwdIdentity(existing)).toBe(realpathSync.native(existing));
   });
 
   it('keeps a missing directory lexical instead of guessing a filesystem target', () => {

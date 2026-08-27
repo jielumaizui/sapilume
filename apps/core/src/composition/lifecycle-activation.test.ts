@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import {
@@ -26,6 +27,11 @@ afterEach(() => {
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value, 'utf8')).digest('hex');
 const pairDigest = (value: unknown): string => digest(canonicalJsonScj1(value, Error));
+
+/** Host-faithful lifecycle identity: tests must describe the platform they actually run on. */
+const HOST_PLATFORM: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin';
+const HOST_ARCH: 'x64' | 'arm64' = process.arch === 'x64' ? 'x64' : 'arm64';
+const HOST = { platform: HOST_PLATFORM, arch: HOST_ARCH } as const;
 
 class OwnedService implements CoreServiceController {
   readonly serviceKind = 'macos-launch-agent' as const;
@@ -97,9 +103,17 @@ function createArtifact(controlRoot: string, operationId: string) {
   );
   const manifestPath = join(root, 'manifest.scj1');
   writeFileSync(manifestPath, manifest, { mode: 0o600 });
+  if (process.platform === 'win32') {
+    // Windows cleanup owners verify the protected owner-only DACL on every
+    // artifact object; POSIX keeps its mode-bit discipline instead.
+    secureNativeFiles.sealWindowsOwnerOnlyPath(join(root, 'facts.scj1'), false);
+    secureNativeFiles.sealWindowsOwnerOnlyPath(manifestPath, false);
+    secureNativeFiles.sealWindowsOwnerOnlyPath(root, true);
+    secureNativeFiles.sealWindowsOwnerOnlyPath(operationsRoot, true);
+  }
   return {
     root,
-    rootIdentity: rootIdentityV1(root, Error, 'darwin'),
+    rootIdentity: rootIdentityV1(root, Error, HOST_PLATFORM),
     manifestPath,
     manifestBytes: Buffer.byteLength(manifest),
     manifestSha256: digest(manifest),
@@ -114,7 +128,7 @@ function fixture(phase: 'RESTART_VERIFYING' | 'FINALIZING') {
   const operationId = randomUUID();
   const attemptId = randomUUID();
   const artifact = createArtifact(controlRoot, operationId);
-  const base = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+  const base = lifecyclePayloadFixture(installationRoot, 'ACTIVE', HOST);
   if (base.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('fixture must be active');
   const pair = base.launcherControl.installationState.activePair;
   const uiRoot = join(pair.executableRoot, pair.uiRootRelative);
@@ -219,7 +233,7 @@ describe('stable Core activation', () => {
     roots.push(installationRoot);
     const controlRoot = join(installationRoot, 'control');
     mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
-    const current = lifecyclePayloadFixture(installationRoot, 'ACTIVE');
+    const current = lifecyclePayloadFixture(installationRoot, 'ACTIVE', HOST);
     if (current.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('active fixture required');
     const legacy = InstallationLifecyclePayloadV1Schema.parse({
       ...current,

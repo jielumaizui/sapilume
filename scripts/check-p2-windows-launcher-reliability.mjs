@@ -32,8 +32,12 @@ if (activation.includes('removeUtf8RegularFileIfExact(stored.path')) {
 requireText(nativeApi, '{"replaceOwnerOnlyFile", nullptr, windows_replace_owner_only_file', 'Windows owner-only atomic replacement is not registered');
 const seal = 'owner_only && !seal_windows_owner_only_dacl(env, file.get(), path)';
 const publish = 'nt_set_relative_name(env, file.get(), parent.get(), leaf, true';
+const ownerOnlySecurityAccess = 'const ACCESS_MASK security_access = owner_only ? READ_CONTROL | WRITE_DAC : 0;';
+const temporaryOpenAccess = 'FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access';
 requireText(nativeWindowsBasic, seal, 'Windows owner-only atomic replacement publishes an inherited-DACL file');
 requireText(nativeWindowsBasic, publish, 'Windows owner-only atomic replacement is not published by relative handle');
+requireText(nativeWindowsBasic, ownerOnlySecurityAccess, 'Windows owner-only replacement does not request its DACL control rights');
+requireText(nativeWindowsBasic, temporaryOpenAccess, 'Windows owner-only replacement opens a handle that cannot seal its DACL');
 if (nativeWindowsBasic.indexOf(seal) > nativeWindowsBasic.indexOf(publish)) {
   fail('Windows replacement seals the stable file only after publication');
 }

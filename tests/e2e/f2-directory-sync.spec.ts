@@ -13,6 +13,7 @@ import {
   type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-01C E2E: directory binding authorization, first and follow-up scans,
@@ -137,7 +138,7 @@ test.beforeEach(async () => {
   installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201c-e2e-'));
   fixtureRoot = join(installationRoot, 'directory-fixture');
   mkdirSync(fixtureRoot, { recursive: true });
-  credentialSocketPath = join(installationRoot, 'credential.sock');
+  credentialSocketPath = credentialSocketPathFor(installationRoot);
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });

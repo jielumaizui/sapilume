@@ -7,10 +7,14 @@ import { HermesPluginInstaller } from './hermes-plugin-installer.js';
 import { FileHermesPluginProbe } from './hermes-plugin-probe.js';
 import { HERMES_INSTALLATION_ID_FILENAME } from './hermes-installation-identity.js';
 import { HermesInstallationProbe } from './platform/hermes-probe.js';
+import { windowsAgentCellOwns } from '../../test-support/windows-agent-cell.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
+// The pinned hermes CLI is installed only in the Hermes agent CI cell; in the other
+// agents' coverage cells it is absent by design, so this suite skips there.
+const cellOwnsCli = windowsAgentCellOwns('hermes');
 
-describe.skipIf(!nativeWindowsCi)('Hermes Windows remote-CI integration', () => {
+describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('Hermes Windows remote-CI integration', () => {
   let root: string;
 
   beforeEach(() => {
@@ -25,7 +29,7 @@ describe.skipIf(!nativeWindowsCi)('Hermes Windows remote-CI integration', () => 
     const hermesHome = join(root, 'hermes-home');
     const pluginDir = join(hermesHome, 'plugins', 'sapilume');
     const initial = await new HermesInstallationProbe(30_000, { hermesHome, pluginDir }).probeHermes();
-    expect(initial.cli).toEqual({ version: expect.stringMatching(/^0\.20\.\d+$/u), error: null });
+    expect(initial.cli).toEqual({ version: '0.20.2', error: null });
     expect(initial.installationId).toBeNull();
     expect(initial.installationIdError).toBeNull();
 

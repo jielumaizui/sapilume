@@ -15,6 +15,7 @@ import {
   type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-02A—P2-04B E2E: Settings exercises all three model roles through candidate → synthetic
@@ -267,7 +268,7 @@ class ModelContractServer {
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
   installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f104-e2e-'));
-  credentialSocketPath = join(installationRoot, 'credential.sock');
+  credentialSocketPath = credentialSocketPathFor(installationRoot);
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });

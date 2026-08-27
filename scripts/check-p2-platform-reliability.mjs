@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { checkP2WindowsAgentInstallContract } from './check-p2-windows-agent-install-contract.mjs';
+import { checkP2WindowsPhase2Contract } from './check-p2-windows-phase2-contract.mjs';
+
 const SUITES = ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'];
 const DELETED_PATHS = [
   'apps/core/src/composition/cline-plugin-lifecycle.ts',
@@ -137,8 +140,8 @@ requireText(reusable, 'scripts/run-locked-pnpm.mjs', 'published pnpm resolver is
 requireText(reusable, 'contract.nodeHeaders.url', 'independently authenticated Node headers download is absent');
 requireText(reusable, 'contract.nodeImportLibrary.url', 'independently authenticated Node import library download is absent');
 requireText(reusable, '--node-headers-archive', 'verified Node headers do not reach every native-build owner');
-if ((reusable.match(/--node-import-library/gmu) ?? []).length !== 5) {
-  fail('verified Node import library must reach install, preflight, Agent install, suite, and receipt owners');
+if ((reusable.match(/--node-import-library/gmu) ?? []).length !== 6) {
+  fail('verified Node import library must reach install, preflight, browser, Agent install, suite, and receipt owners');
 }
 for (const [variable, relativePath] of Object.entries({
   SAPILUME_DATA_DIR: 'sapilume-data',
@@ -248,7 +251,6 @@ const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
 const installationReset = read('apps/core/src/composition/installation-reset.ts');
 const agentAdapterStack = read('apps/core/src/composition/agent-adapter-stack.ts');
 const rootAgentAdapterTest = read('apps/core/src/composition/root-agent-adapter-composition.test.ts');
-const agentInstaller = read('scripts/install-p2-windows-agent.mjs');
 const processMemory = read('apps/core/performance/process-memory.ts');
 const processLock = read('apps/core/src/composition/process-directory-lock.ts');
 const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
@@ -346,6 +348,7 @@ requireText(bridgeBinding, '"-framework Security"', 'native macOS Keychain owner
 if (/\/usr\/bin\/security|add-generic-password|ADD_GENERIC_PASSWORD_EXPECT_SCRIPT/u.test(`${macosPlatform}\n${coreClient}`))
   fail('macOS credential path still retains a security CLI or Expect owner');
 requireText(gateRuntime, 'prependExecutableDirectory(dirname(nodeExecutable)', 'formal gate PATH is not platform-owned');
+requireText(gateRuntime, "PYTHONDONTWRITEBYTECODE: '1'", 'gate-spawned node-gyp can pollute the verified pnpm tree with Python bytecode');
 requireText(lockedPnpm, 'nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint)', 'node-gyp shim is not platform-owned');
 requireText(lockedPnpm, 'pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint)', 'descendant pnpm scripts bypass the published resolver');
 requireText(
@@ -354,18 +357,7 @@ requireText(
   'npm_config_node_gyp launch form is not platform-owned',
 );
 requireText(lockedPnpm, 'network fetch is allowed only for an exact frozen-lockfile install', 'dependency fetch boundary is not exact');
-requireText(lockedPnpm, 'verified Agent package fetch is allowed only for one exact global archive install', 'Agent package fetch boundary is not exact');
-if (existsSync(join(root, 'scripts/install-p2-windows-agent.ps1'))) fail('unverified PowerShell Agent installer remains');
-requireText(reusable, 'scripts/install-p2-windows-agent.mjs', 'Windows workflow does not use the verified Agent installer owner');
-for (const contract of ['--node-archive', '--node-headers-archive', '--node-import-library'])
-  requireText(reusable, contract, `Agent installer omits ${contract}`);
-if (agentInstaller.includes('npm.cmd') || agentInstaller.includes('Invoke-RestMethod'))
-  fail('Agent installer retains a system npm or download-and-execute path');
-if ((agentInstaller.match(/integrity: 'sha512-/gu) ?? []).length !== 5) fail('five synthetic Agent package integrity pins are not frozen');
-requireText(agentInstaller, "sha256: '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba'", 'Hermes installer digest is not frozen');
-requireText(agentInstaller, "headers: { 'accept-encoding': 'identity' }", 'Agent installer download encoding is not byte-exact');
-requireText(agentInstaller, 'receivedBytes + value.byteLength > expectedBytes', 'Agent installer buffers an unbounded download before verification');
-requireText(agentInstaller, 'downloaded artifact did not match its pre-pinned digest and byte count', 'Agent installer does not verify bytes before execution');
+checkP2WindowsAgentInstallContract(root, fail);
 requireText(headers, 'approvedRegularArtifact(requestedArchive, NODE_HEADERS_ARTIFACT, fail)', 'Node headers do not use their independent artifact owner');
 requireText(headers, 'nodeImportLibraryArtifactFor(process.platform, process.arch)', 'Windows node.lib does not use its architecture artifact owner');
 requireText(headers, "join(release, 'node.lib')", "verified Windows node.lib is not installed at node-gyp's canonical path");
@@ -573,6 +565,12 @@ for (const path of [
 ]) {
   requireText(read(path), 'cliProcessInvocation(', `Windows CLI shim owner is bypassed: ${path}`);
 }
+const cliProcessInvocationOwner = read('apps/core/src/adapters/agent-connector/cli-process-invocation.ts');
+requireText(
+  cliProcessInvocationOwner,
+  "if (key === 'VITEST' || key.startsWith('VITEST_')) delete childEnvironment[key];",
+  'external Agent CLI children inherit test-runner markers that silence their stdout',
+);
 requireText(processLock, 'processIdentity', 'process lock does not bind PID incarnation');
 requireText(processLock, 'durability.windowsProcessIdentity(', 'process lock does not consume the native Windows process identity owner');
 requireText(processLock, "(process.platform === 'win32' && value.pid! > 4294967295) ||", 'persisted lock owner accepts a non-DWORD pid on Windows');
@@ -680,6 +678,7 @@ requireText(
 );
 requireText(developmentExecutableGenerationTest, 'USERPROFILE: profilesRoot', 'development executable smoke can fall back to the Windows runner profile');
 requireText(coreClient, "return posix.join(homeDir, 'Library'", 'Darwin default path depends on the host path grammar');
+checkP2WindowsPhase2Contract(root, fail);
 requireText(
   nativeWindowsSecurity,
   'EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data())',
@@ -708,9 +707,11 @@ requireText(
 for (const command of [
   "['build']",
   "['typecheck']",
+  "['check:source-quality']",
   "['build:stable-runtime']",
   "['test:development-executable']",
   "'src/safe-files.test.ts'",
+  "'src/safe-files-error.test.ts'",
   "'src/core-client.test.ts'",
   "'src/windows-desktop.windows-ci.integration.test.ts'",
   "'src/adapters/sqlite/global-schema-current.test.ts'",

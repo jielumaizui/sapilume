@@ -15,17 +15,12 @@ afterEach(() => {
 function runtimeSource(): string {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-retained-runtime-'));
   roots.push(root);
+  const isWindows = process.platform === 'win32';
   const bin = join(root, 'bin');
-  mkdirSync(bin, { recursive: true, mode: 0o700 });
-  const node = join(bin, process.platform === 'win32' ? 'node.exe' : 'node');
+  if (!isWindows) mkdirSync(bin, { recursive: true, mode: 0o700 });
+  const node = isWindows ? join(root, 'node.exe') : join(bin, 'node');
   copyFileSync(
-    join(
-      repoRootDir,
-      '.sapilume-toolchains',
-      `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
-      'runtime',
-      process.platform === 'win32' ? 'node.exe' : 'bin/node',
-    ),
+    join(repoRootDir, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`, 'runtime', isWindows ? 'node.exe' : 'bin/node'),
     node,
   );
   writeFileSync(join(root, 'LICENSE'), 'synthetic runtime license fixture', { mode: 0o600 });

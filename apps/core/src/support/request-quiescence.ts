@@ -34,7 +34,10 @@ export class ApplicationAdmissionGate {
   private openWaiters: Array<() => void> = [];
   private drainWaiters: Array<() => void> = [];
 
-  constructor(initiallyOpen = true) {
+  constructor(
+    initiallyOpen = true,
+    private readonly onExclusiveRequested?: ((scope: ApplicationAdmissionScope) => void) | undefined,
+  ) {
     this.admissionOpen = initiallyOpen;
   }
 
@@ -91,6 +94,7 @@ export class ApplicationAdmissionGate {
     }
     const admission: ApplicationExclusiveAdmission = Object.freeze({ ownerId: leaseId, scope });
     this.exclusive = { ownerId: leaseId, scope, admission };
+    this.onExclusiveRequested?.(scope);
     try {
       while (this.hasBlockingLease(leaseId, scope)) {
         await new Promise<void>((resolve) => this.drainWaiters.push(resolve));

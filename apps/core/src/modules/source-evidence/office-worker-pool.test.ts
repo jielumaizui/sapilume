@@ -99,7 +99,13 @@ describe('Office parse worker pool', () => {
 
   it('escalates a SIGSTOPped child to SIGKILL after the deadline', async () => {
     const { pool, tempDir } = createPool({ deadlineMs: 150 });
-    await expect(pool.parse('docx', Buffer.from('stop-self', 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
+    // POSIX: SIGSTOP makes the child unresponsive to SIGTERM, forcing the
+    // SIGKILL escalation. Windows has no SIGSTOP and every child kill is
+    // already a forced TerminateProcess, so the equivalent unresponsive child
+    // is the busy-loop fixture that never reads stdin and never exits on its
+    // own; the deadline budget and assertions stay identical on both.
+    const unresponsivePayload = process.platform === 'win32' ? 'slow' : 'stop-self';
+    await expect(pool.parse('docx', Buffer.from(unresponsivePayload, 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(staged(tempDir)).toEqual([]);
     // The stopped child was killed; the pool replenished and can serve again.

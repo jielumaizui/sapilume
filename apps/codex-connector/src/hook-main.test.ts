@@ -35,9 +35,10 @@ function runHookBridge(stdin: string): Promise<HookRun> {
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.once('error', rejectRun);
     // When the bridge rejects an oversized payload it destroys stdin; the
-    // parent's remaining writes then raise EPIPE, which is expected.
+    // parent's remaining writes then raise EPIPE on POSIX and EOF on Windows,
+    // both meaning the child closed the pipe early — either is expected.
     child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EPIPE') {
+      if (error.code !== 'EPIPE' && error.code !== 'EOF') {
         rejectRun(error);
       }
     });

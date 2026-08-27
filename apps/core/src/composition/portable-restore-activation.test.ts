@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -21,6 +22,18 @@ import { applyStableLauncherTransition, type StableLauncherTransition } from './
 
 const roots: string[] = [];
 const batons: InstallationLifecycleLockBaton[] = [];
+
+/** Root identities are verified against the host platform; keep the durable stamp host-derived. */
+const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
+
+/**
+ * Windows cleanup owners verify the protected owner-only DACL on every
+ * lifecycle-owned directory and file; POSIX keeps its mode-bit discipline, so
+ * sealing is a no-op off Windows.
+ */
+const sealOwnerOnly = (path: string, directory: boolean): void => {
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, directory);
+};
 
 afterEach(() => {
   while (batons.length > 0) batons.pop()!.release();
@@ -129,10 +142,13 @@ function fixture() {
   mkdirSync(previousDataDir, { recursive: true, mode: 0o700 });
   chmodSync(previousDataDir, 0o700);
   writeFileSync(join(previousDataDir, 'sapilume.db'), 'previous', { mode: 0o600 });
+  sealOwnerOnly(join(previousDataDir, 'sapilume.db'), false);
+  sealOwnerOnly(previousDataDir, true);
   const previousPair: ActivePair = {
     ...base.launcherControl.installationState.activePair,
-    executableRootIdentity: rootIdentityV1(previousExecutableRoot, Error, 'darwin'),
-    dataDirIdentity: rootIdentityV1(previousDataDir, Error, 'darwin'),
+    platform: hostPlatform,
+    executableRootIdentity: rootIdentityV1(previousExecutableRoot, Error, hostPlatform),
+    dataDirIdentity: rootIdentityV1(previousDataDir, Error, hostPlatform),
     schemaVersion: 31,
   };
   const targetDataGenerationId = randomUUID();
@@ -140,13 +156,15 @@ function fixture() {
   mkdirSync(targetDataDir, { mode: 0o700 });
   const databaseBytes = Buffer.from('restored-database', 'utf8');
   writeFileSync(join(targetDataDir, 'sapilume.db'), databaseBytes, { mode: 0o600 });
+  sealOwnerOnly(join(targetDataDir, 'sapilume.db'), false);
+  sealOwnerOnly(targetDataDir, true);
   const targetPair: ActivePair = {
     ...previousPair,
     pairId: randomUUID(),
     dataGenerationId: targetDataGenerationId,
     activePairBindingId: 'restored-binding',
     dataDir: targetDataDir,
-    dataDirIdentity: rootIdentityV1(targetDataDir, Error, 'darwin'),
+    dataDirIdentity: rootIdentityV1(targetDataDir, Error, hostPlatform),
     restoreEpoch: 1,
   };
   const stagingValidationReceipt = {
@@ -190,7 +208,7 @@ function fixture() {
   const operationId = randomUUID();
   const archiveFileIdentity = {
     schema: 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1' as const,
-    platform: 'darwin' as const,
+    platform: hostPlatform,
     canonicalPathSha256: '1'.repeat(64),
     deviceIdDecimal: '1',
     inodeDecimal: '2',

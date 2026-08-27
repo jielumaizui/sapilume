@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { scheduler } from 'node:timers/promises';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DataLifecycle, ExportPreview } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { CognitionExportRevisionPage, CognitionHeadIdentity } from '../modules/cognition/cognition-persistence-contract.js';
 import type { ExportEvidenceSpan, ExportEvidenceSpanPage } from '../modules/source-evidence/source-evidence-contract.js';
@@ -533,7 +533,7 @@ export class HumanReadableExportCoordinator {
       throw new ExportIntegrityViolation('staging directory and manifest disagree');
     }
     const expectedDirectories = new Set(['cognitions']);
-    if (reopened.files.some((file) => file.path.startsWith(`evidence${sep}`))) {
+    if (reopened.files.some((file) => file.path.startsWith('evidence/'))) {
       expectedDirectories.add('evidence');
     }
     if (onDisk.directories.length !== expectedDirectories.size || onDisk.directories.some((name) => !expectedDirectories.has(name))) {
@@ -569,10 +569,12 @@ export class HumanReadableExportCoordinator {
       directories.push(entry);
       for (const name of readdirSync(absolute).sort()) {
         const nested = join(absolute, name);
+        // The manifest namespace is POSIX on every host; compare in it.
+        const relative = `${entry}/${name}`;
         if (!lstatSync(nested).isFile()) {
-          throw new ExportIntegrityViolation(`unexpected staging entry: ${join(entry, name)}`);
+          throw new ExportIntegrityViolation(`unexpected staging entry: ${relative}`);
         }
-        files.push(join(entry, name));
+        files.push(relative);
       }
     }
     return { files: files.sort(), directories: directories.sort() };

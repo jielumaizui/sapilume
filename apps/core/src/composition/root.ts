@@ -85,6 +85,8 @@ export interface StartCoreOptions {
   openClawHistorySource?: OpenClawHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
   modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
+  /** Test seam for observing the canonical request-admission owner. */
+  admissionGate?: ApplicationAdmissionGate | undefined;
   lifecycle?:
     | {
         readonly installationRoot: string;
@@ -319,7 +321,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     // live HTTP handlers to a fresh stack (see restoreBackup below). The one
     // rebuild function lives in core-stack.ts and is shared with staging
     // reconciliation; activation stays here.
-    const admissionGate = new ApplicationAdmissionGate(false);
+    const admissionGate = options.admissionGate ?? new ApplicationAdmissionGate(false);
+    admissionGate.close();
     const buildStack = createCoreStackBuilder({
       dbPath,
       installationId,

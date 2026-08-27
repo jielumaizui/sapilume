@@ -1,30 +1,34 @@
 import { randomUUID } from 'node:crypto';
+import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveActiveInstallLayout, resolveInstallLayout, resolveWindowsInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
 
 describe('installation lifecycle layout', () => {
   it('keeps control, managed and generation roots as disjoint installation children', () => {
-    const installationRoot = '/tmp/sapilume-installation';
+    const installationRoot = resolve('/tmp/sapilume-installation');
     const layout = resolveInstallLayout({ HOME: '/tmp/home' }, installationRoot);
+    const controlRoot = join(installationRoot, 'control');
+    const generationsRoot = join(installationRoot, 'generations');
+    const managedOutputRoot = join(installationRoot, 'managed');
 
     expect(layout).toMatchObject({
       installationRoot,
-      controlRoot: `${installationRoot}/control`,
-      generationsRoot: `${installationRoot}/generations`,
-      managedOutputRoot: `${installationRoot}/managed`,
-      lifecycleStorePath: `${installationRoot}/control/installation-lifecycle.json`,
-      lifecycleLockPath: `${installationRoot}/control/installation-lifecycle.lock`,
-      stableRuntimeEntrypointPath: expect.stringContaining('/control/runtime/node-24.19.0-darwin-'),
-      stableLauncherPath: `${installationRoot}/control/launcher/sapilume-stable-launcher.cjs`,
-      runtimeDescriptorPath: `${installationRoot}/control/runtime/control-center.runtime.json`,
-      managedBackupRoot: `${installationRoot}/managed/backups`,
-      managedExportRoot: `${installationRoot}/managed/exports`,
+      controlRoot,
+      generationsRoot,
+      managedOutputRoot,
+      lifecycleStorePath: join(controlRoot, 'installation-lifecycle.json'),
+      lifecycleLockPath: join(controlRoot, 'installation-lifecycle.lock'),
+      stableRuntimeEntrypointPath: expect.stringContaining(`${sep}${join('control', 'runtime')}${sep}node-24.19.0-darwin-`),
+      stableLauncherPath: join(controlRoot, 'launcher', 'sapilume-stable-launcher.cjs'),
+      runtimeDescriptorPath: join(controlRoot, 'runtime', 'control-center.runtime.json'),
+      managedBackupRoot: join(managedOutputRoot, 'backups'),
+      managedExportRoot: join(managedOutputRoot, 'exports'),
     });
     const executableGenerationId = randomUUID();
     const dataGenerationId = randomUUID();
     expect(resolveActiveInstallLayout(layout, executableGenerationId, dataGenerationId, 'darwin')).toMatchObject({
-      activeExecutableRoot: `${installationRoot}/generations/executable/${executableGenerationId}`,
-      activeDataDir: `${installationRoot}/generations/data/${dataGenerationId}`,
+      activeExecutableRoot: join(generationsRoot, 'executable', executableGenerationId),
+      activeDataDir: join(generationsRoot, 'data', dataGenerationId),
     });
   });
 

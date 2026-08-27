@@ -1,5 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
@@ -70,9 +71,15 @@ export async function materializeLegacyDataGeneration(input: {
     const source = openDatabase(input.legacyDatabase.path, 5_000);
     try {
       await source.backup(databasePath);
+    } catch (error) {
+      if (process.platform === 'win32' && existsSync(databasePath)) sealWindowsOwnerOnlyPath(databasePath, false);
+      throw error;
     } finally {
       source.close();
     }
+    // SQLite created the destination itself. Adopt it before any later check
+    // can fail so owner-only cleanup never masks that original failure.
+    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);
     verifyLegacySnapshotEntry(input.legacyDatabase);
     const target = openDatabase(databasePath, 5_000);
     try {

@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,13 +17,38 @@ import {
 
 describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   const directories: string[] = [];
+  const servers: Server[] = [];
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals();
+    for (const server of servers.splice(0)) {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
     for (const directory of directories.splice(0)) {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  // On Windows the client uses its node:http loopback transport instead of
+  // global fetch (see windowsLoopbackJson), so the exact-request contract is
+  // captured by a real loopback server there; POSIX keeps the fetch stub.
+  async function serveCoreResponses(
+    responder: (path: string) => { readonly status: number; readonly body: string },
+  ): Promise<{ readonly port: number; readonly calls: () => number }> {
+    let calls = 0;
+    const server = createServer((request, response) => {
+      calls += 1;
+      request.resume();
+      request.on('end', () => {
+        const answered = responder((request.url ?? '').split('?')[0] ?? '');
+        response.writeHead(answered.status, { 'content-type': 'application/json' });
+        response.end(answered.body);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    return { port: (server.address() as AddressInfo).port, calls: () => calls };
+  }
 
   it('rejects a symlinked descriptor before it can contact another runtime', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
@@ -99,19 +126,6 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   it('uses one verified runtime and the exact auth/schema for every shared client operation', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
-    writeFileSync(
-      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
-      JSON.stringify({
-        schemaVersion: 2,
-        runtimeId: 'runtime-1',
-        installationId: 'installation-1',
-        bootstrapCredentialAccount: 'bootstrap-account',
-        pid: process.pid,
-        port: 23_117,
-        canonicalUrl: 'http://127.0.0.1:23117/',
-        startedAtMs: 1,
-      }),
-    );
     const responses = new Map<string, unknown>([
       ['/health/live', { status: 'ok', runtimeId: 'runtime-1' }],
       [
@@ -184,11 +198,36 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       ],
       ['/extension', { extension: 'ok' }],
     ]);
-    const fetchSpy = vi.fn(async (url: string) => {
-      const body = responses.get(new URL(url).pathname);
-      return new Response(JSON.stringify(body), { status: body === undefined ? 404 : 200 });
-    });
-    vi.stubGlobal('fetch', fetchSpy);
+    let port = 23_117;
+    let loopback: { readonly calls: () => number } | null = null;
+    let fetchSpy: ReturnType<typeof vi.fn> | undefined;
+    if (process.platform === 'win32') {
+      const served = await serveCoreResponses((path) => {
+        const body = responses.get(path);
+        return { status: body === undefined ? 404 : 200, body: JSON.stringify(body) };
+      });
+      port = served.port;
+      loopback = served;
+    } else {
+      fetchSpy = vi.fn(async (url: string) => {
+        const body = responses.get(new URL(url).pathname);
+        return new Response(JSON.stringify(body), { status: body === undefined ? 404 : 200 });
+      });
+      vi.stubGlobal('fetch', fetchSpy);
+    }
+    writeFileSync(
+      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://127.0.0.1:${port}/`,
+        startedAtMs: 1,
+      }),
+    );
     const credentialReader = vi.fn(async () => 'x'.repeat(32));
     const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader });
     expect(await client.status('codex')).toMatchObject({ binding: 'missing' });
@@ -210,7 +249,11 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       ),
     ).resolves.toEqual({ extension: 'ok' });
     expect(credentialReader).toHaveBeenCalledWith(expect.any(String), 'bootstrap-account');
-    expect(fetchSpy).toHaveBeenCalledTimes(9);
+    if (process.platform === 'win32') {
+      expect(loopback?.calls()).toBe(9);
+    } else {
+      expect(fetchSpy).toHaveBeenCalledTimes(9);
+    }
   });
 
   it('fails closed for malformed descriptors, oversized responses and credential errors', async () => {
@@ -219,23 +262,27 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     expect(() => readConnectorRuntimeDescriptor(dataDir)).toThrow(/No running Sapilume core/u);
     writeFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), '{}');
     expect(() => readConnectorRuntimeDescriptor(dataDir)).toThrow(/malformed/u);
-    writeFileSync(
-      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
-      JSON.stringify({
-        schemaVersion: 2,
-        runtimeId: 'runtime-1',
-        installationId: 'installation-1',
-        bootstrapCredentialAccount: 'account',
-        pid: process.pid,
-        port: 23_117,
-        canonicalUrl: 'http://127.0.0.1:23117/',
-        startedAtMs: 1,
-      }),
-    );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('x'.repeat(300_000), { status: 200 })),
-    );
+    const descriptor = {
+      schemaVersion: 2,
+      runtimeId: 'runtime-1',
+      installationId: 'installation-1',
+      bootstrapCredentialAccount: 'account',
+      pid: process.pid,
+      port: 23_117,
+      canonicalUrl: 'http://127.0.0.1:23117/',
+      startedAtMs: 1,
+    };
+    if (process.platform === 'win32') {
+      const served = await serveCoreResponses(() => ({ status: 200, body: 'x'.repeat(300_000) }));
+      descriptor.port = served.port;
+      descriptor.canonicalUrl = `http://127.0.0.1:${served.port}/`;
+    } else {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('x'.repeat(300_000), { status: 200 })),
+      );
+    }
+    writeFileSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME), JSON.stringify(descriptor));
     await expect(
       AgentConnectorCoreClient.connect({
         dataDir,

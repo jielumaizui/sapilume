@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
@@ -28,19 +28,21 @@ function parseArguments(argv) {
   const nodeHeadersArchive = values.get('--node-headers-archive');
   const nodeImportLibrary = values.get('--node-import-library');
   const toolchainReceipt = values.get('--toolchain-receipt');
+  const browserReceipt = values.get('--browser-receipt');
   const output = values.get('--output');
   if (
-    values.size !== 7 ||
+    values.size !== 8 ||
     !SUITES.has(suite) ||
     !/^[a-f0-9]{40}$/u.test(commit ?? '') ||
     runner !== 'windows-2022' ||
     nodeHeadersArchive === undefined ||
     nodeImportLibrary === undefined ||
     toolchainReceipt === undefined ||
+    browserReceipt === undefined ||
     output === undefined
   )
     fail('invalid receipt fields');
-  return { suite, commit, runner, nodeHeadersArchive, nodeImportLibrary, toolchainReceipt, output };
+  return { suite, commit, runner, nodeHeadersArchive, nodeImportLibrary, toolchainReceipt, browserReceipt, output };
 }
 
 function writeExclusive(path, bytes) {
@@ -71,6 +73,23 @@ try {
   if (toolchain.schema !== 'NODE_TOOLCHAIN_RECEIPT_V1' || toolchain.platform !== process.platform || toolchain.arch !== process.arch) {
     fail('toolchain receipt does not match the tested runtime');
   }
+  let browserInventorySha256 = null;
+  if (input.suite === 'core-lifecycle') {
+    if (!existsSync(input.browserReceipt)) fail('core lifecycle receipt is missing its browser inventory');
+    const browser = JSON.parse(readFileSync(input.browserReceipt, 'utf8'));
+    if (
+      browser.schema !== 'P2_WINDOWS_BROWSER_RECEIPT_V1' ||
+      browser.browser !== 'chromium' ||
+      !Number.isSafeInteger(browser.fileCount) ||
+      browser.fileCount < 1 ||
+      !/^[a-f0-9]{64}$/u.test(browser.inventorySha256 ?? '')
+    ) {
+      fail('browser inventory receipt is invalid');
+    }
+    browserInventorySha256 = browser.inventorySha256;
+  } else if (existsSync(input.browserReceipt)) {
+    fail('non-browser suite unexpectedly produced a browser inventory');
+  }
   const receipt = Buffer.from(
     `${JSON.stringify({
       arch: process.arch,
@@ -82,10 +101,11 @@ try {
       pnpmArtifactSha256: toolchain.pnpmArtifactSha256,
       pnpmVersion: toolchain.pnpmVersion,
       runner: input.runner,
-      schema: 'P2_WINDOWS_CI_RECEIPT_V3',
+      schema: 'P2_WINDOWS_CI_RECEIPT_V4',
       status: 'PASS',
       suite: input.suite,
       toolchainInventoryDigest: toolchain.toolchainInventoryDigest,
+      browserInventorySha256,
     })}\n`,
     'utf8',
   );

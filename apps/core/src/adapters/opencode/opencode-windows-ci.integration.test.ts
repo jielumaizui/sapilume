@@ -6,10 +6,14 @@ import { defaultOpenCodeBridgePluginPath } from '../../composition/paths.js';
 import { OpenCodePluginInstaller } from './opencode-plugin-installer.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 import { OpenCodeInstallationProbe } from './platform/opencode-probe.js';
+import { windowsAgentCellOwns } from '../../test-support/windows-agent-cell.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
+// The pinned opencode CLI is installed only in the OpenCode agent CI cell; in the other
+// agents' coverage cells it is absent by design, so this suite skips there.
+const cellOwnsCli = windowsAgentCellOwns('opencode');
 
-describe.skipIf(!nativeWindowsCi)('OpenCode Windows remote-CI integration', () => {
+describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('OpenCode Windows remote-CI integration', () => {
   let root: string;
 
   beforeEach(() => {
@@ -29,7 +33,7 @@ describe.skipIf(!nativeWindowsCi)('OpenCode Windows remote-CI integration', () =
       installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
     };
     const initial = await new OpenCodeInstallationProbe(30_000, { pluginDir }).probeOpenCode();
-    expect(initial.cli).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+$/u), error: null });
+    expect(initial.cli).toEqual({ version: '1.18.18', error: null });
     expect(initial.installationId).toBeNull();
     expect(initial.installationIdError).toBeNull();
 

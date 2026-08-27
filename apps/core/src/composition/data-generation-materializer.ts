@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
@@ -50,6 +50,10 @@ export function prepareDataGenerationRoot(input: DataGenerationIdentityInput) {
       createUtf8RegularFileIfMissingOrExact(join(dataDir, 'data-generation-owner.scj1'), ownerBytes);
     }
   }
+  // Seal on every Windows resume as well as creation. A crash between the
+  // exact write and the DACL transition must converge on retry, while the
+  // native single-link check rejects a foreign hard-link substitution.
+  if (process.platform === 'win32') sealWindowsOwnerOnlyPath(join(dataDir, 'data-generation-owner.scj1'), false);
   return Object.freeze({
     dataDir,
     dataDirIdentity: rootIdentityV1(dataDir, invalid, input.platform),

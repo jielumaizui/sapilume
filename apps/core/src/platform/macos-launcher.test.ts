@@ -157,7 +157,8 @@ describe('MacosCoreService operations (fake launchctl)', () => {
     const plistPath = join(dir, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
     const launcher = new MacosCoreService({ definitionPath: plistPath, serviceId: 'com.sapilume.core' }, new FakeRunner());
     await launcher.install(makeDescriptor(dir, '/core/main.js'));
-    expect(statSync(plistPath).mode & 0o777).toBe(0o600);
+    // POSIX attests the exact 0o600; Windows synthesizes 0o666 for an owner-writable file.
+    expect(statSync(plistPath).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o600);
   });
 });
 

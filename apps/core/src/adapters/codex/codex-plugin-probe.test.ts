@@ -117,6 +117,25 @@ enabled = true
     expect(status.definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
   });
 
+  it('reads the TOML literal-string source the official CLI writes on Windows', async () => {
+    // The pinned CLI on Windows writes single-quoted TOML literal strings with
+    // the extended-length path form; both are valid TOML the probe must read.
+    writeConfig(CONFIG_INSTALLED.replace('"/some/marketplace"', `'C:\\Users\\test\\marketplace'`));
+    writeCache('0.1.0');
+
+    const status = await probe();
+    expect(status).toMatchObject({ marketplaceRegistered: true, marketplaceSource: 'C:\\Users\\test\\marketplace', error: null });
+  });
+
+  it('rejects an unterminated TOML literal string instead of guessing', async () => {
+    writeConfig(CONFIG_INSTALLED.replace('"/some/marketplace"', `'C:\\unterminated`));
+    writeCache('0.1.0');
+
+    const status = await probe();
+    expect(status.error).toContain('unsupported Codex TOML value');
+    expect(status.marketplaceRegistered).toBe(false);
+  });
+
   it('keeps the definition digest stable across semantically irrelevant JSON key order', async () => {
     writeConfig(CONFIG_INSTALLED);
     const pluginDir = writeCache('0.1.0');

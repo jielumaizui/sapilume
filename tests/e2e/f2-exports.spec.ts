@@ -13,6 +13,7 @@ import {
   type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-01E E2E: the human-readable export preview → confirm → publish flow,
@@ -142,7 +143,7 @@ async function navigateTo(page: Page, path: string) {
 test.beforeEach(async () => {
   processOwner = new TestProcessResourceOwner();
   installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-f201e-e2e-'));
-  credentialSocketPath = join(installationRoot, 'credential.sock');
+  credentialSocketPath = credentialSocketPathFor(installationRoot);
   credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });

@@ -6,6 +6,7 @@ const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
 const BRIDGE_TESTS = [
   'src/core-client.test.ts',
+  'src/safe-files-error.test.ts',
   'src/safe-files.test.ts',
   'src/windows-desktop.test.ts',
   'src/windows-core-service.test.ts',
@@ -54,6 +55,7 @@ const runtime = createP2GateRuntime({
 const commands = [
   ['build'],
   ['typecheck'],
+  ['check:source-quality'],
   ['build:stable-runtime'],
   ['test:development-executable'],
   ['--filter', '@sapilume/agent-connector-bridge', 'exec', 'vitest', 'run', ...BRIDGE_TESTS],

@@ -21,7 +21,7 @@ describe('external asset inventory owner', () => {
     chmodSync(sourceRoot, 0o700);
     chmodSync(join(sourceRoot, 'nested'), 0o700);
 
-    const descriptor = materializeExternalAssets({ layout, sourceRoot, platform: 'darwin' });
+    const descriptor = materializeExternalAssets({ layout, sourceRoot, platform: process.platform === 'win32' ? 'win32' : 'darwin' });
     expect(attestExternalAssets(descriptor, layout)).toBeInstanceOf(Buffer);
     writeFileSync(join(descriptor.root, 'foreign.js'), 'foreign', { mode: 0o600 });
     expect(() => attestExternalAssets(descriptor, layout)).toThrow(/reconstructed inventory/u);

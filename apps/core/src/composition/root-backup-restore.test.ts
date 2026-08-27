@@ -8,6 +8,7 @@ import { openControlCenter } from './control-center-launcher.js';
 import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
 import { freePort, PLUGIN_NOT_INSTALLED_PROBE, urlHttp as http } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
@@ -349,7 +350,10 @@ describe('online backup/restore through the loopback API', () => {
     let blockProbe = false;
     const probeStarted = deferred();
     const releaseProbe = deferred();
+    const exclusiveRequested = deferred();
+    const admissionGate = new ApplicationAdmissionGate(true, () => exclusiveRequested.resolve());
     const core = await startCore({
+      admissionGate,
       codexProbe: {
         probeCodex: async () => {
           if (blockProbe) {
@@ -387,6 +391,7 @@ describe('online backup/restore through the loopback API', () => {
     const reprobe = http('POST', `${session.base}/api/v1/agents/reprobe`, session.headers, '{}');
     await probeStarted.promise;
     const restore = http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+    await exclusiveRequested.promise;
     const queuedRead = http('GET', `${session.base}/api/v1/session`, session.headers);
 
     const early = await Promise.race([

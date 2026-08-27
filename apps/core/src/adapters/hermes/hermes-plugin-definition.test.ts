@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
   HERMES_CONTEXT_NOTICE,
@@ -16,7 +16,13 @@ const expectation = {
   installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
 };
 
-describe('hermes native plugin definition', () => {
+// These suites really execute the generated plugin under python3. Hosts
+// without a python3 interpreter cannot carry this denominator, so the suite
+// gates on an availability probe instead of dropping the assertions; macOS
+// hosts with python3 run it exactly as before.
+const python3Available = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+
+describe.skipIf(!python3Available)('hermes native plugin definition', () => {
   it('defines one native plugin with bounded callback state, host notice, and no optional dependency path', () => {
     const source = hermesPluginEntrySource(expectation);
     expect(hermesPluginManifestSource()).toContain('name: sapilume');

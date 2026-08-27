@@ -9,7 +9,9 @@ afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-describe('macOS runtime dependency inspector', () => {
+// The inspector is the darwin-only owner: it resolves Mach-O paths with host
+// path semantics, so the POSIX dylib fixtures have no faithful win32 reading.
+describe.skipIf(process.platform === 'win32')('macOS runtime dependency inspector', () => {
   it('accepts only frozen OS roots or inventoried in-root libraries after token resolution', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-runtime-deps-'));
     roots.push(root);

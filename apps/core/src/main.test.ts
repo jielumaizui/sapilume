@@ -129,16 +129,17 @@ describe('install lifecycle target report', () => {
     const report = formatInstallLifecycleTargets('uninstall', layout, new MacosPlatformAdapter());
 
     expect(report).toContain('reported before mutation');
-    expect(report).toContain('Installation root: /tmp/sapilume-report-data');
-    expect(report).toContain('/tmp/sapilume-report-data/control/installation-lifecycle.json');
-    expect(report).toContain('/tmp/sapilume-report-data/generations');
-    expect(report).toContain('/tmp/sapilume-report-data/managed');
-    expect(report).toContain('/tmp/sapilume-report-codex');
-    expect(report).toContain('/tmp/sapilume-report-home/.claude');
-    expect(report).toContain('/tmp/sapilume-report-home/.config/opencode');
-    expect(report).toContain('/tmp/sapilume-report-home/.hermes');
-    expect(report).toContain('/tmp/sapilume-report-home/.cline');
-    expect(report).toContain('/tmp/sapilume-report-home/.openclaw');
+    expect(report).toContain(`Installation root: ${layout.installationRoot}`);
+    expect(report).toContain(layout.lifecycleStorePath);
+    expect(report).toContain(layout.controlRoot);
+    expect(report).toContain(layout.generationsRoot);
+    expect(report).toContain(layout.managedOutputRoot);
+    expect(report).toContain(layout.codexHome);
+    expect(report).toContain(layout.claudeCodeHome);
+    expect(report).toContain(layout.openCodeConfigDir);
+    expect(report).toContain(layout.hermesHome);
+    expect(report).toContain(layout.clineHome);
+    expect(report).toContain(layout.openClawStateDir);
     expect(report).toContain('com.sapilume.core ->');
     expect(report).toContain('Keychain: exactly the lifecycle store credentialRefs');
   });

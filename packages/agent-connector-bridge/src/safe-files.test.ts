@@ -194,4 +194,16 @@ describe.skipIf(process.platform !== 'win32' || process.env['SAPILUME_ALLOW_WIND
     sealWindowsOwnerOnlyPath(file, false);
     expect(() => assertWindowsOwnerOnlyPath(file, false)).not.toThrow();
   });
+
+  it('refuses to rewrite the DACL of a hard-linked foreign file', () => {
+    const root = directory();
+    const foreign = join(root, 'foreign.sappa');
+    const adoptedName = join(root, 'sapilume.db-wal');
+    writeFileSync(foreign, 'foreign');
+    linkSync(foreign, adoptedName);
+
+    expect(() => sealWindowsOwnerOnlyPath(adoptedName, false)).toThrow(ConnectorPathRejected);
+    expect(() => assertWindowsOwnerOnlyPath(foreign, false)).toThrow(ConnectorPathRejected);
+    expect(readFileSync(foreign, 'utf8')).toBe('foreign');
+  });
 });

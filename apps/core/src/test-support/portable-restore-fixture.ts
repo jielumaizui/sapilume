@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,6 +25,27 @@ export interface PortableRestoreFixtureOptions {
   readonly serviceRef?: (installationRoot: string) => NonNullable<ReturnType<typeof lifecyclePayloadFixture>['coordinatorPayload']['serviceRef']>;
 }
 
+/** Root identities are verified against the host platform; keep the durable stamp host-derived. */
+const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
+
+/**
+ * Windows maps owner-only POSIX modes onto the read-only attribute and sealed
+ * artifacts may carry it; restore writability before recursive removal.
+ * POSIX platforms keep their exact mode discipline and never need this pass.
+ */
+function restoreWindowsWritableTree(root: string): void {
+  if (process.platform !== 'win32') return;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) restoreWindowsWritableTree(path);
+    try {
+      chmodSync(path, 0o666);
+    } catch {
+      // A delete-pending name rejects attribute changes; the rmSync below remains the arbiter.
+    }
+  }
+}
+
 export function createPortableRestoreFixture(options: PortableRestoreFixtureOptions = {}) {
   const installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-portable-restore-'));
   const controlRoot = join(installationRoot, 'control');
@@ -45,11 +66,12 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
     activePairBindingId: original.activePairBindingId,
     installationId: base.launcherControl.installationId,
     controlCenterPort: base.launcherControl.controlCenterPort,
-    platform: original.platform,
+    platform: hostPlatform,
   });
   const pair: ActivePair = {
     ...original,
-    executableRootIdentity: rootIdentityV1(original.executableRoot, Error, 'darwin'),
+    platform: hostPlatform,
+    executableRootIdentity: rootIdentityV1(original.executableRoot, Error, hostPlatform),
     dataDir: data.dataDir,
     dataDirIdentity: data.dataDirIdentity,
     schemaVersion: 31,
@@ -133,6 +155,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
       cleaned = true;
       if (database.isOpen) database.close();
       baton.release();
+      restoreWindowsWritableTree(installationRoot);
       rmSync(installationRoot, { recursive: true, force: true });
     },
   };

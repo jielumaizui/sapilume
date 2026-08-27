@@ -3,6 +3,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
+import { WINDOWS_PHASE2_MUTATIONS } from './check-p2-windows-phase2-mutations.mjs';
+
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
 
 function windowsOwnerOnlyConsumer(name, ownerCheck) {
@@ -64,6 +66,12 @@ const MUTATIONS = [
     '  if (false) {\n',
   ],
   [
+    'Windows stable replacement drops the DACL control rights from its temporary handle',
+    'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+    'FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access',
+    'FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE',
+  ],
+  [
     'Windows stale lock regains process.kill liveness fallback',
     'apps/core/src/composition/process-directory-lock.ts',
     [
@@ -87,6 +95,7 @@ const MUTATIONS = [
     "'scripts/install-p2-windows-agent.test.mjs'",
     "'scripts/run-locked-pnpm.test.mjs'",
   ],
+  ['shared Windows source-quality gate omitted', 'scripts/p2-windows-shared-preflight.mjs', "  ['check:source-quality'],\n", ''],
   [
     'shared Windows CLI shim tests regain file concurrency',
     'scripts/p2-windows-shared-preflight.mjs',
@@ -246,10 +255,42 @@ const MUTATIONS = [
     'Agent package fetch is allowed',
   ],
   [
+    'verified Agent install build-script approval unbound',
+    'scripts/run-locked-pnpm.mjs',
+    'args[6] === `--allow-build=${name}`',
+    "args[6].startsWith('--allow-build=')",
+  ],
+  [
     'Hermes installer integrity pin omitted',
     'scripts/install-p2-windows-agent.mjs',
     "sha256: '74225bf244253bfa5bc2b1d16fa3bb8618e199a53d1c0344b37ab9930696d3ba'",
     "sha256: '" + '0'.repeat(64) + "'",
+  ],
+  ['Agent package build-script approval omitted', 'scripts/install-p2-windows-agent.mjs', '      `--allow-build=${pin.name}`,\n', ''],
+  [
+    'Agent installer pnpm child loses the isolated prefix PATH',
+    'scripts/install-p2-windows-agent.mjs',
+    "  childEnvironment[pathKey] = `${prefix}${delimiter}${childEnvironment[pathKey] ?? ''}`;\n",
+    '',
+  ],
+  [
+    'Agent CLI version check uses ambient Node',
+    'scripts/install-p2-windows-agent.mjs',
+    "  checkEnvironment[pathKey] = `${dirname(process.execPath)}${delimiter}${checkEnvironment[pathKey] ?? ''}`;\n",
+    '',
+  ],
+  ['Hermes installer child inherits the host autocrlf config', 'scripts/install-p2-windows-agent.mjs', '      GIT_CONFIG_GLOBAL: gitConfig,\n', ''],
+  [
+    'Windows suite receives a pnpm option delimiter',
+    '.github/workflows/p2-windows-reusable.yml',
+    "run check:p2-windows-ci '${{ inputs.suite }}'",
+    "run check:p2-windows-ci -- '${{ inputs.suite }}'",
+  ],
+  [
+    'Windows PowerShell child inherits ambient modules',
+    'scripts/install-p2-windows-agent.mjs',
+    "environment[modulePathKey] = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')",
+    'environment[modulePathKey] = baseEnvironment[modulePathKey]',
   ],
   [
     'native Windows reparse rejection omitted',
@@ -554,6 +595,7 @@ const MUTATIONS = [
     'WaitForSingleObject(process.get(), 0)',
     'GetExitCodeProcess(process.get(), &exit_code)',
   ],
+  ...WINDOWS_PHASE2_MUTATIONS,
 ];
 
 function replaceExactly(source, search, replacement, name) {
@@ -624,6 +666,15 @@ runP2SourceAdverseMutationGate([
     suite: 'src/composition/backup-archive.test.ts',
     testNamePattern: 'closes a newly opened output when Windows owner-only sealing fails',
   },
+  {
+    name: 'native Windows error detail is discarded at the connector boundary',
+    target: 'packages/agent-connector-bridge/src/safe-files.ts',
+    search: '  throw new ConnectorPathRejected(code, path, nativeError?.message);\n',
+    replacement: '  throw new ConnectorPathRejected(code, path);\n',
+    package: '@sapilume/agent-connector-bridge',
+    suite: 'src/safe-files-error.test.ts',
+    testNamePattern: 'preserves the native Windows error detail when owner-only publication fails',
+  },
 ]);
 
 // Windows-only behavioral proof: the persisted owner DWORD boundary and the
@@ -658,6 +709,14 @@ if (process.platform === 'win32') {
       search: '        stableLauncher: replacedStableLauncher,\n',
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+    {
+      name: 'Windows connector data root ignores the explicit home directory owner',
+      target: 'packages/agent-connector-bridge/src/core-client.ts',
+      search: "options.localAppData ?? (options.homeDir === undefined ? process.env['LOCALAPPDATA'] : undefined) ??",
+      replacement: "options.localAppData ?? process.env['LOCALAPPDATA'] ??",
+      package: '@sapilume/agent-connector-bridge',
+      suite: 'src/core-client.windows-credential.test.ts',
     },
   ]);
 }

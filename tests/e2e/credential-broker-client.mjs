@@ -41,6 +41,15 @@ export class BrokerSecureCredentialStore {
   async delete(service, account) {
     await this.request({ operation: 'delete', service, account });
   }
+
+  // The broker has no OS access-policy surface; the isolated store reports the
+  // exact presence and never drifts, matching the in-memory test store.
+  async inspect(service, account) {
+    const value = await this.read(service, account);
+    return { presence: value === null ? 'ABSENT' : 'PRESENT', accessPolicy: 'CURRENT' };
+  }
+
+  async repairAccess(_service, _account) {}
 }
 
 export function brokerCredentialReader(socketPath) {

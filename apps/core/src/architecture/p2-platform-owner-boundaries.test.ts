@@ -1,8 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../../..');
+
+/** relative() uses the host separator; expectations are POSIX-anchored. Identity on POSIX hosts. */
+const toPosixPath = (path: string): string => path.split(sep).join('/');
 
 function productionFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -66,11 +69,11 @@ describe('P2-06 platform-service ownership boundary', () => {
   it('keeps macOS launchctl and the default service location in one shared native owner', () => {
     const launchctlOwners = platformSources
       .filter((path) => /execFile\(\s*['"]launchctl['"]/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path))
+      .map((path) => toPosixPath(relative(repositoryRoot, path)))
       .sort();
     const locationOwners = platformSources
       .filter((path) => /Library', 'LaunchAgents'/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path))
+      .map((path) => toPosixPath(relative(repositoryRoot, path)))
       .sort();
 
     expect(launchctlOwners).toEqual(['packages/agent-connector-bridge/src/macos-core-service.ts']);
@@ -132,7 +135,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const windowsTaskContract = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files_windows_task_internal.h'), 'utf8');
     const windowsNativeBoundaryFiles = platformSources
       .filter((path) => /Cred(Read|Write|Delete)W|ITaskService|taskschd\.h/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path))
+      .map((path) => toPosixPath(relative(repositoryRoot, path)))
       .sort();
 
     expect(bridgeClient).not.toContain('powershell.exe');
@@ -173,7 +176,7 @@ describe('P2-06 platform-service ownership boundary', () => {
       .join('\n');
     const daclOwners = platformSources
       .filter((path) => /(?:Get|Set)SecurityInfo\(|AddAccessAllowedAceEx\(/u.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(repositoryRoot, path))
+      .map((path) => toPosixPath(relative(repositoryRoot, path)))
       .sort();
 
     expect(daclOwners).toEqual([

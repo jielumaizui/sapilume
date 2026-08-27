@@ -488,3 +488,30 @@ describeMacosRealCodex('Codex hook trust gate (macOS real Codex CLI, isolated CO
     expect(bypassed.markerWritten).toBe(true);
   });
 });
+
+describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
+  it('renders JSON templates with escaped values so Windows paths stay valid JSON', () => {
+    // Windows node/bridge paths contain backslashes; raw substitution used to
+    // corrupt hooks.json ("Bad escaped character"). JSON.parse must accept the
+    // render on every host and the command must still carry the exact paths.
+    const scratch = mkdtempSync(join(tmpdir(), 'sapilume-render-'));
+    try {
+      const layout: CodexPluginLayout = {
+        templatesDir: codexPluginTemplatesDir,
+        nodePath: process.execPath,
+        bridgeMainPath: defaultCodexBridgeMainPath,
+        pluginVersion: '0.1.0',
+      };
+      const installer = new CodexPluginInstaller(layout, new ProcessCodexCliRunner(30_000));
+      installer.renderMarketplace(join(scratch, 'marketplace'));
+      const rendered = JSON.parse(readFileSync(join(scratch, 'marketplace', 'plugins', 'sapilume', 'hooks', 'hooks.json'), 'utf8')) as {
+        hooks: { SessionStart: { hooks: { command: string }[] }[] };
+      };
+      const command = rendered.hooks.SessionStart[0]!.hooks[0]!.command;
+      expect(command).toContain(process.execPath);
+      expect(command).toContain(defaultCodexBridgeMainPath);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,7 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+
+/** relative() uses the host separator; expectations are POSIX-anchored. Identity on POSIX hosts. */
+const toPosixPath = (path: string): string => path.split(sep).join('/');
 
 const coreRoot = fileURLToPath(new URL('../', import.meta.url));
 const gatewayRoot = join(coreRoot, 'gateway', 'local-agent-gateway');
@@ -49,7 +52,7 @@ describe('shared local Agent gateway boundary', () => {
 
     const loopbackCodexReferences = productionFiles(loopbackRoot).flatMap((path) =>
       /Codex|codex|Claude|claude|\bCONNECTOR_CONTRACT_VERSION\b|@sapilume\/contracts\/connector-contract/u.test(readFileSync(path, 'utf8'))
-        ? [relative(coreRoot, path)]
+        ? [toPosixPath(relative(coreRoot, path))]
         : [],
     );
     expect(loopbackCodexReferences).toEqual(['adapters/loopback-http/server-dependencies.ts', 'adapters/loopback-http/server.ts']);
@@ -106,7 +109,8 @@ describe('shared local Agent gateway boundary', () => {
   });
 
   it('projects the canonical catalog descriptor without a second field owner', () => {
-    const service = readFileSync(join(gatewayRoot, 'agent-catalog-service.ts'), 'utf8');
+    // Normalize CRLF on the read side only; the assertions below keep their exact LF semantics.
+    const service = readFileSync(join(gatewayRoot, 'agent-catalog-service.ts'), 'utf8').replace(/\r\n/g, '\n');
     expect(service).toContain('return { ...descriptor, provider: null };');
     expect(service).toContain('...descriptor,\n        provider: {');
     expect(service).not.toMatch(/evidenceGrade:\s*descriptor|surfaces:\s*descriptor\.surfaces\.map/u);

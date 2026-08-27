@@ -85,6 +85,7 @@ test('confines a verified Agent package install to the isolated runner prefix', 
       '/tmp/escaped-agent.tgz',
       '1',
       `sha512-${Buffer.alloc(64).toString('base64')}`,
+      '@escaped/agent',
       '--',
       'add',
       '--global',
@@ -92,7 +93,61 @@ test('confines a verified Agent package install to the isolated runner prefix', 
       '/tmp/escaped-global',
       '--global-bin-dir',
       '/tmp/escaped-bin',
+      '--allow-build=@escaped/agent',
       '/tmp/escaped-agent.tgz',
+    ],
+    { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
+});
+
+test('rejects a verified Agent install that skips the pinned build-script approval', () => {
+  const prefix = '/tmp/sapilume-runner/sapilume-agent-cli';
+  const result = spawnSync(
+    process.execPath,
+    [
+      runner,
+      '--verified-agent-package',
+      `${prefix}/agent.tgz`,
+      '1',
+      `sha512-${Buffer.alloc(64).toString('base64')}`,
+      'agent',
+      '--',
+      'add',
+      '--global',
+      '--global-dir',
+      `${prefix}/global`,
+      '--global-bin-dir',
+      prefix,
+      `${prefix}/agent.tgz`,
+    ],
+    { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
+});
+
+test('rejects a verified Agent install whose build-script approval names another package', () => {
+  const prefix = '/tmp/sapilume-runner/sapilume-agent-cli';
+  const result = spawnSync(
+    process.execPath,
+    [
+      runner,
+      '--verified-agent-package',
+      `${prefix}/agent.tgz`,
+      '1',
+      `sha512-${Buffer.alloc(64).toString('base64')}`,
+      'agent',
+      '--',
+      'add',
+      '--global',
+      '--global-dir',
+      `${prefix}/global`,
+      '--global-bin-dir',
+      prefix,
+      '--allow-build=other',
+      `${prefix}/agent.tgz`,
     ],
     { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
   );

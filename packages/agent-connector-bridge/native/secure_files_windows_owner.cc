@@ -31,6 +31,15 @@ napi_value windows_owner_only_path(napi_env env, napi_callback_info info, bool s
   const ACCESS_MASK access = READ_CONTROL | (seal ? WRITE_DAC : 0);
   if (!open_windows_owner_only_path(env, path, directory, access, &file))
     return nullptr;
+  if (seal && !directory) {
+    WindowsFileSnapshot snapshot{};
+    if (!windows_snapshot(env, file.get(), path, &snapshot))
+      return nullptr;
+    if (snapshot.links != 1) {
+      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "owner-only file must have exactly one link: " + path);
+      return nullptr;
+    }
+  }
   if (!(seal ? seal_windows_owner_only_dacl(env, file.get(), path)
              : verify_windows_owner_only_dacl(env, file.get(), path)))
     return nullptr;

@@ -37,11 +37,12 @@ export async function runPortableRestoreReadPass<T>(input: {
   }) => Promise<T>;
 }): Promise<{ readonly identity: PortableArchiveFileIdentityV1; readonly result: T }> {
   let scratch: PortableScratchLeaf | null = null;
+  let inventory: PortableArchiveFileInventoryJournal | null = null;
   let relationships: SqlitePortableArchiveRelationshipIndex | null = null;
   let failure: unknown = null;
   try {
     scratch = createPortableScratchLeaf(input.dataDir, input.operationId, invalid);
-    const inventory = new PortableArchiveFileInventoryJournal(scratch, invalid, input.pass);
+    inventory = new PortableArchiveFileInventoryJournal(scratch, invalid, input.pass);
     const relationFile = reserveOwnerOnlyRegularFile({
       parent: scratch.identity,
       leafName: `${input.pass}-relations.sqlite`,
@@ -58,7 +59,7 @@ export async function runPortableRestoreReadPass<T>(input: {
     return await inspectPortableArchiveFile({
       requestedPath: input.requestedPath,
       expectedIdentity: input.expectedIdentity,
-      consume: (chunks) => input.consume({ chunks, inventory, relationships: relationships! }),
+      consume: (chunks) => input.consume({ chunks, inventory: inventory!, relationships: relationships! }),
     });
   } catch (error) {
     failure = error;
@@ -68,6 +69,16 @@ export async function runPortableRestoreReadPass<T>(input: {
     if (relationships !== null) {
       try {
         relationships.close();
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+    }
+    // The journal's writer handles stay open when the pass fails before its
+    // entries were sealed; on Windows those open handles pin the scratch
+    // files and the leaf cleanup below would fail with EPERM.
+    if (inventory !== null) {
+      try {
+        inventory.discard();
       } catch (error) {
         cleanupFailures.push(error);
       }

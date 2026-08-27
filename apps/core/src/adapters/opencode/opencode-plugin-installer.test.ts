@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { openCodePluginSource, OPENCODE_PLUGIN_FILENAME, SAPILUME_OPENCODE_PLUGIN_HEADER } from './opencode-plugin-definition.js';
@@ -8,10 +9,14 @@ import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 import { OpenCodePluginInstallFailed, OpenCodePluginInstaller } from './opencode-plugin-installer.js';
 
 const expectation = {
-  bridgePluginPath: '/opt/Sapilume/apps/opencode-connector/dist/plugin.js',
+  // The fixture anchor must be an absolute host path: POSIX on macOS, drive-rooted on Windows.
+  bridgePluginPath:
+    process.platform === 'win32' ? 'C:\\opt\\Sapilume\\apps\\opencode-connector\\dist\\plugin.js' : '/opt/Sapilume/apps/opencode-connector/dist/plugin.js',
   installationIdPath: '/unused/installer-overwrites-this-path',
   installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
 };
+// The exact file:// URI the production definition writes for the fixture bridge path.
+const bridgePluginFileUrl = pathToFileURL(expectation.bridgePluginPath).href;
 const directories: string[] = [];
 
 function directory(): string {
@@ -34,7 +39,7 @@ describe('OpenCodePluginInstaller', () => {
 
     expect(second).toBe(first);
     const pluginDir = join(configDir, 'plugins');
-    expect(readFileSync(join(pluginDir, OPENCODE_PLUGIN_FILENAME), 'utf8')).toContain('file:///opt/Sapilume/apps/opencode-connector/dist/plugin.js');
+    expect(readFileSync(join(pluginDir, OPENCODE_PLUGIN_FILENAME), 'utf8')).toContain(bridgePluginFileUrl);
     await expect(
       new FileOpenCodePluginProbe(pluginDir, {
         ...expectation,
@@ -107,7 +112,7 @@ describe('OpenCodePluginInstaller', () => {
     expect(() => installer.uninstall()).toThrow(OpenCodePluginInstallFailed);
     expect(() => installer.residue()).toThrow(OpenCodePluginInstallFailed);
     expect(readFileSync(identity, 'utf8')).toBe('1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90\n');
-    expect(readFileSync(ownedPlugin, 'utf8')).toContain(expectation.bridgePluginPath);
+    expect(readFileSync(ownedPlugin, 'utf8')).toContain(bridgePluginFileUrl);
   });
 
   it('uninstalls only owned files and leaves no Sapilume residue', async () => {

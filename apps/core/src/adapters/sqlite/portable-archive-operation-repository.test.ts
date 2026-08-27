@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -41,7 +42,7 @@ function publishIntent() {
   return {
     targetParentIdentityScj1: portableDirectoryIdentityScj1({ dev: 1, ino: 2 }),
     targetLeafName: 'portable.sappa',
-    targetPathToken: portableTargetPathToken({ parentPath: '/portable-output', leafName: 'portable.sappa' }),
+    targetPathToken: portableTargetPathToken({ parentPath: resolve('/portable-output'), leafName: 'portable.sappa' }),
     stagingIdentityScj1: portableFileIdentityScj1({ bytes: 7, dev: 1, ino: 3, mtimeNs: 4 }),
     expectedSha256: digest,
     expectedBytes: 7,

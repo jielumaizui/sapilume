@@ -18,6 +18,7 @@ import {
   type DirectoryIdentity,
 } from './fs-target-discipline.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
+import { ensureLifecycleOperationArtifactParent } from './lifecycle-operation-artifact-parent.js';
 import {
   PortableRestoreFactsV2Schema,
   PackageUpgradeFactsV3Schema,
@@ -320,11 +321,10 @@ export interface LifecycleOperationArtifactEntry {
   readonly contentSchema: string;
   readonly content: Uint8Array;
 }
-
 function writeOwnerFile(root: DirectoryIdentity, path: string, bytes: Uint8Array): void {
   const parsed = parseArtifactPathV1(path, invalid);
-  const parentPath = join(root.path, ...parsed.components.slice(0, -1));
-  secureNativeFiles.ensureOwnerOnlyDirectory(parentPath);
+  const parentComponents = parsed.components.slice(0, -1);
+  const parentPath = ensureLifecycleOperationArtifactParent(root.path, parentComponents);
   const parent = directoryIdentity(parentPath, invalid);
   const descriptor = secureNativeFiles.createOwnerOnlyRegularFile(parent.path, BigInt(parent.dev), BigInt(parent.ino), parsed.components.at(-1)!);
   try {

@@ -7,10 +7,14 @@ import { ClinePluginInstaller } from './cline-plugin-installer.js';
 import { FileClinePluginProbe } from './cline-plugin-probe.js';
 import { clineInstallationIdForDataDir } from './cline-plugin-definition.js';
 import { ClineInstallationProbe } from './platform/cline-probe.js';
+import { windowsAgentCellOwns } from '../../test-support/windows-agent-cell.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
+// The pinned cline CLI is installed only in the Cline agent CI cell; in the other
+// agents' coverage cells it is absent by design, so this suite skips there.
+const cellOwnsCli = windowsAgentCellOwns('cline');
 
-describe.skipIf(!nativeWindowsCi)('Cline Windows remote-CI integration', () => {
+describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('Cline Windows remote-CI integration', () => {
   let root: string;
 
   beforeEach(() => {

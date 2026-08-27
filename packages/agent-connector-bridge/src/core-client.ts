@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import {
@@ -80,6 +81,16 @@ async function readBoundedJsonResponse(response: Response): Promise<unknown> {
 }
 
 async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<void> {
+  // Windows uses the node:http loopback transport (see windowsLoopbackJson);
+  // the POSIX fetch path below is unchanged.
+  if (process.platform === 'win32') {
+    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });
+    const win32Parsed = CoreLivenessPayloadSchema.safeParse(win32Response.body);
+    if (!win32Response.ok || !win32Parsed.success || win32Parsed.data.runtimeId !== descriptor.runtimeId) {
+      throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
+    }
+    return;
+  }
   let response: Response;
   try {
     response = await fetch(`http://127.0.0.1:${descriptor.port}/health/live`, {
@@ -92,6 +103,89 @@ async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<voi
   if (!response.ok || !parsed.success || parsed.data.runtimeId !== descriptor.runtimeId) {
     throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
   }
+}
+
+interface WindowsLoopbackResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly body: unknown;
+}
+
+/**
+ * Windows loopback transport for the connector↔Core protocol. The pinned
+ * Node 24 toolchain's bundled fetch pays a ~12ms per-request scheduling stall
+ * on Windows (an llhttp/undici interaction introduced by the Node 24.17
+ * security train; node:http and raw sockets are unaffected). The vNext
+ * connector protocol is deliberately chatty — health, bootstrap and preflight
+ * per native turn — so that stall breaks the bounded Windows turn tests while
+ * the production semantics stay correct. This transport issues the exact same
+ * HTTP requests through node:http with the same timeout, byte bound and error
+ * contract. Connections are not kept alive: a fresh socket per call (~0.5ms)
+ * keeps short-lived hook processes free of lingering handle refs.
+ */
+function windowsLoopbackJson(input: {
+  readonly port: number;
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body?: string | undefined;
+}): Promise<WindowsLoopbackResponse> {
+  return new Promise((resolveRequest, rejectRequest) => {
+    let settled = false;
+    const settle = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      action();
+    };
+    // The fetch contract is a TOTAL deadline (AbortSignal.timeout), not a
+    // socket idle timeout: a trickling loopback peer must not live past it.
+    const deadline = setTimeout(() => {
+      request.destroy(new Error('windows loopback request timed out'));
+    }, STATUS_REQUEST_TIMEOUT_MS);
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: input.port,
+        path: input.path,
+        method: input.method,
+        headers: input.headers,
+        agent: false,
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        response.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.byteLength;
+          if (totalBytes > MAX_CORE_RESPONSE_BYTES) {
+            request.destroy(new CoreClientError('CORE_RESPONSE_TOO_LARGE', 'core response exceeded byte limit'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on('error', () => settle(() => rejectRequest(new CoreClientError('CORE_RESPONSE_INVALID', 'core response body could not be read'))));
+        response.on('end', () => {
+          let body: unknown;
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+          } catch {
+            body = null;
+          }
+          const status = response.statusCode ?? 0;
+          settle(() => resolveRequest({ ok: status >= 200 && status < 300, status, body }));
+        });
+      },
+    );
+    request.on('error', (error) => {
+      if (error instanceof CoreClientError) {
+        settle(() => rejectRequest(error));
+        return;
+      }
+      settle(() => rejectRequest(new CoreClientError('CORE_UNREACHABLE', 'Sapilume core is not reachable')));
+    });
+    if (input.body !== undefined) request.write(input.body);
+    request.end();
+  });
 }
 
 /** Reads through the shared native Security.framework owner, never a shell process. */
@@ -139,7 +233,9 @@ export function defaultConnectorDataDir(
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? homedir();
   if (platform === 'win32') {
-    const base = options.localAppData ?? process.env['LOCALAPPDATA'] ?? win32.join(homeDir, 'AppData', 'Local');
+    // An explicit homeDir is the caller-owned root and wins over the ambient
+    // LOCALAPPDATA; the environment is consulted only for the default call.
+    const base = options.localAppData ?? (options.homeDir === undefined ? process.env['LOCALAPPDATA'] : undefined) ?? win32.join(homeDir, 'AppData', 'Local');
     return win32.join(base, 'Sapilume', 'control', 'runtime');
   }
   return posix.join(homeDir, 'Library', 'Application Support', 'Sapilume', 'control', 'runtime');
@@ -260,15 +356,31 @@ export class AgentConnectorCoreClient {
       'x-sapilume-contract-version': String(AGENT_CONNECTOR_CONTRACT_VERSION),
     },
   ): Promise<unknown> {
+    const headers = {
+      ...(init.headers ?? {}),
+      ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
+      ...additionalHeaders,
+    } as Record<string, string>;
+    if (process.platform === 'win32') {
+      const win32Response = await windowsLoopbackJson({
+        port: this.port,
+        method: init.method ?? 'GET',
+        path,
+        headers,
+        body: typeof init.body === 'string' ? init.body : undefined,
+      });
+      if (!win32Response.ok) {
+        const win32Candidate = win32Response.body as { error?: { code?: unknown } } | null;
+        const win32Code = typeof win32Candidate?.error?.code === 'string' ? win32Candidate.error.code : 'CORE_RESPONSE_INVALID';
+        throw new CoreClientError(win32Code, `core answered ${win32Response.status}: ${win32Code}`);
+      }
+      return win32Response.body;
+    }
     let response: Response;
     try {
       response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
         ...init,
-        headers: {
-          ...(init.headers ?? {}),
-          ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
-          ...additionalHeaders,
-        },
+        headers,
         signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
       });
     } catch {

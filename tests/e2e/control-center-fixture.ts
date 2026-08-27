@@ -18,6 +18,7 @@ import {
   type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
+import { credentialSocketPathFor } from './credential-socket-path';
 
 export let dataDir: string;
 export let canonicalUrl: string;
@@ -239,7 +240,7 @@ export const test = base.extend<{ controlCenterLifecycle: void }>({
     async ({}, use) => {
       processOwner = new TestProcessResourceOwner();
       installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
-      credentialSocketPath = join(installationRoot, 'credential.sock');
+      credentialSocketPath = credentialSocketPathFor(installationRoot);
       try {
         credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
           stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
