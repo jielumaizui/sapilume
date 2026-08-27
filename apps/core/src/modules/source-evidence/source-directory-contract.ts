@@ -113,7 +113,7 @@ export type DirectoryFileReadResult =
   | { readonly kind: 'UNREADABLE' }
   | { readonly kind: 'DEADLINE' };
 
-/** Reads one enumerated file through an fd-bound, pre/post-stat ScanCut fence. */
+/** Reads one enumerated file through an fd-bound identity and content-stability ScanCut fence. */
 export interface DirectoryFileReadPort {
   read(input: {
     readonly absolutePath: string;
@@ -121,6 +121,7 @@ export interface DirectoryFileReadPort {
     readonly ino: string;
     readonly byteLength: number;
     readonly mtimeNs: string;
+    readonly ctimeNs: string;
     readonly deadlineAtMs: number;
     readonly signal: AbortSignal;
   }): Promise<DirectoryFileReadResult>;

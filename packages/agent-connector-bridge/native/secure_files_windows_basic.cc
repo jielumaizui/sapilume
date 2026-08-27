@@ -1,8 +1,71 @@
 #include "secure_files_windows_internal.h"
 
+#include <mutex>
+
 #ifdef _WIN32
 
 namespace sapilume::secure_files {
+
+namespace {
+
+struct CachedAppendFile {
+  CachedAppendFile() : file(INVALID_HANDLE_VALUE) {}
+
+  std::string path;
+  uint64_t dev = 0;
+  uint64_t ino = 0;
+  WindowsHandle file;
+};
+
+std::mutex cached_append_mutex;
+CachedAppendFile cached_append;
+
+void discard_cached_append() { cached_append = CachedAppendFile{}; }
+
+bool cached_windows_append_file(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,
+                                HANDLE* output) {
+  WindowsHandle observed;
+  if (!nt_open(env, nt_create_file(), parent, leaf, FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpenIf,
+               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &observed) ||
+      !reparse_free(env, observed.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
+    return false;
+  WindowsFileSnapshot observed_snapshot{};
+  if (!windows_snapshot(env, observed.get(), path, &observed_snapshot))
+    return false;
+
+  if (cached_append.path != path || cached_append.file.get() == INVALID_HANDLE_VALUE ||
+      cached_append.dev != observed_snapshot.dev || cached_append.ino != observed_snapshot.ino) {
+    WindowsHandle writable;
+    if (!nt_open(env, nt_create_file(), parent, leaf,
+                 FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen,
+                 kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &writable) ||
+        !reparse_free(env, writable.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
+      return false;
+    WindowsFileSnapshot writable_snapshot{};
+    if (!windows_snapshot(env, writable.get(), path, &writable_snapshot))
+      return false;
+    if (writable_snapshot.dev != observed_snapshot.dev || writable_snapshot.ino != observed_snapshot.ino) {
+      throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+      return false;
+    }
+    cached_append.path = path;
+    cached_append.dev = writable_snapshot.dev;
+    cached_append.ino = writable_snapshot.ino;
+    cached_append.file = std::move(writable);
+  }
+  *output = cached_append.file.get();
+  return true;
+}
+
+bool unlock_windows_regular_file(napi_env env, HANDLE file, const std::string& path) {
+  OVERLAPPED range{};
+  if (UnlockFileEx(file, 0, MAXDWORD, MAXDWORD, &range))
+    return true;
+  throw_windows_error(env, "CONNECTOR_PATH_LOCK_FAILED", path, GetLastError());
+  return false;
+}
+
+} // namespace
 
 bool read_windows_file(napi_env env, HANDLE file, const std::string& path, uint32_t limit, std::string* content,
                        WindowsFileSnapshot* snapshot) {
@@ -73,6 +136,42 @@ bool lock_windows_regular_file(napi_env env, HANDLE file, const std::string& pat
   }
   return true;
 }
+
+namespace {
+
+bool append_bounded_windows_file(napi_env env, HANDLE file, const std::string& path, const std::string& content,
+                                 uint32_t max_bytes, uint32_t retained_bytes) {
+  if (!seek_windows_file(env, file, path, 0, FILE_END) || !write_windows_file(env, file, path, content))
+    return false;
+  WindowsFileSnapshot snapshot{};
+  if (!windows_snapshot(env, file, path, &snapshot))
+    return false;
+  if (snapshot.size > max_bytes) {
+    if (!seek_windows_file(env, file, path, 0, FILE_BEGIN))
+      return false;
+    std::string existing;
+    WindowsFileSnapshot read_snapshot{};
+    if (!read_windows_file(env, file, path, max_bytes + static_cast<uint32_t>(content.size()), &existing,
+                           &read_snapshot))
+      return false;
+    const std::string retained = retained_complete_lines(existing, retained_bytes);
+    if (!seek_windows_file(env, file, path, 0, FILE_BEGIN))
+      return false;
+    if (!SetEndOfFile(file)) {
+      throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+      return false;
+    }
+    if (!write_windows_file(env, file, path, retained))
+      return false;
+  }
+  if (!FlushFileBuffers(file)) {
+    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+    return false;
+  }
+  return true;
+}
+
+} // namespace
 
 napi_value windows_assert_directory(napi_env env, napi_callback_info info) {
   napi_value args[1];
@@ -191,41 +290,16 @@ napi_value windows_append_bounded_file(napi_env env, napi_callback_info info) {
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
     return nullptr;
-  WindowsHandle file;
-  if (!nt_open(env, nt_create_file(), parent.get(), leaf,
-               FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpenIf,
-               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
-      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
+  std::lock_guard<std::mutex> append_guard(cached_append_mutex);
+  HANDLE file = INVALID_HANDLE_VALUE;
+  if (!cached_windows_append_file(env, parent.get(), leaf, path, &file) || !lock_windows_regular_file(env, file, path))
     return nullptr;
-  if (!lock_windows_regular_file(env, file.get(), path))
+  if (!append_bounded_windows_file(env, file, path, content, max_bytes, retained_bytes)) {
+    discard_cached_append();
     return nullptr;
-  if (!seek_windows_file(env, file.get(), path, 0, FILE_END))
-    return nullptr;
-  if (!write_windows_file(env, file.get(), path, content))
-    return nullptr;
-  WindowsFileSnapshot snapshot{};
-  if (!windows_snapshot(env, file.get(), path, &snapshot))
-    return nullptr;
-  if (snapshot.size > max_bytes) {
-    if (!seek_windows_file(env, file.get(), path, 0, FILE_BEGIN))
-      return nullptr;
-    std::string existing;
-    WindowsFileSnapshot read_snapshot{};
-    if (!read_windows_file(env, file.get(), path, max_bytes + static_cast<uint32_t>(content.size()), &existing,
-                           &read_snapshot))
-      return nullptr;
-    const std::string retained = retained_complete_lines(existing, retained_bytes);
-    if (!seek_windows_file(env, file.get(), path, 0, FILE_BEGIN))
-      return nullptr;
-    if (!SetEndOfFile(file.get())) {
-      throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
-      return nullptr;
-    }
-    if (!write_windows_file(env, file.get(), path, retained))
-      return nullptr;
   }
-  if (!FlushFileBuffers(file.get())) {
-    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+  if (!unlock_windows_regular_file(env, file, path)) {
+    discard_cached_append();
     return nullptr;
   }
   napi_value result;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { residentBytes } from './process-memory.js';
@@ -24,6 +24,47 @@ async function freePort(): Promise<number> {
   });
 }
 
+function waitForLoopbackBind(port: number, startedAtMs: number, signal: AbortSignal): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let retry: NodeJS.Timeout | undefined;
+    let socket: ReturnType<typeof createConnection> | undefined;
+    let settled = false;
+    const timeout = setTimeout(() => finish(new Error('isolated Core HTTP bind timed out')), 15_000);
+    const aborted = () => finish(new Error('isolated Core HTTP bind probe aborted'));
+    const finish = (error?: Error, elapsedMs?: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (retry !== undefined) clearTimeout(retry);
+      socket?.destroy();
+      socket = undefined;
+      signal.removeEventListener('abort', aborted);
+      if (error !== undefined) reject(error);
+      else resolve(elapsedMs!);
+    };
+    const probe = () => {
+      if (settled) return;
+      if (signal.aborted) {
+        aborted();
+        return;
+      }
+      socket = createConnection({ host: '127.0.0.1', port });
+      const activeSocket = socket;
+      activeSocket.once('connect', () => {
+        const elapsedMs = performance.now() - startedAtMs;
+        finish(undefined, elapsedMs);
+      });
+      activeSocket.once('error', () => {
+        activeSocket.destroy();
+        if (socket === activeSocket) socket = undefined;
+        if (!settled) retry = setTimeout(probe, 5);
+      });
+    };
+    signal.addEventListener('abort', aborted, { once: true });
+    probe();
+  });
+}
+
 export interface IsolatedCore {
   readonly child: ChildProcess;
   readonly dataDir: string;
@@ -34,6 +75,7 @@ export interface IsolatedCore {
   readonly bindMs: number;
   startLagMeasurement(): Promise<void>;
   readLagP99Ms(): Promise<number>;
+  readResidentBytes(): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -126,21 +168,37 @@ function childRequest<T>(
 ): Promise<T> {
   const requestId = randomUUID();
   return new Promise<T>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`isolated Core ${responseKind} timed out`)), 5_000);
+    let settled = false;
+    let timeout: NodeJS.Timeout;
+    const exited = () => finish(new Error(`isolated Core exited before ${responseKind}`));
+    const finish = (error?: Error, value?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      child.off('message', onMessage);
+      child.off('exit', exited);
+      if (error !== undefined) reject(error);
+      else resolve(value!);
+    };
     const onMessage = (message: unknown) => {
       if (typeof message !== 'object' || message === null) return;
       const record = message as Record<string, unknown>;
       if (record['kind'] !== responseKind || record['requestId'] !== requestId) return;
-      clearTimeout(timeout);
-      child.off('message', onMessage);
-      resolve(read(record));
+      try {
+        finish(undefined, read(record));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
     };
+    timeout = setTimeout(() => finish(new Error(`isolated Core ${responseKind} timed out`)), 5_000);
     child.on('message', onMessage);
+    child.once('exit', exited);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      finish(new Error(`isolated Core exited before ${responseKind}`));
+      return;
+    }
     child.send({ ...request, requestId }, (error) => {
-      if (error === null) return;
-      clearTimeout(timeout);
-      child.off('message', onMessage);
-      reject(error);
+      if (error !== null) finish(error);
     });
   });
 }
@@ -151,6 +209,7 @@ async function finishIsolatedCoreStartup(
   dataDir: string,
   port: number,
   startedAtMs: number,
+  bindMs: Promise<number>,
 ): Promise<IsolatedCore> {
   const ready = await new Promise<{ canonicalUrl: string; openUrl: string }>((resolve, reject) => {
     const cleanup = () => {
@@ -176,7 +235,7 @@ async function finishIsolatedCoreStartup(
     child.once('exit', exited);
     child.on('message', receive);
   });
-  const bindMs = performance.now() - startedAtMs;
+  const measuredBindMs = await bindMs;
   const origin = new URL(ready.canonicalUrl).origin;
   const canonicalHost = new URL(origin).host;
   const ticket = new URLSearchParams(new URL(ready.openUrl).hash.slice(1)).get('sapilume-bootstrap');
@@ -191,7 +250,7 @@ async function finishIsolatedCoreStartup(
     origin,
     ...session,
     startedAtMs,
-    bindMs,
+    bindMs: measuredBindMs,
     startLagMeasurement: () => childRequest(child, { kind: 'start-lag' }, 'lag-started', () => undefined),
     readLagP99Ms: () =>
       childRequest(child, { kind: 'read-lag' }, 'lag-result', (message) => {
@@ -199,8 +258,22 @@ async function finishIsolatedCoreStartup(
         if (typeof value !== 'number') throw new Error('isolated Core returned invalid lag');
         return value;
       }),
+    readResidentBytes: () =>
+      childRequest(child, { kind: 'read-rss' }, 'rss-result', (message) => {
+        const value = message['rssBytes'];
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('isolated Core returned invalid RSS');
+        return value;
+      }),
     close: () => closeIsolatedChild(child, stderr),
   };
+}
+
+/** Avoids repeatedly launching PowerShell while measuring a live Windows Core. */
+export function isolatedCoreResidentBytes(core: IsolatedCore): Promise<number> {
+  if (process.platform === 'win32') return core.readResidentBytes();
+  const pid = core.child.pid;
+  if (pid === undefined) throw new Error('isolated Core has no process id');
+  return residentBytes(pid);
 }
 
 export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> {
@@ -215,11 +288,15 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+  const startupAbort = new AbortController();
+  const bindMs = waitForLoopbackBind(port, startedAtMs, startupAbort.signal);
   const stderr: Buffer[] = [];
   child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
   try {
-    return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs);
+    return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs);
   } catch (error) {
+    startupAbort.abort();
+    await bindMs.catch(() => undefined);
     await terminateFailedStartup(child);
     throw error;
   }
@@ -256,14 +333,12 @@ export async function measureConcurrentHttp(
   };
   for (let index = 0; index < warmupGroups; index += 1) await runGroup(false, []);
   await new Promise((resolve) => setTimeout(resolve, 1_000));
-  const pid = core.child.pid;
-  if (pid === undefined) throw new Error('isolated Core has no process id');
-  const baselineRss = await residentBytes(pid);
+  const baselineRss = await isolatedCoreResidentBytes(core);
   let peakRss = baselineRss;
   let sampling = true;
   const samplingLoop = (async () => {
     while (sampling) {
-      peakRss = Math.max(peakRss, await residentBytes(pid));
+      peakRss = Math.max(peakRss, await isolatedCoreResidentBytes(core));
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   })();

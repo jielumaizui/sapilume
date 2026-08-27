@@ -17,6 +17,231 @@ function completePerformanceChain(runner, scripts, nestedChildren = []) {
   );
 }
 
+function exactProjectionOwner(files) {
+  const store = files['apps/core/src/support/read-models/read-model-store.ts'] ?? '';
+  const maintenance = files['apps/core/src/support/read-models/read-model-maintenance.ts'] ?? '';
+  const strategy = files['apps/core/src/composition/read-model-publication.ts'] ?? '';
+  const windowsStrategy = files['apps/core/src/composition/windows-read-model-publication.ts'] ?? '';
+  const hiveProjection = files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] ?? '';
+  const readModelStack = files['apps/core/src/composition/read-model-stack.ts'] ?? '';
+  const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
+  const runner = files['apps/core/src/support/durable-work/durable-work-runner.ts'] ?? '';
+  const ownerComposition = files['apps/core/src/composition/core-stack-owner-work.ts'] ?? '';
+  const productionFiles = Object.entries(files).filter(
+    ([path]) => /^apps\/core\/src\/.+\.ts$/u.test(path) && !/\.(?:test|spec)\.ts$/u.test(path) && !path.includes('/test-support/'),
+  );
+  const productionSources = productionFiles.map(([, fileSource]) => fileSource).join('\n');
+  const projectionStateWriters = productionFiles
+    .filter(([, fileSource]) =>
+      /\b(?:INSERT\s+(?:OR\s+[A-Z]+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+app_projection_(?:work_receipts|watermarks)\b/iu.test(fileSource),
+    )
+    .map(([path]) => path);
+  const hiveCellWriters = productionFiles.filter(([, fileSource]) => /INSERT\s+INTO\s+app_cognition_hive_cells\b/iu.test(fileSource)).map(([path]) => path);
+  const projectionStateWriterOwners = new Set([
+    'apps/core/src/support/read-models/read-model-store.ts',
+    'apps/core/src/adapters/sqlite/backup-restore-support.ts',
+  ]);
+  const durableRunnerConstructors = productionFiles.filter(([, fileSource]) => fileSource.includes('new DurableWorkRunner(')).map(([path]) => path);
+  const removedSecondOwners = [
+    'apps/core/src/composition/durable-work-runner-factory.ts',
+    'apps/core/src/composition/windows-durable-work-runner.ts',
+    'apps/core/src/support/durable-work/windows-durable-work-continuation-owner.ts',
+    'apps/core/src/support/read-models/read-model-owner-store.ts',
+    'apps/core/src/support/read-models/read-model-maintenance-contract.ts',
+    'apps/core/src/support/read-models/read-model-receipt-publication.ts',
+    'apps/core/src/support/read-models/windows-read-model-store.ts',
+    'apps/core/src/support/read-models/windows-read-model-maintenance.ts',
+    'apps/core/src/support/read-models/windows-read-model-projection-epoch-store.ts',
+    'apps/core/src/support/read-models/windows-read-model-projection-policy.ts',
+    'apps/core/src/support/read-models/windows-read-model-projection-sql.ts',
+    'apps/core/src/support/read-models/windows-read-model-state-integrity.ts',
+  ];
+  return (
+    store.includes('return this.db.transaction(() => {') &&
+    store.includes('claimDue(nowMs: number') &&
+    store.includes('recoverExpiredClaims(nowMs: number') &&
+    store.includes('this.advanceAppliedWatermark(space);') &&
+    store.includes('INDEXED BY app_projection_work_space_due') &&
+    !store.includes('this.db.inTransaction') &&
+    !/Windows|Epoch|Continuation/u.test(store) &&
+    !/nextScheduledDueAtMs|observeScheduledDueAt|readNextScheduledDueAtMs/u.test(store) &&
+    maintenance.includes('export const READ_MODEL_RECEIPT_BATCH_LIMITS = Object.freeze({') &&
+    maintenance.includes('this.dependencies.receiptBatchLimits ?? READ_MODEL_RECEIPT_BATCH_LIMITS') &&
+    maintenance.includes('this.dependencies.store.completeBatch(batch, nowMs, (receipts) => {') &&
+    maintenance.includes('this.dependencies.hive.applyCognitions(cognitionIds, nowMs);') &&
+    maintenance.includes('this.dependencies.garden.applyCognitions(cognitionIds, nowMs);') &&
+    !/process\.platform|Windows|Epoch|Continuation/u.test(maintenance) &&
+    strategy.includes('export interface ReadModelPublicationStrategy') &&
+    strategy.includes('readonly sourceSelection: SourceLibrarySelection;') &&
+    strategy.includes('readonly hiveCellWrite: HiveCellWriteStrategy;') &&
+    strategy.includes('readonly receiptBatchLimits: ReadModelReceiptBatchLimits;') &&
+    strategy.includes('hiveCellWrite: baselineHiveCellWriteStrategy') &&
+    strategy.includes('receiptBatchLimits: READ_MODEL_RECEIPT_BATCH_LIMITS') &&
+    !/createStore|createMaintenance|process\.platform|windows-read-model|hiveCellWriter|HiveCellProjectionWriter/u.test(strategy) &&
+    hiveProjection.includes('baselineHiveCellWriteStrategy') &&
+    hiveProjection.includes('batchSize: 1_000') &&
+    hiveProjection.includes("encoding: 'json'") &&
+    hiveProjection.includes('HIVE_CELL_WRITE_STRATEGY_INVALID') &&
+    hiveProjection.includes('HIVE_VALUES_MAX_BATCH_SIZE') &&
+    hiveProjection.includes('!Number.isSafeInteger(cellWrite.batchSize)') &&
+    hiveProjection.includes('INSERT INTO app_cognition_hive_cells') &&
+    hiveProjection.includes('FROM json_each(?) WHERE 1') &&
+    hiveProjection.includes('this.db.run(') &&
+    !/hiveCellWriter|HiveCellProjectionWriter/u.test(hiveProjection) &&
+    windowsStrategy.includes('sources: 192') &&
+    windowsStrategy.includes('workshop: 128') &&
+    windowsStrategy.includes('hive: 2_000') &&
+    windowsStrategy.includes('garden: 960') &&
+    windowsStrategy.includes('batchSize: 1_500') &&
+    windowsStrategy.includes("encoding: 'values'") &&
+    windowsStrategy.includes('export const windowsReadModelPublication: ReadModelPublicationStrategy') &&
+    !/process\.platform|WindowsReadModel|Epoch|Continuation|createStore|createMaintenance|INSERT INTO|app_cognition_hive_cells|db\.run|runMany/u.test(
+      windowsStrategy,
+    ) &&
+    readModelStack.includes('maintenance: new ReadModelMaintenance({') &&
+    readModelStack.includes('new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite)') &&
+    readModelStack.includes('receiptBatchLimits: input.publication.receiptBatchLimits') &&
+    coreStack.includes('const readModelStore = new ReadModelStore(database);') &&
+    ownerComposition.includes('const durableWorkRunner = new DurableWorkRunner({') &&
+    durableRunnerConstructors.length === 1 &&
+    durableRunnerConstructors[0] === 'apps/core/src/composition/core-stack-owner-work.ts' &&
+    !/process\.platform|AsyncLocalStorage|Continuation|DURABLE_WORK_STOP_TIMEOUT/u.test(runner) &&
+    !/protected (?:suspendClaimAdmission|resumeClaimAdmission|stopAdmission|yieldMaintenanceParticipant)/u.test(runner) &&
+    (productionSources.match(/export class ReadModelStore\b/gu)?.length ?? 0) === 1 &&
+    (productionSources.match(/export class ReadModelMaintenance\b/gu)?.length ?? 0) === 1 &&
+    !/\b(?:ReadModelOwnerStore|ReadModelMaintenanceOwner|WindowsReadModelStore|WindowsReadModelMaintenance|ReadModelProjectionEpochStore)\b/u.test(
+      productionSources,
+    ) &&
+    !productionSources.includes('publishReadModelReceipts') &&
+    removedSecondOwners.every((path) => !(path in files)) &&
+    projectionStateWriters.every((path) => projectionStateWriterOwners.has(path)) &&
+    hiveCellWriters.length === 1 &&
+    hiveCellWriters[0] === 'apps/core/src/support/read-models/cognition-hive-read-model.ts' &&
+    !/hiveCellWriter|HiveCellProjectionWriter/u.test(productionSources) &&
+    !/\bdl_[a-z0-9_]+\b/u.test(store)
+  );
+}
+
+function analyzeP1R07Contract(files, definition, sourcePerformance) {
+  const projectionRunner = definition.scripts?.['test:performance:p1-global:projection'] ?? '';
+  const hiveRunner = definition.scripts?.['test:performance:p1-global:hive'] ?? '';
+  const projectionPerformance = files['apps/core/performance/p1-global-projection.test.ts'] ?? '';
+  const hivePerformance = files['apps/core/performance/p1-global-hive.test.ts'] ?? '';
+  const sourceCoreProcess = files['apps/core/performance/source-core-process.mjs'] ?? '';
+  const performanceRuntime = files['apps/core/performance/read-model-performance-runtime.ts'] ?? '';
+  const hiveFixture = files['apps/core/performance/hive-performance-fixture.ts'] ?? '';
+  const hiveProjection = files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] ?? '';
+  const hiveRoutes = files['apps/core/src/adapters/loopback-http/hive-routes.ts'] ?? '';
+  const hiveClient = files['apps/control-center/src/api/hive-client.ts'] ?? '';
+  const displayCache = files['apps/control-center/src/display-cache/indexed-display-cache.ts'] ?? '';
+  const readModelCache = files['apps/control-center/src/display-cache/read-model-cache.ts'] ?? '';
+  const digestBeforeQuality = new RegExp(
+    [
+      String.raw`const ownerDigest = await canonicalHiveOwnerDigest\(database\);`,
+      String.raw`if \(qualityState === 'CURRENT'\) await convergeQualityOwner\(database\);`,
+      String.raw`return ownerDigest;`,
+    ].join(String.raw`\s*`),
+    'u',
+  );
+  return {
+    runners:
+      /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(projectionRunner) &&
+      /performance\/p1-global-projection\.test\.ts/.test(projectionRunner) &&
+      (projectionRunner.match(/performance\/p1-global-projection\.test\.ts/g)?.length ?? 0) === 1 &&
+      /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(hiveRunner) &&
+      /performance\/p1-global-hive\.test\.ts/.test(hiveRunner) &&
+      (hiveRunner.match(/performance\/p1-global-hive\.test\.ts/g)?.length ?? 0) === 1 &&
+      !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${projectionRunner}\n${hiveRunner}`),
+    denominator:
+      /sourceProjectionRuns/.test(sourcePerformance) &&
+      /waitForSourceDerivation\(core, 'sources', run\)/.test(sourcePerformance) &&
+      /waitForSourceDerivation\(jointCore, 'joint', 1\)/.test(sourcePerformance) &&
+      /for \(let run = 1; run <= 5; run \+= 1\)/.test(sourcePerformance) &&
+      !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
+      /250_000/.test(projectionPerformance) &&
+      /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
+      /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
+      /expect\(claimMetrics\.map\(\(metric\) => metric\.count\)\)\.toEqual\(\[2_500, 2_500, 2_500, 2_500\]\)/.test(projectionPerformance) &&
+      /const SERIAL_CLAIM_SAMPLE_TARGET = 400;/.test(projectionPerformance) &&
+      /const SERIAL_CLAIM_BATCH_PER_SPACE = 64;/.test(projectionPerformance) &&
+      /expect\(serialSamples\.length\)\.toBe\(SERIAL_CLAIM_SAMPLE_TARGET\)/.test(projectionPerformance) &&
+      /expect\(serialClaimedReceipts\)\.toBeGreaterThanOrEqual\(SERIAL_CLAIM_MIN_RECEIPTS\)/.test(projectionPerformance) &&
+      /runtimePlatformPolicy\.database\.openDatabase\(claimPath, 5_000\)/.test(projectionPerformance) &&
+      /process\.platform === 'win32'\) runtimePlatformPolicy\.startDatabasePublication\(claimDatabase\)/.test(projectionPerformance) &&
+      /if \(!claimExecuted\)/.test(projectionPerformance) &&
+      /200_000/.test(hivePerformance) &&
+      /100_001/.test(hivePerformance) &&
+      /run <= 5/.test(hivePerformance) &&
+      /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
+      /const runtimePlatformPolicy = coreRuntimePlatformPolicyFor\(/.test(hivePerformance) &&
+      /const publication = runtimePlatformPolicy\.readModelPublication;/.test(hivePerformance) &&
+      /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hivePerformance) &&
+      /receiptBatchLimits: publication\.receiptBatchLimits/.test(hivePerformance) &&
+      /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(hivePerformance) &&
+      /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(sourcePerformance) &&
+      /coreRuntimePlatformPolicyFor\(process\.platform === 'win32' \? 'windows' : process\.platform\)/.test(sourceCoreProcess) &&
+      /startCore\(\{ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false/.test(sourceCoreProcess) &&
+      /socket\?\.destroy\(\)/.test(performanceRuntime) &&
+      /if \(settled\) return;\s*if \(signal\.aborted\)/.test(performanceRuntime) &&
+      /child\.off\('message', onMessage\)/.test(performanceRuntime) &&
+      digestBeforeQuality.test(hiveFixture) &&
+      /if \(!executed\)/.test(hivePerformance),
+    budgets:
+      /exactIndex:\s*\{\s*p95:\s*45_000/.test(sourcePerformance) &&
+      /sources:\s*\{\s*p95:\s*45_000/.test(sourcePerformance) &&
+      /joint:\s*\{\s*p95:\s*60_000/.test(sourcePerformance) &&
+      /expectSourceConvergence\('300k exact-quote index owner regression ceiling', exactIndexRuns, SOURCE_PERFORMANCE_BUDGETS\.exactIndex\)/.test(
+        sourcePerformance,
+      ) &&
+      /expectSourceConvergence\('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, SOURCE_PERFORMANCE_BUDGETS\.sources\)/.test(
+        sourcePerformance,
+      ) &&
+      /expectSourceConvergence\('300k Source exact-index and projection linkage', \[joint\], SOURCE_PERFORMANCE_BUDGETS\.joint\)/.test(sourcePerformance) &&
+      /p95Ms:\s*5,/.test(projectionPerformance) &&
+      /p99Ms:\s*10,/.test(projectionPerformance) &&
+      /maxMs:\s*25,/.test(projectionPerformance) &&
+      /throughputPerSecond:\s*2_000,/.test(projectionPerformance) &&
+      /rssDeltaBytes:\s*128 \* 1024 \* 1024,/.test(projectionPerformance) &&
+      /lagP99Ms:\s*25,/.test(projectionPerformance) &&
+      /\.\.\.BASELINE_PROJECTION_PERFORMANCE_BUDGETS,[\s\S]{0,80}lagP99Ms:\s*35,/.test(projectionPerformance) &&
+      /expect\.soft\(claimResult\.p95[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.p95Ms\)/.test(projectionPerformance) &&
+      /expect\.soft\(claimResult\.p99[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.p99Ms\)/.test(projectionPerformance) &&
+      /expect\.soft\(claimResult\.max[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.maxMs\)/.test(projectionPerformance) &&
+      /expect[\s\S]{0,100}\.soft\(claimResult\.throughputPerSecond[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.throughputPerSecond\)/.test(projectionPerformance) &&
+      /expect\.soft\(claimResult\.rssDeltaBytes[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.rssDeltaBytes\)/.test(projectionPerformance) &&
+      /expect\.soft\(claimResult\.lagP99Ms[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.lagP99Ms\)/.test(projectionPerformance) &&
+      /p95Ms: process\.platform === 'win32' \? 6_000 : 5_000,/.test(hivePerformance) &&
+      /lagP99Ms: process\.platform === 'win32' \? 200 : 50,/.test(hivePerformance) &&
+      /bindMaxMs: process\.platform === 'win32' \? 2_000 : 1_000/.test(hivePerformance) &&
+      /lag: process\.platform === 'win32' \? 100 : 30,/.test(hivePerformance) &&
+      /expectLatency\(measurement\.label, measurement\.metrics, HIVE_TILE_BUDGETS\)/.test(hivePerformance) &&
+      /expectLatency\('Hive 1-to-100k star tile', starMetrics, HIVE_TILE_BUDGETS\)/.test(hivePerformance) &&
+      /maxBindMs: Math\.max\(\.\.\.convergence\.map\(\(metric\) => metric\.bindMs\)\)/.test(hivePerformance) &&
+      /expect\.soft\(cold\.p95[^\n]*HIVE_COLD_BUDGETS\.p95Ms\)/.test(hivePerformance) &&
+      /expect\.soft\(cold\.maxBindMs[^\n]*HIVE_COLD_BUDGETS\.bindMaxMs\)/.test(hivePerformance) &&
+      /expect\.soft\(starConvergence\.bindMs[^\n]*HIVE_COLD_BUDGETS\.bindMaxMs\)/.test(hivePerformance) &&
+      /expect\.soft\(incremental\.p95[^\n]*100\)/.test(hivePerformance) &&
+      !/expect(?:\.soft)?\(core\.bindMs/.test(hivePerformance) &&
+      /response: 2 \* 1024 \* 1024/.test(hivePerformance),
+    mutationProof:
+      /DROP INDEX app_projection_work_space_due/.test(projectionPerformance) &&
+      /canonicalSourceOwnerDigest/.test(sourcePerformance) &&
+      /DROP INDEX app_cognition_hive_edges_from/.test(hivePerformance) &&
+      /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedIncrementalOwnerDigest/.test(hivePerformance),
+    production:
+      exactProjectionOwner(files) &&
+      /forward AS \([\s\S]*ORDER BY edge\.relation_id[\s\S]*reverse AS \([\s\S]*ORDER BY edge\.relation_id/.test(hiveProjection) &&
+      /const encode = [\s\S]{0,180}JSON\.stringify\(responseFor\(edgeCount, byteTrimmed\)\)/.test(hiveRoutes) &&
+      (hiveRoutes.match(/JSON\.stringify\(/g)?.length ?? 0) === 1 &&
+      !/HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
+      /return this\.transport\.read\([\s\S]{0,80}HiveTileResponseSchema,[\s\S]{0,80}'\/api\/v1\/cognition-hive\/tiles'/.test(hiveClient) &&
+      /permissionGeneration/.test(displayCache) &&
+      /deletionGeneration/.test(displayCache) &&
+      /sessionCacheRevision/.test(readModelCache) &&
+      /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache),
+  };
+}
+
 export function analyzeReadModelContracts(files) {
   let definition = {};
   try {
@@ -27,16 +252,7 @@ export function analyzeReadModelContracts(files) {
   const sourcePerformance = files['apps/core/performance/p1-global-source.test.ts'] ?? '';
   const aggregateRunner = definition.scripts?.['test:performance:p1-global'] ?? '';
   const defaultPerformanceRunner = definition.scripts?.['test:performance'] ?? '';
-  const projectionRunner = definition.scripts?.['test:performance:p1-global:projection'] ?? '';
-  const hiveRunner = definition.scripts?.['test:performance:p1-global:hive'] ?? '';
-  const projectionPerformance = files['apps/core/performance/p1-global-projection.test.ts'] ?? '';
-  const hivePerformance = files['apps/core/performance/p1-global-hive.test.ts'] ?? '';
   const readModelStore = files['apps/core/src/support/read-models/read-model-store.ts'] ?? '';
-  const hiveProjection = files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] ?? '';
-  const hiveRoutes = files['apps/core/src/adapters/loopback-http/hive-routes.ts'] ?? '';
-  const hiveClient = files['apps/control-center/src/api/hive-client.ts'] ?? '';
-  const displayCache = files['apps/control-center/src/display-cache/indexed-display-cache.ts'] ?? '';
-  const readModelCache = files['apps/control-center/src/display-cache/read-model-cache.ts'] ?? '';
   const webRunner = definition.scripts?.['test:performance:p1-global:web'] ?? '';
   const webPerformance = files['tests/performance/p1-global-web.spec.ts'] ?? '';
   const webPerformanceConfig = files['playwright.performance.config.ts'] ?? '';
@@ -64,7 +280,7 @@ export function analyzeReadModelContracts(files) {
   const hiveCanvas = files['apps/control-center/src/features/cognition-hive/HiveCanvas.tsx'] ?? '';
   const gardenReadModel = files['apps/core/src/support/read-models/garden-summary-read-model.ts'] ?? '';
   const globalDiscovery = files['apps/core/src/support/read-models/global-discovery-read-model.ts'] ?? '';
-  const readModelMaintenance = files['apps/core/src/support/read-models/read-model-maintenance.ts'] ?? '';
+  const receiptPublication = files['apps/core/src/support/read-models/read-model-maintenance.ts'] ?? '';
   const gardenMigration = files['db/global-migrations/0006_garden_summary_contract.sql'] ?? '';
   const discoveryRoutes = files['apps/core/src/adapters/loopback-http/discovery-routes.ts'] ?? '';
   const gardenExperience = files['apps/control-center/src/features/garden/GardenExperience.tsx'] ?? '';
@@ -76,63 +292,7 @@ export function analyzeReadModelContracts(files) {
   const dataUseGrants = files['apps/core/src/adapters/sqlite/data-use-grant-repository.ts'] ?? '';
   const backupRestore = files['apps/core/src/adapters/sqlite/backup-restore-support.ts'] ?? '';
   return {
-    p1r07Contract: {
-      runners:
-        /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(projectionRunner) &&
-        /performance\/p1-global-projection\.test\.ts/.test(projectionRunner) &&
-        (projectionRunner.match(/performance\/p1-global-projection\.test\.ts/g)?.length ?? 0) === 1 &&
-        /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(hiveRunner) &&
-        /performance\/p1-global-hive\.test\.ts/.test(hiveRunner) &&
-        (hiveRunner.match(/performance\/p1-global-hive\.test\.ts/g)?.length ?? 0) === 1 &&
-        !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${projectionRunner}\n${hiveRunner}`),
-      denominator:
-        /sourceProjectionRuns/.test(sourcePerformance) &&
-        /waitForSourceDerivation\(core, 'sources', run\)/.test(sourcePerformance) &&
-        /waitForSourceDerivation\(jointCore, 'joint', 1\)/.test(sourcePerformance) &&
-        /for \(let run = 1; run <= 5; run \+= 1\)/.test(sourcePerformance) &&
-        !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
-        /250_000/.test(projectionPerformance) &&
-        /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
-        /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
-        /expect\(claimMetrics\.map\(\(metric\) => metric\.count\)\)\.toEqual\(\[2_500, 2_500, 2_500, 2_500\]\)/.test(projectionPerformance) &&
-        /const SERIAL_CLAIM_SAMPLE_TARGET = 400;/.test(projectionPerformance) &&
-        /const SERIAL_CLAIM_BATCH_PER_SPACE = 64;/.test(projectionPerformance) &&
-        /expect\(serialSamples\.length\)\.toBe\(SERIAL_CLAIM_SAMPLE_TARGET\)/.test(projectionPerformance) &&
-        /expect\(serialClaimedReceipts\)\.toBeGreaterThanOrEqual\(SERIAL_CLAIM_MIN_RECEIPTS\)/.test(projectionPerformance) &&
-        /if \(!claimExecuted\)/.test(projectionPerformance) &&
-        /200_000/.test(hivePerformance) &&
-        /100_001/.test(hivePerformance) &&
-        /run <= 5/.test(hivePerformance) &&
-        /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
-        /if \(!executed\)/.test(hivePerformance),
-      budgets:
-        /300k exact-quote index owner regression ceiling[^;]{0,240}p95: 45_000/.test(sourcePerformance) &&
-        /300k Source owner-receipt to Sources CURRENT[^;]{0,500}p95: 45_000/.test(sourcePerformance) &&
-        /300k Source exact-index and projection linkage[^;]{0,240}p95: 60_000/.test(sourcePerformance) &&
-        /claimResult\.p95\)\.toBeLessThanOrEqual\(5\)/.test(projectionPerformance) &&
-        /claimResult\.p99\)\.toBeLessThanOrEqual\(10\)/.test(projectionPerformance) &&
-        /cold\.p95\)\.toBeLessThanOrEqual\(5_000\)/.test(hivePerformance) &&
-        /incremental\.p95\)\.toBeLessThanOrEqual\(100\)/.test(hivePerformance) &&
-        /response: 2 \* 1024 \* 1024/.test(hivePerformance),
-      mutationProof:
-        /DROP INDEX app_projection_work_space_due/.test(projectionPerformance) &&
-        /canonicalSourceOwnerDigest/.test(sourcePerformance) &&
-        /DROP INDEX app_cognition_hive_edges_from/.test(hivePerformance) &&
-        /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedIncrementalOwnerDigest/.test(hivePerformance),
-      production:
-        /export const READ_MODEL_CLAIM_DUE_SQL = `[\s\S]*UPDATE app_projection_work_receipts/.test(readModelStore) &&
-        /INDEXED BY app_projection_work_space_due/.test(readModelStore) &&
-        !/\bdl_[a-z0-9_]+\b/.test(readModelStore) &&
-        /forward AS \([\s\S]*ORDER BY edge\.relation_id[\s\S]*reverse AS \([\s\S]*ORDER BY edge\.relation_id/.test(hiveProjection) &&
-        /const encode = [\s\S]{0,180}JSON\.stringify\(responseFor\(edgeCount, byteTrimmed\)\)/.test(hiveRoutes) &&
-        (hiveRoutes.match(/JSON\.stringify\(/g)?.length ?? 0) === 1 &&
-        !/HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
-        /return this\.transport\.read\([\s\S]{0,80}HiveTileResponseSchema,[\s\S]{0,80}'\/api\/v1\/cognition-hive\/tiles'/.test(hiveClient) &&
-        /permissionGeneration/.test(displayCache) &&
-        /deletionGeneration/.test(displayCache) &&
-        /sessionCacheRevision/.test(readModelCache) &&
-        /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache),
-    },
+    p1r07Contract: analyzeP1R07Contract(files, definition, sourcePerformance),
     p1r08Contract: {
       runner:
         webRunner === 'pnpm build && pnpm build:stable-runtime && playwright test --config playwright.performance.config.ts' &&
@@ -232,7 +392,7 @@ export function analyzeReadModelContracts(files) {
           ].join(''),
         ).test(gardenReadModel) &&
         /return this\.garden\.read\(\)/.test(globalDiscovery) &&
-        /receipt\.space === 'garden'/.test(readModelMaintenance) &&
+        /receipt\.space === 'garden'/.test(receiptPublication) &&
         /CREATE TABLE app_garden_summary/.test(gardenMigration) &&
         /projection_kind IN \('SOURCES', 'WORKSHOP', 'HIVE', 'GARDEN'\)/.test(gardenMigration),
       gardenInterfaceState:
@@ -249,7 +409,7 @@ export function analyzeReadModelContracts(files) {
         /ownerKind: 'COGNITION_OPERATION'[\s\S]{0,350}space: 'garden'[\s\S]{0,120}ownerKind: 'COGNITION_OPERATION'/.test(cognitionSourceDeletion) &&
         /space: 'garden'/.test(cognitionOrganization) &&
         /useKind === 'CONTEXT_DELIVERY'[\s\S]{0,300}space: 'garden'/.test(dataUseGrants) &&
-        /else if \(space === 'garden'\)[\s\S]{0,400}garden\.applyOperations[\s\S]{0,300}garden\.applyCognitions/.test(readModelMaintenance) &&
+        /else if \(space === 'garden'\)[\s\S]{0,400}garden\.applyOperations[\s\S]{0,300}garden\.applyCognitions/.test(receiptPublication) &&
         /private readonly garden: GardenSummaryReadModel/.test(globalDiscovery) &&
         !/new GardenSummaryReadModel/.test(globalDiscovery),
       gardenRebuild:

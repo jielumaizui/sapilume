@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import { cliProcessInvocation, windowsCliNotFound } from '../agent-connector/cli-process-invocation.js';
+import { runCliProcess } from '../agent-connector/cli-process-runner.js';
 
 export interface HermesCliRunInput {
   readonly executable: string;
@@ -15,36 +15,22 @@ export interface HermesCliRunner {
 
 /** The sole process port for Hermes' documented management and export commands. */
 export class ProcessHermesCliRunner implements HermesCliRunner {
-  run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: string | null }> {
-    return new Promise((resolveRun) => {
-      const invocation = cliProcessInvocation({
-        executable: input.executable,
-        args: input.args,
-        environment: { ...process.env, HERMES_HOME: input.hermesHome },
-      });
-      execFile(
-        invocation.executable,
-        invocation.args,
-        {
-          timeout: input.timeoutMs,
-          signal: input.signal,
-          windowsHide: true,
-          env: invocation.env,
-          maxBuffer: 64 * 1024 * 1024,
-        },
-        (error, stdout, stderr) => {
-          if (error) {
-            const code = (error as NodeJS.ErrnoException).code;
-            resolveRun(
-              code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr)
-                ? { output: null, error: null }
-                : { output: null, error: error.message },
-            );
-            return;
-          }
-          resolveRun({ output: stdout, error: null });
-        },
-      );
+  async run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: string | null }> {
+    const invocation = cliProcessInvocation({
+      executable: input.executable,
+      args: input.args,
+      environment: { ...process.env, HERMES_HOME: input.hermesHome },
     });
+    const { error, stdout, stderr } = await runCliProcess({
+      invocation,
+      timeoutMs: input.timeoutMs,
+      signal: input.signal,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (error === null) return { output: stdout, error: null };
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr)
+      ? { output: null, error: null }
+      : { output: null, error: error.message };
   }
 }

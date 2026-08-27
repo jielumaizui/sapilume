@@ -1,8 +1,8 @@
-import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { join } from 'node:path';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { materializeArtifactRoot, type ArtifactMaterializerFile } from './artifact-materializer.js';
+import { type ArtifactMaterializerFile, materializeArtifactRoot } from './artifact-materializer.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import type { InstallLayout } from './install-layout.js';
 
@@ -61,14 +61,12 @@ export async function materializeLegacyManagedOutputs(input: {
     files,
     inventorySchema: inventory.schema,
     inventoryFields: {},
+    copySecurity: canonicalArtifactSecurityPlatformPolicy.artifactCopy,
     maximumTotalBytes: MAX_MANAGED_BYTES,
     allowEmpty: true,
     acceptExisting: true,
     platform: input.platform,
-    prepareStaging: (root) => {
-      secureNativeFiles.ensureOwnerOnlyDirectory(join(root, 'backups'));
-      secureNativeFiles.ensureOwnerOnlyDirectory(join(root, 'exports'));
-    },
+    directories: ['backups', 'exports'],
   });
   const inventoryBytes = Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8');
   return Object.freeze({ inventory, inventoryBytes, inventoryDigest: materialized.inventoryDigest });

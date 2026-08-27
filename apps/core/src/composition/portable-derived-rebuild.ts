@@ -12,9 +12,10 @@ import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import type { ReadModelOwnerChangeInput } from '../support/read-models/read-model-store.js';
-import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { type ReadModelOwnerChangeInput, ReadModelStore } from '../support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import type { ReadModelPublicationStrategy } from './read-model-publication.js';
+import { createSourceExactQuoteIndexComposition } from './source-exact-quote-index-composition.js';
 
 const RECEIPT_BATCH = 1_000;
 const CLAIM_LEASE_MS = 60_000;
@@ -37,7 +38,12 @@ async function drain(participant: OwnerWorkParticipant, nowMs: number): Promise<
   const signal = new AbortController().signal;
   let claims = 0;
   while (claims < MAX_DRAIN_CLAIMS) {
-    const next = participant.claimDue(nowMs, 1);
+    const wallClockMs = Date.now();
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isSafeInteger(wallClockMs) || wallClockMs < 0) {
+      throw new Error('PORTABLE_DERIVED_REBUILD_TIME_INVALID');
+    }
+    const startedAtMs = Math.max(nowMs, wallClockMs);
+    const next = participant.claimDue(startedAtMs, 1);
     if (next.length === 0) return claims;
     if (next.length !== 1) throw new Error('PORTABLE_DERIVED_REBUILD_CLAIM_INVALID');
     await participant.executeClaim(next[0]!, signal);
@@ -97,10 +103,15 @@ export function verifyPortableDerivedState(database: SqliteDatabase): void {
 }
 
 /** Rebuilds only disposable consumers from restored canonical owners; it performs no remote work. */
-export async function rebuildPortableDerivedState(database: SqliteDatabase, rebuiltAtMs: number): Promise<PortableDerivedRebuildReceipt> {
+export async function rebuildPortableDerivedState(
+  database: SqliteDatabase,
+  rebuiltAtMs: number,
+  publication: ReadModelPublicationStrategy,
+): Promise<PortableDerivedRebuildReceipt> {
   const readModels = new ReadModelStore(database);
   const cognition = new SqliteCognitionRepository(database, readModels);
-  const exactQuotes = new SqliteSourceExactQuoteIndexRepository(database);
+  const exactQuoteIndex = createSourceExactQuoteIndexComposition(database);
+  const exactQuotes = exactQuoteIndex.repository;
   const lexical = new SqliteCognitionLexicalStore(database);
   const policy = retryPolicy();
   const sourceRows = recordTable(database, readModels, 'se_sources', 'source_id', 'created_at_ms', ({ id, createdAtMs }) => ({
@@ -200,6 +211,7 @@ export async function rebuildPortableDerivedState(database: SqliteDatabase, rebu
 
   const exactWork = new SourceExactQuoteIndexWork({
     repository: exactQuotes,
+    execution: exactQuoteIndex.execution,
     retryPolicy: policy,
     claimLeaseMs: CLAIM_LEASE_MS,
   });
@@ -211,14 +223,15 @@ export async function rebuildPortableDerivedState(database: SqliteDatabase, rebu
   });
   const readModelWork = new ReadModelMaintenance({
     store: readModels,
-    sources: new SourceLibraryReadModel(database),
+    sources: new SourceLibraryReadModel(database, publication.sourceSelection),
     workshop: new CognitionWorkshopReadModel(database),
-    hive: new CognitionHiveReadModel(database),
+    hive: new CognitionHiveReadModel(database, publication.hiveCellWrite),
     moc: new CognitionMocReadModel(database),
     garden: new GardenSummaryReadModel(database),
     needsAttention: new NeedsAttention(database),
     retryPolicy: policy,
     claimLeaseMs: CLAIM_LEASE_MS,
+    receiptBatchLimits: publication.receiptBatchLimits,
   });
   await drain(exactWork, rebuiltAtMs);
   await lexicalWork.drainRebuild(rebuiltAtMs, new AbortController().signal);

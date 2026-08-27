@@ -163,7 +163,7 @@ export const config = {
     value: 30_000,
     unit: 'ms',
     owner: 'support',
-    defaultSource: 'F1-03 bound on one claimed owner transaction; restart recovery recycles only expired leases',
+    defaultSource: 'F1-03 bound on one claimed owner transaction; expired leases fence durable owners and process-local epochs are abandoned at restart',
     adjustableBy: 'owning slice after measurement',
   }),
   cognitionCommandInteractiveBudgetMs: entry({

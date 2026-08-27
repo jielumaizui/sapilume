@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { databaseReadable, restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
-import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { databasePlatformPolicyFor } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
@@ -12,12 +13,10 @@ import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { defaultMigrationsDir } from './paths.js';
+import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
 import {
   RestoreSwitchFailed,
-  adoptStagedDatabase,
   assertCurrentRestoreFence,
-  cleanupStagedRestore,
-  recoverInterruptedSwitch,
   reconcileStagedRestore,
   sealStagedDatabase,
   stageRestoredDatabase,
@@ -36,8 +35,12 @@ export async function restoreOfflineBackup(input: {
   migrationsDir?: string | undefined;
 }): Promise<OfflineRestoreResult> {
   const lock = acquireInstallationLifecycleLock(input.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+  const databaseSwitch = databaseSwitchPlatformPolicyFor(input.platform.kind);
+  const databasePolicy = databasePlatformPolicyFor(input.platform.kind);
   let currentDb: SqliteDatabase | null = null;
   let staged: Awaited<ReturnType<typeof stageRestoredDatabase>> | null = null;
+  let primaryFailure: unknown = undefined;
+  let failed = false;
   try {
     const lifecycleStore = new InstallationLifecycleStore(input.layout.lifecycleStorePath);
     const lifecycle = lifecycleStore.read();
@@ -54,12 +57,12 @@ export async function restoreOfflineBackup(input: {
     const pair = lifecycle.launcherControl.installationState.activePair;
     const dataDir = pair.dataDir;
     const dbPath = join(dataDir, 'sapilume.db');
-    recoverInterruptedSwitch(dbPath);
+    databaseSwitch.recover(dbPath);
     const migrationsDir = input.migrationsDir ?? defaultMigrationsDir;
     const busyTimeoutMs = config.sqliteBusyTimeoutMs.value;
 
     if (existsSync(dbPath)) {
-      const candidate = openDatabase(dbPath, busyTimeoutMs);
+      const candidate = databasePolicy.openDatabase(dbPath, busyTimeoutMs);
       if (databaseReadable(candidate)) currentDb = candidate;
       else candidate.close();
     }
@@ -82,7 +85,15 @@ export async function restoreOfflineBackup(input: {
       throw new Error('OFFLINE_RESTORE_ACTIVE_PAIR_BINDING_MISMATCH');
 
     staged = await stageRestoredDatabase(
-      { dataDir, dbPath, credentials: input.platform.credentials, migrationsDir, sqliteBusyTimeoutMs: busyTimeoutMs },
+      {
+        dataDir,
+        dbPath,
+        credentials: input.platform.credentials,
+        migrationsDir,
+        sqliteBusyTimeoutMs: busyTimeoutMs,
+        physicalFiles: databaseSwitch.physicalFiles,
+        databasePolicy,
+      },
       input.backupPath,
     );
     const reconciliation = reconcileStagedRestore({
@@ -108,8 +119,8 @@ export async function restoreOfflineBackup(input: {
     }
 
     try {
-      await adoptStagedDatabase(dbPath, staged.stagingPath, (adoptedPath) => {
-        const verify = openDatabase(adoptedPath, busyTimeoutMs);
+      const validateAdoptedDatabase = (adoptedPath: string): void => {
+        const verify = databasePolicy.openDatabase(adoptedPath, busyTimeoutMs);
         try {
           runMigrations(verify, migrationsDir);
           const issue = restorableDatabaseLogicalIssue(verify, installationId);
@@ -132,15 +143,31 @@ export async function restoreOfflineBackup(input: {
         } finally {
           verify.close();
         }
-      });
+      };
+      await databaseSwitch.adopt(dbPath, staged.stagingPath, validateAdoptedDatabase);
     } catch (error) {
       throw new RestoreSwitchFailed(error);
     }
     return { backup: staged.preview, mergedCurrentState: reconciliation.outcome === 'merged' };
+  } catch (error) {
+    primaryFailure = error;
+    failed = true;
+    throw error;
   } finally {
-    if (currentDb?.isOpen) currentDb.close();
-    if (staged?.stagingDb.isOpen) staged.stagingDb.close();
-    if (staged !== null) cleanupStagedRestore(staged.stagingPath);
-    if (lock.isHeld()) lock.release();
+    const cleanups: Array<() => void> = [
+      () => {
+        if (currentDb?.isOpen) currentDb.close();
+      },
+      () => {
+        if (staged?.stagingDb.isOpen) staged.stagingDb.close();
+      },
+      () => {
+        if (staged !== null) databaseSwitch.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
+      },
+      () => {
+        if (lock.isHeld()) lock.release();
+      },
+    ];
+    databasePolicy.settleOperation({ failed, primary: primaryFailure, cleanups });
   }
 }

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { posix as macosPath } from 'node:path';
+
+const { isAbsolute, join, relative, resolve, sep } = macosPath;
 
 const authorizationVariable = 'SAPILUME_ALLOW_MACOS_REAL_TESTS';
 const digestPattern = /^sha256:[0-9a-f]{64}$/u;
@@ -16,17 +18,22 @@ function exactString(value, name) {
   return value;
 }
 
+function absoluteMacosPath(value, name) {
+  const path = exactString(value, name);
+  if (!isAbsolute(path)) invalid(`${name} must be an absolute macOS path`);
+  return resolve(path);
+}
+
 export function buildMacosRealPlan(input) {
   if (input.platform !== 'darwin') invalid('test:macos-real is supported only on macOS');
   if (!Number.isSafeInteger(input.uid) || input.uid < 0) invalid('current uid is invalid');
-  const repositoryRoot = resolve(exactString(input.repositoryRoot, 'repositoryRoot'));
+  const repositoryRoot = absoluteMacosPath(input.repositoryRoot, 'repositoryRoot');
   const productCommit = exactString(input.productCommit, 'productCommit');
   if (!productCommitPattern.test(productCommit)) invalid('productCommit must be one exact 40-character Git SHA');
-  const nodeExecutable = resolve(exactString(input.nodeExecutable, 'nodeExecutable'));
-  const pnpmEntrypoint = resolve(exactString(input.pnpmEntrypoint, 'pnpmEntrypoint'));
-  const temporaryParent = resolve(exactString(input.temporaryParent, 'temporaryParent'));
-  const tempRoot = resolve(exactString(input.tempRoot, 'tempRoot'));
-  if (![repositoryRoot, nodeExecutable, pnpmEntrypoint, temporaryParent, tempRoot].every(isAbsolute)) invalid('all paths must be absolute');
+  const nodeExecutable = absoluteMacosPath(input.nodeExecutable, 'nodeExecutable');
+  const pnpmEntrypoint = absoluteMacosPath(input.pnpmEntrypoint, 'pnpmEntrypoint');
+  const temporaryParent = absoluteMacosPath(input.temporaryParent, 'temporaryParent');
+  const tempRoot = absoluteMacosPath(input.tempRoot, 'tempRoot');
   const relativeRoot = relative(temporaryParent, tempRoot);
   if (
     relativeRoot.length < 1 ||

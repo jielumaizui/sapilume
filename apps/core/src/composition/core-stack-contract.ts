@@ -16,10 +16,32 @@ import type { ConversationHistoryReader } from '../modules/source-evidence/sourc
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import type { OnlineDiagnosticLifecycle } from '../support/diagnostics-read-model.js';
+import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
+import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
+import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
+import type { ReadModelPublicationStrategy } from './read-model-publication.js';
+
+interface AsyncClosable {
+  close(): Promise<void>;
+}
+
+/** The sole shared seam needed to inject the Windows lifecycle owner. */
+export interface CoreStackLifecycleFactoryInput {
+  readonly database: SqliteDatabase;
+  readonly durableWorkRunner: DurableWorkRunner;
+  readonly portableArchive: PortableArchiveExportCoordinator;
+  readonly context: AsyncClosable;
+  readonly officeParsePool: AsyncClosable;
+}
+
+export type CoreStackLifecycleFactory = (input: CoreStackLifecycleFactoryInput) => CoreStackLifecycle;
 
 /** Explicit construction inputs for the one rebuildable database-bound stack. */
 export interface CoreStackDeps {
   readonly database: SqliteDatabase;
+  readonly portableArchivePlatformPolicy: PortableArchivePlatformPolicy;
+  readonly readModelPublication: ReadModelPublicationStrategy;
   readonly admissionGate: ApplicationAdmissionGate;
   readonly installationId: string;
   readonly requestedDataDir: string;
@@ -49,4 +71,6 @@ export interface CoreStackDeps {
   readonly openClawHistorySource?: OpenClawHistorySource | undefined;
   /** Production uses global fetch; the loopback HTTPS harness injects this seam. */
   readonly modelTransport?: ModelTransport | undefined;
+  /** Platform composition owns lifecycle capabilities; the shared stack never downcasts its database. */
+  readonly createLifecycle?: CoreStackLifecycleFactory | undefined;
 }

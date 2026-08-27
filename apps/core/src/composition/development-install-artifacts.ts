@@ -2,15 +2,16 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
-import { materializeArtifactRoot, type ArtifactMaterializerFile } from './artifact-materializer.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { type ArtifactMaterializerFile, materializeArtifactRoot } from './artifact-materializer.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+import { materializeExternalAssets } from './external-asset-inventory.js';
 import { fsyncDirectory, parseArtifactPathV1, rootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
-import { attestStableRuntime, materializeStableRuntime } from './stable-runtime-materializer.js';
 import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { materializeExternalAssets } from './external-asset-inventory.js';
+import { attestStableRuntime, materializeStableRuntime } from './stable-runtime-materializer.js';
 
 const invalid = (detail: string): Error => new Error(`DEVELOPMENT_INSTALL_ARTIFACT_INVALID: ${detail}`);
 const launcherDigest = (content: string): string => createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
@@ -175,6 +176,7 @@ export function materializeDevelopmentInstallArtifacts(input: {
       entrypointRelative: 'core/main.mjs',
       uiRootRelative: 'control-center',
     },
+    copySecurity: canonicalArtifactSecurityPlatformPolicy.artifactCopy,
     platform: input.platform,
     acceptExisting: true,
   });

@@ -37,14 +37,45 @@ describe('Agent CLI process invocation', () => {
     const invocation = cliProcessInvocation({
       executable: 'openclaw',
       args: ['plugins', 'list', '--json'],
-      environment: { PATH: 'C:\\npm', VITEST: 'true', VITEST_WORKER_ID: '3', KEEP_ME: '1' },
+      environment: { PATH: 'C:\\npm', VITEST: 'true', VITEST_WORKER_ID: '3', vitest_pool_id: 'pool', ViTeSt: 'mixed', KEEP_ME: '1' },
       platform: 'win32',
       systemRoot: 'C:\\Windows',
     });
     expect(invocation.env['VITEST']).toBeUndefined();
     expect(invocation.env['VITEST_WORKER_ID']).toBeUndefined();
+    expect(invocation.env['vitest_pool_id']).toBeUndefined();
+    expect(invocation.env['ViTeSt']).toBeUndefined();
     expect(invocation.env['KEEP_ME']).toBe('1');
     expect(invocation.env['PATH']).toBe('C:\\npm');
+  });
+
+  it('dispatches a pinned absolute Windows shim without resolving PATH or Get-Command', () => {
+    const invocation = cliProcessInvocation({
+      executable: 'C:\\pinned\\codex.cmd',
+      args: ['--version'],
+      environment: { PATH: 'C:\\ambient' },
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+    });
+    const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('Test-Path -LiteralPath $commandPath -PathType Leaf');
+    expect(script).not.toContain('Get-Command');
+    expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe('"C:\\\\pinned\\\\codex.cmd"');
+  });
+
+  it.each(['C:\\pinned\\codex.cmd', '\\\\server\\share\\codex.cmd'])('recognizes the Windows absolute path shape %s on every test host', (executable) => {
+    const invocation = cliProcessInvocation({
+      executable,
+      args: ['--version'],
+      environment: { PATH: 'C:\\ambient' },
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+    });
+
+    const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(script).toContain('Test-Path -LiteralPath $commandPath -PathType Leaf');
+    expect(script).not.toContain('Get-Command');
+    expect(invocation.env['SAPILUME_AGENT_CLI_COMMAND_JSON']).toBe(JSON.stringify(executable));
   });
 
   it('keeps POSIX execution direct and recognizes only the typed Windows absence marker', () => {

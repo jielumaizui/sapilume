@@ -6,20 +6,26 @@ import type { DirectoryFileReadResult } from './source-directory-contract.js';
 
 const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
 
-function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number; mtimeNs: string }): boolean {
+function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number; mtimeNs: string; ctimeNs: string }): boolean {
   return (
     stats.isFile() &&
     String(stats.dev) === observed.dev &&
     String(stats.ino) === observed.ino &&
     Number(stats.size) === observed.byteLength &&
-    stats.mtimeNs.toString() === observed.mtimeNs
+    stats.mtimeNs.toString() === observed.mtimeNs &&
+    stats.ctimeNs.toString() === observed.ctimeNs
   );
+}
+
+function matchesObservedPath(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number }): boolean {
+  return stats.isFile() && String(stats.dev) === observed.dev && String(stats.ino) === observed.ino && Number(stats.size) === observed.byteLength;
 }
 
 /**
  * Reads exactly the enumerated byte length from one no-follow file descriptor.
- * Pre/post fstat must both equal the enumeration metadata; any in-place write,
- * truncate, append or replacement becomes ENTRY_DRIFT and exposes no bytes.
+ * The opened identity and post-close path identity must equal the enumeration.
+ * Windows also replays the bounded content from the same descriptor because
+ * its path timestamps may remain stale after another writer closes.
  */
 export async function readDirectoryFileAtCut(
   input: {
@@ -28,10 +34,12 @@ export async function readDirectoryFileAtCut(
     readonly ino: string;
     readonly byteLength: number;
     readonly mtimeNs: string;
+    readonly ctimeNs: string;
     readonly deadlineAtMs: number;
     readonly signal: AbortSignal;
   },
   afterChunk: (chunkIndex: number) => void = () => undefined,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<DirectoryFileReadResult> {
   let handle: NoFollowFileHandle;
   try {
@@ -57,8 +65,24 @@ export async function readDirectoryFileAtCut(
       afterChunk(chunkIndex);
       chunkIndex += 1;
     }
-    const after = await handle.statBigInt();
-    if (offset !== input.byteLength || !matchesObservedFile(after, input)) {
+    if (offset !== input.byteLength) return { kind: 'ENTRY_DRIFT' };
+    if (platform === 'win32') {
+      const verification = Buffer.allocUnsafe(Math.min(DIRECTORY_READ_CHUNK_BYTES, bytes.byteLength));
+      let verified = 0;
+      while (verified < bytes.byteLength) {
+        input.signal.throwIfAborted();
+        if (Date.now() > input.deadlineAtMs) return { kind: 'DEADLINE' };
+        const length = Math.min(verification.byteLength, bytes.byteLength - verified);
+        const { bytesRead } = await handle.read(verification, 0, length, verified);
+        if (bytesRead !== length || verification.compare(bytes, verified, verified + length, 0, length) !== 0) {
+          return { kind: 'ENTRY_DRIFT' };
+        }
+        verified += bytesRead;
+      }
+    }
+    await handle.close();
+    const after = await lstat(input.absolutePath, { bigint: true }).catch(() => null);
+    if (after === null || !(platform === 'win32' ? matchesObservedPath(after, input) : matchesObservedFile(after, input))) {
       return { kind: 'ENTRY_DRIFT' };
     }
     return { kind: 'STABLE', bytes };
@@ -80,6 +104,7 @@ export interface ObservedFile {
   readonly ino: string;
   readonly byteLength: number;
   readonly mtimeNs: string;
+  readonly ctimeNs: string;
 }
 
 export interface DirectoryEnumeration {
@@ -185,6 +210,7 @@ export async function enumerateDirectory(
           ino: String(stats.ino),
           byteLength: Number(stats.size),
           mtimeNs: stats.mtimeNs.toString(),
+          ctimeNs: stats.ctimeNs.toString(),
         });
       } else {
         unsupported.push(relativePath);

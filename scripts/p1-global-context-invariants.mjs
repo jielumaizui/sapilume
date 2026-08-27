@@ -107,7 +107,8 @@ export function analyzeContextContract(files, isProductionPath) {
     faultProof:
       /process\.kill\(worker\.pid, 'SIGSTOP'\)/.test(contextPerformance) &&
       /toEqual\(\['TIMEOUT', 'TIMEOUT'\]\)/.test(contextPerformance) &&
-      /const rowsBeforeTimeout = \{/.test(contextPerformance) &&
+      /const rowCounts = \(\) => \(\{/.test(contextPerformance) &&
+      /const rowsBeforeTimeout = rowCounts\(\)/.test(contextPerformance) &&
       /runs:[\s\S]*ar_run_coordination_records/.test(contextPerformance) &&
       /deliveries:[\s\S]*ar_context_delivery_results/.test(contextPerformance) &&
       /toEqual\(rowsBeforeTimeout\)/.test(contextPerformance) &&

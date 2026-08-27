@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocCursorInvalid, CognitionMocReadModel } from '../../support/read-models/cognition-moc-read-model.js';
 import {
-  createGlobalCognitionTestHarness,
   broadApplicability,
   CognitionOrganization,
   CognitionOrganizationConflict,
   CognitionOrganizationCursorInvalid,
   CognitionOrganizationInvalid,
   contextWatermark,
+  createGlobalCognitionTestHarness,
   insertFinalRevision,
   isStrictApplicabilityNarrowing,
 } from '../../test-support/global-cognition-test-support.js';
@@ -274,7 +274,9 @@ describe('global Cognition organization', () => {
     ).toEqual([{ owner_kind: 'MOC_COLLECTION' }, { owner_kind: 'MOC_TOPIC' }]);
 
     const hive = new CognitionHiveReadModel(database);
-    hive.applyCognitions(['moc-cognition']);
+    // Production applies Hive receipts inside completeProjectionQuantum's
+    // canonical projection transaction; these direct owner probes mirror it.
+    database.transaction(() => hive.applyCognitions(['moc-cognition']));
     const moc = new CognitionMocReadModel(database);
     moc.applyTopics([topic.topicId]);
     moc.applyCollections([parent.collectionId, child.collectionId]);
@@ -328,7 +330,7 @@ describe('global Cognition organization', () => {
       organization.addCollectionItem(collection.collectionId, cognitionId);
     }
     const hive = new CognitionHiveReadModel(database);
-    hive.applyCognitions(cognitionIds);
+    database.transaction(() => hive.applyCognitions(cognitionIds));
     const moc = new CognitionMocReadModel(database);
     moc.applyCollections([collection.collectionId]);
 
@@ -386,7 +388,7 @@ describe('global Cognition organization', () => {
     ).toThrow(CognitionMocCursorInvalid);
 
     database.run(`UPDATE cg_cognitions SET lifecycle_state='WITHDRAWN' WHERE cognition_id=?`, cognitionIds[0]!);
-    hive.applyCognitions([cognitionIds[0]!]);
+    database.transaction(() => hive.applyCognitions([cognitionIds[0]!]));
     moc.applyCognitionVisibility([cognitionIds[0]!]);
     const refreshed = moc.detail({
       nodeKind: 'COLLECTION',

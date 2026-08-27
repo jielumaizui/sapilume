@@ -1,0 +1,12 @@
+{
+  "name": "@sapilume/p2-windows-cline-cell",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "cline": "https://registry.npmjs.org/cline/-/cline-3.0.55.tgz"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["cline"]
+  }
+}

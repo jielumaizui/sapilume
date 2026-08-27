@@ -1,36 +1,37 @@
-import { CognitionStateCorrupt, type CognitionLexicalProjection, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
+import type { CognitionConsolidationCutPlan, CognitionConsolidationCutRecord } from '../../modules/cognition/cognition-consolidation-contract.js';
+import { type CognitionLexicalProjection, CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCommitInsert,
   CognitionExportRevisionPage,
   CognitionHeadIdentity,
   CognitionMultiHeadMergeInsert,
+  CognitionRelationCandidateInsert,
   CognitionRepository,
   CognitionRevisionEvidenceRef,
   CognitionRevisionHeadRecord,
-  CognitionRelationCandidateInsert,
   CognitionSemanticRelationInsert,
   CognitionSuccessorInsert,
-  CoverageSegmentInsert,
   ConversationEpisodeRecord,
+  CoverageSegmentInsert,
   DistillationStateRecord,
   ExclusiveSourceCognition,
   ExclusiveSourceCognitionCandidatePage,
   ExclusiveSourceCognitionSnapshot,
   WindowPlanFacts,
 } from '../../modules/cognition/cognition-persistence-contract.js';
-import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import { CognitionOperationStore } from './cognition-operation-store.js';
-import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
-import { CognitionExportRepository } from './cognition-export-repository.js';
-import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
 import { CognitionConsolidationRepository } from './cognition-consolidation-repository.js';
 import { CognitionDistillationStateRepository } from './cognition-distillation-state-repository.js';
-import type { CognitionConsolidationCutPlan, CognitionConsolidationCutRecord } from '../../modules/cognition/cognition-consolidation-contract.js';
+import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
+import { CognitionExportRepository } from './cognition-export-repository.js';
+import { CognitionOperationStore } from './cognition-operation-store.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
-import { temporalColumns } from './cognition-temporal-columns.js';
-import { decodeCognitionRevisionHead, type CognitionRevisionHeadRow } from './cognition-row-codec.js';
+import { type CognitionRevisionHeadRow, decodeCognitionRevisionHead } from './cognition-row-codec.js';
 import { CognitionSemanticMergeStore } from './cognition-semantic-merge-store.js';
+import { CognitionSourceDeletionRepository } from './cognition-source-deletion-repository.js';
+import { temporalColumns } from './cognition-temporal-columns.js';
+import type { SqliteDatabase } from './database.js';
+
 const HIVE_RELATION_RECEIPT_BATCH_SIZE = 1_000;
 const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.cognition_id, revision.revision_no,
        revision.statement, revision.cognition_type, revision.applicability_json,

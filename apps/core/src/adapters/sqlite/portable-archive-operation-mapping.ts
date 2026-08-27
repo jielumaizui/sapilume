@@ -150,21 +150,31 @@ function exactTargetBinding(row: OperationRow): PortableArchiveTargetBinding | n
   };
 }
 
-function exactPublishIntent(row: OperationRow, target: PortableArchiveTargetBinding | null): PortableArchivePublishIntent | null {
-  if (!tuplePresent([row.staging_identity_scj1, row.expected_sha256, row.expected_bytes])) return null;
+function exactStagingIdentity(row: OperationRow): Buffer | null {
+  if (row.staging_identity_scj1 === null) return null;
+  const identity = exactBinary(row.staging_identity_scj1, 16 * 1024);
+  parsePortableFileIdentity(identity, invalidState);
+  return identity;
+}
+
+function exactPublishIntent(
+  row: OperationRow,
+  target: PortableArchiveTargetBinding | null,
+  stagingIdentity: Buffer | null,
+): PortableArchivePublishIntent | null {
+  if (!tuplePresent([row.expected_sha256, row.expected_bytes])) return null;
   if (
     target === null ||
-    row.staging_identity_scj1 === null ||
+    stagingIdentity === null ||
     row.expected_sha256 === null ||
     row.expected_bytes === null ||
     !validSha256(row.expected_sha256) ||
     !validNonnegative(row.expected_bytes)
   )
     invalidState();
-  parsePortableFileIdentity(row.staging_identity_scj1, invalidState);
   return {
     ...target,
-    stagingIdentityScj1: exactBinary(row.staging_identity_scj1, 16 * 1024),
+    stagingIdentityScj1: Buffer.from(stagingIdentity),
     expectedSha256: row.expected_sha256,
     expectedBytes: row.expected_bytes,
   };
@@ -192,7 +202,8 @@ export function toView(row: OperationRow): PortableArchiveOperationView {
   const snapshot = exactSnapshot(row);
   const cut = exactCut(row, snapshot);
   const targetBinding = exactTargetBinding(row);
-  const publishIntent = exactPublishIntent(row, targetBinding);
+  const stagingIdentity = exactStagingIdentity(row);
+  const publishIntent = exactPublishIntent(row, targetBinding, stagingIdentity);
   const publishedFile = exactPublishedFile(row);
   const isTerminal = row.state === 'COMPLETED' || row.state === 'CANCELLED' || row.state === 'FAILED' || row.state === 'EXPIRED';
   const canHaveTargetBinding =
@@ -206,6 +217,7 @@ export function toView(row: OperationRow): PortableArchiveOperationView {
     row.state === 'FAILED';
   const canHavePublishIntent =
     row.state === 'PUBLISH_INTENT' || row.state === 'PUBLISHING' || row.state === 'CLEANUP_PENDING' || row.state === 'COMPLETED' || row.state === 'FAILED';
+  const canHaveStagingIdentity = row.state === 'ENCRYPTING' || row.state === 'VERIFYING' || canHavePublishIntent || row.state === 'CANCELLED';
   const canHavePublishedFile = row.state === 'PUBLISHING' || row.state === 'CLEANUP_PENDING' || row.state === 'COMPLETED' || row.state === 'FAILED';
   const requiresCut =
     row.state === 'CUT_READY' ||
@@ -241,6 +253,7 @@ export function toView(row: OperationRow): PortableArchiveOperationView {
       (row.scratch_leaf_token === null || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(row.scratch_leaf_token))) ||
     (row.state === 'REQUESTED' && row.scratch_leaf_token !== null) ||
     (targetBinding !== null && !canHaveTargetBinding) ||
+    (stagingIdentity !== null && (targetBinding === null || !canHaveStagingIdentity)) ||
     (publishIntent !== null && !canHavePublishIntent) ||
     (publishedFile !== null && !canHavePublishedFile) ||
     ((row.state === 'PUBLISH_INTENT' || row.state === 'PUBLISHING' || row.state === 'CLEANUP_PENDING' || row.state === 'COMPLETED') &&
@@ -263,6 +276,7 @@ export function toView(row: OperationRow): PortableArchiveOperationView {
     cutDescriptorScj1: row.cut_descriptor_scj1 === null ? null : Buffer.from(row.cut_descriptor_scj1),
     cutDescriptorSha256: row.cut_descriptor_sha256,
     targetBinding,
+    stagingIdentityScj1: stagingIdentity,
     publishIntent,
     publishedFile,
     completedItems: row.completed_items,

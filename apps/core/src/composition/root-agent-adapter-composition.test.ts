@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from '../test-support/core-start-fixture.js';
+import { freePort, requireAgentProvider } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { startCore, type RunningCore } from './root.js';
 
@@ -138,8 +138,6 @@ describe('root Agent adapter composition', () => {
     dataDirs.push(dataDir);
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       claudeCodeProbe: CLAUDE_CODE_DETECTED_PROBE,
       claudeCodeHookProbe: CLAUDE_CODE_HOOK_CONFIGURED_PROBE,
       openCodeProbe: OPENCODE_DETECTED_PROBE,
@@ -173,8 +171,6 @@ describe('root Agent adapter composition', () => {
     const credentials = new InMemorySecureCredentialStore();
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       claudeCodeProbe: CLAUDE_CODE_DETECTED_PROBE,
       claudeCodeHookProbe: CLAUDE_CODE_HOOK_CONFIGURED_PROBE,
       openCodeProbe: OPENCODE_DETECTED_PROBE,
@@ -285,8 +281,6 @@ describe('root Agent adapter composition', () => {
     dataDirs.push(dataDir);
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       claudeCodeProbe: CLAUDE_CODE_DETECTED_PROBE,
       claudeCodeHookProbe: CLAUDE_CODE_HOOK_CONFIGURED_PROBE,
       dataDir,
@@ -324,8 +318,6 @@ describe('root Agent adapter composition', () => {
     dataDirs.push(dataDir);
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       openCodeProbe: OPENCODE_DETECTED_PROBE,
       openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED_PROBE,
       dataDir,
@@ -363,8 +355,6 @@ describe('root Agent adapter composition', () => {
     dataDirs.push(dataDir);
     const core = await startCore({
       ...ISOLATED_AGENT_PROBES,
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
       hermesProbe: HERMES_DETECTED_PROBE,
       hermesPluginProbe: HERMES_PLUGIN_CONFIGURED_PROBE,
       dataDir,
@@ -401,8 +391,7 @@ describe('root Agent adapter composition', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-cline-root-'));
     dataDirs.push(dataDir);
     const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
       clineProbe: CLINE_DETECTED_PROBE,
       clinePluginProbe: CLINE_PLUGIN_CONFIGURED_PROBE,
       dataDir,
@@ -438,8 +427,7 @@ describe('root Agent adapter composition', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-root-'));
     dataDirs.push(dataDir);
     const core = await startCore({
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      ...ISOLATED_AGENT_PROBES,
       openClawProbe: OPENCLAW_DETECTED_PROBE,
       openClawPluginProbe: OPENCLAW_PLUGIN_CONFIGURED_PROBE,
       dataDir,

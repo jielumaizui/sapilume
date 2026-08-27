@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
+import { runCliProcess } from '../agent-connector/cli-process-runner.js';
 
 const WINDOWS_CODEX_SCRIPT = Buffer.from(
   `
@@ -7,6 +7,18 @@ $ErrorActionPreference = 'Stop'
 $codexArguments = @((ConvertFrom-Json $env:SAPILUME_CODEX_ARGS_JSON))
 $codexCommand = Get-Command codex -CommandType Application,ExternalScript -ErrorAction Stop | Select-Object -First 1
 & $codexCommand.Source @codexArguments
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+`,
+  'utf16le',
+).toString('base64');
+
+const WINDOWS_EXACT_CODEX_SCRIPT = Buffer.from(
+  `
+$ErrorActionPreference = 'Stop'
+$codexArguments = @((ConvertFrom-Json $env:SAPILUME_CODEX_ARGS_JSON))
+$codexExecutable = [string](ConvertFrom-Json $env:SAPILUME_CODEX_EXECUTABLE_JSON)
+if (-not (Test-Path -LiteralPath $codexExecutable -PathType Leaf)) { throw 'CODEX_EXECUTABLE_NOT_FOUND' }
+& $codexExecutable @codexArguments
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 `,
   'utf16le',
@@ -42,18 +54,24 @@ export function codexProcessInvocation(input: {
   readonly systemRoot?: string | undefined;
 }): CodexProcessInvocation {
   const env = { ...process.env, CODEX_HOME: input.codexHome };
-  if (input.executable !== undefined) {
-    return { executable: input.executable, args: input.args, env };
-  }
   if ((input.platform ?? process.platform) !== 'win32') {
-    return { executable: 'codex', args: input.args, env };
+    return { executable: input.executable ?? 'codex', args: input.args, env };
   }
   return {
     executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_CODEX_SCRIPT],
+    args: [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      input.executable === undefined ? WINDOWS_CODEX_SCRIPT : WINDOWS_EXACT_CODEX_SCRIPT,
+    ],
     env: {
       ...env,
       SAPILUME_CODEX_ARGS_JSON: JSON.stringify(input.args),
+      ...(input.executable === undefined ? {} : { SAPILUME_CODEX_EXECUTABLE_JSON: JSON.stringify(input.executable) }),
     },
   };
 }
@@ -63,37 +81,42 @@ export interface CodexCliRunner {
   run(args: string[], codexHome: string): Promise<string>;
 }
 
+export interface CodexCliFailed {
+  readonly processErrorCode?: string | number;
+}
+
 export class CodexCliFailed extends Error {
   readonly code = 'CODEX_CLI_FAILED';
 
-  constructor(args: readonly string[], detail: string) {
+  constructor(args: readonly string[], detail: string, processFailure?: Error & { readonly code?: string | number | undefined }) {
     super(`codex ${args.join(' ')} failed: ${detail}`);
     this.name = 'CodexCliFailed';
+    if (processFailure !== undefined) {
+      Object.defineProperty(this, 'cause', { configurable: true, value: processFailure });
+      if (processFailure.code !== undefined) Object.defineProperty(this, 'processErrorCode', { configurable: true, value: processFailure.code });
+    }
   }
 }
 
+function isProcessCleanupFailure(error: Error & { readonly code?: string | number | undefined }): boolean {
+  return error.code === 'AGENT_CLI_PROCESS_TERMINATION_FAILED' || error.code === 'AGENT_CLI_PROCESS_CLOSE_TIMEOUT';
+}
+
 export class ProcessCodexCliRunner implements CodexCliRunner {
-  constructor(private readonly timeoutMs: number) {}
+  constructor(
+    private readonly timeoutMs: number,
+    private readonly executable?: string,
+  ) {}
 
   run(args: string[], codexHome: string): Promise<string> {
-    const invocation = codexProcessInvocation({ args, codexHome });
-    return new Promise((resolveRun, rejectRun) => {
-      execFile(
-        invocation.executable,
-        invocation.args,
-        {
-          env: invocation.env,
-          timeout: this.timeoutMs,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          if (error) {
-            rejectRun(new CodexCliFailed(args, stderr.trim() || error.message));
-            return;
-          }
-          resolveRun(stdout);
-        },
-      );
+    const invocation = codexProcessInvocation({ args, codexHome, executable: this.executable });
+    return runCliProcess({ invocation, timeoutMs: this.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout, stderr }) => {
+      if (error !== null) {
+        const processFailure = error as Error & { readonly code?: string | number | undefined };
+        if (isProcessCleanupFailure(processFailure)) throw new CodexCliFailed(args, processFailure.message, processFailure);
+        throw new CodexCliFailed(args, stderr.trim() || processFailure.message);
+      }
+      return stdout;
     });
   }
 }
@@ -109,40 +132,32 @@ export async function probeCodexCliVersion(input: {
       codexHome: input.codexHome,
       executable: input.executable,
     });
-    return new Promise((resolve) => {
-      execFile(invocation.executable, invocation.args, { env: invocation.env, timeout: input.timeoutMs, windowsHide: true }, (error, stdout) => {
-        if (error === null) {
-          resolve({ versionOutput: stdout, error: null });
-          return;
-        }
-        resolve((error as NodeJS.ErrnoException).code === 'ENOENT' ? { versionOutput: null, error: null } : { versionOutput: null, error: error.message });
-      });
-    });
+    return runCliProcess({ invocation, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout }) =>
+      error === null
+        ? { versionOutput: stdout, error: null }
+        : (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ? { versionOutput: null, error: null }
+          : { versionOutput: null, error: error.message },
+    );
   }
 
   const invocation = codexProcessInvocation({ args: [], codexHome: input.codexHome });
   const args = invocation.args.map((argument, index) => (index === invocation.args.length - 1 ? WINDOWS_CODEX_VERSION_SCRIPT : argument));
-  return new Promise((resolve) => {
-    execFile(invocation.executable, args, { env: invocation.env, timeout: input.timeoutMs, windowsHide: true }, (error, stdout) => {
-      if (error !== null) {
-        resolve({ versionOutput: null, error: error.message });
-        return;
+  return runCliProcess({ invocation: { ...invocation, args }, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout }) => {
+    if (error !== null) return { versionOutput: null, error: error.message };
+    try {
+      const parsed = JSON.parse(stdout) as { found?: unknown; output?: unknown };
+      if (parsed.found === false && parsed.output === null) {
+        return { versionOutput: null, error: null };
       }
-      try {
-        const parsed = JSON.parse(stdout) as { found?: unknown; output?: unknown };
-        if (parsed.found === false && parsed.output === null) {
-          resolve({ versionOutput: null, error: null });
-        } else if (parsed.found === true && typeof parsed.output === 'string') {
-          resolve({ versionOutput: parsed.output, error: null });
-        } else {
-          resolve({ versionOutput: null, error: 'CODEX_VERSION_PROBE_OUTPUT_INVALID' });
-        }
-      } catch (errorValue) {
-        resolve({
-          versionOutput: null,
-          error: errorValue instanceof Error ? errorValue.message : String(errorValue),
-        });
-      }
-    });
+      return parsed.found === true && typeof parsed.output === 'string'
+        ? { versionOutput: parsed.output, error: null }
+        : { versionOutput: null, error: 'CODEX_VERSION_PROBE_OUTPUT_INVALID' };
+    } catch (errorValue) {
+      return {
+        versionOutput: null,
+        error: errorValue instanceof Error ? errorValue.message : String(errorValue),
+      };
+    }
   });
 }

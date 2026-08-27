@@ -20,6 +20,16 @@ interface SourceRow {
   coverage_state: SourceLibraryRow['coverageState'];
 }
 
+export interface SourceLibrarySelection {
+  readonly cte: (ids: readonly string[], jsonPayload: string) => { readonly sql: string; readonly parameters: readonly string[] };
+  readonly membership: (ids: readonly string[], jsonPayload: string) => { readonly sql: string; readonly parameters: readonly string[] };
+}
+
+export const baselineSourceLibrarySelection: SourceLibrarySelection = Object.freeze<SourceLibrarySelection>({
+  cte: (_ids, jsonPayload) => ({ sql: 'SELECT CAST(value AS TEXT) FROM json_each(?)', parameters: [jsonPayload] }),
+  membership: (_ids, jsonPayload) => ({ sql: 'SELECT CAST(value AS TEXT) FROM json_each(?)', parameters: [jsonPayload] }),
+});
+
 type SourceListFilters = {
   sourceKind: SourceLibraryRow['sourceKind'] | null;
   coverageState: SourceLibraryRow['coverageState'] | null;
@@ -56,16 +66,20 @@ function sourceFilters(input: SourceListFilters): { sql: string; parameters: Arr
 
 /** Rebuildable global Sources projection; SourceEvidence remains truth. */
 export class SourceLibraryReadModel {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(
+    private readonly db: SqliteDatabase,
+    private readonly selection: SourceLibrarySelection = baselineSourceLibrarySelection,
+  ) {}
 
   applySources(sourceIds: readonly string[], nowMs = Date.now()): void {
     const ids = [...new Set(sourceIds)];
     if (ids.length === 0) return;
     const payload = JSON.stringify(ids);
+    const selected = this.selection.cte(ids, payload);
     this.db.run(
       `WITH RECURSIVE
        selected(source_id) AS (
-         SELECT CAST(value AS TEXT) FROM json_each(?)
+         ${selected.sql}
        ),
        latest AS (
          SELECT revision.* FROM se_source_revisions AS revision
@@ -141,9 +155,10 @@ export class SourceLibraryReadModel {
          lifecycle_state=excluded.lifecycle_state, evidence_span_count=excluded.evidence_span_count,
          referenced_operation_count=excluded.referenced_operation_count,
          coverage_state=excluded.coverage_state, row_updated_at_ms=excluded.row_updated_at_ms`,
-      payload,
+      ...selected.parameters,
       nowMs,
     );
+    const selectedIds = this.selection.membership(ids, payload);
     this.db.run(
       `INSERT OR REPLACE INTO app_source_metadata_fts (rowid, text)
        SELECT rowid, trim(
@@ -151,8 +166,8 @@ export class SourceLibraryReadModel {
                 source_kind || ' ' || latest_revision_kind
               )
        FROM app_source_library_rows
-       WHERE source_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
-      payload,
+       WHERE source_id IN (${selectedIds.sql})`,
+      ...selectedIds.parameters,
     );
   }
 

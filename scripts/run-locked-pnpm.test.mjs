@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { withForeignNode } from './node-toolchain-test-helper.mjs';
+import { readAgentLockInventory } from './p2-windows-agent-inventory.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '..');
 const runner = join(repoRoot, 'scripts/run-locked-pnpm.mjs');
+
+test('uses the verified archive root name as the private build-header destination', () => {
+  const source = readFileSync(runner, 'utf8');
+  assert.match(source, /join\(buildRoot, `node-v\$\{NODE_VERSION\}`\)/u);
+});
 
 test('refuses a foreign Node executable before it can invoke pnpm or node-gyp', () => {
   const result = withForeignNode((foreignNode) => spawnSync(foreignNode, [runner, '--version'], { cwd: repoRoot, encoding: 'utf8' }));
@@ -76,81 +83,51 @@ test('does not let the Windows fetch exception weaken or add behavior to the fro
   }
 });
 
-test('confines a verified Agent package install to the isolated runner prefix', () => {
+test('confines a verified Agent lock fetch to its one isolated project and store', () => {
+  const digest = readAgentLockInventory('codex').digest;
   const result = spawnSync(
     process.execPath,
     [
       runner,
-      '--verified-agent-package',
-      '/tmp/escaped-agent.tgz',
-      '1',
-      `sha512-${Buffer.alloc(64).toString('base64')}`,
-      '@escaped/agent',
-      '--',
-      'add',
-      '--global',
-      '--global-dir',
-      '/tmp/escaped-global',
-      '--global-bin-dir',
-      '/tmp/escaped-bin',
-      '--allow-build=@escaped/agent',
-      '/tmp/escaped-agent.tgz',
+      '--verified-agent-lock',
+      'codex',
+      digest,
+      'fetch',
+      'fetch',
+      '--prod',
+      '--frozen-lockfile',
+      '--ignore-workspace',
+      '--dir',
+      '/tmp/escaped-project',
+      '--store-dir',
+      '/tmp/escaped-store',
     ],
     { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
   );
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
+  assert.match(`${result.stderr}${result.stdout}`, /escaped its exact phase/u);
 });
 
-test('rejects a verified Agent install that skips the pinned build-script approval', () => {
-  const prefix = '/tmp/sapilume-runner/sapilume-agent-cli';
+test('rejects a verified Agent lock whose committed inventory digest drifted', () => {
   const result = spawnSync(
     process.execPath,
     [
       runner,
-      '--verified-agent-package',
-      `${prefix}/agent.tgz`,
-      '1',
-      `sha512-${Buffer.alloc(64).toString('base64')}`,
-      'agent',
-      '--',
-      'add',
-      '--global',
-      '--global-dir',
-      `${prefix}/global`,
-      '--global-bin-dir',
-      prefix,
-      `${prefix}/agent.tgz`,
+      '--verified-agent-lock',
+      'codex',
+      '0'.repeat(64),
+      'fetch',
+      'fetch',
+      '--prod',
+      '--frozen-lockfile',
+      '--ignore-workspace',
+      '--dir',
+      '/tmp/sapilume-runner/sapilume-agent-cli/npm-agent-project',
+      '--store-dir',
+      '/tmp/sapilume-runner/sapilume-agent-cli/pnpm-store',
     ],
     { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
   );
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
-});
-
-test('rejects a verified Agent install whose build-script approval names another package', () => {
-  const prefix = '/tmp/sapilume-runner/sapilume-agent-cli';
-  const result = spawnSync(
-    process.execPath,
-    [
-      runner,
-      '--verified-agent-package',
-      `${prefix}/agent.tgz`,
-      '1',
-      `sha512-${Buffer.alloc(64).toString('base64')}`,
-      'agent',
-      '--',
-      'add',
-      '--global',
-      '--global-dir',
-      `${prefix}/global`,
-      '--global-bin-dir',
-      prefix,
-      '--allow-build=other',
-      `${prefix}/agent.tgz`,
-    ],
-    { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: '/tmp/sapilume-runner' } },
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(`${result.stderr}${result.stdout}`, /only for one exact global archive install/u);
+  assert.match(`${result.stderr}${result.stdout}`, /inventory digest drifted/u);
 });

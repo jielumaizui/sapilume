@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { config } from '../../config.js';
-import { PosixProcessStartMarkerProbe } from './platform/posix-process-identity.js';
-import { WindowsProcessStartMarkerProbe } from './platform/windows-process-identity.js';
-import type { ApplicationAdmissionGate } from '../../support/request-quiescence.js';
-import { SessionEndWatcher } from './codex-session-end-watcher.js';
 import type { CoreStack } from '../../composition/core-stack.js';
+import { config } from '../../config.js';
 import { supportErrorCode } from '../../support/error-code.js';
+import type { ApplicationAdmissionGate } from '../../support/request-quiescence.js';
+import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
+import { SessionEndWatcher } from './codex-session-end-watcher.js';
 import { CODEX_SESSION_END_GAP_OBJECT_KEY } from './codex-support-identity.js';
 
 /** Observes host-process exit and commits it through the current post-restore stack. */
-export function buildSessionEndWatcher(currentStack: () => CoreStack, admissionGate: ApplicationAdmissionGate): SessionEndWatcher {
+export function buildSessionEndWatcher(
+  currentStack: () => CoreStack,
+  admissionGate: ApplicationAdmissionGate,
+  platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy(),
+): SessionEndWatcher {
   const reportedErrors = new Set<string>();
-  const processProbe =
-    process.platform === 'win32'
-      ? new WindowsProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)
-      : new PosixProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value);
+  const processProbe = platformPolicy.createProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value);
   return new SessionEndWatcher(
     processProbe,
     config.codexHostProcessPollIntervalMs.value,

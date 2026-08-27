@@ -26,7 +26,7 @@ const host = {
 };
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
 });
 
 describe('bundled stable launcher', () => {

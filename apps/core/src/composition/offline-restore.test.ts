@@ -6,7 +6,7 @@ import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
-import { createBackup } from './backup-restore.js';
+import { baselineDatabasePhysicalFiles, createBackup } from './backup-restore.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { restoreOfflineBackup } from './offline-restore.js';
 import { defaultMigrationsDir } from './paths.js';
@@ -48,6 +48,7 @@ describe('offline global restore', () => {
         installationId: 'archive-installation',
         migrationsDir: defaultMigrationsDir,
         sqliteBusyTimeoutMs: 1_000,
+        physicalFiles: baselineDatabasePhysicalFiles,
       },
       sourceDb,
     );

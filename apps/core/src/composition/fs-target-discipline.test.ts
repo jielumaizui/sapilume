@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -329,6 +329,38 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     writer.discard();
 
     expect(existsSync(join(parent.path, '.portable-abort'))).toBe(false);
+  });
+
+  it('never finishes or discards a replacement of the file created by its held descriptor', async () => {
+    const parent = directoryIdentity(root(), invalid);
+    const path = join(parent.path, '.portable-replaced');
+    const displaced = join(parent.path, '.portable-displaced');
+    const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable-replaced', invalid });
+    await writer.write(Buffer.from('owned bytes'));
+    renameSync(path, displaced);
+    writeFileSync(path, 'replacement bytes', { mode: 0o600 });
+    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+    else chmodSync(path, 0o600);
+
+    expect(() => writer.finish()).toThrow('invalid:');
+    expect(() => writer.discard()).toThrow('invalid:');
+    expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
+    expect(readFileSync(displaced, 'utf8')).toBe('owned bytes');
+  });
+
+  it('rejects a replaced post-create path before returning a persistable identity', () => {
+    const parent = directoryIdentity(root(), invalid);
+    const path = join(parent.path, '.portable-created');
+    const displaced = join(parent.path, '.portable-created-displaced');
+    const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable-created', invalid });
+    renameSync(path, displaced);
+    writeFileSync(path, 'replacement bytes', { mode: 0o600 });
+    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+    else chmodSync(path, 0o600);
+
+    expect(() => writer.createdIdentity()).toThrow('invalid:');
+    expect(() => writer.discard()).toThrow('invalid:');
+    expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
   });
 
   it('persists a non-existent portable target as one identity-checked filesystem binding', () => {

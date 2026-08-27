@@ -1,12 +1,13 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import type { CodexPluginStatus } from './codex-observation.js';
-import { FileCodexPluginProbe } from './codex-plugin-probe.js';
-import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
-import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
-import { CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
-import type { CodexCliRunner } from './codex-cli-process.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
+import type { CodexCliRunner } from './codex-cli-process.js';
+import type { CodexPluginStatus } from './codex-observation.js';
+import { CODEX_COMPATIBILITY_POLICY } from './codex-observation.js';
+import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
+import { CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
+import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 
 export class CodexPluginInstallFailed extends Error {
   readonly code = 'CODEX_PLUGIN_INSTALL_FAILED';
@@ -52,6 +53,26 @@ const TEMPLATE_OUTPUTS = [
   ['hooks.json', 'plugins/sapilume/hooks/hooks.json'],
 ] as const;
 
+function renderPlatformTemplate(sourceRelative: string, content: string, platformPolicy: CodexPlatformPolicy): string {
+  if (sourceRelative !== 'hooks.json') return content;
+  if (platformPolicy.pluginHookCommand('').commandWindows === undefined) return content;
+  const document = JSON.parse(content) as { hooks?: Record<string, Array<{ hooks?: Array<Record<string, unknown>> }>> };
+  if (typeof document.hooks !== 'object' || document.hooks === null) throw new CodexPluginInstallFailed('hooks template is malformed');
+  for (const groups of Object.values(document.hooks)) {
+    if (!Array.isArray(groups)) throw new CodexPluginInstallFailed('hooks template is malformed');
+    for (const group of groups) {
+      if (!Array.isArray(group.hooks)) throw new CodexPluginInstallFailed('hooks template is malformed');
+      for (const hook of group.hooks) {
+        if (hook['type'] !== 'command' || typeof hook['command'] !== 'string' || hook['commandWindows'] !== undefined) {
+          throw new CodexPluginInstallFailed('hooks template is malformed');
+        }
+        Object.assign(hook, platformPolicy.pluginHookCommand(hook['command']));
+      }
+    }
+  }
+  return JSON.stringify(document);
+}
+
 /** Exact render-owned paths of the current atomic publication protocol. */
 export function marketplaceRenderArtifactPaths(targetDir: string): string[] {
   return [targetDir, `${targetDir}${RENDERING_SUFFIX}`, `${targetDir}${PREVIOUS_SUFFIX}`];
@@ -69,6 +90,7 @@ export class CodexPluginInstaller {
   constructor(
     private readonly layout: CodexPluginLayout,
     private readonly runner: CodexCliRunner,
+    private readonly platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy(),
   ) {
     this.pluginVersion = layout.pluginVersion ?? CODEX_COMPATIBILITY_POLICY.expectedPluginVersion;
   }
@@ -82,6 +104,7 @@ export class CodexPluginInstaller {
         // document (identity on POSIX spellings).
         content = content.replaceAll(placeholder, JSON.stringify(resolveValue(this.layout)).slice(1, -1));
       }
+      content = renderPlatformTemplate(sourceRelative, content, this.platformPolicy);
       return Object.freeze({ path: join(targetDir, outputRelative), content });
     });
     return Object.freeze({ objectRef: targetDir, files: Object.freeze(files) });
@@ -242,10 +265,14 @@ export class CodexPluginInstaller {
   }
 
   private probe(codexHome: string): Promise<CodexPluginStatus> {
-    return new FileCodexPluginProbe(codexHome, {
-      nodePath: this.layout.nodePath,
-      bridgeMainPath: this.layout.bridgeMainPath,
-    }).probeCodexPlugin();
+    return new FileCodexPluginProbe(
+      codexHome,
+      {
+        nodePath: this.layout.nodePath,
+        bridgeMainPath: this.layout.bridgeMainPath,
+      },
+      this.platformPolicy,
+    ).probeCodexPlugin();
   }
 
   private recoverInterruptedRender(targetDir: string, stagingDir: string, previousDir: string): void {
@@ -284,10 +311,14 @@ export class CodexPluginInstaller {
   }
 
   async uninstall(codexHome: string): Promise<void> {
-    const probe = new FileCodexPluginProbe(codexHome, {
-      nodePath: this.layout.nodePath,
-      bridgeMainPath: this.layout.bridgeMainPath,
-    });
+    const probe = new FileCodexPluginProbe(
+      codexHome,
+      {
+        nodePath: this.layout.nodePath,
+        bridgeMainPath: this.layout.bridgeMainPath,
+      },
+      this.platformPolicy,
+    );
     const before = await probe.probeCodexPlugin();
     if (before.error !== null) {
       throw new CodexPluginInstallFailed(`cannot prove the pre-uninstall plugin state: ${before.error}`);

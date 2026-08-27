@@ -1,12 +1,12 @@
-import { materializeArtifactRoot, type MaterializedArtifactRoot } from './artifact-materializer.js';
+import { dirname, join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
-import { join } from 'node:path';
-import { dirname } from 'node:path';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
-import type { VerifiedSapkg01 } from './package-format.js';
-import { CandidateAttestationV1Schema, type ActivePair } from './installation-lifecycle-contract.js';
+import { type MaterializedArtifactRoot, materializeArtifactRoot } from './artifact-materializer.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { runBoundedChildProcess } from './bounded-child-process.js';
 import type { RootIdentityV1 } from './fs-target-discipline.js';
+import { type ActivePair, CandidateAttestationV1Schema } from './installation-lifecycle-contract.js';
+import type { VerifiedSapkg01 } from './package-format.js';
 
 export interface MaterializedSapkg01 extends MaterializedArtifactRoot {
   readonly entrypointDigest: string;
@@ -62,6 +62,7 @@ export function materializeVerifiedSapkg01(input: {
       entrypointRelative: manifest.entrypointRelative,
       uiRootRelative: manifest.uiRootRelative,
     },
+    copySecurity: canonicalArtifactSecurityPlatformPolicy.artifactCopy,
     platform: manifest.platform,
     maximumTotalBytes: 4 * 1024 ** 3,
     validateStaging: (root) => {

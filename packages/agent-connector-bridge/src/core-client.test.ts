@@ -8,6 +8,7 @@ import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descrip
 import {
   AgentConnectorCoreClient,
   CoreClientError,
+  defaultCredentialReader,
   defaultConnectorDataDir,
   readConnectorRuntimeDescriptor,
   readWindowsCredentialManagerCredential,
@@ -296,6 +297,100 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         },
       }),
     ).rejects.toMatchObject({ code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE' });
+  });
+
+  it.skipIf(process.platform !== 'win32')('covers the Windows credential, runtime identity and Core rejection boundaries', async () => {
+    expect(defaultCredentialReader()).toBe(readWindowsCredentialManagerCredential);
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    const served = await serveCoreResponses((path) =>
+      path === '/health/live'
+        ? { status: 200, body: JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }) }
+        : { status: 403, body: JSON.stringify({ error: { code: 'TEST_CORE_REJECTED' } }) },
+    );
+    const descriptorPath = join(dataDir, RUNTIME_DESCRIPTOR_FILENAME);
+    const descriptor = {
+      schemaVersion: 2,
+      runtimeId: 'runtime-1',
+      installationId: 'installation-1',
+      bootstrapCredentialAccount: 'bootstrap-account',
+      pid: process.pid,
+      port: served.port,
+      canonicalUrl: `http://127.0.0.1:${served.port}/`,
+      startedAtMs: 1,
+    };
+    writeFileSync(descriptorPath, JSON.stringify(descriptor));
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null })).rejects.toMatchObject({
+      code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING',
+    });
+
+    const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
+    await expect(client.status('codex')).rejects.toMatchObject({ code: 'TEST_CORE_REJECTED' });
+
+    writeFileSync(descriptorPath, JSON.stringify({ ...descriptor, runtimeId: 'foreign-runtime' }));
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) })).rejects.toMatchObject({
+      code: 'CORE_RUNTIME_IDENTITY_MISMATCH',
+    });
+  });
+
+  it.skipIf(process.platform !== 'win32')('reports an unreachable listener and a failed Windows task activation without a fallback owner', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    const listener = createServer();
+    await new Promise<void>((resolveListen) => listener.listen(0, '127.0.0.1', resolveListen));
+    const port = (listener.address() as AddressInfo).port;
+    await new Promise<void>((resolveClose) => listener.close(() => resolveClose()));
+    writeFileSync(
+      join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'stopped-runtime',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://127.0.0.1:${port}/`,
+        startedAtMs: 1,
+      }),
+    );
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) })).rejects.toMatchObject({
+      code: 'CORE_UNREACHABLE',
+    });
+
+    rmSync(join(dataDir, RUNTIME_DESCRIPTOR_FILENAME));
+    await expect(
+      withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          throw new CoreClientError('CORE_UNREACHABLE', 'offline');
+        },
+        {
+          activateExisting: async () => {
+            throw new Error('task scheduler denied activation');
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'CORE_WINDOWS_TASK_START_FAILED' });
+  });
+
+  it.skipIf(process.platform !== 'win32')('bounds the Windows task activation wait when no fresh runtime descriptor appears', async () => {
+    vi.useFakeTimers();
+    try {
+      const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+      directories.push(dataDir);
+      const result = withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'offline');
+        },
+        { activateExisting: async () => true },
+      );
+      const rejection = expect(result).rejects.toMatchObject({ code: 'CORE_UNREACHABLE' });
+      await vi.advanceTimersByTimeAsync(6_200);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps default paths platform-native and refuses activation during uninstall', async () => {

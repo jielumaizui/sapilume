@@ -2,15 +2,15 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { defaultMigrationsDir } from '../composition/paths.js';
-import { canonicalModelDestinationJson, freezeModelDestination } from '../modules/user-control/user-control-contract.js';
-import { READ_MODEL_CLAIM_DUE_SQL, READ_MODEL_FIRST_UNFINISHED_SQL, ReadModelStore } from '../support/read-models/read-model-store.js';
-import { HIVE_VIEWPORT_EDGES_SQL } from '../support/read-models/cognition-hive-read-model.js';
-import { GARDEN_SUMMARY_SQL } from '../support/read-models/garden-summary-read-model.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND, runMigrations, SchemaFamilyError } from '../adapters/sqlite/migrations.js';
 import { DUE_CONNECTOR_INBOX_SQL } from '../adapters/sqlite/source-evidence-sql.js';
-import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND, SchemaFamilyError, runMigrations } from '../adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
+import { canonicalModelDestinationJson, freezeModelDestination } from '../modules/user-control/user-control-contract.js';
+import { HIVE_VIEWPORT_EDGES_SQL } from '../support/read-models/cognition-hive-read-model.js';
+import { GARDEN_SUMMARY_SQL } from '../support/read-models/garden-summary-read-model.js';
+import { READ_MODEL_CLAIM_DUE_SQL, READ_MODEL_FIRST_UNFINISHED_SQL, ReadModelStore } from '../support/read-models/read-model-store.js';
 
 export function createGlobalSchemaTestHarness() {
   const directories: string[] = [];
@@ -71,26 +71,26 @@ export function createGlobalSchemaTestHarness() {
   };
 }
 
+export type { SqliteDatabase } from '../adapters/sqlite/database.js';
 export {
   basename,
   canonicalModelDestinationJson,
   copyFileSync,
   createHash,
-  defaultMigrationsDir,
   DUE_CONNECTOR_INBOX_SQL,
+  defaultMigrationsDir,
   freezeModelDestination,
   GARDEN_SUMMARY_SQL,
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
   HIVE_VIEWPORT_EDGES_SQL,
   join,
-  readFileSync,
   READ_MODEL_CLAIM_DUE_SQL,
   READ_MODEL_FIRST_UNFINISHED_SQL,
   ReadModelStore,
+  readFileSync,
   runMigrations,
   SchemaFamilyError,
   SqliteCognitionRepository,
   writeFileSync,
 };
-export type { SqliteDatabase } from '../adapters/sqlite/database.js';

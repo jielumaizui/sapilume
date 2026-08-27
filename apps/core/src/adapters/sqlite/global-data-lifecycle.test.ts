@@ -596,7 +596,7 @@ describe('global DataLifecycle owner', () => {
       ordinal,
       cognitionId: `preview-cognition-${String(ordinal).padStart(4, '0')}`,
       currentRevisionId: `preview-revision-${String(ordinal).padStart(4, '0')}`,
-      cognitionType: 'WorldClaim',
+      cognitionType: 'WorldClaim' as const,
       statementExcerpt: 'statement',
       action: 'RETRACT' as const,
       provenanceHealth: 'HEALTHY' as const,

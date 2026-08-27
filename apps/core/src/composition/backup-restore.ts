@@ -2,44 +2,44 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
-import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
 import {
   backupInventoryDisagrees,
+  type CurrentSecuritySnapshot,
   captureCurrentSecurityState,
   maxAppliedMigrationVersion,
   readBackupInventory,
   reconcileRestoredDatabase,
   restorableDatabaseStateIssue,
-  type CurrentSecuritySnapshot,
 } from '../adapters/sqlite/backup-restore-support.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import {
-  createManagedDestination,
-  ensureFreeSpace,
-  fsyncDirectory,
-  publishRegularFileNoFollow,
-  regularFileIdentity,
-  unlinkPublishedStagingRegularFileNoFollow,
-  unlinkRegularFileNoFollow,
-  type TargetDestination,
-} from './fs-target-discipline.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
   BACKUP_ARCHIVE_EXTENSION,
   BackupArchiveInvalid,
+  type BackupInventory,
+  type BackupManifest,
   BackupResourceLimitExceeded,
   ensureBackupKey,
   inspectBackupArchive,
   readBackupKey,
   restoreBackupArchiveToFile,
   writeBackupArchive,
-  type BackupInventory,
-  type BackupManifest,
 } from './backup-archive.js';
+import { baselineDatabasePlatformPolicy, type DatabasePlatformPolicy } from './database-platform-policy.js';
+import {
+  createManagedDestination,
+  ensureFreeSpace,
+  fsyncDirectory,
+  publishRegularFileNoFollow,
+  regularFileIdentity,
+  type TargetDestination,
+  unlinkPublishedStagingRegularFileNoFollow,
+  unlinkRegularFileNoFollow,
+} from './fs-target-discipline.js';
 
 export interface BackupRestoreDeps {
   dataDir: string;
@@ -47,10 +47,22 @@ export interface BackupRestoreDeps {
   credentials: SecureCredentialStore;
   migrationsDir: string;
   sqliteBusyTimeoutMs: number;
+  physicalFiles: DatabasePhysicalFiles;
+  databasePolicy?: DatabasePlatformPolicy | undefined;
 }
 
 export interface BackupCreateDeps extends BackupRestoreDeps {
   installationId: string;
+}
+
+export interface BackupSnapshotSecurity {
+  finalizeClosedSnapshot(path: string): void;
+}
+
+export interface DatabasePhysicalFiles {
+  readonly fileSetPaths: (basePath: string) => readonly string[];
+  readonly cleanupDatabaseFileSet: (basePath: string) => void;
+  readonly sweepBackupScratchFiles: (dataDir: string) => void;
 }
 
 export interface BackupCreateResult {
@@ -67,6 +79,11 @@ export interface BackupIoProgress {
   phase: 'SNAPSHOT' | 'ENCRYPT' | 'DECRYPT' | 'VALIDATE' | 'PUBLISH';
   processedBytes: number;
   totalBytes: number | null;
+}
+
+export interface BackupResourceUsage {
+  owner: 'SQLITE_BACKUP_WORKER';
+  residentBytes: number;
 }
 
 export interface BackupRestorePreview {
@@ -212,6 +229,12 @@ export function sweepBackupScratchFiles(dataDir: string): void {
   }
 }
 
+export const baselineDatabasePhysicalFiles: DatabasePhysicalFiles = Object.freeze({
+  fileSetPaths: databaseFileSetPaths,
+  cleanupDatabaseFileSet: removeDatabaseFileSet,
+  sweepBackupScratchFiles,
+});
+
 /**
  * Shared SAPBK02 creation owner for lifecycle consumers. It snapshots the live
  * SQLite connection first, derives the manifest from that immutable snapshot,
@@ -219,6 +242,9 @@ export function sweepBackupScratchFiles(dataDir: string): void {
  */
 export async function createAuthenticatedRollbackBackup(input: {
   readonly liveDatabase: SqliteDatabase;
+  readonly snapshotSecurity: BackupSnapshotSecurity;
+  readonly physicalFiles: DatabasePhysicalFiles;
+  readonly databasePolicy?: DatabasePlatformPolicy | undefined;
   readonly scratchRoot: string;
   readonly snapshotLeaf: string;
   readonly archivePath: string;
@@ -230,32 +256,52 @@ export async function createAuthenticatedRollbackBackup(input: {
     throw new BackupArchiveInvalid('rollback snapshot leaf is invalid');
   }
   const snapshotPath = join(input.scratchRoot, input.snapshotLeaf);
+  const databasePolicy = input.databasePolicy ?? baselineDatabasePlatformPolicy;
+  let cleanupRetainedByDatabase = false;
+  let primaryFailure: unknown = undefined;
+  let failed = false;
+  let validationFailureCleanupClaimed = false;
   try {
-    await input.liveDatabase.backup(snapshotPath);
-    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(snapshotPath, false);
+    await databasePolicy.backupSnapshot({
+      database: input.liveDatabase,
+      destinationPath: snapshotPath,
+      onProgress: undefined,
+      onResourceUsage: undefined,
+    });
+    input.snapshotSecurity.finalizeClosedSnapshot(snapshotPath);
     if (!(await databaseFileIntegrityOk(snapshotPath))) {
       throw new BackupArchiveInvalid('rollback snapshot failed integrity validation');
     }
-    const snapshot = openDatabase(snapshotPath, 5_000);
-    let manifestInput: {
-      readonly createdAtMs: number;
-      readonly installationId: string;
-      readonly schemaVersion: number;
-      readonly inventory: BackupInventory;
-    };
-    try {
-      const issue = restorableDatabaseStateIssue(snapshot, input.installationId);
-      if (issue !== null) throw new BackupArchiveInvalid(issue);
-      manifestInput = {
-        createdAtMs: input.createdAtMs,
-        installationId: input.installationId,
-        schemaVersion: maxAppliedMigrationVersion(snapshot),
-        inventory: readBackupInventory(snapshot),
-      };
-      snapshot.disableWriteAheadLog();
-    } finally {
-      snapshot.close();
-    }
+    const snapshot = databasePolicy.openDatabase(snapshotPath, 5_000);
+    const manifestInput = (() => {
+      let snapshotCloseAttempted = false;
+      try {
+        const issue = restorableDatabaseStateIssue(snapshot, input.installationId);
+        if (issue !== null) throw new BackupArchiveInvalid(issue);
+        const validated = {
+          createdAtMs: input.createdAtMs,
+          installationId: input.installationId,
+          schemaVersion: maxAppliedMigrationVersion(snapshot),
+          inventory: readBackupInventory(snapshot),
+        };
+        snapshot.disableWriteAheadLog();
+        snapshotCloseAttempted = true;
+        snapshot.close();
+        return validated;
+      } catch (primary) {
+        return databasePolicy.rethrowValidationFailure({
+          database: snapshot,
+          primary,
+          closeAttempted: snapshotCloseAttempted,
+          failureCleanups: [
+            () => {
+              validationFailureCleanupClaimed = true;
+              input.physicalFiles.cleanupDatabaseFileSet(snapshotPath);
+            },
+          ],
+        });
+      }
+    })();
     const manifest = await writeBackupArchive({
       key: input.key,
       databasePath: snapshotPath,
@@ -271,8 +317,23 @@ export async function createAuthenticatedRollbackBackup(input: {
       throw new BackupArchiveInvalid('rollback archive changed during authentication');
     }
     return Object.freeze({ manifest });
+  } catch (error) {
+    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error);
+    primaryFailure = error;
+    failed = true;
+    throw error;
   } finally {
-    removeDatabaseFileSet(snapshotPath);
+    if (!cleanupRetainedByDatabase && !validationFailureCleanupClaimed) {
+      if (!failed) {
+        input.physicalFiles.cleanupDatabaseFileSet(snapshotPath);
+      } else {
+        databasePolicy.settleOperation({
+          failed,
+          primary: primaryFailure,
+          cleanups: [() => input.physicalFiles.cleanupDatabaseFileSet(snapshotPath)],
+        });
+      }
+    }
   }
 }
 
@@ -281,8 +342,10 @@ export async function createBackup(
   liveDb: SqliteDatabase,
   destinationPath?: string,
   onProgress?: (progress: BackupIoProgress) => void,
+  onResourceUsage?: (usage: BackupResourceUsage) => void,
 ): Promise<BackupCreateResult> {
   const destination = createDestination(deps.dataDir, destinationPath);
+  const databasePolicy = deps.databasePolicy ?? baselineDatabasePlatformPolicy;
   const dbBytes = statSync(deps.dbPath).size;
   const required = dbBytes * 2 + 1024 * 1024 * 1024;
   ensureBackupFreeSpace(deps.dataDir, required);
@@ -290,19 +353,36 @@ export async function createBackup(
   const snapshotPath = join(deps.dataDir, `.sapilume-snapshot-${randomUUID()}.db`);
   const archiveTemporary = join(destination.parent.path, `.sapilume-backup-${randomUUID()}.tmp`);
   let published = false;
+  let cleanupRetainedByDatabase = false;
+  let primaryFailure: unknown = undefined;
+  let failed = false;
+  let validationFailureCleanupClaimed = false;
+  const cleanupSnapshot = (): void => deps.physicalFiles.cleanupDatabaseFileSet(snapshotPath);
+  const cleanupUnpublishedArchive = (): void => {
+    if (published || !existsSync(archiveTemporary)) return;
+    const temporary = regularFileIdentity(archiveTemporary, backupInvalid, { ownerOnly: true });
+    unlinkRegularFileNoFollow(archiveTemporary, temporary, backupInvalid);
+  };
   try {
     const pageSize = liveDb.pragmaValue<number>('page_size');
-    await liveDb.backup(snapshotPath, ({ totalPages, remainingPages }) => {
+    const observeProgress = ({ totalPages, remainingPages }: { totalPages: number; remainingPages: number }): void => {
       onProgress?.({
         phase: 'SNAPSHOT',
         processedBytes: (totalPages - remainingPages) * pageSize,
         totalBytes: totalPages * pageSize,
       });
+    };
+    await databasePolicy.backupSnapshot({
+      database: liveDb,
+      destinationPath: snapshotPath,
+      onProgress: observeProgress,
+      onResourceUsage: (residentBytes) => onResourceUsage?.({ owner: 'SQLITE_BACKUP_WORKER', residentBytes }),
     });
     onProgress?.({ phase: 'VALIDATE', processedBytes: 0, totalBytes: statSync(snapshotPath).size });
-    const snapshot = openDatabase(snapshotPath, deps.sqliteBusyTimeoutMs);
-    let inventory: BackupInventory;
-    let schemaVersion: number;
+    const snapshot = databasePolicy.openDatabase(snapshotPath, deps.sqliteBusyTimeoutMs);
+    let snapshotCloseAttempted = false;
+    let inventory!: BackupInventory;
+    let schemaVersion!: number;
     try {
       if (!(await databaseFileIntegrityOk(snapshotPath))) {
         throw new BackupArchiveInvalid('snapshot failed integrity validation');
@@ -311,8 +391,21 @@ export async function createBackup(
       if (issue !== null) throw new BackupArchiveInvalid(issue);
       inventory = readBackupInventory(snapshot);
       schemaVersion = maxAppliedMigrationVersion(snapshot);
-    } finally {
+      snapshotCloseAttempted = true;
       snapshot.close();
+    } catch (primary) {
+      databasePolicy.rethrowValidationFailure({
+        database: snapshot,
+        primary,
+        closeAttempted: snapshotCloseAttempted,
+        failureCleanups: [
+          () => {
+            validationFailureCleanupClaimed = true;
+            cleanupSnapshot();
+          },
+          cleanupUnpublishedArchive,
+        ],
+      });
     }
     const createdAtMs = Date.now();
     const key = await ensureBackupKey(deps.credentials);
@@ -339,11 +432,17 @@ export async function createBackup(
     fsyncDirectory(destination.parent.path);
     if (destination.managed) pruneManagedBackups(deps.dataDir);
     return { path: destination.path, createdAtMs, sizeBytes: publishedFile.size };
+  } catch (error) {
+    cleanupRetainedByDatabase = databasePolicy.backupCleanupRetained(error);
+    primaryFailure = error;
+    failed = true;
+    throw error;
   } finally {
-    removeDatabaseFileSet(snapshotPath);
-    if (!published && existsSync(archiveTemporary)) {
-      const temporary = regularFileIdentity(archiveTemporary, backupInvalid, { ownerOnly: true });
-      unlinkRegularFileNoFollow(archiveTemporary, temporary, backupInvalid);
+    if (!validationFailureCleanupClaimed) {
+      const cleanups: Array<() => void> = [];
+      if (!cleanupRetainedByDatabase) cleanups.push(cleanupSnapshot);
+      if (!published) cleanups.push(cleanupUnpublishedArchive);
+      databasePolicy.settleOperation({ failed, primary: primaryFailure, cleanups });
     }
   }
 }
@@ -354,9 +453,11 @@ export async function stageRestoredDatabase(
   onProgress?: (progress: BackupIoProgress) => void,
 ): Promise<StagedRestore> {
   const source = restoreSource(deps.dbPath, requestedPath);
+  const databasePolicy = deps.databasePolicy ?? baselineDatabasePlatformPolicy;
   const archiveBytes = statSync(source).size;
   ensureBackupFreeSpace(deps.dataDir, archiveBytes * 2 + 1024 * 1024 * 1024);
   const stagingPath = join(deps.dataDir, `.sapilume-restore-${randomUUID()}.db`);
+  let validationFailureCleanupClaimed = false;
   try {
     const key = await readBackupKey(deps.credentials);
     const manifest = await restoreBackupArchiveToFile({
@@ -367,7 +468,7 @@ export async function stageRestoredDatabase(
       onProgress: (processedBytes, totalBytes) => onProgress?.({ phase: 'DECRYPT', processedBytes, totalBytes }),
     });
     onProgress?.({ phase: 'VALIDATE', processedBytes: 0, totalBytes: statSync(stagingPath).size });
-    const stagingDb = openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
+    const stagingDb = databasePolicy.openDatabase(stagingPath, deps.sqliteBusyTimeoutMs);
     try {
       runMigrations(stagingDb, deps.migrationsDir);
       if (backupInventoryDisagrees(stagingDb, manifest.inventory)) {
@@ -379,12 +480,26 @@ export async function stageRestoredDatabase(
       const issue = restorableDatabaseStateIssue(stagingDb, manifest.installationId);
       if (issue !== null) throw new BackupArchiveInvalid(issue);
       return { stagingPath, stagingDb, preview: previewOf(manifest) };
-    } catch (error) {
-      stagingDb.close();
-      throw error;
+    } catch (primary) {
+      return databasePolicy.rethrowValidationFailure({
+        database: stagingDb,
+        primary,
+        closeAttempted: false,
+        failureCleanups: [
+          () => {
+            validationFailureCleanupClaimed = true;
+            deps.physicalFiles.cleanupDatabaseFileSet(stagingPath);
+          },
+        ],
+      });
     }
   } catch (error) {
-    removeDatabaseFileSet(stagingPath);
+    if (validationFailureCleanupClaimed) throw error;
+    databasePolicy.settleOperation({
+      failed: true,
+      primary: error,
+      cleanups: [() => deps.physicalFiles.cleanupDatabaseFileSet(stagingPath)],
+    });
     throw error;
   }
 }

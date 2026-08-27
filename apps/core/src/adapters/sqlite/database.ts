@@ -21,16 +21,75 @@ function loadVectorExtension(driver: Database.Database): void {
   }
 }
 
-function backupPageBatch(pageSizeBytes: number): number {
-  if (!Number.isSafeInteger(pageSizeBytes) || pageSizeBytes <= 0) {
+export function initializeSqliteWriterDriver(driver: Database.Database, busyTimeoutMs: number): void {
+  driver.pragma('foreign_keys = ON');
+  driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+  // The one Core writer alternates bounded FTS and read-model transactions.
+  // SQLite's tiny default page cache repeatedly evicts those two working
+  // sets; keep a fixed memory-bounded cache instead of moving the work into
+  // another connection or weakening the maintenance responsiveness gates.
+  driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
+  loadVectorExtension(driver);
+}
+
+export function initializeSqliteReadonlyDriver(driver: Database.Database, busyTimeoutMs: number): void {
+  loadVectorExtension(driver);
+  driver.pragma('foreign_keys = ON');
+  driver.pragma('query_only = ON');
+  driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+}
+
+export function backupPageBatch(pageSizeBytes: number, copyBatchBytes: number): number {
+  if (!Number.isSafeInteger(pageSizeBytes) || pageSizeBytes <= 0 || !Number.isSafeInteger(copyBatchBytes) || copyBatchBytes <= 0) {
     throw new Error('SQLITE_PAGE_SIZE_INVALID');
   }
-  return Math.max(1, Math.min(0x7fffffff, Math.floor(BACKUP_COPY_BATCH_BYTES / pageSizeBytes)));
+  return Math.max(1, Math.min(0x7fffffff, Math.floor(copyBatchBytes / pageSizeBytes)));
+}
+
+export interface TransientScratchDatabaseInput {
+  readonly filePath: string;
+  readonly busyTimeoutMs: number;
+  readonly maximumBytes: number;
+}
+
+export function validateTransientScratchDatabaseInput(input: TransientScratchDatabaseInput): void {
+  if (
+    !Number.isSafeInteger(input.busyTimeoutMs) ||
+    input.busyTimeoutMs < 0 ||
+    !Number.isSafeInteger(input.maximumBytes) ||
+    input.maximumBytes < 4 * 1024 ||
+    input.maximumBytes % (4 * 1024) !== 0
+  )
+    throw new Error('SQLITE_TRANSIENT_SCRATCH_LIMIT_INVALID');
+}
+
+export function initializeTransientScratchDatabaseDriver(driver: Database.Database, input: TransientScratchDatabaseInput): void {
+  if (driver.pragma('page_count', { simple: true }) !== 0) {
+    throw new Error('SQLITE_TRANSIENT_SCRATCH_NOT_EMPTY');
+  }
+  driver.pragma('foreign_keys = ON');
+  driver.pragma(`busy_timeout = ${input.busyTimeoutMs}`);
+  driver.pragma('journal_mode = MEMORY');
+  driver.pragma('temp_store = MEMORY');
+  driver.pragma('cache_size = -8192');
+  // The caller reserves an empty operation file. Fix the page geometry and
+  // hard cap before it can receive any derived relationship data.
+  driver.pragma('page_size = 4096');
+  driver.pragma(`max_page_count = ${input.maximumBytes / (4 * 1024)}`);
 }
 
 export interface SqliteRunResult {
   changes: number;
   lastInsertRowid: number | bigint;
+}
+
+/** Shared snapshot operation shape; host-specific resource observation remains optional. */
+export interface SqliteSnapshotBackupPort {
+  backup(
+    filePath: string,
+    onProgress?: (progress: { totalPages: number; remainingPages: number }) => void,
+    onResourceUsage?: (residentBytes: number) => void,
+  ): Promise<void>;
 }
 
 /**
@@ -41,7 +100,7 @@ export interface SqliteRunResult {
 export class SqliteDatabase {
   private readonly statements = new Map<string, Database.Statement<SqliteValue[], unknown>>();
 
-  constructor(private readonly driver: Database.Database) {}
+  constructor(protected readonly driver: Database.Database) {}
 
   get isOpen(): boolean {
     return this.driver.open;
@@ -81,7 +140,7 @@ export class SqliteDatabase {
   }
 
   iterate<T>(sql: string, ...parameters: SqliteValue[]): IterableIterator<T> {
-    return this.driver.prepare(sql).iterate(...parameters) as IterableIterator<T>;
+    return this.iteratorStatement(sql).iterate(...parameters) as IterableIterator<T>;
   }
 
   transaction<T>(operation: () => T): T {
@@ -129,7 +188,7 @@ export class SqliteDatabase {
   }
 
   async backup(filePath: string, onProgress?: (progress: { totalPages: number; remainingPages: number }) => void): Promise<void> {
-    const pagesPerStep = backupPageBatch(this.pragmaValue<number>('page_size'));
+    const pagesPerStep = backupPageBatch(this.pragmaValue<number>('page_size'), BACKUP_COPY_BATCH_BYTES);
     await this.driver.backup(
       filePath,
       onProgress === undefined
@@ -158,7 +217,7 @@ export class SqliteDatabase {
    * Iterators deliberately stay outside it because a caller may keep an
    * iterator busy while another query runs.
    */
-  private statement(sql: string): Database.Statement<SqliteValue[], unknown> {
+  protected statement(sql: string): Database.Statement<SqliteValue[], unknown> {
     const cached = this.statements.get(sql);
     if (cached !== undefined) {
       this.statements.delete(sql);
@@ -173,6 +232,11 @@ export class SqliteDatabase {
     this.statements.set(sql, statement);
     return statement;
   }
+
+  /** One-off iterator preparation remains outside the bounded reusable-statement cache. */
+  protected iteratorStatement(sql: string): Database.Statement<SqliteValue[], unknown> {
+    return this.driver.prepare<SqliteValue[], unknown>(sql);
+  }
 }
 
 /**
@@ -183,14 +247,7 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
   mkdirSync(dirname(filePath), { recursive: true });
   const driver = new Database(filePath);
   try {
-    driver.pragma('foreign_keys = ON');
-    driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
-    // The one Core writer alternates bounded FTS and read-model transactions.
-    // SQLite's tiny default page cache repeatedly evicts those two working
-    // sets; keep a fixed memory-bounded cache instead of moving the work into
-    // another connection or weakening the maintenance responsiveness gates.
-    driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
-    loadVectorExtension(driver);
+    initializeSqliteWriterDriver(driver, busyTimeoutMs);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();
@@ -202,10 +259,7 @@ export function openDatabase(filePath: string, busyTimeoutMs: number): SqliteDat
 export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): SqliteDatabase {
   const driver = new Database(filePath, { readonly: true, fileMustExist: true });
   try {
-    loadVectorExtension(driver);
-    driver.pragma('foreign_keys = ON');
-    driver.pragma('query_only = ON');
-    driver.pragma(`busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+    initializeSqliteReadonlyDriver(driver, busyTimeoutMs);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();
@@ -218,33 +272,11 @@ export function openReadonlyDatabase(filePath: string, busyTimeoutMs: number): S
  * index. It intentionally has no migrations, vector extension, WAL sidecars
  * or product-schema ownership; callers must close it before scratch cleanup.
  */
-export function openTransientScratchDatabase(input: {
-  readonly filePath: string;
-  readonly busyTimeoutMs: number;
-  readonly maximumBytes: number;
-}): SqliteDatabase {
-  if (
-    !Number.isSafeInteger(input.busyTimeoutMs) ||
-    input.busyTimeoutMs < 0 ||
-    !Number.isSafeInteger(input.maximumBytes) ||
-    input.maximumBytes < 4 * 1024 ||
-    input.maximumBytes % (4 * 1024) !== 0
-  )
-    throw new Error('SQLITE_TRANSIENT_SCRATCH_LIMIT_INVALID');
+export function openTransientScratchDatabase(input: TransientScratchDatabaseInput): SqliteDatabase {
+  validateTransientScratchDatabaseInput(input);
   const driver = new Database(input.filePath, { fileMustExist: true });
   try {
-    if (driver.pragma('page_count', { simple: true }) !== 0) {
-      throw new Error('SQLITE_TRANSIENT_SCRATCH_NOT_EMPTY');
-    }
-    driver.pragma('foreign_keys = ON');
-    driver.pragma(`busy_timeout = ${input.busyTimeoutMs}`);
-    driver.pragma('journal_mode = MEMORY');
-    driver.pragma('temp_store = MEMORY');
-    driver.pragma('cache_size = -8192');
-    // The caller reserves an empty operation file. Fix the page geometry and
-    // hard cap before it can receive any derived relationship data.
-    driver.pragma('page_size = 4096');
-    driver.pragma(`max_page_count = ${input.maximumBytes / (4 * 1024)}`);
+    initializeTransientScratchDatabaseDriver(driver, input);
     return new SqliteDatabase(driver);
   } catch (error) {
     driver.close();

@@ -1,32 +1,52 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
+import { openDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqlitePortableRestoreOperationRepository } from '../adapters/sqlite/portable-restore-operation-repository.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
-import { defaultMigrationsDir, runMigrations } from './global-schema-test-support.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
-import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
-import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { dataGenerationDatabasePath, prepareDataGenerationRoot } from '../composition/data-generation-materializer.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
-import { InstallationLifecyclePayloadSchema, type ActivePair } from '../composition/installation-lifecycle-contract.js';
+import { type ActivePair, InstallationLifecyclePayloadSchema } from '../composition/installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from '../composition/installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from '../composition/installation-lifecycle-store.js';
 import { nativeLockDurability } from '../composition/native-lock-durability.js';
+import type { PortableArchiveCryptoPolicy } from '../composition/portable-archive-format.js';
 import { PortableArchiveRestoreCoordinator } from '../composition/portable-archive-restore.js';
+import { baselineReadModelPublication, type ReadModelPublicationStrategy } from '../composition/read-model-publication.js';
 import { WebSessionBootstrap } from '../composition/web-session-bootstrap.js';
 import type { WebSessions } from '../composition/web-sessions.js';
+import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
+import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import { defaultMigrationsDir, runMigrations } from './global-schema-test-support.js';
 import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
 
 export interface PortableRestoreFixtureOptions {
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy;
   readonly restoreEpoch?: number;
   readonly serviceRef?: (installationRoot: string) => NonNullable<ReturnType<typeof lifecyclePayloadFixture>['coordinatorPayload']['serviceRef']>;
+  readonly readModelPublication?: ReadModelPublicationStrategy;
 }
 
 /** Root identities are verified against the host platform; keep the durable stamp host-derived. */
 const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
+
+let schemaTemplate: Buffer | undefined;
+
+function openFixtureDatabase(path: string) {
+  if (schemaTemplate === undefined) {
+    const database = openDatabase(path, 5_000);
+    runMigrations(database, defaultMigrationsDir);
+    database.disableWriteAheadLog();
+    database.close();
+    schemaTemplate = readFileSync(path);
+  } else {
+    writeFileSync(path, schemaTemplate, { mode: 0o600 });
+  }
+  const database = openDatabase(path, 5_000);
+  runMigrations(database, defaultMigrationsDir);
+  return database;
+}
 
 /**
  * Windows maps owner-only POSIX modes onto the read-only attribute and sealed
@@ -93,8 +113,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
   const lifecycleStore = new InstallationLifecycleStore(storePath);
   lifecycleStore.create(payload, baton);
 
-  const database = openDatabase(dataGenerationDatabasePath(pair.dataDir), 5_000);
-  runMigrations(database, defaultMigrationsDir);
+  const database = openFixtureDatabase(dataGenerationDatabasePath(pair.dataDir));
   const userId = '10000000-0000-4000-8000-000000000001';
   database.run('INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms) VALUES (?, NULL, ?, 1, 1)', userId, 'bookmark');
   const installations = new SqliteInstallationRepository(database);
@@ -129,6 +148,8 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
     scheduleGracefulExit: () => {
       gracefulExit = true;
     },
+    cryptoPolicy: options.cryptoPolicy,
+    readModelPublication: options.readModelPublication ?? baselineReadModelPublication,
   };
   const makeCoordinator = (overrides: { readonly operations?: PortableRestoreOperationStore; readonly sessions?: WebSessions } = {}) =>
     new PortableArchiveRestoreCoordinator({ ...dependencies, ...overrides });

@@ -16,6 +16,20 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 `,
   'utf16le',
 ).toString('base64');
+const WINDOWS_EXACT_CLI_SCRIPT = Buffer.from(
+  `
+$ErrorActionPreference = 'Stop'
+$commandPath = [string](ConvertFrom-Json $env:SAPILUME_AGENT_CLI_COMMAND_JSON)
+$commandArguments = @((ConvertFrom-Json $env:SAPILUME_AGENT_CLI_ARGS_JSON))
+if (-not (Test-Path -LiteralPath $commandPath -PathType Leaf)) {
+  [Console]::Error.WriteLine('${WINDOWS_CLI_NOT_FOUND}')
+  exit 127
+}
+& $commandPath @commandArguments
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+`,
+  'utf16le',
+).toString('base64');
 
 export interface CliProcessInvocation {
   readonly executable: string;
@@ -42,11 +56,20 @@ export function cliProcessInvocation(input: {
   // which starves the wrapper of the inspect JSON on any test-runner host.
   const childEnvironment = { ...input.environment };
   for (const key of Object.keys(childEnvironment)) {
-    if (key === 'VITEST' || key.startsWith('VITEST_')) delete childEnvironment[key];
+    const normalized = key.toUpperCase();
+    if (normalized === 'VITEST' || normalized.startsWith('VITEST_')) delete childEnvironment[key];
   }
   return {
     executable: win32.join(input.systemRoot ?? process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_CLI_SCRIPT],
+    args: [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      win32.isAbsolute(input.executable) ? WINDOWS_EXACT_CLI_SCRIPT : WINDOWS_CLI_SCRIPT,
+    ],
     env: {
       ...childEnvironment,
       SAPILUME_AGENT_CLI_COMMAND_JSON: JSON.stringify(input.executable),

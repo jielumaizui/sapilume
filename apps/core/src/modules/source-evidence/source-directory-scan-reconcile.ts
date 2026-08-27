@@ -331,6 +331,7 @@ export async function runDirectoryReconcile(
       ino: plan.file.ino,
       byteLength: plan.file.byteLength,
       mtimeNs: plan.file.mtimeNs,
+      ctimeNs: plan.file.ctimeNs,
       deadlineAtMs: operation.deadlineAtMs,
       signal,
     });

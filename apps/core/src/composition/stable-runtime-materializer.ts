@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { materializeArtifactRoot, type ArtifactMaterializerFile, type MaterializedArtifactRoot } from './artifact-materializer.js';
+import { type ArtifactMaterializerFile, type MaterializedArtifactRoot, materializeArtifactRoot } from './artifact-materializer.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { parseArtifactPathV1 } from './fs-target-discipline.js';
 import { inspectMacosRuntimeDependencies } from './runtime-dependency-inspector.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
@@ -58,6 +59,7 @@ export function materializeStableRuntime(input: {
       arch: input.arch,
       entrypointRelative: contract.entrypointRelative,
     },
+    copySecurity: canonicalArtifactSecurityPlatformPolicy.artifactCopy,
     platform: input.platform,
     acceptExisting: true,
     validateStaging: (root) =>

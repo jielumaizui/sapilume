@@ -3,6 +3,7 @@ import type { RequestOptions } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { hasAgentProvider, type AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
+import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
 export interface TestHttpResult {
   readonly status: number;
@@ -18,69 +19,8 @@ interface LoopbackHttpInput {
   readonly body?: string;
 }
 
-export const NOT_DETECTED_PROBE = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
-
-export const PLUGIN_NOT_INSTALLED_PROBE = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
-
-export const CLINE_NOT_DETECTED_PROBE = {
-  probeCline: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
-};
-
-export const CLINE_PLUGIN_NOT_INSTALLED_PROBE = {
-  probeClinePlugin: () =>
-    Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
-
-export const OPENCLAW_NOT_DETECTED_PROBE = {
-  probeOpenClaw: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
-};
-
-export const OPENCLAW_PLUGIN_NOT_INSTALLED_PROBE = {
-  probeOpenClawPlugin: () =>
-    Promise.resolve({
-      configured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
+export const NOT_DETECTED_PROBE = ISOLATED_AGENT_PROBES.codexProbe;
+export const PLUGIN_NOT_INSTALLED_PROBE = ISOLATED_AGENT_PROBES.codexPluginProbe;
 
 export function requireAgentProvider(agents: readonly AgentListEntry[], agentType: string) {
   const entry = agents.find((agent) => agent.agentType === agentType);

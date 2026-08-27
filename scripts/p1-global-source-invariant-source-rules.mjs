@@ -1,11 +1,17 @@
 export function analyzePerformanceAndOfficeRules(sources) {
   const {
     sourceRunner,
+    sourcePerformanceRunner,
     sourcePerformance,
     fileCommit,
     officeFormats,
     officePool,
+    officeWindowsPool,
+    officeComposition,
     officeSandbox,
+    officeWindowsSandbox,
+    officeWindowsLauncher,
+    officeWindowsProfile,
     officeProtocol,
     officeParsers,
     officeContract,
@@ -19,12 +25,49 @@ export function analyzePerformanceAndOfficeRules(sources) {
     parseLibraryOutsideWorker,
     sourceProduction,
   } = sources;
+  const concurrentStagingCleanup = new RegExp(
+    [
+      String.raw`Promise\.all\(\[`,
+      String.raw`rm\(paths\.inputPath, \{ force: true \}\), `,
+      String.raw`rm\(paths\.outputPath, \{ force: true \}\), `,
+      String.raw`rm\(paths\.locatorPath, \{ force: true \}\)\]\)`,
+    ].join(''),
+  );
+  const baselineCascadeConfirmBudget = new RegExp(
+    [
+      String.raw`BASELINE_SOURCE_PERFORMANCE_BUDGETS[\s\S]{0,1600}cascadeConfirm:\s*\{\s*`,
+      String.raw`p95:\s*1_300,\s*p99:\s*1_600,\s*max:\s*1_800,[^\n]*lag:\s*800,\s*response:\s*64 \* 1024`,
+    ].join(''),
+  );
+  const sourceBudgetFragments = [
+    'import: { p95: 1_500, p99: 2_000, max: 2_500, rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024 }',
+    'exactIndex: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
+    'sources: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
+    'joint: { p95: 60_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 }',
+    'quote: { p95: 100, p99: 200, max: 350, rss: 64 * 1024 * 1024, lag: 25, response: 16 * 1024 }',
+    'cascadePreview: { p95: 1_500, p99: 2_500, max: 3_000, rss: 256 * 1024 * 1024, lag: 75, response: 256 * 1024 }',
+    'cascadeConfirm: { p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024 }',
+    'cascadeSafety: { candidateOverflowMaxMs: 500, receiptOverflowMaxMs: 500, previewPageMaxBytes: 256 * 1024, rejectionMaxBytes: 64 * 1024 }',
+    'import: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.import, lag: 150 }',
+    'exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_000 }',
+    'sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_000 }',
+    'joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_000 }',
+    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, rss: 80 * 1024 * 1024, lag: 35 }',
+    'cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 }',
+    'cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 }',
+    'cascadeSafety: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeSafety, candidateOverflowMaxMs: 600 }',
+  ];
   return {
     runnerCases:
-      /SAPILUME_SOURCE_PERFORMANCE_CASE=source\b/.test(sourceRunner) &&
-      /SAPILUME_SOURCE_PERFORMANCE_CASE=cascade\b/.test(sourceRunner) &&
-      (sourceRunner.match(/performance\/p1-global-source\.test\.ts/g)?.length ?? 0) === 2,
-    runnerTitleFilter: /(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(sourceRunner),
+      sourceRunner === 'pnpm build && node scripts/run-p1-global-source-performance.mjs' &&
+      /for \(const performanceCase of \['source', 'cascade'\]\)/.test(sourcePerformanceRunner) &&
+      (sourcePerformanceRunner.match(/performance\/p1-global-source\.test\.ts/g)?.length ?? 0) === 1 &&
+      /env: \{ \.\.\.process\.env, SAPILUME_SOURCE_PERFORMANCE_CASE: performanceCase \}/.test(sourcePerformanceRunner) &&
+      /let exitCode = 0;/.test(sourcePerformanceRunner) &&
+      /if \(result\.status !== 0\) exitCode = result\.status \?\? 1;/.test(sourcePerformanceRunner) &&
+      /\}\s*process\.exitCode = exitCode;/.test(sourcePerformanceRunner) &&
+      !/process\.exit\(/.test(sourcePerformanceRunner),
+    runnerTitleFilter: /(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${sourceRunner}\n${sourcePerformanceRunner}`),
     executableCases:
       /it\.runIf\([^\n]*'source'\)/.test(sourcePerformance) &&
       /it\.runIf\([^\n]*'cascade'\)/.test(sourcePerformance) &&
@@ -39,10 +82,31 @@ export function analyzePerformanceAndOfficeRules(sources) {
       /measureConcurrentHttp\([\s\S]{0,300}\b32\b/.test(sourcePerformance),
     mutationProof: /DELETE FROM se_exact_quote_index/.test(sourcePerformance) && /DROP INDEX cg_revision_evidence_source_basis/.test(sourcePerformance),
     cascadeConfirmGate:
-      /expectLatency\('10k cascade confirm \(production HTTP\)'/.test(sourcePerformance) &&
-      /p95:\s*1_300,\s*p99:\s*1_600,\s*max:\s*1_800/.test(sourcePerformance) &&
-      /lag:\s*800,\s*response:\s*64 \* 1024/.test(sourcePerformance) &&
+      baselineCascadeConfirmBudget.test(sourcePerformance) &&
+      /WINDOWS_SOURCE_PERFORMANCE_BUDGETS[\s\S]{0,1000}cascadeConfirm:\s*\{[^\n]*p95:\s*2_500,\s*p99:\s*2_600,\s*max:\s*2_800,\s*lag:\s*1_600/.test(
+        sourcePerformance,
+      ) &&
+      /process\.platform === 'win32' \? WINDOWS_SOURCE_PERFORMANCE_BUDGETS : BASELINE_SOURCE_PERFORMANCE_BUDGETS/.test(sourcePerformance) &&
+      /expectLatency\('10k cascade confirm \(production HTTP\)', confirmMetrics, SOURCE_PERFORMANCE_BUDGETS\.cascadeConfirm\)/.test(sourcePerformance) &&
+      /SOURCE_PERFORMANCE_BUDGET_RATIONALE/.test(sourcePerformance) &&
       !/reportLatency\('10k cascade confirm/.test(sourcePerformance),
+    platformBudgetGate:
+      sourceBudgetFragments.every((fragment) => sourcePerformance.includes(fragment)) &&
+      /P1 global Source performance budgets:/.test(sourcePerformance) &&
+      /platform: process\.platform/.test(sourcePerformance) &&
+      /arch: process\.arch/.test(sourcePerformance),
+    completeMetricEvidence:
+      /maxBindMs/.test(sourcePerformance) &&
+      /expect\.soft\(result\.maxBindMs/.test(sourcePerformance) &&
+      /expect\.soft\(coldImportMetrics\.maxHealthLatencyMs/.test(sourcePerformance) &&
+      /expect\.soft\(hotImportMetrics\.maxHealthLatencyMs/.test(sourcePerformance) &&
+      /expect\.soft\(percentile\(gardenSamples/.test(sourcePerformance) &&
+      /Source cascade safety metrics:/.test(sourcePerformance) &&
+      /SOURCE_PERFORMANCE_BUDGETS\.cascadeSafety\.candidateOverflowMaxMs/.test(sourcePerformance) &&
+      /SOURCE_PERFORMANCE_BUDGETS\.cascadeSafety\.receiptOverflowMaxMs/.test(sourcePerformance) &&
+      /SOURCE_PERFORMANCE_BUDGETS\.cascadeSafety\.previewPageMaxBytes/.test(sourcePerformance) &&
+      /SOURCE_PERFORMANCE_BUDGETS\.cascadeSafety\.rejectionMaxBytes/.test(sourcePerformance) &&
+      !/expect(?:\.soft)?\(core\.bindMs/.test(sourcePerformance),
     byteOwner:
       !/\bcanonicalText\b/.test(sourceProduction) &&
       /const canonical = input\.canonicalBytes;/.test(fileCommit) &&
@@ -85,7 +149,23 @@ export function analyzePerformanceAndOfficeRules(sources) {
         /from 'linkedom'/.test(officeParsers) &&
         /pdfjs-dist\/legacy\/build\/pdf\.mjs/.test(officeParsers),
       workerCapabilityStructure:
+        /createOfficeParseWorkerPool\(deps\.requestedDataDir\)/.test(coreStack) &&
+        /if \(process\.platform !== 'win32'\) return new OfficeParseWorkerPool\(\{ tempDir: join\(dataDir, 'office-parse-staging'\) \}\);/.test(
+          officeComposition,
+        ) &&
+        /return new WindowsOfficeParseWorkerPool\(\{/.test(officeComposition) &&
+        /sandbox: \{/.test(officeComposition) &&
+        /secureNativeFiles\.createWindowsOfficeSandboxProfile/.test(officeComposition) &&
+        /secureNativeFiles\.assertWindowsOfficeSandboxWorkspace/.test(officeComposition) &&
+        /secureNativeFiles\.pinWindowsOfficeSandboxProcess/.test(officeComposition) &&
+        /secureNativeFiles\.settleWindowsOfficeSandboxProcess/.test(officeComposition) &&
+        /secureNativeFiles\.terminateWindowsOfficeSandboxProcess/.test(officeComposition) &&
+        /secureNativeFiles\.deleteWindowsOfficeSandboxProfile/.test(officeComposition) &&
         /officeWorkerLaunch\(this\.entryPath, stagingDir/.test(officePool) &&
+        !/win32|WindowsOffice|windows-office|secure-native/.test(officePool) &&
+        /windowsOfficeWorkerLaunch\(\{/.test(officeWindowsPool) &&
+        /launcherPath: this\.options\.sandbox\.launcherPath/.test(officeWindowsPool) &&
+        /profileName: this\.artifactOwner\.active!\.profileName/.test(officeWindowsPool) &&
         /'--permission'/.test(officeSandbox) &&
         /macosProfile/.test(officeSandbox) &&
         /\/usr\/bin\/sandbox-exec/.test(officeSandbox) &&
@@ -93,20 +173,61 @@ export function analyzePerformanceAndOfficeRules(sources) {
         /--allow-fs-read=/.test(officeSandbox) &&
         /--allow-fs-write=/.test(officeSandbox) &&
         /SAPILUME_OFFICE_STAGING_DIR/.test(officeSandbox) &&
-        !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox),
+        !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeSandbox) &&
+        /execPath: input\.launcherPath/.test(officeWindowsSandbox) &&
+        /execArgv: \[input\.profileName, input\.stagingDir, input\.nodePath, \.\.\.permissions\]/.test(officeWindowsSandbox) &&
+        /'--preserve-symlinks'/.test(officeWindowsSandbox) &&
+        /'--preserve-symlinks-main'/.test(officeWindowsSandbox) &&
+        /'--permission'/.test(officeWindowsSandbox) &&
+        !/--allow-(?:net|addons|ffi|child-process|worker|wasi)/.test(officeWindowsSandbox) &&
+        /PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES/.test(officeWindowsLauncher) &&
+        /PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT/.test(officeWindowsLauncher) &&
+        /TokenIsLessPrivilegedAppContainer/.test(officeWindowsLauncher) &&
+        /exact_app_container_sid/.test(officeWindowsLauncher) &&
+        /exact_capabilities/.test(officeWindowsLauncher) &&
+        /S-1-15-2-1/.test(officeWindowsLauncher) &&
+        /S-1-15-2-2/.test(officeWindowsLauncher) &&
+        /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/.test(officeWindowsLauncher) &&
+        /registryRead/.test(officeWindowsLauncher) &&
+        /lpacCom/.test(officeWindowsLauncher) &&
+        !/(?:internetClient|internetClientServer|privateNetworkClientServer)/.test(officeWindowsLauncher) &&
+        /CreateAppContainerProfile/.test(officeWindowsProfile) &&
+        /WINDOWS_OFFICE_SANDBOX_PROFILE_EXISTS/.test(officeWindowsProfile),
       boundedStaging:
         /flag: 'wx'/.test(officePool) &&
-        /rm\(paths\.inputPath/.test(officePool) &&
-        /OFFICE_CANONICAL_MAX_BYTES/.test(officePool) &&
+        concurrentStagingCleanup.test(officePool) &&
+        /const canonical = await readFile\(paths\.outputPath\)/.test(officePool) &&
+        /canonical\.byteLength > OFFICE_CANONICAL_MAX_BYTES/.test(officePool) &&
+        /const locatorBytes = await readFile\(paths\.locatorPath\)/.test(officePool) &&
+        /lines\.length > OFFICE_LOCATOR_MAX_COUNT/.test(officePool) &&
+        !/readUtf8RegularFileNoFollow|process\.platform/.test(officePool) &&
+        /flag: 'wx'/.test(officeWindowsPool) &&
+        concurrentStagingCleanup.test(officeWindowsPool) &&
+        /readUtf8RegularFileNoFollow\(paths\.outputPath, OFFICE_CANONICAL_MAX_BYTES\)/.test(officeWindowsPool) &&
+        /readUtf8RegularFileNoFollow\(paths\.locatorPath, OFFICE_LOCATOR_MAX_BYTES\)/.test(officeWindowsPool) &&
+        /OFFICE_LOCATOR_MAX_BYTES = 64 \* 1024 \* 1024/.test(officeProtocol) &&
         /inputSha256/.test(officeProtocol) &&
         !/originalBytes\b/.test(officeProtocol),
       deadlineBreakerAndMemory:
         /OFFICE_WORKER_DEADLINE_MS = 30_000/.test(officeProtocol) &&
+        /private static readonly SIGKILL_GRACE_MS = 100/.test(officePool) &&
         /SIGTERM/.test(officePool) &&
         /SIGKILL/.test(officePool) &&
         /replenishmentBlocked/.test(officePool) &&
+        !/startupTimedOut|waitForWindowsOfficeChildClose|closeDeadlineMs|process\.platform/.test(officePool) &&
         /--max-old-space-size/.test(officeSandbox) &&
-        /LANG: 'C'/.test(officeSandbox),
+        /LANG: 'C'/.test(officeSandbox) &&
+        /this\.startupDeadlineMs = options\.startupDeadlineMs \?\? 5_000/.test(officeWindowsPool) &&
+        /this\.closeDeadlineMs = options\.closeDeadlineMs \?\? 5_000/.test(officeWindowsPool) &&
+        /waitForExactChildClose\(child\.settlement, this\.closeDeadlineMs\)/.test(officeWindowsPool) &&
+        /startupTimedOut\(slot: WorkerSlot\)/.test(officeWindowsPool) &&
+        /pending\.reject\(failure\);\s*this\.fail\(slot, failure\)/.test(officeWindowsPool) &&
+        /const SIGKILL_GRACE_MS = 100/.test(officeWindowsPool) &&
+        /owner\.terminateLauncher\(child\.settlement\.launcher\.handle, profileName\)/.test(officeWindowsPool) &&
+        /SIGKILL/.test(officeWindowsPool) &&
+        /replenishmentBlocked/.test(officeWindowsPool) &&
+        /--max-old-space-size/.test(officeWindowsSandbox) &&
+        /LANG: 'C'/.test(officeWindowsSandbox),
       parserSafetyBudgets:
         /OFFICE_ZIP_MAX_ENTRIES = 10_000/.test(officeProtocol) &&
         /OFFICE_ZIP_MAX_RATIO = 100/.test(officeProtocol) &&

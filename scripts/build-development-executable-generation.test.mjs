@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -11,6 +11,13 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
 const smokeChildTimeoutMs = process.platform === 'win32' ? 60_000 : 25_000;
 const smokeTestTimeoutMs = smokeChildTimeoutMs + 10_000;
+
+test('packaged Windows Office worker is the canonical Core bundle', { skip: process.platform !== 'win32' }, () => {
+  assert.deepEqual(
+    readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),
+    readFileSync(join(repoRoot, 'apps', 'core', 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js')),
+  );
+});
 
 async function unusedLoopbackPort() {
   const server = createServer();
@@ -99,6 +106,8 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     ]) {
       assert.equal(Number(lstatSync(join(sourceRoot, ...relativePath.split('/')), { bigint: true }).mode & 0o777n), 0o600);
     }
+    assert.equal(existsSync(join(sourceRoot, 'core', 'database-backup-entry.js')), false);
+    assert.equal(existsSync(join(sourceRoot, 'core', 'database-checkpoint-entry.js')), false);
   }
   const sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-development-generation-')));
   try {

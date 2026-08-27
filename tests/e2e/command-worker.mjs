@@ -1,4 +1,5 @@
 import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/main.js';
+import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/core-runtime-platform-policy.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
 import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 
@@ -30,6 +31,7 @@ function isolatedCodexProbe(installationId) {
 const mode = process.argv[2];
 const installationRoot = process.argv[3];
 const credentialSocketPath = process.argv[4];
+const E2E_RUNTIME_PLATFORM_POLICY = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 
 if (mode === undefined || installationRoot === undefined || credentialSocketPath === undefined) {
   throw new Error('command worker requires mode, installation root and credential socket');
@@ -367,6 +369,7 @@ async function runCore(platform) {
       ...toStartCoreOptions(flags),
       platform,
       lifecycle: installed.lifecycle,
+      runtimePlatformPolicy: E2E_RUNTIME_PLATFORM_POLICY,
       ...agentProbes,
       modelTransport: e2eModelTransport,
       ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),

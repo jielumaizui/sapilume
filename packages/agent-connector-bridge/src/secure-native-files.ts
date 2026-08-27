@@ -1,6 +1,34 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+/** Native create owned a profile but could not roll it back; its recovery ledger must be retained. */
+export const WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED = 'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED' as const;
+export const WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED = 'WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED' as const;
+
+export interface WindowsOfficeSandboxRollbackFailure extends Error {
+  readonly code: typeof WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED;
+}
+
+export interface WindowsOfficeSandboxCleanupFailure extends Error {
+  readonly code: typeof WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED;
+}
+
+/** One exact Office launcher process handle, pinned before any worker IPC is trusted. */
+export interface WindowsOfficeSandboxProcessPin {
+  readonly startedAt: string;
+  readonly handle: object;
+}
+
+/** Classifies only the native rollback failure that transfers recovery ownership to Core. */
+export function isWindowsOfficeSandboxRollbackFailure(error: unknown): error is WindowsOfficeSandboxRollbackFailure {
+  return error instanceof Error && (error as Error & { readonly code?: unknown }).code === WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED;
+}
+
+/** Classifies only a native Windows cleanup failure for bounded OS-jitter retry. */
+export function isWindowsOfficeSandboxCleanupFailure(error: unknown): error is WindowsOfficeSandboxCleanupFailure {
+  return error instanceof Error && (error as Error & { readonly code?: unknown }).code === WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED;
+}
+
 interface SecureNativeFiles {
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
@@ -89,6 +117,18 @@ interface SecureNativeFiles {
   stopWindowsCoreTask(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   removeWindowsCoreTaskIfExact(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   windowsProcessIdentity(pid: number): string | null;
+  windowsProcessRecord(pid: number): WindowsProcessRecord | null;
+  /** Creates an AppContainer profile and atomically seals its dedicated Core-owned workspace. */
+  createWindowsOfficeSandboxProfile(profileName: string, workspacePath: string): string;
+  /** Re-verifies the supplied profile/workspace binding without repairing drift. */
+  assertWindowsOfficeSandboxWorkspace(profileName: string, workspacePath: string): string;
+  /** Pins one direct Office launcher by native process handle, parent pid, executable path, and creation identity. */
+  pinWindowsOfficeSandboxProcess(pid: number, parentPid: number, launcherPath: string): WindowsOfficeSandboxProcessPin;
+  /** Returns the exact native exit code only after the pinned process handle signals and is closed; null means timeout. */
+  settleWindowsOfficeSandboxProcess(handle: object, timeoutMs: number): number | null;
+  /** Terminates and natively waits one pinned launcher plus its exact AppContainer child. */
+  terminateWindowsOfficeSandboxProcess(handle: object, profileName: string): void;
+  deleteWindowsOfficeSandboxProfile(profileName: string, workspacePath: string): void;
 }
 
 export interface NativeDirectoryIdentity {
@@ -132,6 +172,13 @@ export interface WindowsCoreTaskRecord {
   readonly noLogonTriggerStartBoundary: boolean;
   readonly noLogonTriggerEndBoundary: boolean;
   readonly noLogonTriggerRepetition: boolean;
+}
+
+export interface WindowsProcessRecord {
+  readonly pid: number;
+  readonly parentPid: number;
+  readonly startedAt: string;
+  readonly commandName: string;
 }
 
 const require = createRequire(import.meta.url);

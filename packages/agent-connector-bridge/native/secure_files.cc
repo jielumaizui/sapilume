@@ -237,6 +237,55 @@ napi_value init(napi_env env, napi_value exports) {
        windows_process_identity,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"windowsProcessRecord", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_process_record,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"createWindowsOfficeSandboxProfile", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_create_office_sandbox_profile,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"assertWindowsOfficeSandboxWorkspace", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_assert_office_sandbox_workspace,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"pinWindowsOfficeSandboxProcess", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_pin_office_sandbox_process,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"settleWindowsOfficeSandboxProcess", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_settle_office_sandbox_process,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"terminateWindowsOfficeSandboxProcess", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_terminate_office_sandbox_process,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"deleteWindowsOfficeSandboxProfile", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_delete_office_sandbox_profile,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
   return exports;

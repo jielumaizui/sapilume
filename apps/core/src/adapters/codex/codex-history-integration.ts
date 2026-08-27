@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { CodexAppServerThreadClient } from './codex-app-server-thread-client.js';
 import {
   CODEX_HISTORY_READER_ID,
@@ -10,8 +11,8 @@ import {
   type CodexHistorySource,
 } from './codex-conversation-history-reader.js';
 import { CodexNativeHistorySource } from './codex-native-history-source.js';
+import { createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { CodexRolloutHistorySource } from './codex-rollout-history-source.js';
-import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 
 export interface CodexHistoryDiscovery {
   discoverSessions(input: {
@@ -33,14 +34,17 @@ export function createCodexHistoryIntegration(input: {
   } | null;
 }) {
   const codexHome = input.codexHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
+  const platformPolicy = createCodexPlatformPolicy();
   const source =
     input.source ??
     new CodexNativeHistorySource(
       new CodexAppServerThreadClient({
         executable: input.codexExecutable,
         codexHome,
+        processLifecycle: platformPolicy.processLifecycle,
       }),
       new CodexRolloutHistorySource(codexHome),
+      platformPolicy.supportedThreadCliVersion,
     );
   const reader = new CodexConversationHistoryReader(source);
   const integration: CodexHistoryDiscovery & {

@@ -6,7 +6,8 @@ import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connec
 import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CLINE_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/src/platform/platform-adapter.js';
-import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE } from '../../core/src/test-support/core-start-fixture.js';
+import { freePort } from '../../core/src/test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
 import { startCore, type RunningCore } from '../../core/src/composition/root.js';
 import { createSapilumeClinePlugin } from './plugin.js';
 
@@ -28,25 +29,6 @@ const CLINE_DETECTED = {
 const CLINE_PLUGIN_CONFIGURED = {
   probeClinePlugin: () => Promise.resolve({ configured: true, definitionDigest: 'sha256:cline-plugin-definition', error: null }),
 };
-const HERMES_NOT_DETECTED = {
-  probeHermes: () => Promise.resolve({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-};
-const HERMES_PLUGIN_ABSENT = {
-  probeHermesPlugin: () => Promise.resolve({ configured: false, definitionDigest: null, damaged: false, error: null }),
-};
-const CLAUDE_NOT_DETECTED = {
-  probeClaudeCode: () => Promise.resolve({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-};
-const CLAUDE_HOOK_ABSENT = {
-  probeClaudeCodeHooks: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-};
-const OPENCODE_NOT_DETECTED = {
-  probeOpenCode: () => Promise.resolve({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-};
-const OPENCODE_PLUGIN_ABSENT = {
-  probeOpenCodePlugin: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-};
-
 describe('Cline plugin with the real isolated Core', () => {
   it('uses native message identity for capture and does not revive a deleted Cline session with a late terminal result', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-cline-core-'));
@@ -62,14 +44,7 @@ describe('Cline plugin with the real isolated Core', () => {
       port: await freePort(),
       autoOpen: false,
       platform: new FakePlatformAdapter(dataDir, credentials),
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      claudeCodeProbe: CLAUDE_NOT_DETECTED,
-      claudeCodeHookProbe: CLAUDE_HOOK_ABSENT,
-      openCodeProbe: OPENCODE_NOT_DETECTED,
-      openCodePluginProbe: OPENCODE_PLUGIN_ABSENT,
-      hermesProbe: HERMES_NOT_DETECTED,
-      hermesPluginProbe: HERMES_PLUGIN_ABSENT,
+      ...ISOLATED_AGENT_PROBES,
       clineProbe: CLINE_DETECTED,
       clinePluginProbe: CLINE_PLUGIN_CONFIGURED,
     });

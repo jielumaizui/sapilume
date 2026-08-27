@@ -1,50 +1,405 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import type { ChildProcess } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+import { EventEmitter } from 'node:events';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
+  isWindowsOfficeSandboxRollbackFailure,
+  secureNativeFiles,
+} from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
+import { defaultWindowsOfficeSandboxLauncherPath } from '../../composition/paths.js';
 import { OfficeParseWorkerPool } from './office-worker-pool.js';
 import { officeWorkerLaunch } from './office-worker-sandbox.js';
 import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParserUnavailable, SourceFileParseTimeout } from './source-evidence-values.js';
+import { type ExactChildSettlement, type OwnedOfficeChild, terminateOwnedOfficeChild } from './windows-office-worker-child.js';
+import { OFFICE_WORKER_RETIREMENT_FAILED, OfficeWorkerRetirementFailure, WindowsOfficeParseWorkerPool } from './windows-office-worker-pool.js';
+import { windowsOfficeWorkerLaunch } from './windows-office-worker-sandbox.js';
 
 const workerEntryPath = fileURLToPath(new URL('../../../test-fixtures/office-worker-fixture.mjs', import.meta.url));
-const pools: OfficeParseWorkerPool[] = [];
+type TestPool = OfficeParseWorkerPool | WindowsOfficeParseWorkerPool;
+const pools: TestPool[] = [];
 const directories: string[] = [];
+const windowsSandbox = {
+  launcherPath: defaultWindowsOfficeSandboxLauncherPath,
+  createProfile: (profileName: string, workspacePath: string) => secureNativeFiles.createWindowsOfficeSandboxProfile(profileName, workspacePath),
+  assertWorkspace: (profileName: string, workspacePath: string) => secureNativeFiles.assertWindowsOfficeSandboxWorkspace(profileName, workspacePath),
+  pinLauncher: (pid: number) => secureNativeFiles.pinWindowsOfficeSandboxProcess(pid, process.pid, defaultWindowsOfficeSandboxLauncherPath),
+  settleLauncher: (handle: object, timeoutMs: number) => secureNativeFiles.settleWindowsOfficeSandboxProcess(handle, timeoutMs) !== null,
+  terminateLauncher: (handle: object, profileName: string) => secureNativeFiles.terminateWindowsOfficeSandboxProcess(handle, profileName),
+  deleteProfile: (profileName: string, workspacePath: string) => secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath),
+};
 
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.close()));
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  while (directories.length > 0)
+    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
 });
 
-function createPool(options: { deadlineMs?: number } = {}): { pool: OfficeParseWorkerPool; tempDir: string } {
+function createPool(options: { deadlineMs?: number } = {}): { pool: TestPool; tempDir: string } {
   const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-pool-'));
   directories.push(tempDir);
-  const pool = new OfficeParseWorkerPool({
-    tempDir,
-    workerEntryPath,
-    defaultSize: 1,
-    maxSize: 1,
-    ...options,
-  });
+  const common = { tempDir, workerEntryPath, defaultSize: 1, maxSize: 1, ...options };
+  const pool = process.platform === 'win32' ? new WindowsOfficeParseWorkerPool({ ...common, sandbox: windowsSandbox }) : new OfficeParseWorkerPool(common);
   pools.push(pool);
   return { pool, tempDir };
 }
 
-function staged(tempDir: string): string[] {
-  return readdirSync(tempDir, { recursive: true })
+function staged(pool: TestPool, tempDir: string): string[] {
+  const root = process.platform === 'win32' ? dirname(pool.stagingDir()) : tempDir;
+  return readdirSync(root, { recursive: true })
     .map(String)
     .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name));
 }
 
 describe('Office parse worker pool', () => {
+  it('requests native child termination only once while IPC settlement is still pending', () => {
+    let nativeTerminationCount = 0;
+    const settlement: ExactChildSettlement = {
+      failure: null,
+      ipcDisconnected: false,
+      launcher: { startedAt: new Date(0).toISOString(), handle: {} },
+      nativeReaped: false,
+      settled: false,
+      closed: Promise.resolve(),
+      probe: () => {
+        settlement.nativeReaped = true;
+      },
+    };
+    const child: OwnedOfficeChild = {
+      child: {} as ChildProcess,
+      settlement,
+      stagingDir: 'unused',
+      terminationRequested: false,
+      killTimer: null,
+      terminationFailures: [],
+    };
+    const owner = { pinLauncher: () => null, settleLauncher: () => true, terminateLauncher: () => (nativeTerminationCount += 1) };
+
+    terminateOwnedOfficeChild(child, 'Sapilume.OfficeParser.test', owner);
+    terminateOwnedOfficeChild(child, 'Sapilume.OfficeParser.test', owner);
+
+    expect(nativeTerminationCount).toBe(1);
+    expect(settlement.nativeReaped).toBe(true);
+  });
+
+  it('accepts only an Error carrying the exact native rollback code', () => {
+    expect(isWindowsOfficeSandboxRollbackFailure(Object.assign(new Error('rollback'), { code: 'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED' }))).toBe(true);
+    expect(isWindowsOfficeSandboxRollbackFailure({ code: 'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED' })).toBe(false);
+    expect(isWindowsOfficeSandboxRollbackFailure(Object.assign(new Error('rollback'), { code: 'WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED' }))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('fails closed on a foreign or stale AppContainer profile and removes its owned workspace', () => {
+    const profileName = `Sapilume.OfficeParser.${randomUUID().replaceAll('-', '').slice(0, 16)}.${randomUUID().replaceAll('-', '').slice(0, 12)}.1`;
+    const ownerRoot = mkdtempSync(join(tmpdir(), 'sapilume-office-native-profile-'));
+    directories.push(ownerRoot);
+    const workspace = join(ownerRoot, 'workspace');
+    secureNativeFiles.createWindowsOfficeSandboxProfile(profileName, workspace);
+    try {
+      expect(existsSync(workspace)).toBe(true);
+      expect(secureNativeFiles.assertWindowsOfficeSandboxWorkspace(profileName, workspace)).toBe(workspace);
+      expect(() => secureNativeFiles.createWindowsOfficeSandboxProfile(profileName, workspace)).toThrowError(
+        expect.objectContaining({ code: 'WINDOWS_OFFICE_SANDBOX_PROFILE_EXISTS' }),
+      );
+    } finally {
+      secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspace);
+    }
+    expect(existsSync(workspace)).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('rejects AppContainer operations outside the Office worker namespace', () => {
+    expect(() => secureNativeFiles.createWindowsOfficeSandboxProfile('Foreign.Profile.1', join(tmpdir(), 'foreign-profile'))).toThrowError(
+      expect.objectContaining({ code: 'WINDOWS_OFFICE_SANDBOX_INVALID' }),
+    );
+    expect(() => secureNativeFiles.deleteWindowsOfficeSandboxProfile('Foreign.Profile.1', join(tmpdir(), 'foreign-profile'))).toThrowError(
+      expect.objectContaining({ code: 'WINDOWS_OFFICE_SANDBOX_INVALID' }),
+    );
+  });
+
+  it.runIf(process.platform === 'win32')('rolls back a new AppContainer profile when worker staging cannot be prepared', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-rollback-'));
+    directories.push(tempDir);
+    const blockedProfileRoot = join(tempDir, 'not-a-directory');
+    writeFileSync(blockedProfileRoot, 'blocked');
+    const created: string[] = [];
+    const deleted: string[] = [];
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...fakeSandbox(),
+        launcherPath: defaultWindowsOfficeSandboxLauncherPath,
+        createProfile: (profileName) => {
+          created.push(profileName);
+          return blockedProfileRoot;
+        },
+        assertWorkspace: () => blockedProfileRoot,
+        deleteProfile: (profileName) => deleted.push(profileName),
+      },
+    });
+
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    expect(created).toHaveLength(1);
+    expect(deleted).toEqual(created);
+  });
+
+  it.runIf(process.platform === 'win32')('recovers an exactly owned AppContainer profile ledger after a prior Core crash', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-recovery-'));
+    directories.push(tempDir);
+    const instanceIdentity = '0123456789ab';
+    const rootIdentity = createHash('sha256').update(resolve(tempDir).toLowerCase()).digest('hex').slice(0, 16);
+    const profileName = `Sapilume.OfficeParser.${rootIdentity}.${instanceIdentity}.1`;
+    const ledgerPath = join(tempDir, `office-profile-${instanceIdentity}.json`);
+    writeFileSync(ledgerPath, `${JSON.stringify({ schema: 'SAPILUME_OFFICE_PROFILE_V1', profileName })}\n`);
+    const deleted: string[] = [];
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...fakeSandbox(),
+        launcherPath: defaultWindowsOfficeSandboxLauncherPath,
+        createProfile: () => {
+          throw new SourceFileParserUnavailable();
+        },
+        assertWorkspace: () => {
+          throw new SourceFileParserUnavailable();
+        },
+        deleteProfile: (name) => deleted.push(name),
+      },
+    });
+
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    expect(deleted).toEqual([profileName]);
+    expect(existsSync(ledgerPath)).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('retains recovery ownership when native profile creation cannot roll itself back', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-native-rollback-'));
+    directories.push(tempDir);
+    const rollbackFailure = Object.assign(new Error('native rollback failed'), { code: 'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED' });
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        createProfile: () => {
+          throw rollbackFailure;
+        },
+      },
+    });
+
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    expect(readdirSync(tempDir).some((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name))).toBe(true);
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+  });
+
+  it.runIf(process.platform === 'win32')('reuses one verified profile across child replacement and removes profile and ledger on close', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-lifecycle-'));
+    directories.push(tempDir);
+    let createCount = 0;
+    let profileName = '';
+    let workspace = '';
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        createProfile: (name, workspacePath) => {
+          createCount += 1;
+          profileName = name;
+          workspace = secureNativeFiles.createWindowsOfficeSandboxProfile(name, workspacePath);
+          return workspace;
+        },
+      },
+    });
+    pools.push(pool);
+
+    await expect(pool.parse('docx', Buffer.from('crash', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+    expect(createCount).toBe(1);
+    expect(secureNativeFiles.assertWindowsOfficeSandboxWorkspace(profileName, workspace)).toBe(workspace);
+    const ledger = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
+    expect(ledger).toBeDefined();
+
+    pools.splice(pools.indexOf(pool), 1);
+    await pool.close();
+    expect(existsSync(workspace)).toBe(false);
+    expect(existsSync(join(tempDir, ledger!))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('fails closed when the native workspace assertion reports drift', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-drift-'));
+    directories.push(tempDir);
+    let drifted = false;
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        assertWorkspace: (name, workspacePath) => {
+          if (drifted) throw new Error('foreign workspace drift');
+          return secureNativeFiles.assertWindowsOfficeSandboxWorkspace(name, workspacePath);
+        },
+      },
+    });
+    pools.push(pool);
+
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+    drifted = true;
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+  });
+
+  it.runIf(process.platform === 'win32')('retains the exact recovery ledger when profile deletion fails closed', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-cleanup-'));
+    directories.push(tempDir);
+    let deletionBlocked = true;
+    let deletionAttempts = 0;
+    let profileName = '';
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        createProfile: (name, workspacePath) => {
+          profileName = name;
+          return secureNativeFiles.createWindowsOfficeSandboxProfile(name, workspacePath);
+        },
+        deleteProfile: (name, workspacePath) => {
+          deletionAttempts += 1;
+          if (deletionBlocked) throw new Error('profile deletion blocked');
+          secureNativeFiles.deleteWindowsOfficeSandboxProfile(name, workspacePath);
+        },
+      },
+    });
+    pools.push(pool);
+    try {
+      await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+      pools.splice(pools.indexOf(pool), 1);
+      await expect(pool.close()).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+      expect(deletionAttempts).toBe(1);
+      expect(readdirSync(tempDir).some((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name))).toBe(true);
+    } finally {
+      deletionBlocked = false;
+      const tracked = pools.indexOf(pool);
+      if (tracked >= 0) pools.splice(tracked, 1);
+      await pool.close();
+    }
+    expect(profileName).not.toBe('');
+    expect(readdirSync(tempDir).some((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('retries only a transient native profile cleanup failure', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-retry-'));
+    directories.push(tempDir);
+    let attempts = 0;
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        deleteProfile: (profileName, workspacePath) => {
+          attempts += 1;
+          if (attempts < 42) {
+            throw Object.assign(new Error('native cleanup contention'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED });
+          }
+          secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath);
+        },
+      },
+    });
+    pools.push(pool);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+    pools.splice(pools.indexOf(pool), 1);
+    await expect(pool.close()).resolves.toBeUndefined();
+    expect(attempts).toBe(42);
+  });
+
+  it.runIf(process.platform === 'win32')('retries exact ledger removal after the native profile was already deleted', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-ledger-retry-'));
+    directories.push(tempDir);
+    let deleteAttempts = 0;
+    let exactLedger = '';
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        deleteProfile: (profileName, workspacePath) => {
+          deleteAttempts += 1;
+          secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath);
+          const ledgerName = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
+          if (ledgerName === undefined) throw new Error('expected exact Office profile ledger');
+          exactLedger = `${JSON.stringify({ schema: 'SAPILUME_OFFICE_PROFILE_V1', profileName })}\n`;
+          writeFileSync(join(tempDir, ledgerName), 'foreign-ledger\n');
+        },
+      },
+    });
+    pools.push(pool);
+
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
+    pools.splice(pools.indexOf(pool), 1);
+    await expect(pool.close()).rejects.toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: true,
+      artifactsClean: false,
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    expect(deleteAttempts).toBe(1);
+    const ledgerName = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
+    expect(ledgerName).toBeDefined();
+    writeFileSync(join(tempDir, ledgerName!), exactLedger);
+
+    await expect(pool.close()).resolves.toBeUndefined();
+    expect(deleteAttempts).toBe(1);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32')('removes workspace links without crossing their isolation boundary', async () => {
+    const { pool, tempDir } = createPool();
+    const foreignRoot = mkdtempSync(join(tmpdir(), 'sapilume-office-cleanup-foreign-'));
+    directories.push(foreignRoot);
+    const foreignFile = join(foreignRoot, 'outside');
+    writeFileSync(foreignFile, 'preserved');
+    pool.start();
+    const slot = pool.stagingDir();
+    const workspace = dirname(slot);
+    symlinkSync(foreignRoot, join(slot, 'outside-junction'), 'junction');
+    linkSync(foreignFile, join(slot, 'outside-hardlink'));
+
+    pools.splice(pools.indexOf(pool), 1);
+    await pool.close();
+
+    expect(readFileSync(foreignFile, 'utf8')).toBe('preserved');
+    expect(existsSync(workspace)).toBe(false);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
   it('parses through staged temp files and returns digested outputs', async () => {
     const { pool, tempDir } = createPool();
     const result = await pool.parse('docx', Buffer.from('ok', 'utf8'));
     expect(result.canonicalBytes.toString('utf8')).toBe('fixture canonical text');
     expect(result.warnings).toEqual(['EXTERNAL_REFERENCE_SKIPPED']);
     expect(result.nativeLocators).toEqual([{ format: 'docx', paragraph: 1 }]);
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
   });
 
   it('maps typed INVALID and UNSUPPORTED outcomes without touching outputs', async () => {
@@ -55,7 +410,7 @@ describe('Office parse worker pool', () => {
       reasonCode: 'SOURCE_FILE_NO_TEXT_LAYER',
     });
     await expect(pool.parse('pdf', Buffer.from('no-text-layer', 'utf8'))).rejects.toBeInstanceOf(SourceFileImportUnsupported);
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
   });
 
   it('denies network and every filesystem path outside the child capability root', async () => {
@@ -64,7 +419,9 @@ describe('Office parse worker pool', () => {
     const outsideSecret = join(tempDir, 'outside-secret');
     const outsideWrite = join(tempDir, 'outside-write');
     writeFileSync(outsideSecret, 'must remain unreadable');
-    symlinkSync(outsideSecret, join(tempDir, 'slot-1', 'outside-link'));
+    symlinkSync(outsideSecret, join(pool.stagingDir(), 'outside-link'));
+    symlinkSync(tempDir, join(pool.stagingDir(), 'outside-junction'), 'junction');
+    linkSync(outsideSecret, join(pool.stagingDir(), 'outside-hardlink'));
     let connections = 0;
     const server = createServer((socket) => {
       connections += 1;
@@ -73,25 +430,71 @@ describe('Office parse worker pool', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test listener unavailable');
+    let datagrams = 0;
+    const udpServer = createSocket('udp4');
+    udpServer.on('message', () => {
+      datagrams += 1;
+    });
+    await new Promise<void>((resolve, reject) => {
+      const failed = (error: Error) => reject(error);
+      udpServer.once('error', failed);
+      udpServer.bind(0, '127.0.0.1', () => {
+        udpServer.off('error', failed);
+        resolve();
+      });
+    });
+    const udpAddress = udpServer.address();
+    if (typeof udpAddress === 'string') throw new Error('test UDP listener unavailable');
 
-    const failure = await pool.parse('docx', Buffer.from(`capability-probe:${address.port}`, 'utf8')).catch((error: unknown) => error);
+    const capability = Buffer.from(
+      JSON.stringify({
+        tcpPort: address.port,
+        udpPort: udpAddress.port,
+        outsideRoot: tempDir,
+        repositoryFile: fileURLToPath(new URL('../../../../../package.json', import.meta.url)),
+      }),
+      'utf8',
+    ).toString('base64url');
+    const failure = await pool.parse('docx', Buffer.from(`capability-probe:${capability}`, 'utf8')).catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => udpServer.close(() => resolve()));
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 
     expect(failure).toBeInstanceOf(SourceFileImportInvalid);
-    const launch = officeWorkerLaunch(workerEntryPath, tempDir, 128);
+    const launch =
+      process.platform === 'win32'
+        ? windowsOfficeWorkerLaunch({
+            entryPath: workerEntryPath,
+            launcherPath: defaultWindowsOfficeSandboxLauncherPath,
+            memoryMb: 128,
+            nodePath: process.execPath,
+            profileName: 'Sapilume.OfficeParser.0123456789abcdef.0123456789ab.1',
+            stagingDir: tempDir,
+          })
+        : officeWorkerLaunch(workerEntryPath, tempDir, 128);
     expect(launch.execArgv.join('\u0000')).not.toContain('--allow-net');
     if (process.platform === 'darwin') expect(launch.execArgv.join('\u0000')).toContain('(deny network*)');
-    expect((failure as Error).message).toMatch(/tcp=denied;udp=denied;dns=(?:denied|error:ENOTFOUND);read=denied;write=denied;symlink=denied/u);
+    const denialPattern = new RegExp(
+      [
+        'tcp=denied;listen=denied;udp=denied;',
+        'dns=(?:denied|error:(?:ENOTFOUND|EAI_AGAIN|EAI_FAIL));',
+        'read=denied;write=denied;repository=denied;',
+        'symlink=denied;junction=denied;hardlink=denied;child=denied',
+      ].join(''),
+      'u',
+    );
+    expect((failure as Error).message).toMatch(denialPattern);
     expect(connections).toBe(0);
+    expect(datagrams).toBe(0);
     expect(existsSync(outsideWrite)).toBe(false);
     expect(readFileSync(outsideSecret, 'utf8')).toBe('must remain unreadable');
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
   });
 
   it('terminates a busy child at the deadline and cleans staged files', async () => {
     const { pool, tempDir } = createPool({ deadlineMs: 150 });
     await expect(pool.parse('docx', Buffer.from('slow', 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
     });
@@ -107,7 +510,7 @@ describe('Office parse worker pool', () => {
     const unresponsivePayload = process.platform === 'win32' ? 'slow' : 'stop-self';
     await expect(pool.parse('docx', Buffer.from(unresponsivePayload, 'utf8'))).rejects.toBeInstanceOf(SourceFileParseTimeout);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
     // The stopped child was killed; the pool replenished and can serve again.
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
@@ -123,17 +526,29 @@ describe('Office parse worker pool', () => {
 
   it('retires a child whose staged outputs fail digest verification', async () => {
     const { pool, tempDir } = createPool();
-    await expect(pool.parse('docx', Buffer.from('tampered', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
-    expect(staged(tempDir)).toEqual([]);
+    const failed = pool.parse('docx', Buffer.from('tampered', 'utf8'));
+    const faultyStagingDir = pool.stagingDir();
+    await expect(failed).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    expect(staged(pool, tempDir)).toEqual([]);
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
     });
+    expect(pool.stagingDir()).not.toBe(faultyStagingDir);
+  });
+
+  it.each(['oversize-output', 'oversize-locators'])('rejects oversized sparse staged %s before reading it into the Core heap', async (mode) => {
+    const { pool, tempDir } = createPool();
+    const failed = await pool.parse('docx', Buffer.from(mode, 'utf8')).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(SourceFileParserUnavailable);
+    expect((failed as Error & { cause?: { code?: string } }).cause).toMatchObject({ code: 'CONNECTOR_PATH_TOO_LARGE' });
+    expect(staged(pool, tempDir)).toEqual([]);
+    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
   });
 
   it('fails closed on malformed locator JSONL instead of leaking a SyntaxError', async () => {
     const { pool, tempDir } = createPool();
     await expect(pool.parse('docx', Buffer.from('bad-locators', 'utf8'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
   });
 
   it('sweeps stale staged files from a crashed main process on first start', async () => {
@@ -145,7 +560,7 @@ describe('Office parse worker pool', () => {
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
     });
-    expect(staged(tempDir)).toEqual([]);
+    expect(staged(pool, tempDir)).toEqual([]);
     expect(readdirSync(tempDir)).toContain('unrelated-file');
   });
 
@@ -168,5 +583,473 @@ describe('Office parse worker pool', () => {
     await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({
       warnings: ['EXTERNAL_REFERENCE_SKIPPED'],
     });
+  });
+});
+
+interface FakeLauncherHandle {
+  reaped: boolean;
+}
+
+function fakeLauncherPin(reaped = false): { readonly startedAt: string; readonly handle: FakeLauncherHandle } {
+  return { startedAt: 'test-launcher', handle: { reaped } };
+}
+
+function fakeSandbox(deleteProfile?: (profileName: string, workspacePath: string) => void) {
+  return {
+    launcherPath: 'unused-test-launcher.exe',
+    createProfile: (_profileName: string, workspacePath: string) => {
+      mkdirSync(workspacePath, { recursive: true });
+      return workspacePath;
+    },
+    assertWorkspace: (_profileName: string, workspacePath: string) => workspacePath,
+    pinLauncher: () => fakeLauncherPin(),
+    settleLauncher: (handle: object) => (handle as FakeLauncherHandle).reaped,
+    terminateLauncher: (handle: object) => {
+      (handle as FakeLauncherHandle).reaped = true;
+    },
+    deleteProfile:
+      deleteProfile ??
+      ((_profileName: string, workspacePath: string) => {
+        rmSync(workspacePath, { recursive: true, force: true });
+      }),
+  };
+}
+
+function readinessFixture(root: string, body: string): string {
+  const path = join(root, `ready-${randomUUID()}.mjs`);
+  writeFileSync(path, body, { flag: 'wx' });
+  return path;
+}
+
+function controlledOfficeChild(pid = 12_345): { readonly child: ChildProcess; readonly killSignals: NodeJS.Signals[] } {
+  const child = new EventEmitter() as ChildProcess;
+  const killSignals: NodeJS.Signals[] = [];
+  let connected = true;
+  Object.defineProperties(child, {
+    connected: { get: () => connected },
+    exitCode: { value: null },
+    pid: { value: pid },
+    signalCode: { value: null },
+  });
+  child.disconnect = (() => {
+    if (!connected) return;
+    connected = false;
+    child.emit('disconnect');
+  }) as ChildProcess['disconnect'];
+  child.send = (() => true) as ChildProcess['send'];
+  child.kill = ((signal: NodeJS.Signals = 'SIGTERM') => {
+    killSignals.push(signal);
+    return true;
+  }) as ChildProcess['kill'];
+  return { child, killSignals };
+}
+
+const duplicateReadyFixture = [
+  "const ready = { kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION) };",
+  'process.send?.(ready);',
+  'process.send?.(ready);',
+  'setInterval(() => {}, 1000);',
+].join(' ');
+
+describe.runIf(process.platform === 'win32')('Windows Office parse worker owner state machine', () => {
+  it('coalesces concurrent close calls into one exact process and artifact retirement', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-concurrent-close-'));
+    directories.push(tempDir);
+    let deleteCount = 0;
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: {
+        ...windowsSandbox,
+        deleteProfile: (profileName, workspacePath) => {
+          deleteCount += 1;
+          windowsSandbox.deleteProfile(profileName, workspacePath);
+        },
+      },
+    });
+    pools.push(pool);
+    await pool.parse('docx', Buffer.from('ok'));
+    pools.splice(pools.indexOf(pool), 1);
+    const first = pool.close();
+    const second = pool.close();
+    expect(second).toBe(first);
+    await Promise.all([first, second]);
+    expect(deleteCount).toBe(1);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+  });
+
+  it.each([
+    ['wrong generation', "process.send?.({ kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION) + 1 }); setInterval(() => {}, 1000);"],
+    [
+      'malformed READY',
+      "process.send?.({ kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION), extra: true }); setInterval(() => {}, 1000);",
+    ],
+    ['duplicate READY', duplicateReadyFixture],
+    ['crash before READY', 'process.exit(42);'],
+  ])('fails closed on %s and removes every owned artifact', async (_label, body) => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-ready-'));
+    directories.push(tempDir);
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath: readinessFixture(tempDir, body),
+      defaultSize: 1,
+      maxSize: 1,
+      startupDeadlineMs: 250,
+      sandbox: windowsSandbox,
+    });
+    pools.push(pool);
+    await expect(pool.parse('docx', Buffer.from('ok'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    pools.splice(pools.indexOf(pool), 1);
+    await pool.close();
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
+  it('times out a missing READY, retires the child, and removes every owned artifact', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-ready-timeout-'));
+    directories.push(tempDir);
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath: readinessFixture(tempDir, 'setInterval(() => {}, 1000);'),
+      defaultSize: 1,
+      maxSize: 1,
+      startupDeadlineMs: 50,
+      sandbox: windowsSandbox,
+    });
+    pools.push(pool);
+    await expect(pool.parse('docx', Buffer.from('ok'))).rejects.toBeInstanceOf(SourceFileParserUnavailable);
+    pools.splice(pools.indexOf(pool), 1);
+    await pool.close();
+    expect(pool.outstandingArtifacts()).toEqual([]);
+  });
+
+  it('retains the exact profile/workspace/ledger record when copy rollback cannot delete it', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-copy-rollback-'));
+    directories.push(tempDir);
+    let deletionBlocked = true;
+    const sandbox = fakeSandbox((_profileName, workspacePath) => {
+      if (deletionBlocked) throw new Error('delete blocked');
+      rmSync(workspacePath, { recursive: true, force: true });
+    });
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath: join(tempDir, 'missing-worker.mjs'),
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox,
+    });
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    expect(pool.outstandingArtifacts()).toEqual([expect.objectContaining({ state: 'PROFILE_AND_WORKSPACE' })]);
+    deletionBlocked = false;
+    await pool.close();
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
+  it('retries only the exact ledger after copy failure already removed the profile and workspace', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-copy-ledger-rollback-'));
+    directories.push(tempDir);
+    let deleteCount = 0;
+    const sandbox = fakeSandbox((profileName, workspacePath) => {
+      deleteCount += 1;
+      rmSync(workspacePath, { recursive: true, force: true });
+      const ledgerName = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
+      if (ledgerName === undefined) throw new Error('expected exact Office profile ledger');
+      writeFileSync(join(tempDir, ledgerName), 'foreign-ledger\n');
+      expect(profileName).toMatch(/^Sapilume\.OfficeParser\.[a-f0-9]{16}\.[a-f0-9]{12}\.1$/u);
+    });
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath: join(tempDir, 'missing-worker.mjs'),
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox,
+    });
+
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    const [outstanding] = pool.outstandingArtifacts();
+    expect(outstanding).toEqual(expect.objectContaining({ state: 'LEDGER_ONLY' }));
+    expect(deleteCount).toBe(1);
+    expect(existsSync(outstanding!.workspacePath)).toBe(false);
+    writeFileSync(outstanding!.ledgerPath, `${JSON.stringify({ schema: 'SAPILUME_OFFICE_PROFILE_V1', profileName: outstanding!.profileName })}\n`);
+
+    await pool.close();
+    expect(deleteCount).toBe(1);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
+  it('rolls back a synchronous spawn failure without leaving a second cleanup owner', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-spawn-rollback-'));
+    directories.push(tempDir);
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: fakeSandbox(),
+      launchChild: () => {
+        throw new Error('spawn failed');
+      },
+    });
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(readdirSync(tempDir).filter((name) => /^office-(?:profile|workspace)-/u.test(name))).toEqual([]);
+  });
+
+  it('keeps a native pin failure fail-closed even after Node close and retires it only after the same child can be pinned', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-pre-slot-identity-'));
+    directories.push(tempDir);
+    const controlled = controlledOfficeChild();
+    const launcher = fakeLauncherPin();
+    const pinFailure = new Error('NATIVE_OPEN_PROCESS_FAILED');
+    let pinAvailable = false;
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      closeDeadlineMs: 25,
+      sandbox: {
+        ...fakeSandbox(),
+        pinLauncher: () => {
+          if (!pinAvailable) throw pinFailure;
+          return launcher;
+        },
+      },
+      launchChild: () => controlled.child,
+    });
+    pools.push(pool);
+
+    expect(() => pool.start()).toThrow(SourceFileParserUnavailable);
+    const stagingDir = pool.stagingDir();
+    const [artifact] = pool.outstandingArtifacts();
+    expect(controlled.killSignals).toEqual(['SIGKILL']);
+    expect(existsSync(stagingDir)).toBe(true);
+    expect(existsSync(artifact!.workspacePath)).toBe(true);
+
+    controlled.child.emit('close', null, 'SIGKILL');
+    const failure = await pool.close().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: false,
+      artifactsClean: false,
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    expect((failure as OfficeWorkerRetirementFailure).receipt.failures[0]).toBe(pinFailure);
+    expect(existsSync(stagingDir)).toBe(true);
+    expect(existsSync(artifact!.workspacePath)).toBe(true);
+
+    pinAvailable = true;
+    await pool.close();
+    pools.splice(pools.indexOf(pool), 1);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(existsSync(artifact!.workspacePath)).toBe(false);
+  });
+
+  it('keeps native termination primary before IPC disconnect failure and cleans only after both native reap and disconnect', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-native-terminate-'));
+    directories.push(tempDir);
+    const controlled = controlledOfficeChild();
+    const launcher = fakeLauncherPin();
+    const nativeFailure = new Error('NATIVE_TERMINATE_FAILED');
+    const ipcFailure = new Error('IPC_DISCONNECT_FAILED');
+    const disconnect = controlled.child.disconnect.bind(controlled.child);
+    let disconnectBlocked = true;
+    controlled.child.disconnect = (() => {
+      if (disconnectBlocked) throw ipcFailure;
+      disconnect();
+    }) as ChildProcess['disconnect'];
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      closeDeadlineMs: 1_000,
+      sandbox: {
+        ...fakeSandbox(),
+        pinLauncher: () => launcher,
+        terminateLauncher: () => {
+          throw nativeFailure;
+        },
+      },
+      launchChild: () => controlled.child,
+    });
+    pools.push(pool);
+    pool.start();
+    const [artifact] = pool.outstandingArtifacts();
+
+    const close = pool.close().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await Promise.resolve();
+    expect(controlled.killSignals).toEqual(['SIGKILL']);
+    expect(existsSync(artifact!.workspacePath)).toBe(true);
+    launcher.handle.reaped = true;
+    controlled.child.emit('close', null, 'SIGKILL');
+    await Promise.resolve();
+    expect(existsSync(artifact!.workspacePath)).toBe(true);
+    disconnectBlocked = false;
+    controlled.child.disconnect();
+
+    const failure = await close;
+    expect(failure).toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: true,
+      artifactsClean: true,
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    expect((failure as OfficeWorkerRetirementFailure).receipt.failures.slice(0, 2)).toEqual([nativeFailure, ipcFailure]);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    await expect(pool.close()).resolves.toBeUndefined();
+    pools.splice(pools.indexOf(pool), 1);
+  });
+
+  it('keeps the pre-slot primary first when post-close profile cleanup fails and succeeds on close retry', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-pre-slot-compound-'));
+    directories.push(tempDir);
+    const controlled = controlledOfficeChild();
+    const cleanupFailure = new Error('PROFILE_CLEANUP_FAILED');
+    let cleanupBlocked = true;
+    let pinAvailable = false;
+    const launcher = fakeLauncherPin();
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      closeDeadlineMs: 1_000,
+      sandbox: {
+        ...fakeSandbox(),
+        pinLauncher: () => (pinAvailable ? launcher : null),
+        deleteProfile: (_profileName, workspacePath) => {
+          if (cleanupBlocked) throw cleanupFailure;
+          rmSync(workspacePath, { recursive: true, force: true });
+        },
+      },
+      launchChild: () => controlled.child,
+    });
+    pools.push(pool);
+    let primary!: SourceFileParserUnavailable;
+    try {
+      pool.start();
+    } catch (error) {
+      primary = error as SourceFileParserUnavailable;
+    }
+    expect(primary).toBeInstanceOf(SourceFileParserUnavailable);
+
+    pinAvailable = true;
+    const close = pool.close().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    const failure = await close;
+    expect(failure).toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: true,
+      artifactsClean: false,
+      outstandingArtifacts: [expect.objectContaining({ state: 'PROFILE_AND_WORKSPACE' })],
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    expect((failure as OfficeWorkerRetirementFailure).receipt.failures).toEqual([primary, cleanupFailure]);
+
+    cleanupBlocked = false;
+    await expect(pool.close()).resolves.toBeUndefined();
+    pools.splice(pools.indexOf(pool), 1);
+    expect(pool.outstandingArtifacts()).toEqual([]);
+  });
+
+  it('does not treat a waited process as settled when native handle close proof fails and retries the same pin', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-native-close-'));
+    directories.push(tempDir);
+    const controlled = controlledOfficeChild();
+    const launcher = fakeLauncherPin();
+    const closeFailure = new Error('NATIVE_HANDLE_CLOSE_FAILED');
+    let closeBlocked = true;
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      closeDeadlineMs: 25,
+      sandbox: {
+        ...fakeSandbox(),
+        pinLauncher: () => launcher,
+        settleLauncher: (handle) => {
+          if ((handle as FakeLauncherHandle).reaped && closeBlocked) throw closeFailure;
+          return (handle as FakeLauncherHandle).reaped;
+        },
+      },
+      launchChild: () => controlled.child,
+    });
+    pool.start();
+    const [artifact] = pool.outstandingArtifacts();
+
+    const failure = await pool.close().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: false,
+      artifactsClean: false,
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    expect((failure as OfficeWorkerRetirementFailure).receipt.failures[0]).toBe(closeFailure);
+    expect(existsSync(artifact!.workspacePath)).toBe(true);
+
+    closeBlocked = false;
+    await pool.close();
+    expect(pool.outstandingArtifacts()).toEqual([]);
+    expect(existsSync(artifact!.workspacePath)).toBe(false);
+  });
+
+  it('reports process settlement and artifact cleanup independently, then retries only the unsettled graph', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-process-retirement-'));
+    directories.push(tempDir);
+    const child = new EventEmitter() as ChildProcess;
+    let connected = true;
+    Object.defineProperties(child, {
+      connected: { get: () => connected },
+      exitCode: { value: null },
+      pid: { value: 12345 },
+      signalCode: { value: null },
+    });
+    child.disconnect = (() => {
+      connected = false;
+      child.emit('disconnect');
+    }) as ChildProcess['disconnect'];
+    child.send = (() => true) as ChildProcess['send'];
+    child.kill = (() => true) as ChildProcess['kill'];
+    const launcher = fakeLauncherPin();
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      closeDeadlineMs: 25,
+      sandbox: {
+        ...fakeSandbox(),
+        pinLauncher: () => launcher,
+        terminateLauncher: () => undefined,
+      },
+      launchChild: () => child,
+    });
+    pool.start();
+    await expect(pool.close()).rejects.toMatchObject({
+      retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
+      processesSettled: false,
+      artifactsClean: false,
+      outstandingArtifacts: [expect.objectContaining({ state: 'PROFILE_AND_WORKSPACE' })],
+    } satisfies Partial<OfficeWorkerRetirementFailure>);
+    child.emit('close', 0, null);
+    await expect(pool.close()).rejects.toMatchObject({ processesSettled: false });
+    launcher.handle.reaped = true;
+    child.emit('exit', 0, null);
+    child.disconnect();
+    await pool.close();
+    expect(pool.outstandingArtifacts()).toEqual([]);
   });
 });

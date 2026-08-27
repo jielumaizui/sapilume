@@ -17,8 +17,15 @@ import {
   type PortableArchiveRelationshipIndex,
 } from './portable-archive-semantic.js';
 import { portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
+import { createPortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import { readPortableArchive } from './portable-archive-reader.js';
-import { readPortableArchiveFrames, writePortableArchiveFrames, type PortableArchiveFrame } from './portable-archive-format.js';
+import {
+  readPortableArchiveFrames,
+  writePortableArchiveFrames,
+  type PortableArchiveCryptoPolicy,
+  type PortableArchiveFrame,
+} from './portable-archive-format.js';
+import { windowsPortableArchiveCryptoPolicy } from './portable-archive-crypto-policy.js';
 import {
   PORTABLE_RECORD_TYPES,
   createPortableOwnerCodecs,
@@ -333,7 +340,7 @@ interface CrossPlatformFixture {
   }[];
 }
 
-async function minimalSemanticArchive(): Promise<Buffer> {
+async function minimalSemanticArchive(cryptoPolicy?: PortableArchiveCryptoPolicy): Promise<Buffer> {
   const user = ownerRecord({
     ownerId: 'user-control',
     ownerOrdinal: 0,
@@ -352,6 +359,8 @@ async function minimalSemanticArchive(): Promise<Buffer> {
   });
   const parts: Buffer[] = [];
   await writePortableArchive({
+    platformPolicy: createPortableArchivePlatformPolicy(),
+    cryptoPolicy,
     passphrase: CROSS_PLATFORM_PASSPHRASE,
     prepare: () => ({
       owners: owners([user, epoch]),
@@ -475,6 +484,22 @@ describe('SAPPA01 semantic writer', () => {
     expect(fixed.fixtures[0]!.archiveSha256).not.toBe(fixed.fixtures[1]!.archiveSha256);
   });
 
+  it('keeps exact archive bytes when Windows protects derived keys as KeyObjects', async () => {
+    const baseline = await minimalSemanticArchive();
+    const windows = await minimalSemanticArchive(windowsPortableArchiveCryptoPolicy);
+    expect(windows).toEqual(baseline);
+    expect(createHash('sha256').update(windows).digest('hex')).toBe(createHash('sha256').update(baseline).digest('hex'));
+  });
+
+  it('zeroes the transient Windows derived-key buffer after KeyObject adoption', () => {
+    const derived = Buffer.alloc(32, 0x5a);
+    const protectedKey = windowsPortableArchiveCryptoPolicy.protectDerivedKey(derived);
+    expect(derived).toEqual(Buffer.alloc(32));
+    expect(Buffer.isBuffer(protectedKey)).toBe(false);
+    expect(protectedKey).toMatchObject({ type: 'secret' });
+    windowsPortableArchiveCryptoPolicy.disposeKey(protectedKey);
+  });
+
   it('derives destination admission from the frozen format limits without accepting an impossible bound', () => {
     expect(portableArchiveWorstCaseBytes({ logicalItems: 0, logicalBytes: 0 })).toBeGreaterThan(0);
     expect(portableArchiveWorstCaseBytes({ logicalItems: 500_000, logicalBytes: 8 * 1024 * 1024 * 1024 })).toBeLessThanOrEqual(128 * 1024 * 1024 * 1024);
@@ -508,6 +533,7 @@ describe('SAPPA01 semantic writer', () => {
     const inventory = new MemoryInventoryJournal();
     const writeRelationships = sqliteRelationships();
     const receipt = await writePortableArchive({
+      platformPolicy: createPortableArchivePlatformPolicy(),
       passphrase: 'a valid portable passphrase',
       prepare: () => ({
         owners: owners([user, epoch, content, organization, origin, source, revision]),
@@ -581,6 +607,7 @@ describe('SAPPA01 semantic writer', () => {
     const source = sourceRecord();
     await expect(
       writePortableArchive({
+        platformPolicy: createPortableArchivePlatformPolicy(),
         passphrase: 'a valid portable passphrase',
         prepare: () => ({
           owners: owners([source]),
@@ -623,6 +650,7 @@ describe('SAPPA01 semantic writer', () => {
     const writes: Buffer[] = [];
     await expect(
       writePortableArchive({
+        platformPolicy: createPortableArchivePlatformPolicy(),
         passphrase: 'a valid portable passphrase',
         prepare: () => ({
           owners: owners([content]),
@@ -699,6 +727,7 @@ describe('SAPPA01 semantic writer', () => {
     const writes: Buffer[] = [];
     await expect(
       writePortableArchive({
+        platformPolicy: createPortableArchivePlatformPolicy(),
         passphrase: 'a valid portable passphrase',
         prepare: () => ({
           owners: owners(records),
@@ -766,6 +795,7 @@ describe('SAPPA01 semantic writer', () => {
     try {
       await expect(
         writePortableArchive({
+          platformPolicy: createPortableArchivePlatformPolicy(),
           passphrase: 'a valid portable passphrase',
           prepare: () => ({
             owners: owners(records),

@@ -8,7 +8,7 @@ import {
   removeUtf8RegularFileIfMissingOrExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';

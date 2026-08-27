@@ -137,6 +137,8 @@ const generationPathsPlugin = {
           export const defaultMigrationsDir = join(corePackageDir, 'db', 'global-migrations');
           export const defaultRestoreSchemaClassificationPath = join(corePackageDir, 'db', 'p2-restore-schema-classification.v1.json');
           export const defaultControlCenterUiDir = join(corePackageDir, 'control-center');
+          export const databaseBackupEntrypoint = join(corePackageDir, 'core', 'database-backup-entry.js');
+          export const databaseCheckpointEntrypoint = join(corePackageDir, 'core', 'database-checkpoint-entry.js');
           export const databaseIntegrityEntrypoint = join(corePackageDir, 'core', 'database-integrity-entry.js');
           export const codexPluginTemplatesDir = join(corePackageDir, 'agent-assets', 'codex-marketplace');
           export const defaultCodexBridgeMainPath = join(corePackageDir, 'agent-assets', 'codex-connector', 'main.js');
@@ -145,6 +147,7 @@ const generationPathsPlugin = {
           export const defaultHermesBridgeMainPath = join(corePackageDir, 'agent-assets', 'hermes-connector', 'main.js');
           export const defaultClineBridgePluginPath = join(corePackageDir, 'agent-assets', 'cline-connector', 'plugin.js');
           export const defaultOpenClawBridgePluginPath = join(corePackageDir, 'agent-assets', 'openclaw-connector', 'plugin.js');
+          export const defaultWindowsOfficeSandboxLauncherPath = join(corePackageDir, 'build', 'Release', 'windows_office_sandbox_launcher.exe');
         `,
       };
     });
@@ -254,18 +257,33 @@ try {
     join(stagingRoot, 'core', 'worker', 'context-worker-entry.js'),
     '../../native',
   );
+  if (platform === 'win32') {
+    await bundle(join(coreRoot, 'src', 'adapters', 'sqlite', 'database-backup-entry.ts'), join(stagingRoot, 'core', 'database-backup-entry.js'), '../native');
+    await bundle(
+      join(coreRoot, 'src', 'adapters', 'sqlite', 'database-checkpoint-entry.ts'),
+      join(stagingRoot, 'core', 'database-checkpoint-entry.js'),
+      '../native',
+    );
+  }
   await bundle(
     join(coreRoot, 'src', 'adapters', 'sqlite', 'database-integrity-entry.ts'),
     join(stagingRoot, 'core', 'database-integrity-entry.js'),
     '../native',
   );
   await bundle(join(coreRoot, 'src', 'support', 'diagnostic-sqlite-child.ts'), join(stagingRoot, 'core', 'diagnostic-sqlite-child.mjs'), '../native');
-  await bundle(
-    join(coreRoot, 'src', 'modules', 'source-evidence', 'worker', 'office-worker-entry.ts'),
-    join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
-    '../../native',
-    [textOnlyCanvasPlugin],
-  );
+  if (platform === 'win32') {
+    copyRegular(
+      join(coreRoot, 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js'),
+      join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
+    );
+  } else {
+    await bundle(
+      join(coreRoot, 'src', 'modules', 'source-evidence', 'worker', 'office-worker-entry.ts'),
+      join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
+      '../../native',
+      [textOnlyCanvasPlugin],
+    );
+  }
   const connectorEntries = [
     ['codex-connector', 'main.ts', 'main.js'],
     ['claude-code-connector', 'main.ts', 'main.js'],
@@ -278,6 +296,13 @@ try {
     await bundle(join(repoRoot, 'apps', application, 'src', source), join(stagingRoot, 'agent-assets', application, output), '../../native');
   }
   copyRegular(secureFilesAddon, join(stagingRoot, 'build', 'Release', 'secure_files.node'));
+  if (platform === 'win32') {
+    copyRegular(
+      join(repoRoot, 'packages', 'agent-connector-bridge', 'build', 'Release', 'windows_office_sandbox_launcher.exe'),
+      join(stagingRoot, 'build', 'Release', 'windows_office_sandbox_launcher.exe'),
+      true,
+    );
+  }
   copyRegular(secureFilesAddon, join(stagingRoot, 'agent-assets', 'build', 'Release', 'secure_files.node'));
   copyRegular(betterSqliteAddon, join(stagingRoot, 'native', 'better_sqlite3.node'));
   copyRegular(sqliteVecAddon, join(stagingRoot, 'native', `vec0${platform === 'win32' ? '.dll' : '.dylib'}`));

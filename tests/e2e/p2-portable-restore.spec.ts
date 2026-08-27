@@ -5,16 +5,19 @@ import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../../apps/core/dist/composition/control-center-launcher.js';
+import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/core-runtime-platform-policy.js';
 import type { ActivePair } from '../../apps/core/dist/composition/installation-lifecycle-contract.js';
 import { startCore, type RunningCore } from '../../apps/core/dist/composition/root.js';
 import { applyStableLauncherTransition } from '../../apps/core/dist/composition/stable-launcher-store.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../apps/core/dist/platform/platform-adapter.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
+import { urlHttp } from '../../apps/core/src/test-support/core-start-fixture.js';
 import { acquireE2EInstalledCore } from './installed-core-lifecycle.mjs';
 import { freePort } from './process-message';
 
 const PASSPHRASE = 'portable restore browser passphrase';
 const UI_BUILD = resolve('apps/control-center/dist');
+const E2E_RUNTIME_PLATFORM_POLICY = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 const ISOLATED_AGENT_PROBES = {
   codexProbe: {
     probeCodex: async () => ({
@@ -93,6 +96,7 @@ async function createSourceArchive(root: string): Promise<{ archivePath: string;
     uiDir: UI_BUILD,
     port: await freePort(),
     platform: new FakePlatformAdapter(dataDir),
+    runtimePlatformPolicy: E2E_RUNTIME_PLATFORM_POLICY,
     autoOpen: false,
   });
   try {
@@ -214,6 +218,7 @@ test('restores a real fresh installation through session UI and lifecycle activa
       startCore({
         ...ISOLATED_AGENT_PROBES,
         platform: target.platformAdapter,
+        runtimePlatformPolicy: E2E_RUNTIME_PLATFORM_POLICY,
         autoOpen: false,
         lifecycle: { ...target.lifecycle, pair },
       });
@@ -312,12 +317,13 @@ test('restores a real fresh installation through session UI and lifecycle activa
     ).toBe('portable-restore-revision');
     expect(existsSync(oldPair.dataDir)).toBe(false);
 
-    const staleSession = await fetch(new URL('/api/v1/session', newCore.url), {
-      headers: {
-        host: new URL(newCore.url).host,
-        origin: new URL(newCore.url).origin,
-        'x-sapilume-web-session': oldSessionToken!,
-      },
+    const canonicalSessionUrl = new URL('/api/v1/session', newCore.url);
+    const sessionTransportUrl = new URL(canonicalSessionUrl);
+    if (process.platform === 'win32') sessionTransportUrl.hostname = '127.0.0.1';
+    const staleSession = await urlHttp('GET', sessionTransportUrl.href, {
+      host: canonicalSessionUrl.host,
+      origin: canonicalSessionUrl.origin,
+      'x-sapilume-web-session': oldSessionToken!,
     });
     expect(staleSession.status).toBe(401);
     const reopened = await openControlCenter({ runtimeRoot: join(target.layout.controlRoot, 'runtime') }, target.platformAdapter);

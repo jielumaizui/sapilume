@@ -1,0 +1,102 @@
+export const WINDOWS_CI_EVIDENCE_MUTATIONS = Object.freeze([
+  [
+    'x64 suite repeats shared typecheck',
+    'scripts/p2-windows-ci-suite.mjs',
+    "for (const args of [['build'], ...commands])",
+    "for (const args of [['build'], ['typecheck'], ...commands])",
+  ],
+  [
+    'shared Windows CLI shim preflight omitted',
+    'scripts/p2-windows-shared-preflight.mjs',
+    "'scripts/install-p2-windows-agent.test.mjs'",
+    "'scripts/run-locked-pnpm.test.mjs'",
+  ],
+  ['shared Windows source-quality gate omitted', 'scripts/p2-windows-shared-preflight.mjs', "  ['check:source-quality'],\n", ''],
+  [
+    'canonical Windows suite becomes build-only green',
+    'scripts/p2-windows-ci-contract.mjs',
+    "  codex: freezeCommands([\n    ['--filter', '@sapilume/codex-connector', 'test'],",
+    "  codex: freezeCommands([]),\n  ignoredCodexCommands: freezeCommands([\n    ['--filter', '@sapilume/codex-connector', 'test'],",
+  ],
+  [
+    'Codex platform policy owner test omitted from the Windows denominator',
+    'scripts/p2-windows-ci-contract.mjs',
+    "      'src/adapters/codex/codex-platform-policy.test.ts',\n",
+    '',
+  ],
+  ['x64 suite stops enforcing the non-empty denominator', 'scripts/p2-windows-ci-suite.mjs', 'assertWindowsCiSuiteCommands(suite, commands, fail);\n', ''],
+  [
+    'canonical Windows suite allows a no-test command',
+    'scripts/p2-windows-ci-contract.mjs',
+    '    if (!/(?:^|:|\\s)(?:check:p2|test|vitest)(?::|\\s|$)/u.test(invocation)) fail(`suite ${suite} contains a command with no test owner`);\n',
+    '',
+  ],
+  [
+    'canonical Windows suite allows passWithNoTests',
+    'scripts/p2-windows-ci-contract.mjs',
+    '    if (/passWithNoTests|allowNoTests|--runInBand=false|\\|\\|\\s*true/iu.test(invocation)) fail(`suite ${suite} contains a zero-test bypass`);\n',
+    '',
+  ],
+  [
+    'shared Windows process-tree tests omitted',
+    'scripts/p2-windows-shared-preflight.mjs',
+    "  'src/adapters/agent-connector/cli-process-runner.test.ts',\n  'src/adapters/agent-connector/windows-process-tree.test.ts',\n",
+    '',
+  ],
+  [
+    'Windows receipt bypasses Job Object cleanup proof',
+    'scripts/p2-windows-ci-receipt.mjs',
+    [
+      '  const processCleanup = verifyWindowsCellProcessCleanupReceipt(',
+      'input.suite, input.commit, input.processOwnerEvidenceDirectory, input.processCleanupReceipt);\n',
+    ].join(''),
+    '',
+  ],
+  [
+    'Windows receipt accepts a short final write',
+    'scripts/p2-windows-ci-receipt.mjs',
+    "    if (writeSync(descriptor, bytes) !== bytes.length) fail('receipt write was short');\n",
+    '    writeSync(descriptor, bytes);\n',
+  ],
+  [
+    'Windows workflow omits Job Object finalization',
+    '.github/workflows/p2-windows-reusable.yml',
+    '          & node scripts/p2-windows-cell-process-finalizer.mjs `\n',
+    '',
+  ],
+  [
+    'Agent receipt drops installed dependency-tree binding',
+    'scripts/p2-windows-agent-installation-evidence.mjs',
+    '    installationInventory: installedAgentTreeInventory(prefix),\n',
+    "    installationInventory: { schema: 'P2_WINDOWS_AGENT_INSTALLED_TREE_V1' },\n",
+  ],
+  [
+    'Agent receipt accepts executable byte drift',
+    'scripts/p2-windows-agent-installation-evidence.mjs',
+    '    JSON.stringify(marker.executableIdentity) !== JSON.stringify(actualExecutable) ||\n',
+    '',
+  ],
+  ['npm Agent receipt precedes store cleanup', 'scripts/install-p2-windows-agent.mjs', '  removeInstallationStaging([store]);\n', ''],
+  [
+    'Hermes Agent receipt precedes staging cleanup',
+    'scripts/install-p2-windows-agent.mjs',
+    "  removeInstallationStaging([uvArchive, pythonArchive, uvRoot, cache, join(prefix, 'hermes-prefetch-venv'), validationHome, gitConfig]);\n",
+    '',
+  ],
+  [
+    'Hermes Agent evidence is sealed before runtime-owned checkout state settles',
+    'scripts/install-p2-windows-agent.mjs',
+    "  run(hermes, ['plugins', 'list', '--enabled', '--user', '--json'], { ...offlineEnvironment, HERMES_HOME: validationHome });\n",
+    '',
+  ],
+  [
+    'Hermes runtime fingerprint is not rebound to its pinned checkout',
+    'scripts/install-p2-windows-agent.mjs',
+    [
+      "  if (readFileSync(checkedFile(join(clone, '.bytecode-fingerprint')), 'utf8') !== `git:HEAD:${HERMES_PIN.commit}`) {\n",
+      "    fail('Hermes runtime fingerprint does not bind the pinned checkout');\n",
+      '  }\n',
+    ].join(''),
+    '',
+  ],
+]);

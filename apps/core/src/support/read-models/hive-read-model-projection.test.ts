@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { hiveCellViewportQuery, HIVE_VIEWPORT_EDGES_SQL } from './cognition-hive-read-model.js';
+import { CognitionHiveReadModel, hiveCellViewportQuery, HIVE_VIEWPORT_EDGES_SQL } from './cognition-hive-read-model.js';
 import { createGlobalReadModelsTestHarness } from '../../test-support/global-read-models-test-support.js';
 
 const harness = createGlobalReadModelsTestHarness();
@@ -219,7 +219,12 @@ describe('Hive projection read model', () => {
     });
     expect(cognition.compareAndSwapHead('z-hub', 'revision-hub', 'revision-hub-2')).toBe(true);
     await drainReadModels(maintenance);
-    expect(hive.cell('z-hub')).toMatchObject({ axialQ: hub.axialQ, axialR: hub.axialR });
+    expect(hive.cell('z-hub')).toMatchObject({
+      axialQ: hub.axialQ,
+      axialR: hub.axialR,
+      cognitiveRevisionId: 'revision-hub-2',
+      title: 'updated hub',
+    });
     expect(database.get(`SELECT relation_id FROM app_cognition_hive_edges WHERE relation_id = 'relation-layout'`)).toBeUndefined();
   });
 
@@ -298,5 +303,11 @@ describe('Hive projection read model', () => {
     const { database, hive } = await setup();
     database.run(`UPDATE cg_revisions SET statement = ' \n\t ' WHERE cognitive_revision_id = 'revision-1'`);
     expect(() => hive.applyCognitions(['cognition-1'], 20)).toThrow('HIVE_CELL_TITLE_EMPTY');
+  });
+
+  it('rejects a non-progressing or oversized Hive values batch before projection starts', async () => {
+    const { database } = await setup();
+    expect(() => new CognitionHiveReadModel(database, { batchSize: 0, encoding: 'values' })).toThrow('HIVE_CELL_WRITE_STRATEGY_INVALID');
+    expect(() => new CognitionHiveReadModel(database, { batchSize: 2_521, encoding: 'values' })).toThrow('HIVE_CELL_WRITE_STRATEGY_INVALID');
   });
 });

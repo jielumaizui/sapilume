@@ -1,0 +1,12 @@
+{
+  "name": "@sapilume/p2-windows-opencode-cell",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "opencode-ai": "https://registry.npmjs.org/opencode-ai/-/opencode-ai-1.18.18.tgz"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["opencode-ai"]
+  }
+}

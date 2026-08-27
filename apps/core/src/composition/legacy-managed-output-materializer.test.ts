@@ -1,6 +1,7 @@
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assertWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveInstallLayout } from './install-layout.js';
 import { materializeLegacyManagedOutputs } from './legacy-managed-output-materializer.js';
@@ -38,5 +39,33 @@ describe('legacy managed output materializer', () => {
     expect(result.inventory.files.map(({ path }) => path)).toEqual(['backups/one.sapbk', 'exports/export-1/index.md']);
     expect(readFileSync(join(layout.managedBackupRoot, 'one.sapbk'), 'utf8')).toBe('backup');
     expect(readFileSync(join(layout.managedExportRoot, 'export-1', 'index.md'), 'utf8')).toBe('export');
+  });
+
+  it('publishes both managed owner roots through the copy session when the legacy trees are empty', async () => {
+    const legacy = mkdtempSync(join(tmpdir(), 'sapilume-legacy-managed-'));
+    const target = mkdtempSync(join(tmpdir(), 'sapilume-target-managed-'));
+    roots.push(legacy, target);
+    chmodSync(legacy, 0o700);
+    chmodSync(target, 0o700);
+    const layout = resolveInstallLayout({ HOME: target }, target);
+
+    const result = await materializeLegacyManagedOutputs({
+      layout,
+      legacyRoot: legacy,
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
+      verifyBackup: async () => {
+        throw new Error('empty managed output unexpectedly requested backup verification');
+      },
+    });
+
+    expect(result.inventory.files).toEqual([]);
+    expect(readdirSync(join(layout.installationRoot, 'managed')).sort()).toEqual(['backups', 'exports']);
+    if (process.platform === 'win32') {
+      expect(() => assertWindowsOwnerOnlyPath(layout.managedBackupRoot, true)).not.toThrow();
+      expect(() => assertWindowsOwnerOnlyPath(layout.managedExportRoot, true)).not.toThrow();
+    } else {
+      expect(statSync(layout.managedBackupRoot).mode & 0o777).toBe(0o700);
+      expect(statSync(layout.managedExportRoot).mode & 0o777).toBe(0o700);
+    }
   });
 });

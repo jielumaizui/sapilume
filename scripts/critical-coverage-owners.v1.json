@@ -439,8 +439,32 @@
       }
     ]
   },
+  "apps/core/src/adapters/sqlite/database-backup-entry.ts": {
+    "sourceSha256": "23d925b63ec57b38e24a1130c3f1dce576196b36bc316ce5f0449cfb7b1372d0",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/sqlite/database-backup.test.ts",
+        "assertionMarkers": [
+          "expect(snapshot.get<{ bytes: number }>('SELECT length(value) AS bytes FROM sample WHERE id = 1')).toEqual({ bytes: 64 * 1024 * 1024 });",
+          "expect(workerResidentBytes.length).toBeGreaterThan(0);"
+        ]
+      }
+    ]
+  },
+  "apps/core/src/adapters/sqlite/database-checkpoint-entry.ts": {
+    "sourceSha256": "20dadd750fb5c50c68e16728d5806f23fcb3cbe00bc37a17477a16f58363682b",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/sqlite/database-checkpoint-process.test.ts",
+        "assertionMarkers": [
+          "expect(statSync(`${path}-wal`).size).toBe(0);",
+          "expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 20 });"
+        ]
+      }
+    ]
+  },
   "apps/core/src/adapters/sqlite/database-integrity-entry.ts": {
-    "sourceSha256": "0ccacd395d1b5542307a127abe3ba8450a9133cc6000eb86703641ac3a926d62",
+    "sourceSha256": "c82ed31af6d1acc2d87cdc8d15e6fcec3d71acc386f52b01d7f1af668e7a706f",
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-integrity.test.ts",
@@ -468,7 +492,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-attestation.ts": {
-    "sourceSha256": "ddd1bd4c0a96a43b35a615b798f7ce450e9a613fc04878bc6aae0bce4cac6db5",
+    "sourceSha256": "a2f96ba92b4187a9536352d49d8ea2914f52d5b42d0a2db1ed15940aeb8b4da9",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
@@ -479,7 +503,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-main.ts": {
-    "sourceSha256": "222a2feeff88c431e22377bffc80dc490fe8f4a7c41b34a09dee1e38335bcd12",
+    "sourceSha256": "e1918f933f605dd12b69558ad2196fedae0a1d1dcc4da72b20e55f4bca23c84e",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
@@ -501,18 +525,19 @@
     ]
   },
   "apps/core/src/modules/source-evidence/worker/office-worker-entry.ts": {
-    "sourceSha256": "a09276bd42fe9ab739a7c704b0fc2428993e011f91afe91ae591e9eb8e982af7",
+    "sourceSha256": "fd2e970d9cb813d53a1cbe19a3b9e3132275a60c78512692b74a9926b2d713ea",
     "evidence": [
       {
         "path": "apps/core/src/modules/source-evidence/office-file-import.test.ts",
         "assertionMarkers": [
-          "expect(committed.outcome).toBe('COMMITTED');"
+            "expect(committed.outcome).toBe('COMMITTED');",
+            "expect(locatorRows(database)).toHaveLength(5);"
         ]
       }
     ]
   },
   "apps/core/src/platform/macos-real.integration.ts": {
-    "sourceSha256": "bf63c8b9a865713b4c3a1dce6ecf7a024cc537e33b811fe675ba9944df6ceafa",
+    "sourceSha256": "4a3bee95b84a6a9fa5b4c6a579258abc887682013f5ea0286cb90493053a25e0",
     "evidence": [
       {
         "path": "apps/core/src/platform/macos-real.integration.ts",

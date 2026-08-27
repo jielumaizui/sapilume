@@ -1,29 +1,36 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { openDatabase, SqliteDatabase } from '../adapters/sqlite/database.js';
+import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { NeedsAttention } from '../support/needs-attention.js';
+import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
+import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
+import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import {
   adoptStagedDatabase,
   assertCurrentRestoreFence,
+  baselineDatabasePhysicalFiles,
+  createAuthenticatedRollbackBackup,
   createBackup,
   reconcileStagedRestore,
+  recoverInterruptedSwitch,
   sealStagedDatabase,
   stageRestoredDatabase,
+  type DatabasePhysicalFiles,
 } from './backup-restore.js';
+import { windowsDatabasePhysicalFiles } from './database-switch-platform-policy.js';
+import { baselineDatabasePlatformPolicy, windowsDatabasePlatformPolicy } from './database-platform-policy.js';
 import { defaultMigrationsDir } from './paths.js';
-import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { ReadModelStore } from '../support/read-models/read-model-store.js';
-import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
-import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
-import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
-import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
-import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
-import { NeedsAttention } from '../support/needs-attention.js';
 
 const directories: string[] = [];
 const openDatabases: SqliteDatabase[] = [];
@@ -34,7 +41,26 @@ function temporaryDirectory(): string {
   return directory;
 }
 
+it('keeps the Windows committed marker outside the baseline recovery protocol', () => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const committed = `${databasePath}.pre-restore-committed`;
+  writeFileSync(databasePath, 'partial');
+  writeFileSync(`${databasePath}.pre-restore`, 'baseline');
+  writeFileSync(committed, 'windows-sentinel');
+
+  recoverInterruptedSwitch(databasePath);
+
+  expect(readFileSync(databasePath, 'utf8')).toBe('baseline');
+  expect(readFileSync(committed, 'utf8')).toBe('windows-sentinel');
+});
+
+it('keeps the baseline database physical owner on the exact three d0dd members', () => {
+  expect(baselineDatabasePhysicalFiles.fileSetPaths('database.db')).toEqual(['database.db', 'database.db-wal', 'database.db-shm']);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   while (openDatabases.length > 0) {
     const database = openDatabases.pop()!;
     if (database.isOpen) database.close();
@@ -80,7 +106,52 @@ function deps(dataDir: string, credentials: InMemorySecureCredentialStore) {
     credentials,
     migrationsDir: defaultMigrationsDir,
     sqliteBusyTimeoutMs: 1_000,
+    physicalFiles: baselineDatabasePhysicalFiles,
   };
+}
+
+const windowsRecoveryPolicyWithBaselineOpeners = Object.freeze({
+  ...windowsDatabasePlatformPolicy,
+  openDatabase: baselineDatabasePlatformPolicy.openDatabase,
+  openReadonlyDatabase: baselineDatabasePlatformPolicy.openReadonlyDatabase,
+  openTransientScratchDatabase: baselineDatabasePlatformPolicy.openTransientScratchDatabase,
+  backupSnapshot: baselineDatabasePlatformPolicy.backupSnapshot,
+});
+
+function windowsPhysicalFilesWithJournal(cleaned: string[]): DatabasePhysicalFiles {
+  return {
+    ...windowsDatabasePhysicalFiles,
+    cleanupDatabaseFileSet: (basePath) => {
+      writeFileSync(`${basePath}-journal`, 'rollback-journal-residue');
+      windowsDatabasePhysicalFiles.cleanupDatabaseFileSet(basePath);
+      cleaned.push(basePath);
+    },
+  };
+}
+
+function failingWindowsPhysicalFiles(calls: string[], failure: Error): DatabasePhysicalFiles {
+  return {
+    ...windowsDatabasePhysicalFiles,
+    cleanupDatabaseFileSet: (basePath) => {
+      calls.push('physical');
+      windowsDatabasePhysicalFiles.cleanupDatabaseFileSet(basePath);
+      throw failure;
+    },
+  };
+}
+
+function failNextDatabaseClose(calls: string[], failure: Error): void {
+  const close = SqliteDatabase.prototype.close;
+  vi.spyOn(SqliteDatabase.prototype, 'close').mockImplementationOnce(function (this: SqliteDatabase) {
+    close.call(this);
+    calls.push('close');
+    throw failure;
+  });
+}
+
+function orderedFailures(error: unknown): readonly unknown[] {
+  expect(error).toBeInstanceOf(AggregateError);
+  return (error as AggregateError).errors;
 }
 
 async function drainRestoredReadModels(database: SqliteDatabase, nowMs: number) {
@@ -98,11 +169,12 @@ async function drainRestoredReadModels(database: SqliteDatabase, nowMs: number) 
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 10_000,
   });
-  for (;;) {
+  for (let quantum = 0; quantum < 100_000; quantum += 1) {
     const claim = maintenance.claimDue(nowMs, 1)[0];
     if (claim === undefined) return { workshop, moc };
     await maintenance.executeClaim(claim, new AbortController().signal);
   }
+  throw new Error('restored read-model drain exceeded its 100,000-quantum safety bound');
 }
 
 describe('global backup restore reconciliation', () => {
@@ -520,5 +592,323 @@ describe('global backup restore reconciliation', () => {
       code: 'BACKUP_PATH_INVALID',
     });
     expect(existsSync(destination)).toBe(false);
+  });
+
+  it('routes ordinary snapshot cleanup through the required physical owner', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const destinationRoot = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const cleaned: string[] = [];
+
+    await createBackup(
+      {
+        ...deps(dataDir, credentials),
+        installationId: 'source-installation',
+        physicalFiles: windowsPhysicalFilesWithJournal(cleaned),
+      },
+      source.db,
+      join(destinationRoot, 'snapshot.sapbk'),
+    );
+
+    expect(cleaned).toHaveLength(1);
+    for (const path of windowsDatabasePhysicalFiles.fileSetPaths(cleaned[0]!)) expect(existsSync(path)).toBe(false);
+  });
+
+  it('finalizes the closed rollback snapshot through the injected security owner before authentication', async () => {
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const snapshotLeaf = '.sapilume-package-snapshot-03c22714-745a-4bbd-92aa-6ca0af814a58.db';
+    const snapshotPath = join(dataDir, snapshotLeaf);
+    const finalized: string[] = [];
+    const cleaned: string[] = [];
+
+    await createAuthenticatedRollbackBackup({
+      liveDatabase: source.db,
+      snapshotSecurity: {
+        finalizeClosedSnapshot(path) {
+          expect(existsSync(path)).toBe(true);
+          finalized.push(path);
+        },
+      },
+      physicalFiles: windowsPhysicalFilesWithJournal(cleaned),
+      scratchRoot: dataDir,
+      snapshotLeaf,
+      archivePath: join(dataDir, 'rollback.sapbk'),
+      key: Buffer.alloc(32, 0x61),
+      installationId: 'source-installation',
+      createdAtMs: 10,
+    });
+
+    expect(finalized).toEqual([snapshotPath]);
+    expect(cleaned).toEqual([snapshotPath]);
+    expect(existsSync(snapshotPath)).toBe(false);
+    expect(existsSync(`${snapshotPath}-journal`)).toBe(false);
+  });
+
+  it('cleans an unpublished rollback snapshot when its injected finalizer fails', async () => {
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const snapshotLeaf = '.sapilume-package-snapshot-03c22714-745a-4bbd-92aa-6ca0af814a58.db';
+    const snapshotPath = join(dataDir, snapshotLeaf);
+    const archivePath = join(dataDir, 'rollback.sapbk');
+    const cleaned: string[] = [];
+
+    await expect(
+      createAuthenticatedRollbackBackup({
+        liveDatabase: source.db,
+        snapshotSecurity: {
+          finalizeClosedSnapshot() {
+            throw new Error('snapshot finalization failed');
+          },
+        },
+        physicalFiles: windowsPhysicalFilesWithJournal(cleaned),
+        scratchRoot: dataDir,
+        snapshotLeaf,
+        archivePath,
+        key: Buffer.alloc(32, 0x61),
+        installationId: 'source-installation',
+        createdAtMs: 10,
+      }),
+    ).rejects.toThrow('snapshot finalization failed');
+    expect(cleaned).toEqual([snapshotPath]);
+    expect(existsSync(snapshotPath)).toBe(false);
+    expect(existsSync(`${snapshotPath}-journal`)).toBe(false);
+    expect(existsSync(archivePath)).toBe(false);
+  });
+
+  it('uses the required physical owner when restore staging fails before the caller receives a handle', async () => {
+    const dataDir = temporaryDirectory();
+    const credentials = new InMemorySecureCredentialStore();
+    const archivePath = join(dataDir, 'invalid.sapbk');
+    const cleaned: string[] = [];
+    writeFileSync(archivePath, 'not an authenticated archive');
+
+    await expect(
+      stageRestoredDatabase({ ...deps(dataDir, credentials), physicalFiles: windowsPhysicalFilesWithJournal(cleaned) }, archivePath),
+    ).rejects.toThrow();
+
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0]).toMatch(/[\\/]\.sapilume-restore-[a-f0-9-]+\.db$/u);
+    for (const path of windowsDatabasePhysicalFiles.fileSetPaths(cleaned[0]!)) expect(existsSync(path)).toBe(false);
+  });
+
+  it('keeps the rollback failure first when physical cleanup also fails', async () => {
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const primary = new Error('snapshot finalization failed');
+    const cleanupFailure = new Error('snapshot physical cleanup failed');
+    let caught: unknown;
+
+    try {
+      await createAuthenticatedRollbackBackup({
+        liveDatabase: source.db,
+        snapshotSecurity: {
+          finalizeClosedSnapshot() {
+            throw primary;
+          },
+        },
+        physicalFiles: {
+          ...baselineDatabasePhysicalFiles,
+          cleanupDatabaseFileSet: () => {
+            throw cleanupFailure;
+          },
+        },
+        databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        scratchRoot: dataDir,
+        snapshotLeaf: '.sapilume-package-snapshot-03c22714-745a-4bbd-92aa-6ca0af814a58.db',
+        archivePath: join(dataDir, 'rollback.sapbk'),
+        key: Buffer.alloc(32, 0x61),
+        installationId: 'source-installation',
+        createdAtMs: 10,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors).toEqual([primary, cleanupFailure]);
+  });
+
+  it.runIf(process.platform === 'win32')('keeps rollback validation, close and physical cleanup failures in causal order', async () => {
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const closeFailure = new Error('rollback validation close failed');
+    const physicalFailure = new Error('rollback physical cleanup failed');
+    const calls: string[] = [];
+    failNextDatabaseClose(calls, closeFailure);
+    let caught: unknown;
+
+    try {
+      await createAuthenticatedRollbackBackup({
+        liveDatabase: source.db,
+        snapshotSecurity: { finalizeClosedSnapshot() {} },
+        physicalFiles: failingWindowsPhysicalFiles(calls, physicalFailure),
+        databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        scratchRoot: dataDir,
+        snapshotLeaf: '.sapilume-package-snapshot-03c22714-745a-4bbd-92aa-6ca0af814a58.db',
+        archivePath: join(dataDir, 'rollback.sapbk'),
+        key: Buffer.alloc(32, 0x61),
+        installationId: 'different-installation',
+        createdAtMs: 10,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    const failures = orderedFailures(caught);
+    expect(failures).toHaveLength(3);
+    expect(failures[0]).toMatchObject({ message: expect.stringContaining('installation identity does not match the active runtime') });
+    expect(failures.slice(1)).toEqual([closeFailure, physicalFailure]);
+    expect(calls).toEqual(['close', 'physical']);
+  });
+
+  it.runIf(process.platform === 'win32')('keeps create validation, close and physical cleanup failures in causal order', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const destinationRoot = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const closeFailure = new Error('create validation close failed');
+    const physicalFailure = new Error('create physical cleanup failed');
+    const calls: string[] = [];
+    failNextDatabaseClose(calls, closeFailure);
+    let caught: unknown;
+
+    try {
+      await createBackup(
+        {
+          ...deps(dataDir, credentials),
+          installationId: 'different-installation',
+          physicalFiles: failingWindowsPhysicalFiles(calls, physicalFailure),
+          databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        },
+        source.db,
+        join(destinationRoot, 'snapshot.sapbk'),
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    const failures = orderedFailures(caught);
+    expect(failures).toHaveLength(3);
+    expect(failures[0]).toMatchObject({ message: expect.stringContaining('installation identity does not match the active runtime') });
+    expect(failures.slice(1)).toEqual([closeFailure, physicalFailure]);
+    expect(calls).toEqual(['close', 'physical']);
+  });
+
+  it.runIf(process.platform === 'win32')('keeps staged validation, close and physical cleanup failures in causal order', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const sourceDir = temporaryDirectory();
+    const targetDir = temporaryDirectory();
+    const destinationRoot = temporaryDirectory();
+    const alteredMigrations = join(temporaryDirectory(), 'migrations');
+    const source = seededDatabase(sourceDir, 'source-installation', 'granted');
+    const backup = await createBackup(
+      { ...deps(sourceDir, credentials), installationId: 'source-installation' },
+      source.db,
+      join(destinationRoot, 'source.sapbk'),
+    );
+    cpSync(defaultMigrationsDir, alteredMigrations, { recursive: true });
+    appendFileSync(join(alteredMigrations, '0001_global_baseline.sql'), '\n-- injected checksum mismatch\n');
+    const closeFailure = new Error('staged validation close failed');
+    const physicalFailure = new Error('staged physical cleanup failed');
+    const calls: string[] = [];
+    failNextDatabaseClose(calls, closeFailure);
+    let caught: unknown;
+
+    try {
+      await stageRestoredDatabase(
+        {
+          ...deps(targetDir, credentials),
+          migrationsDir: alteredMigrations,
+          physicalFiles: failingWindowsPhysicalFiles(calls, physicalFailure),
+          databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        },
+        backup.path,
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    const failures = orderedFailures(caught);
+    expect(failures).toHaveLength(3);
+    expect(failures[0]).toMatchObject({ message: expect.stringContaining('checksum') });
+    expect(failures.slice(1)).toEqual([closeFailure, physicalFailure]);
+    expect(calls).toEqual(['close', 'physical']);
+  });
+
+  it.runIf(process.platform === 'win32')('does not unlink a create-backup snapshot before its child is reaped', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const outside = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    let resolveSettlement!: () => void;
+    const settlement = new Promise<void>((resolve) => {
+      resolveSettlement = resolve;
+    });
+    vi.spyOn(source.db, 'backup').mockImplementation(async (path) => {
+      writeFileSync(path, 'partial backup');
+      void settlement.then(() => rmSync(path, { force: true }));
+      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+    });
+
+    await expect(
+      createBackup(
+        {
+          ...deps(dataDir, credentials),
+          installationId: 'source-installation',
+          databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        },
+        source.db,
+        join(outside, 'retained.sapbk'),
+      ),
+    ).rejects.toThrow('SQLITE_BACKUP_PROCESS_UNREAPED');
+    const retained = readdirSync(dataDir).filter((name) => name.startsWith('.sapilume-snapshot-'));
+    expect(retained).toHaveLength(1);
+    expect(existsSync(join(dataDir, retained[0]!))).toBe(true);
+
+    resolveSettlement();
+    await settlement;
+    await Promise.resolve();
+    expect(existsSync(join(dataDir, retained[0]!))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('does not unlink a rollback snapshot before its child is reaped', async () => {
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const snapshotLeaf = '.sapilume-package-snapshot-03c22714-745a-4bbd-92aa-6ca0af814a58.db';
+    const snapshotPath = join(dataDir, snapshotLeaf);
+    const finalizeClosedSnapshot = vi.fn();
+    let resolveSettlement!: () => void;
+    const settlement = new Promise<void>((resolve) => {
+      resolveSettlement = resolve;
+    });
+    vi.spyOn(source.db, 'backup').mockImplementation(async (path) => {
+      writeFileSync(path, 'partial rollback');
+      void settlement.then(() => rmSync(path, { force: true }));
+      throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
+    });
+
+    await expect(
+      createAuthenticatedRollbackBackup({
+        liveDatabase: source.db,
+        snapshotSecurity: { finalizeClosedSnapshot },
+        physicalFiles: baselineDatabasePhysicalFiles,
+        databasePolicy: windowsRecoveryPolicyWithBaselineOpeners,
+        scratchRoot: dataDir,
+        snapshotLeaf,
+        archivePath: join(dataDir, 'rollback.sapbk'),
+        key: Buffer.alloc(32, 0x61),
+        installationId: 'source-installation',
+        createdAtMs: 10,
+      }),
+    ).rejects.toThrow('SQLITE_BACKUP_PROCESS_UNREAPED');
+    expect(finalizeClosedSnapshot).not.toHaveBeenCalled();
+    expect(existsSync(snapshotPath)).toBe(true);
+
+    resolveSettlement();
+    await settlement;
+    await Promise.resolve();
+    expect(existsSync(snapshotPath)).toBe(false);
   });
 });

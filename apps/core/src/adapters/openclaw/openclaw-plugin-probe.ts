@@ -2,21 +2,21 @@ import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import type { OpenClawCommandRunner } from './openclaw-cli.js';
+import { processOpenClawCommandRunner } from './openclaw-cli.js';
 import type { OpenClawPluginProbe, OpenClawPluginStatus } from './openclaw-observation.js';
 import {
+  isOpenClawPluginExpectationAbsolute,
   OPENCLAW_PLUGIN_ENTRY_FILENAME,
   OPENCLAW_PLUGIN_ID,
   OPENCLAW_PLUGIN_MANIFEST_FILENAME,
   OPENCLAW_PLUGIN_PACKAGE_FILENAME,
+  type OpenClawPluginExpectation,
   openClawPluginDefinitionDigest,
   openClawPluginEntrySource,
   openClawPluginManifestSource,
   openClawPluginPackageSource,
-  isOpenClawPluginExpectationAbsolute,
-  type OpenClawPluginExpectation,
 } from './openclaw-plugin-definition.js';
-import type { OpenClawCommandRunner } from './openclaw-cli.js';
-import { processOpenClawCommandRunner } from './openclaw-cli.js';
 
 function optionalFile(path: string, maxBytes: number): string | null {
   try {
@@ -27,18 +27,18 @@ function optionalFile(path: string, maxBytes: number): string | null {
   }
 }
 
-function exactPath(value: unknown, expected: string, platform: NodeJS.Platform): boolean {
+function exactPath(value: unknown, expected: string): boolean {
   if (typeof value !== 'string') return false;
   try {
     const actualPath = realpathSync.native(resolve(value));
     const expectedPath = realpathSync.native(resolve(expected));
-    return platform === 'win32' ? actualPath.toLowerCase() === expectedPath.toLowerCase() : actualPath === expectedPath;
+    return actualPath === expectedPath;
   } catch {
     return false;
   }
 }
 
-/** Combines exact Sapilume-owned files with the public OpenClaw inspect result. */
+/** Combines exact Sapilume-owned files with the complete public OpenClaw configuration. */
 export class FileOpenClawPluginProbe implements OpenClawPluginProbe {
   constructor(
     private readonly expectation: OpenClawPluginExpectation,
@@ -47,7 +47,6 @@ export class FileOpenClawPluginProbe implements OpenClawPluginProbe {
       readonly environment?: NodeJS.ProcessEnv;
       readonly timeoutMs?: number;
       readonly runner?: OpenClawCommandRunner;
-      readonly platform?: NodeJS.Platform;
     } = {},
   ) {}
   async probeOpenClawPlugin(): Promise<OpenClawPluginStatus> {
@@ -84,12 +83,7 @@ export class FileOpenClawPluginProbe implements OpenClawPluginProbe {
         return { configured: false, definitionDigest: null, error: 'OpenClaw plugin inspect output is incomplete' };
       const pluginRecord = plugin as Record<string, unknown>;
       const installRecord = install as Record<string, unknown>;
-      const platform = this.options.platform ?? process.platform;
-      if (
-        pluginRecord['id'] !== OPENCLAW_PLUGIN_ID ||
-        !exactPath(pluginRecord['rootDir'], root, platform) ||
-        !exactPath(installRecord['installPath'], root, platform)
-      )
+      if (pluginRecord['id'] !== OPENCLAW_PLUGIN_ID || !exactPath(pluginRecord['rootDir'], root) || !exactPath(installRecord['installPath'], root))
         return {
           configured: false,
           definitionDigest: null,

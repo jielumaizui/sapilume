@@ -16,11 +16,81 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   assert.match(failures(smaller).join('\n'), /runner denominator/);
 
   const wider = p1r07Fixture();
-  wider['apps/core/performance/p1-global-projection.test.ts'] = wider['apps/core/performance/p1-global-projection.test.ts'].replace(
-    'toBeLessThanOrEqual(5)',
-    'toBeLessThanOrEqual(50)',
-  );
+  wider['apps/core/performance/p1-global-projection.test.ts'] = wider['apps/core/performance/p1-global-projection.test.ts'].replace('p95Ms: 5', 'p95Ms: 50');
   assert.match(failures(wider).join('\n'), /budgets/);
+
+  const widerWindowsLag = p1r07Fixture();
+  widerWindowsLag['apps/core/performance/p1-global-projection.test.ts'] = widerWindowsLag['apps/core/performance/p1-global-projection.test.ts'].replace(
+    'lagP99Ms: 35',
+    'lagP99Ms: 350',
+  );
+  assert.match(failures(widerWindowsLag).join('\n'), /budgets/);
+
+  const widerWindowsHiveBind = p1r07Fixture();
+  widerWindowsHiveBind['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveBind['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000",
+    "bindMaxMs: process.platform === 'win32' ? 20_000 : 1_000",
+  );
+  assert.match(failures(widerWindowsHiveBind).join('\n'), /budgets/);
+
+  const widerWindowsHiveColdP95 = p1r07Fixture();
+  widerWindowsHiveColdP95['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveColdP95['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "p95Ms: process.platform === 'win32' ? 6_000 : 5_000",
+    "p95Ms: process.platform === 'win32' ? 60_000 : 5_000",
+  );
+  assert.match(failures(widerWindowsHiveColdP95).join('\n'), /budgets/);
+
+  const widerBaselineHiveColdP95 = p1r07Fixture();
+  widerBaselineHiveColdP95['apps/core/performance/p1-global-hive.test.ts'] = widerBaselineHiveColdP95['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "p95Ms: process.platform === 'win32' ? 6_000 : 5_000",
+    "p95Ms: process.platform === 'win32' ? 6_000 : 50_000",
+  );
+  assert.match(failures(widerBaselineHiveColdP95).join('\n'), /budgets/);
+
+  const widerWindowsHiveColdLag = p1r07Fixture();
+  widerWindowsHiveColdLag['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveColdLag['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "lagP99Ms: process.platform === 'win32' ? 200 : 50",
+    "lagP99Ms: process.platform === 'win32' ? 2_000 : 50",
+  );
+  assert.match(failures(widerWindowsHiveColdLag).join('\n'), /budgets/);
+
+  const widerBaselineHiveColdLag = p1r07Fixture();
+  widerBaselineHiveColdLag['apps/core/performance/p1-global-hive.test.ts'] = widerBaselineHiveColdLag['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "lagP99Ms: process.platform === 'win32' ? 200 : 50",
+    "lagP99Ms: process.platform === 'win32' ? 200 : 500",
+  );
+  assert.match(failures(widerBaselineHiveColdLag).join('\n'), /budgets/);
+
+  const widerWindowsHiveTileLag = p1r07Fixture();
+  widerWindowsHiveTileLag['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveTileLag['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "lag: process.platform === 'win32' ? 100 : 30",
+    "lag: process.platform === 'win32' ? 1_000 : 30",
+  );
+  assert.match(failures(widerWindowsHiveTileLag).join('\n'), /budgets/);
+
+  const widerBaselineHiveTileLag = p1r07Fixture();
+  widerBaselineHiveTileLag['apps/core/performance/p1-global-hive.test.ts'] = widerBaselineHiveTileLag['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "lag: process.platform === 'win32' ? 100 : 30",
+    "lag: process.platform === 'win32' ? 100 : 300",
+  );
+  assert.match(failures(widerBaselineHiveTileLag).join('\n'), /budgets/);
+
+  const perRunHiveBindAssertion = p1r07Fixture();
+  perRunHiveBindAssertion['apps/core/performance/p1-global-hive.test.ts'] += '\nexpect.soft(core.bindMs).toBeLessThanOrEqual(2_000);\n';
+  assert.match(failures(perRunHiveBindAssertion).join('\n'), /budgets/);
+
+  const missingHiveBindAggregate = p1r07Fixture();
+  missingHiveBindAggregate['apps/core/performance/p1-global-hive.test.ts'] = missingHiveBindAggregate['apps/core/performance/p1-global-hive.test.ts'].replace(
+    'expect.soft(cold.maxBindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);\n',
+    '',
+  );
+  assert.match(failures(missingHiveBindAggregate).join('\n'), /budgets/);
+
+  const bypassedWindowsDatabaseOwner = p1r07Fixture();
+  bypassedWindowsDatabaseOwner['apps/core/performance/p1-global-projection.test.ts'] = bypassedWindowsDatabaseOwner[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('runtimePlatformPolicy.database.openDatabase', 'openBaselineDatabase');
+  assert.match(failures(bypassedWindowsDatabaseOwner).join('\n'), /runner denominator/);
 
   const shrunkSample = p1r07Fixture();
   shrunkSample['apps/core/performance/p1-global-projection.test.ts'] = shrunkSample['apps/core/performance/p1-global-projection.test.ts'].replace(
@@ -37,8 +107,8 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
 
   const slowerSources = p1r07Fixture();
   slowerSources['apps/core/performance/p1-global-source.test.ts'] = slowerSources['apps/core/performance/p1-global-source.test.ts'].replace(
-    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 45_000 });",
-    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 46_000 });",
+    'exactIndex: { p95: 45_000',
+    'exactIndex: { p95: 46_000',
   );
   assert.match(failures(slowerSources).join('\n'), /budgets/);
 
@@ -56,6 +126,134 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   const crossOwner = p1r07Fixture();
   crossOwner['apps/core/src/support/read-models/read-model-store.ts'] += '\nconst generation = db.get("SELECT * FROM dl_owner_generation_watermarks");\n';
   assert.match(failures(crossOwner).join('\n'), /bounded owner\/cache production path/);
+
+  const missingCanonicalStore = p1r07Fixture();
+  missingCanonicalStore['apps/core/src/support/read-models/read-model-store.ts'] = '';
+  assert.match(failures(missingCanonicalStore).join('\n'), /bounded owner\/cache production path/);
+
+  const duplicateCanonicalStore = p1r07Fixture();
+  duplicateCanonicalStore['apps/core/src/support/read-models/orphan-second-store.ts'] = 'export class ReadModelStore {}\n';
+  assert.match(failures(duplicateCanonicalStore).join('\n'), /bounded owner\/cache production path/);
+
+  const orphanWindowsStore = p1r07Fixture();
+  orphanWindowsStore['apps/core/src/support/read-models/orphan-windows-store.ts'] = 'export class WindowsReadModelStore {}\n';
+  assert.match(failures(orphanWindowsStore).join('\n'), /bounded owner\/cache production path/);
+
+  const duplicateMaintenance = p1r07Fixture();
+  duplicateMaintenance['apps/core/src/support/read-models/orphan-maintenance.ts'] = 'export class ReadModelMaintenance {}\n';
+  assert.match(failures(duplicateMaintenance).join('\n'), /bounded owner\/cache production path/);
+
+  const revivedEpochOwner = p1r07Fixture();
+  revivedEpochOwner['apps/core/src/support/read-models/windows-read-model-projection-epoch-store.ts'] = 'export class ReadModelProjectionEpochStore {}\n';
+  assert.match(failures(revivedEpochOwner).join('\n'), /bounded owner\/cache production path/);
+
+  const splitOwnerReceipt = p1r07Fixture();
+  splitOwnerReceipt['apps/core/src/support/read-models/read-model-store.ts'] = splitOwnerReceipt[
+    'apps/core/src/support/read-models/read-model-store.ts'
+  ].replace('return this.db.transaction(() => {', 'return (() => {');
+  assert.match(failures(splitOwnerReceipt).join('\n'), /bounded owner\/cache production path/);
+
+  const baselineWatermarkDrift = p1r07Fixture();
+  baselineWatermarkDrift['apps/core/src/support/read-models/read-model-store.ts'] = baselineWatermarkDrift[
+    'apps/core/src/support/read-models/read-model-store.ts'
+  ].replace('this.advanceAppliedWatermark(space);', '');
+  assert.match(failures(baselineWatermarkDrift).join('\n'), /bounded owner\/cache production path/);
+
+  const sharedStorePort = p1r07Fixture();
+  sharedStorePort['apps/core/src/support/read-models/read-model-owner-store.ts'] = 'export interface ReadModelOwnerStore {}\n';
+  assert.match(failures(sharedStorePort).join('\n'), /bounded owner\/cache production path/);
+
+  const widenedWindowsBatch = p1r07Fixture();
+  widenedWindowsBatch['apps/core/src/composition/windows-read-model-publication.ts'] = widenedWindowsBatch[
+    'apps/core/src/composition/windows-read-model-publication.ts'
+  ].replace('sources: 192', 'sources: 256');
+  assert.match(failures(widenedWindowsBatch).join('\n'), /bounded owner\/cache production path/);
+
+  const rowByRowCanonicalWriter = p1r07Fixture();
+  rowByRowCanonicalWriter['apps/core/src/composition/windows-read-model-publication.ts'] = rowByRowCanonicalWriter[
+    'apps/core/src/composition/windows-read-model-publication.ts'
+  ].replace('batchSize: 1_500', 'batchSize: 1');
+  assert.match(failures(rowByRowCanonicalWriter).join('\n'), /bounded owner\/cache production path/);
+
+  const nonProgressingHiveWriter = p1r07Fixture();
+  nonProgressingHiveWriter['apps/core/src/support/read-models/cognition-hive-read-model.ts'] = nonProgressingHiveWriter[
+    'apps/core/src/support/read-models/cognition-hive-read-model.ts'
+  ].replace('!Number.isSafeInteger(cellWrite.batchSize)', 'false');
+  assert.match(failures(nonProgressingHiveWriter).join('\n'), /bounded owner\/cache production path/);
+
+  const samplerCleanupInColdClock = p1r07Fixture();
+  samplerCleanupInColdClock['apps/core/performance/p1-global-hive.test.ts'] = samplerCleanupInColdClock['apps/core/performance/p1-global-hive.test.ts'].replace(
+    'elapsedMs = performance.now() - core.startedAtMs;',
+    '',
+  );
+  assert.match(failures(samplerCleanupInColdClock).join('\n'), /denominator/);
+
+  const unboundedBindProbe = p1r07Fixture();
+  unboundedBindProbe['apps/core/performance/read-model-performance-runtime.ts'] = unboundedBindProbe[
+    'apps/core/performance/read-model-performance-runtime.ts'
+  ].replace('if (settled) return;', '');
+  assert.match(failures(unboundedBindProbe).join('\n'), /denominator/);
+
+  const baselineIncrementalHivePublication = p1r07Fixture();
+  baselineIncrementalHivePublication['apps/core/performance/p1-global-hive.test.ts'] = baselineIncrementalHivePublication[
+    'apps/core/performance/p1-global-hive.test.ts'
+  ].replace('const publication = runtimePlatformPolicy.readModelPublication;', 'const publication = baselineReadModelPublication;');
+  assert.match(failures(baselineIncrementalHivePublication).join('\n'), /denominator/);
+
+  const baselineIsolatedCorePublication = p1r07Fixture();
+  baselineIsolatedCorePublication['apps/core/performance/source-core-process.mjs'] = baselineIsolatedCorePublication[
+    'apps/core/performance/source-core-process.mjs'
+  ].replace(', runtimePlatformPolicy, autoOpen: false', ', autoOpen: false');
+  assert.match(failures(baselineIsolatedCorePublication).join('\n'), /denominator/);
+
+  const staleHiveQualityFixture = p1r07Fixture();
+  staleHiveQualityFixture['apps/core/performance/hive-performance-fixture.ts'] = staleHiveQualityFixture[
+    'apps/core/performance/hive-performance-fixture.ts'
+  ].replace("if (qualityState === 'CURRENT') await convergeQualityOwner(database);\n", '');
+  assert.match(failures(staleHiveQualityFixture).join('\n'), /denominator/);
+
+  const secondWindowsHiveWriter = p1r07Fixture();
+  secondWindowsHiveWriter['apps/core/src/composition/windows-read-model-publication.ts'] +=
+    '\nconst duplicate = `INSERT INTO app_cognition_hive_cells VALUES (?)`;\n';
+  assert.match(failures(secondWindowsHiveWriter).join('\n'), /bounded owner\/cache production path/);
+
+  const expandedSharedStrategy = p1r07Fixture();
+  expandedSharedStrategy['apps/core/src/composition/read-model-publication.ts'] += '\nconst createStore = () => new ReadModelStore(database);\n';
+  assert.match(failures(expandedSharedStrategy).join('\n'), /bounded owner\/cache production path/);
+
+  const platformBranchInStrategy = p1r07Fixture();
+  platformBranchInStrategy['apps/core/src/composition/windows-read-model-publication.ts'] += '\nif (process.platform === "win32") {}\n';
+  assert.match(failures(platformBranchInStrategy).join('\n'), /bounded owner\/cache production path/);
+
+  const splitReceiptDispatcher = p1r07Fixture();
+  splitReceiptDispatcher['apps/core/src/support/read-models/read-model-receipt-publication.ts'] = 'export function publishReadModelReceipts() {}\n';
+  assert.match(failures(splitReceiptDispatcher).join('\n'), /bounded owner\/cache production path/);
+
+  const secondProjectionWriter = p1r07Fixture();
+  secondProjectionWriter['apps/core/src/support/read-models/orphan-projection-writer.ts'] =
+    "db.run(\`UPDATE app_projection_work_receipts SET status = 'pending'\`);\n";
+  assert.match(failures(secondProjectionWriter).join('\n'), /bounded owner\/cache production path/);
+
+  const orphanCompletionPolicy = p1r07Fixture();
+  orphanCompletionPolicy['apps/core/src/composition/orphan-read-model-publication.ts'] =
+    "const completion = \`UPDATE app_projection_watermarks SET readiness = 'CURRENT'\`;\n";
+  assert.match(failures(orphanCompletionPolicy).join('\n'), /bounded owner\/cache production path/);
+
+  const duplicateRunner = p1r07Fixture();
+  duplicateRunner['apps/core/src/composition/orphan-durable-runner.ts'] = 'const duplicate = new DurableWorkRunner({});\n';
+  assert.match(failures(duplicateRunner).join('\n'), /bounded owner\/cache production path/);
+
+  const revivedWindowsRunner = p1r07Fixture();
+  revivedWindowsRunner['apps/core/src/composition/windows-durable-work-runner.ts'] = 'export class WindowsDurableWorkRunner {}\n';
+  assert.match(failures(revivedWindowsRunner).join('\n'), /bounded owner\/cache production path/);
+
+  const subclassHook = p1r07Fixture();
+  subclassHook['apps/core/src/support/durable-work/durable-work-runner.ts'] += '\nprotected yieldMaintenanceParticipant() { return false; }\n';
+  assert.match(failures(subclassHook).join('\n'), /bounded owner\/cache production path/);
+
+  const staleGenericEpochOwner = p1r07Fixture();
+  staleGenericEpochOwner['apps/core/src/support/read-models/read-model-projection-epoch-store.ts'] = 'export class ReadModelProjectionEpochStore {}\n';
+  assert.match(failures(staleGenericEpochOwner).join('\n'), /bounded owner\/cache production path/);
 
   const cachesUpdating = p1r07Fixture();
   cachesUpdating['apps/control-center/src/display-cache/read-model-cache.ts'] = cachesUpdating[

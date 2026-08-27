@@ -4,12 +4,12 @@ import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase } from './database.js';
 import {
-  sourceFolderFromRow,
-  sourceFromRow,
-  sourceOrganizationFromRow,
   type SourceFolderRow,
   type SourceOrganizationRow,
   type SourceRow,
+  sourceFolderFromRow,
+  sourceFromRow,
+  sourceOrganizationFromRow,
 } from './source-evidence-row-codec.js';
 import { SOURCE_COLUMNS } from './source-evidence-sql.js';
 

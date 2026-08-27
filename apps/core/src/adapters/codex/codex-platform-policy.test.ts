@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { PosixCodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
+import { createCodexPlatformPolicy } from './codex-platform-policy.js';
+import { PosixCodexProbe } from './platform/posix-codex-probe.js';
+import { PosixProcessStartMarkerProbe } from './platform/posix-process-identity.js';
+import { WindowsCodexAppServerProcessLifecycle } from './platform/windows-codex-app-server-process-lifecycle.js';
+import { WindowsCodexProbe } from './platform/windows-codex-probe.js';
+import { WindowsProcessStartMarkerProbe } from './platform/windows-process-identity.js';
+
+describe('CodexPlatformPolicy', () => {
+  it('owns the exact Windows 0.146 process, session-probe and hook syntax', () => {
+    const policy = createCodexPlatformPolicy('win32');
+
+    expect(policy.processLifecycle).toBeInstanceOf(WindowsCodexAppServerProcessLifecycle);
+    expect(policy.supportedThreadCliVersion).toBe('0.146.0');
+    expect(policy.createInstallationProbe(123)).toBeInstanceOf(WindowsCodexProbe);
+    expect(policy.createProcessStartMarkerProbe(123)).toBeInstanceOf(WindowsProcessStartMarkerProbe);
+    expect(policy.pluginHookCommand('node bridge --hook')).toEqual({
+      command: 'node bridge --hook',
+      commandWindows: '& node bridge --hook',
+    });
+  });
+
+  it('keeps the exact macOS 0.147 process, session-probe and hook syntax', () => {
+    const policy = createCodexPlatformPolicy('darwin');
+
+    expect(policy.processLifecycle).toBeInstanceOf(PosixCodexAppServerProcessLifecycle);
+    expect(policy.supportedThreadCliVersion).toBe('0.147.0');
+    expect(policy.createInstallationProbe(123)).toBeInstanceOf(PosixCodexProbe);
+    expect(policy.createProcessStartMarkerProbe(123)).toBeInstanceOf(PosixProcessStartMarkerProbe);
+    expect(policy.pluginHookCommand('node bridge --hook')).toEqual({ command: 'node bridge --hook' });
+  });
+
+  it('rejects an unsupported POSIX installation host instead of silently assuming macOS', () => {
+    expect(() => createCodexPlatformPolicy('freebsd').createInstallationProbe(123)).toThrow('CODEX_POSIX_PLATFORM_UNSUPPORTED: freebsd');
+  });
+});

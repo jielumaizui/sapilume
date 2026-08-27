@@ -176,6 +176,22 @@ describe('CodexNativeHistorySource', () => {
     expect(fallbackCalls).toBe(0);
   });
 
+  it('accepts the exact Windows 0.146.0 thread schema only through the injected platform policy', async () => {
+    const thread = threadClient(async () => ({
+      thread: {
+        id: '019f-session',
+        sessionId: '019f-session',
+        cliVersion: '0.146.0',
+        turns: [],
+      },
+    }));
+    const windows = new CodexNativeHistorySource(thread, rollout(), '0.146.0');
+    const baseline = new CodexNativeHistorySource(thread, rollout());
+
+    await expect(windows.read(input)).resolves.toEqual({ nativeSessionId: '019f-session', source: 'THREAD_READ', turns: [] });
+    await expect(baseline.read(input)).resolves.toMatchObject({ nativeSessionId: '019f-session', source: 'ROLLOUT_JSONL' });
+  });
+
   it('falls back only when thread/read is unavailable, never when its payload is malformed', async () => {
     const fallback = rollout();
     const unavailable = new CodexNativeHistorySource(

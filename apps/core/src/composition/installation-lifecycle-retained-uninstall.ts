@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';

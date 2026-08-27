@@ -1,21 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import {
-  DataLifecycleStateCorrupt,
   type DataLifecycleOwnerGenerations,
   type DataLifecycleRepository,
-  type SourceDeletionOperation,
+  DataLifecycleStateCorrupt,
   type DeletionBarrier,
   type DeletionTerminalFailure,
   type ExportPreview,
   type MaintenanceClaim,
+  type SourceDeletionOperation,
+  type SourceDeletionOperationView,
   type SourceDeletionPreview,
   type SourceDeletionPreviewItem,
-  type SourceDeletionOperationView,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { SqliteDataLifecycleExportRepository } from './data-lifecycle-export-repository.js';
 import { SqliteDataUseGrantRepository } from './data-use-grant-repository.js';
 import type { SqliteDatabase } from './database.js';
-import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 
 interface WorkRow {
   operation_id: string;

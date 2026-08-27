@@ -1,7 +1,5 @@
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import { agentTypeId, type AgentTypeId } from './user-control-contract.js';
 import {
-  SupportedAgentDescriptorSchema,
   type AgentCapabilityEvidence,
   type AgentEvidenceGrade,
   type AgentEvidenceLimitation,
@@ -11,7 +9,9 @@ import {
   type AgentSurfaceId,
   type SupportedAgentCatalog,
   type SupportedAgentDescriptor,
+  SupportedAgentDescriptorSchema,
 } from './agent-catalog-contract.js';
+import { type AgentTypeId, agentTypeId } from './user-control-contract.js';
 
 export * from './agent-catalog-contract.js';
 
@@ -121,13 +121,7 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     surfaces: [
       surface('tui', 'TUI', [
         ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, ['HISTORY_VERSION_PINNED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
-        ...exactEvidence(
-          '0.147.0',
-          'IMPLEMENTED_VERIFICATION_PENDING',
-          WINDOWS,
-          ['HISTORY_VERSION_PINNED', 'WINDOWS_REAL_VALIDATION_PENDING'],
-          String(AGENT_CONNECTOR_CONTRACT_VERSION),
-        ),
+        ...exactEvidence('0.146.0', 'IMPLEMENTED_VERIFICATION_PENDING', WINDOWS, ['WINDOWS_REAL_VALIDATION_PENDING'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence('0.147.0', 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED', LINUX, ['HISTORY_VERSION_PINNED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
       ]),
     ],

@@ -6,7 +6,8 @@ import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-
 import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { OPENCLAW_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/src/platform/platform-adapter.js';
-import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE } from '../../core/src/test-support/core-start-fixture.js';
+import { freePort } from '../../core/src/test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
 import { startCore, type RunningCore } from '../../core/src/composition/root.js';
 import { createSapilumeOpenClawPlugin } from './plugin.js';
 
@@ -17,7 +18,6 @@ afterEach(async () => {
   while (running.length > 0) await running.pop()!.close();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
-const ABSENT = { cli: { version: null, error: null }, installationId: null, installationIdError: null };
 const OPENCLAW_DETECTED = {
   probeOpenClaw: () =>
     Promise.resolve({
@@ -54,24 +54,7 @@ describe('OpenClaw plugin with the real isolated Core', () => {
       port: await freePort(),
       autoOpen: false,
       platform: new FakePlatformAdapter(dataDir, credentials),
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      claudeCodeProbe: { probeClaudeCode: () => Promise.resolve(ABSENT) },
-      claudeCodeHookProbe: {
-        probeClaudeCodeHooks: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-      },
-      openCodeProbe: { probeOpenCode: () => Promise.resolve(ABSENT) },
-      openCodePluginProbe: {
-        probeOpenCodePlugin: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-      },
-      hermesProbe: { probeHermes: () => Promise.resolve(ABSENT) },
-      hermesPluginProbe: {
-        probeHermesPlugin: () => Promise.resolve({ configured: false, definitionDigest: null, damaged: false, error: null }),
-      },
-      clineProbe: { probeCline: () => Promise.resolve(ABSENT) },
-      clinePluginProbe: {
-        probeClinePlugin: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-      },
+      ...ISOLATED_AGENT_PROBES,
       openClawProbe: OPENCLAW_DETECTED,
       openClawPluginProbe: OPENCLAW_CONFIGURED,
     });

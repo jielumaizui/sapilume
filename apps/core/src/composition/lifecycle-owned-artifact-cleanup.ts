@@ -1,7 +1,9 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { removeUtf8RegularFileIfMissingOrExact, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
+import { WINDOWS_SQLITE_SIDECAR_SUFFIXES } from '../adapters/sqlite/windows-sqlite-physical-files.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
@@ -34,22 +36,19 @@ export function removeLifecycleDataGeneration(pair: ActivePair, layout: Pick<Ins
   if (!existsSync(pair.dataDir)) return;
   verifyRootIdentityV1(pair.dataDir, pair.dataDirIdentity, invalid);
   if (process.platform === 'win32') {
-    // SQLite creates the -wal/-shm journals itself, so they never carry the
-    // protected DACL that lifecycle cleanup requires on Windows. The parent
-    // is already verified as the owned generation root above; adopt exactly
-    // the two deterministic sidecars of the bound database before the tree
-    // walk, so crash residue stays cleanable without weakening the guard for
-    // any other member.
-    for (const sidecar of ['sapilume.db-wal', 'sapilume.db-shm']) {
-      const sidecarPath = join(pair.dataDir, sidecar);
-      if (!existsSync(sidecarPath)) continue;
-      // Only ever adopt the database's own single-link journals: a foreign
-      // hard link under this name must fail closed instead of being sealed
-      // (sealing would rewrite the DACL of a shared foreign inode).
-      const sidecarStat = lstatSync(sidecarPath);
-      if (!sidecarStat.isFile() || sidecarStat.nlink !== 1) throw invalid('SQLite sidecar is not a single-link regular file');
-      sealWindowsOwnerOnlyPath(sidecarPath, false);
-    }
+    // SQLite creates its journals after the protected generation root exists,
+    // so adopt only the bound database's single-link sidecars before removal.
+    const databasePath = join(pair.dataDir, 'sapilume.db');
+    runAllCleanups(
+      'Windows SQLite sidecar security cleanup failed',
+      WINDOWS_SQLITE_SIDECAR_SUFFIXES.map((suffix) => () => {
+        const sidecarPath = `${databasePath}${suffix}`;
+        if (!existsSync(sidecarPath)) return;
+        const sidecarStat = lstatSync(sidecarPath);
+        if (!sidecarStat.isFile() || sidecarStat.nlink !== 1) throw invalid('SQLite sidecar is not a single-link regular file');
+        sealWindowsOwnerOnlyPath(sidecarPath, false);
+      }),
+    );
   }
   cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);
   removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));

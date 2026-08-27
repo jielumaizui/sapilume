@@ -102,7 +102,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
     } finally {
       await service.uninstall(descriptor).catch(() => undefined);
       credentials.delete(credentialService, 'installation');
-      await rm(temporaryDir, { recursive: true, force: true });
+      await rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 40_000);
 
@@ -131,7 +131,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)?.metadata).toBe(foreignMetadata);
     } finally {
       windowsDesktopNative.removeWindowsCoreTaskIfExact(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata);
-      await rm(temporaryDir, { recursive: true, force: true });
+      await rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)).toBeNull();
   }, 20_000);

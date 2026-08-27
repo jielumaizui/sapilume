@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,13 +45,24 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
     expect(identity).toBe(cimOracleProcessIdentity(process.pid));
   });
 
-  it('matches the retired CIM oracle byte-for-byte for a live child process', () => {
+  it('returns one atomic native process record without command-line content', () => {
+    expect(secureNativeFiles.windowsProcessRecord(process.pid)).toEqual({
+      pid: process.pid,
+      parentPid: process.ppid,
+      startedAt: secureNativeFiles.windowsProcessIdentity(process.pid),
+      commandName: process.execPath,
+    });
+  });
+
+  it('matches the retired CIM oracle byte-for-byte for a live child process', async () => {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+    const closed = once(child, 'close');
     try {
       expect(child.pid).toBeTypeOf('number');
       expect(secureNativeFiles.windowsProcessIdentity(child.pid!)).toBe(cimOracleProcessIdentity(child.pid!));
     } finally {
-      child.kill();
+      child.kill('SIGKILL');
+      await closed;
     }
   });
 
@@ -66,7 +78,7 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
     const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
     expect(exited.status).toBe(0);
     expect(secureNativeFiles.windowsProcessIdentity(exited.pid)).toBeNull();
-    expect(cimOracleProcessIdentity(exited.pid)).toBeNull();
+    expect(secureNativeFiles.windowsProcessRecord(exited.pid)).toBeNull();
   });
 
   it('returns null for a child that exited with the real exit code 259', () => {
@@ -75,12 +87,13 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
     const exited = spawnSync(process.execPath, ['-e', 'process.exit(259)'], { stdio: 'ignore' });
     expect(exited.status).toBe(259);
     expect(secureNativeFiles.windowsProcessIdentity(exited.pid)).toBeNull();
-    expect(cimOracleProcessIdentity(exited.pid)).toBeNull();
+    expect(secureNativeFiles.windowsProcessRecord(exited.pid)).toBeNull();
   });
 
   it('rejects non-DWORD process ids instead of truncating into another pid', () => {
     for (const pid of [0, -1, 1.5, 4294967296, Number.NaN]) {
       expect(() => secureNativeFiles.windowsProcessIdentity(pid)).toThrow(/DWORD process id/u);
+      expect(() => secureNativeFiles.windowsProcessRecord(pid)).toThrow(/DWORD process id/u);
     }
   });
 

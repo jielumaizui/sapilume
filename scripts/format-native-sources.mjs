@@ -4,7 +4,10 @@ import { spawnSync } from 'node:child_process';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const nativeRoot = join(repositoryRoot, 'packages', 'agent-connector-bridge', 'native');
-const expectedVersion = 'Apple clang-format version 17.0.0 (clang-1700.0.13.5)';
+const expectedVersions = Object.freeze({
+  darwin: 'Apple clang-format version 17.0.0 (clang-1700.0.13.5)',
+  win32: 'clang-format version 19.1.5',
+});
 
 function nativeSources(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -19,14 +22,34 @@ if (mode !== '--check' && mode !== '--write') {
   throw new Error('usage: node scripts/format-native-sources.mjs --check|--write');
 }
 
-const version = spawnSync('xcrun', ['clang-format', '--version'], { cwd: repositoryRoot, encoding: 'utf8' });
-if (version.status !== 0 || version.stdout.trim() !== expectedVersion) {
-  throw new Error(`clang-format receipt mismatch: expected ${JSON.stringify(expectedVersion)}, got ${JSON.stringify(version.stdout.trim())}`);
+function formatterOwner() {
+  if (process.platform === 'darwin') return { command: 'xcrun', prefix: ['clang-format'] };
+  if (process.platform === 'win32') {
+    const programFilesX86 = process.env['ProgramFiles(x86)'];
+    if (programFilesX86 === undefined) throw new Error('Visual Studio owner root is unavailable');
+    const vswhere = join(programFilesX86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+    const located = spawnSync(vswhere, ['-latest', '-products', '*', '-find', 'VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe'], {
+      cwd: repositoryRoot,
+      encoding: 'utf8',
+    });
+    const command = located.status === 0 ? located.stdout?.trim().split(/\r?\n/u).filter(Boolean)[0] : undefined;
+    if (command === undefined) throw new Error('pinned Visual Studio clang-format is unavailable');
+    return { command, prefix: [] };
+  }
+  throw new Error(`native formatting is unsupported on ${process.platform}`);
+}
+
+const formatter = formatterOwner();
+const expectedVersion = expectedVersions[process.platform];
+const version = spawnSync(formatter.command, [...formatter.prefix, '--version'], { cwd: repositoryRoot, encoding: 'utf8' });
+const actualVersion = version.stdout?.trim() ?? '';
+if (version.status !== 0 || expectedVersion === undefined || actualVersion !== expectedVersion) {
+  throw new Error(`clang-format receipt mismatch: expected ${JSON.stringify(expectedVersion)}, got ${JSON.stringify(actualVersion)}`);
 }
 
 const files = nativeSources(nativeRoot).sort();
-const argumentsForMode = mode === '--write' ? ['clang-format', '-i'] : ['clang-format', '--dry-run', '--Werror'];
-const result = spawnSync('xcrun', [...argumentsForMode, ...files], {
+const argumentsForMode = mode === '--write' ? ['-i'] : ['--dry-run', '--Werror'];
+const result = spawnSync(formatter.command, [...formatter.prefix, ...argumentsForMode, ...files], {
   cwd: repositoryRoot,
   encoding: 'utf8',
   stdio: 'inherit',

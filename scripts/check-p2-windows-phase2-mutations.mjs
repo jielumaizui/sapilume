@@ -36,8 +36,8 @@ export const WINDOWS_PHASE2_MUTATIONS = [
   [
     'SQLite sidecars evade lifecycle cleanup adoption',
     'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
-    "for (const sidecar of ['sapilume.db-wal', 'sapilume.db-shm'])",
-    'for (const sidecar of [] as string[])',
+    '      WINDOWS_SQLITE_SIDECAR_SUFFIXES.map((suffix) => () => {',
+    '      ([] as readonly string[]).map((suffix) => () => {',
   ],
   [
     'Windows owner-only sealing accepts a foreign hard link',
@@ -49,14 +49,14 @@ export const WINDOWS_PHASE2_MUTATIONS = [
   [
     'legacy-copied database loses its Windows seal',
     'apps/core/src/composition/legacy-data-generation-materializer.ts',
-    "    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);\n",
+    "    if (input.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);\n",
     '',
   ],
   ['gate runtime lets node-gyp pollute the verified pnpm tree', 'scripts/p2-gate-runtime.mjs', "        PYTHONDONTWRITEBYTECODE: '1',\n", ''],
   [
     'external CLI child inherits test-runner markers',
     'apps/core/src/adapters/agent-connector/cli-process-invocation.ts',
-    "    if (key === 'VITEST' || key.startsWith('VITEST_')) delete childEnvironment[key];\n",
+    "    if (normalized === 'VITEST' || normalized.startsWith('VITEST_')) delete childEnvironment[key];\n",
     '',
   ],
   [
@@ -66,16 +66,34 @@ export const WINDOWS_PHASE2_MUTATIONS = [
     'if (probe.activeSuite === undefined) {',
   ],
   [
+    'Windows Agent cell re-resolves a cross-extension ambient command after validating its marker',
+    'apps/core/src/test-support/windows-agent-cell.ts',
+    'return probe.activeSuite === agent ? Object.freeze({ executable }) : null;',
+    'return probe.activeSuite === agent ? Object.freeze({ executable: probe.commandPath(WINDOWS_AGENT_CELL_CLI[agent]) ?? executable }) : null;',
+  ],
+  [
+    'Hermes final Windows plugin probe falls back to the ambient executable',
+    'apps/core/src/adapters/hermes/hermes-windows-ci.integration.test.ts',
+    '        executable: cellCommand!.executable,\n',
+    '',
+  ],
+  [
     'core lifecycle skips Playwright browser provisioning',
     '.github/workflows/p2-windows-reusable.yml',
-    'exec playwright install chromium',
-    'exec playwright --version',
+    "'--', 'exec', 'playwright', 'install', 'chromium'",
+    "'--', 'exec', 'playwright', '--version'",
   ],
   [
     'core lifecycle receipt drops its Playwright browser inventory',
     'scripts/p2-windows-ci-receipt.mjs',
     "if (input.suite === 'core-lifecycle') {",
     "if (input.suite === 'never') {",
+  ],
+  [
+    'Agent cell receipt drops its complete frozen inventory binding',
+    'scripts/p2-windows-agent-installation-evidence.mjs',
+    '    marker.sourceInventorySha256 !== expected.inventoryDigest ||',
+    '    marker.sourceInventorySha256 === expected.inventoryDigest ||',
   ],
   ['Codex TOML literal strings rejected again', 'apps/core/src/adapters/codex/codex-plugin-probe.ts', "|'[^']*'", ''],
   [

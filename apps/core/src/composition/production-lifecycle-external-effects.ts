@@ -1,27 +1,26 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
-import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
-import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
-import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
-import { HermesPluginInstaller } from '../adapters/hermes/hermes-plugin-installer.js';
-import type { HermesCliRunner } from '../adapters/hermes/hermes-cli.js';
-import { OpenClawPluginInstaller } from '../adapters/openclaw/openclaw-plugin-installer.js';
-import type { OpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
-import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
-import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
-import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
 import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
-import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
+import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
+import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
+import type { HermesCliRunner } from '../adapters/hermes/hermes-cli.js';
+import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
+import { HermesPluginInstaller } from '../adapters/hermes/hermes-plugin-installer.js';
+import type { OpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
 import { defaultOpenClawPluginRoot } from '../adapters/openclaw/openclaw-paths.js';
-import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
+import { createOpenClawPlatformComposition } from '../adapters/openclaw/openclaw-platform-composition.js';
+import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
+import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { InstallLayout } from './install-layout.js';
 import {
-  LifecycleExternalEffectRegistry,
   type LifecycleExternalEffect,
   type LifecycleExternalEffectContext,
   type LifecycleExternalEffectNativeOwner,
+  LifecycleExternalEffectRegistry,
 } from './lifecycle-external-effects.js';
 
 const invalid = (detail: string): Error => new Error(`PRODUCTION_LIFECYCLE_EXTERNAL_EFFECT_INVALID: ${detail}`);
@@ -139,26 +138,19 @@ export function createProductionLifecycleExternalEffects(input: {
       installationId: legacy ? clineInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
     });
   const openClaw = (context: LifecycleExternalEffectContext) =>
-    new OpenClawPluginInstaller(
-      {
-        bridgePluginPath: asset('openclaw-connector/plugin.js'),
-        dataDir: effectDataDir(context),
-        installationIdPath: join(
-          legacy ? defaultOpenClawPluginRoot(input.layout.dataDir) : join(input.layout.controlRoot, 'openclaw-plugin'),
-          OPENCLAW_INSTALLATION_ID_FILENAME,
-        ),
-        installationId: legacy ? openClawInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
+    createOpenClawPlatformComposition({
+      bridgePluginPath: asset('openclaw-connector/plugin.js'),
+      dataDir: effectDataDir(context),
+      pluginRoot: legacy ? defaultOpenClawPluginRoot(input.layout.dataDir) : join(input.layout.controlRoot, 'openclaw-plugin'),
+      installationId: legacy ? openClawInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
+      environment: {
+        ...process.env,
+        OPENCLAW_STATE_DIR: input.layout.openClawStateDir,
+        OPENCLAW_CONFIG_PATH: input.layout.openClawConfigPath,
       },
-      {
-        environment: {
-          ...process.env,
-          OPENCLAW_STATE_DIR: input.layout.openClawStateDir,
-          OPENCLAW_CONFIG_PATH: input.layout.openClawConfigPath,
-        },
-        timeoutMs: input.cliTimeoutMs,
-        ...(input.openClawRunner === undefined ? {} : { runner: input.openClawRunner }),
-      },
-    );
+      timeoutMs: input.cliTimeoutMs,
+      ...(input.openClawRunner === undefined ? {} : { runner: input.openClawRunner }),
+    }).lifecycle;
   const effect = (kind: LifecycleExternalEffect['kind'], objectRef: string, definition: unknown): LifecycleExternalEffect =>
     Object.freeze({ kind, objectRef, definitionDigest: digest(definition) });
 

@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
+import { runCliProcess } from '../agent-connector/cli-process-runner.js';
 import {
   openCodeTurnsFromExport,
   type OpenCodeHistorySession,
@@ -28,34 +28,19 @@ function assertSessionId(nativeSessionId: string): void {
 }
 
 const defaultRunner: OpenCodeCliRunner = {
-  run(input) {
+  async run(input) {
     assertLive(input);
     const timeoutMs = Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now()));
-    return new Promise((resolveRun, rejectRun) => {
-      const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: process.env });
-      execFile(
-        invocation.executable,
-        invocation.args,
-        {
-          timeout: timeoutMs,
-          maxBuffer: MAX_CLI_OUTPUT_BYTES,
-          windowsHide: true,
-          signal: input.signal,
-          env: invocation.env,
-        },
-        (error, stdout) => {
-          if (error) {
-            rejectRun(input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error);
-            return;
-          }
-          if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) {
-            rejectRun(new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE'));
-            return;
-          }
-          resolveRun(stdout);
-        },
-      );
+    const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: process.env });
+    const { error, stdout } = await runCliProcess({
+      invocation,
+      timeoutMs,
+      maxBuffer: MAX_CLI_OUTPUT_BYTES,
+      signal: input.signal,
     });
+    if (error !== null) throw input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error;
+    if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) throw new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE');
+    return stdout;
   },
 };
 

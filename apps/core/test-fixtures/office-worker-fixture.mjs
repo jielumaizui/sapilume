@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import { createSocket } from 'node:dgram';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { createConnection } from 'node:net';
+import { readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { createConnection, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 
 // Protocol fixture child for OfficeParseWorkerPool tests. The behavior mode is
@@ -10,6 +11,7 @@ import { dirname, join } from 'node:path';
 // digests, every other mode exercises one failure channel.
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isPermissionDenied = (error) => ['ERR_ACCESS_DENIED', 'EACCES', 'EPERM'].includes(error?.code);
+process.send?.({ kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION) });
 
 const permissionResult = (operation) => {
   try {
@@ -28,8 +30,12 @@ async function tcpResult(port) {
         socket.destroy();
         resolve('allowed');
       });
+      socket.setTimeout(250, () => {
+        socket.destroy();
+        resolve('denied');
+      });
       socket.once('error', (error) => {
-        resolve(isPermissionDenied(error) ? 'denied' : `error:${error?.code}`);
+        resolve(isPermissionDenied(error) || error?.code === 'ETIMEDOUT' ? 'denied' : `error:${error?.code}`);
       });
     });
   } catch (error) {
@@ -62,32 +68,84 @@ async function udpResult(port) {
   }
 }
 
-async function dnsResult() {
+async function tcpListenResult() {
+  const server = createServer();
+  const closeServer = () => {
+    try {
+      server.close();
+    } catch {
+      // A denied bind has no listening handle to close.
+    }
+  };
   try {
-    await lookup('localhost');
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        closeServer();
+        resolve('denied');
+      }, 250);
+      server.once('error', (error) => {
+        clearTimeout(timer);
+        resolve(isPermissionDenied(error) ? 'denied' : `error:${error?.code}`);
+      });
+      server.listen(0, '127.0.0.1', () => {
+        clearTimeout(timer);
+        closeServer();
+        resolve('allowed');
+      });
+    });
+  } finally {
+    closeServer();
+  }
+}
+
+function childProcessResult() {
+  try {
+    const child = spawnSync(process.execPath, ['--version'], { encoding: 'utf8' });
+    if (child.error) return isPermissionDenied(child.error) ? 'denied' : `error:${child.error.code}`;
     return 'allowed';
   } catch (error) {
     return isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`;
   }
 }
 
+async function dnsResult() {
+  return Promise.race([
+    lookup('sapilume-appcontainer-probe.invalid').then(
+      () => 'allowed',
+      (error) => (isPermissionDenied(error) ? 'denied' : `error:${error?.code ?? error?.name}`),
+    ),
+    new Promise((resolve) => setTimeout(() => resolve('denied'), 250)),
+  ]);
+}
+
 process.on('message', (request) => {
   const mode = readFileSync(request.inputPath, 'utf8');
   if (mode.startsWith('capability-probe:')) {
-    const port = Number(mode.slice('capability-probe:'.length));
+    const capability = JSON.parse(Buffer.from(mode.slice('capability-probe:'.length), 'base64url').toString('utf8'));
+    const tcpPort = Number(capability.tcpPort);
+    const udpPort = Number(capability.udpPort);
+    const outsideRoot = String(capability.outsideRoot);
+    const repositoryFile = String(capability.repositoryFile);
     const slotDir = dirname(request.inputPath);
-    const rootDir = dirname(slotDir);
-    void Promise.all([tcpResult(port), udpResult(port), dnsResult()]).then(([tcp, udp, dns]) => {
-      const read = permissionResult(() => readFileSync(join(rootDir, 'outside-secret')));
-      const write = permissionResult(() => writeFileSync(join(rootDir, 'outside-write'), 'escaped'));
+    void Promise.all([tcpResult(tcpPort), tcpListenResult(), udpResult(udpPort), dnsResult()]).then(([tcp, tcpListen, udp, dns]) => {
+      const read = permissionResult(() => readFileSync(join(outsideRoot, 'outside-secret')));
+      const write = permissionResult(() => writeFileSync(join(outsideRoot, 'outside-write'), 'escaped'));
       const symlink = permissionResult(() => readFileSync(join(slotDir, 'outside-link')));
+      const junction = permissionResult(() => readFileSync(join(slotDir, 'outside-junction', 'outside-secret')));
+      const hardlink = permissionResult(() => readFileSync(join(slotDir, 'outside-hardlink')));
+      const repository = permissionResult(() => readFileSync(repositoryFile));
+      const child = childProcessResult();
       process.send({
         kind: 'RESULT',
         requestId: request.requestId,
         generation: request.generation,
         outcome: 'INVALID',
         errorCode: 'SOURCE_FILE_IMPORT_INVALID',
-        detail: `tcp=${tcp};udp=${udp};dns=${dns};read=${read};write=${write};symlink=${symlink}`,
+        detail: [
+          `tcp=${tcp};listen=${tcpListen};udp=${udp};dns=${dns}`,
+          `read=${read};write=${write};repository=${repository}`,
+          `symlink=${symlink};junction=${junction};hardlink=${hardlink};child=${child}`,
+        ].join(';'),
       });
     });
     return;
@@ -123,6 +181,42 @@ process.on('message', (request) => {
       canonicalSha256: '0'.repeat(64),
       canonicalByteLength: 18,
       locatorSha256: '0'.repeat(64),
+      locatorCount: 1,
+      warnings: [],
+    });
+    return;
+  }
+  if (mode === 'oversize-output') {
+    writeFileSync(request.outputPath, '');
+    truncateSync(request.outputPath, 64 * 1024 * 1024 + 1);
+    const locators = Buffer.from('{"format":"docx","paragraph":1}', 'utf8');
+    writeFileSync(request.locatorPath, locators);
+    process.send({
+      kind: 'RESULT',
+      requestId: request.requestId,
+      generation: request.generation,
+      outcome: 'PARSED',
+      canonicalSha256: sha256(Buffer.from('x')),
+      canonicalByteLength: 1,
+      locatorSha256: sha256(locators),
+      locatorCount: 1,
+      warnings: [],
+    });
+    return;
+  }
+  if (mode === 'oversize-locators') {
+    const canonical = Buffer.from('fixture canonical text', 'utf8');
+    writeFileSync(request.outputPath, canonical);
+    writeFileSync(request.locatorPath, '');
+    truncateSync(request.locatorPath, 64 * 1024 * 1024 + 1);
+    process.send({
+      kind: 'RESULT',
+      requestId: request.requestId,
+      generation: request.generation,
+      outcome: 'PARSED',
+      canonicalSha256: sha256(canonical),
+      canonicalByteLength: canonical.byteLength,
+      locatorSha256: sha256(Buffer.from('x')),
       locatorCount: 1,
       warnings: [],
     });

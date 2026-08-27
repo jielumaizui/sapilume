@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { SqliteCognitionQualityStore } from '../src/adapters/sqlite/cognition-quality-store.js';
@@ -231,7 +232,9 @@ export async function buildCanonicalHiveCorpus(
     if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_relations')?.count !== expectedRelations) {
       throw new Error('canonical Hive relation performance corpus is incomplete');
     }
-    return await canonicalHiveOwnerDigest(database);
+    const ownerDigest = await canonicalHiveOwnerDigest(database);
+    if (qualityState === 'CURRENT') await convergeQualityOwner(database);
+    return ownerDigest;
   } finally {
     database.close();
   }

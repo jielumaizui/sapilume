@@ -1,38 +1,35 @@
-import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { join } from 'node:path';
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
-import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
-import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
-import { PosixCodexProbe } from '../adapters/codex/platform/posix-codex-probe.js';
-import { WindowsCodexProbe } from '../adapters/codex/platform/windows-codex-probe.js';
-import { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
-import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
-import { FileClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-hook-probe.js';
-import { ClaudeCodeInstallationProbe as NativeClaudeCodeInstallationProbe } from '../adapters/claude-code/platform/claude-code-probe.js';
-import { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
-import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
-import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
-import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
-import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js';
-import { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
-import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
-import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
-import { HermesInstallationProbe as NativeHermesInstallationProbe } from '../adapters/hermes/platform/hermes-probe.js';
-import { defaultHermesPluginDir } from '../adapters/hermes/hermes-paths.js';
-import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
+import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
+import { FileClaudeCodeHookProbe } from '../adapters/claude-code/claude-code-hook-probe.js';
+import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
+import { ClaudeCodeInstallationProbe as NativeClaudeCodeInstallationProbe } from '../adapters/claude-code/platform/claude-code-probe.js';
 import { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
+import { defaultClinePluginDir } from '../adapters/cline/cline-paths.js';
 import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
 import { ClineInstallationProbe as NativeClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
-import { defaultClinePluginDir } from '../adapters/cline/cline-paths.js';
+import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
+import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
+import { createCodexPlatformPolicy } from '../adapters/codex/codex-platform-policy.js';
+import { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';
+import { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
+import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
+import { defaultHermesPluginDir } from '../adapters/hermes/hermes-paths.js';
+import { FileHermesPluginProbe } from '../adapters/hermes/hermes-plugin-probe.js';
+import { HermesInstallationProbe as NativeHermesInstallationProbe } from '../adapters/hermes/platform/hermes-probe.js';
 import { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
-import { FileOpenClawPluginProbe } from '../adapters/openclaw/openclaw-plugin-probe.js';
-import { OpenClawInstallationProbe as NativeOpenClawInstallationProbe } from '../adapters/openclaw/platform/openclaw-probe.js';
 import { defaultOpenClawPluginRoot } from '../adapters/openclaw/openclaw-paths.js';
-import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { createOpenClawPlatformComposition } from '../adapters/openclaw/openclaw-platform-composition.js';
+import { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
+import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
+import { defaultOpenCodePluginDir } from '../adapters/opencode/opencode-paths.js';
+import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
+import { OpenCodeInstallationProbe as NativeOpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { config } from '../config.js';
 import type { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
@@ -43,8 +40,8 @@ import {
   CLINE_AGENT_TYPE,
   CODEX_AGENT_TYPE,
   HERMES_AGENT_TYPE,
-  OPENCODE_AGENT_TYPE,
   OPENCLAW_AGENT_TYPE,
+  OPENCODE_AGENT_TYPE,
 } from '../modules/user-control/agent-catalog.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -53,8 +50,8 @@ import {
   defaultClineBridgePluginPath,
   defaultCodexBridgeMainPath,
   defaultHermesBridgeMainPath,
-  defaultOpenCodeBridgePluginPath,
   defaultOpenClawBridgePluginPath,
+  defaultOpenCodeBridgePluginPath,
 } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
 
@@ -100,17 +97,20 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     inboxMaxPendingEvents: config.inboxMaxPendingEvents.value,
     inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
   };
+  const codexPlatformPolicy = createCodexPlatformPolicy();
   const codexAdapter = new CodexAgentAdapter({
     probes: {
-      installation:
-        deps.codexProbe ??
-        (process.platform === 'win32' ? new WindowsCodexProbe(config.codexProbeTimeoutMs.value) : new PosixCodexProbe(config.codexProbeTimeoutMs.value)),
+      installation: deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value),
       plugin:
         deps.codexPluginProbe ??
-        new FileCodexPluginProbe(undefined, {
-          nodePath: process.execPath,
-          bridgeMainPath: defaultCodexBridgeMainPath,
-        }),
+        new FileCodexPluginProbe(
+          undefined,
+          {
+            nodePath: process.execPath,
+            bridgeMainPath: defaultCodexBridgeMainPath,
+          },
+          codexPlatformPolicy,
+        ),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
@@ -216,22 +216,17 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     database: deps.database,
   });
   const openClawPluginRoot = defaultOpenClawPluginRoot(deps.requestedDataDir);
+  const openClawDefaults = createOpenClawPlatformComposition({
+    timeoutMs: config.codexProbeTimeoutMs.value,
+    dataDir: deps.requestedDataDir,
+    pluginRoot: openClawPluginRoot,
+    bridgePluginPath: defaultOpenClawBridgePluginPath,
+    installationId: deps.installationId,
+  }).probes;
   const openClawAdapter = new OpenClawAgentAdapter({
     probes: {
-      installation:
-        deps.openClawProbe ??
-        new NativeOpenClawInstallationProbe(config.codexProbeTimeoutMs.value, {
-          dataDir: deps.requestedDataDir,
-          pluginRoot: openClawPluginRoot,
-        }),
-      plugin:
-        deps.openClawPluginProbe ??
-        new FileOpenClawPluginProbe({
-          bridgePluginPath: defaultOpenClawBridgePluginPath,
-          dataDir: deps.requestedDataDir,
-          installationIdPath: join(openClawPluginRoot, OPENCLAW_INSTALLATION_ID_FILENAME),
-          installationId: deps.installationId,
-        }),
+      installation: deps.openClawProbe ?? openClawDefaults.installation,
+      plugin: deps.openClawPluginProbe ?? openClawDefaults.plugin,
     },
     userControl: deps.userControl,
     sessions: deps.sessions,

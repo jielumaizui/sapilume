@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import type { SqliteDatabase, SqliteValue } from '../../adapters/sqlite/database.js';
 import type { CognitionRelationType, CognitionType } from '../../modules/cognition/cognition-domain-contract.js';
 import { cognitionFreshness } from '../../modules/cognition/cognition-quality-contract.js';
 import { hiveCoordinateForPosition, shortestHivePath } from './hive-layout.js';
@@ -32,7 +32,54 @@ const HIVE_EDGE_LIMIT = 2_400;
 const HIVE_EXTERNAL_LIMIT = 600;
 const HIVE_EDGE_PATH_LIMIT = 256;
 const HIVE_TOTAL_PATH_LIMIT = 8_192;
-const HIVE_WRITE_BATCH_SIZE = 1_000;
+const HIVE_CELL_COLUMN_COUNT = 13;
+const HIVE_VALUES_MAX_BATCH_SIZE = Math.floor(32_766 / HIVE_CELL_COLUMN_COUNT);
+const HIVE_CELL_VALUES_ROW = `(${Array.from({ length: HIVE_CELL_COLUMN_COUNT }, () => '?').join(', ')})`;
+
+interface HiveCellProjectionRow {
+  readonly cognitionId: string;
+  readonly revisionId: string;
+  readonly title: string;
+  readonly cognitionType: CognitionType;
+  readonly q: number;
+  readonly r: number;
+  readonly tileQ: number;
+  readonly tileR: number;
+  readonly position: number;
+  readonly freshnessStatus: string;
+  readonly qualityFindingCount: number;
+}
+
+export interface HiveCellWriteStrategy {
+  readonly batchSize: number;
+  readonly encoding: 'json' | 'values';
+}
+
+export const baselineHiveCellWriteStrategy: HiveCellWriteStrategy = Object.freeze<HiveCellWriteStrategy>({
+  batchSize: 1_000,
+  encoding: 'json',
+});
+
+const HIVE_CELL_INSERT_SQL = `INSERT INTO app_cognition_hive_cells (
+  layout_version, row_updated_at_ms,
+  cognition_id, cognitive_revision_id, title, cognition_type,
+  axial_q, axial_r, tile_q, tile_r, position_seq,
+  freshness_status, quality_finding_count
+)`;
+const HIVE_CELL_JSON_SELECT_SQL = `SELECT ?, ?,
+  json_extract(value, '$.cognitionId'), json_extract(value, '$.revisionId'),
+  json_extract(value, '$.title'), json_extract(value, '$.cognitionType'),
+  json_extract(value, '$.q'), json_extract(value, '$.r'),
+  json_extract(value, '$.tileQ'), json_extract(value, '$.tileR'),
+  json_extract(value, '$.position'),
+  json_extract(value, '$.freshnessStatus'), json_extract(value, '$.qualityFindingCount')
+FROM json_each(?) WHERE 1`;
+const HIVE_CELL_CONFLICT_SQL = `ON CONFLICT(cognition_id) DO UPDATE SET
+  cognitive_revision_id=excluded.cognitive_revision_id, title=excluded.title,
+  cognition_type=excluded.cognition_type, layout_version=excluded.layout_version,
+  row_updated_at_ms=excluded.row_updated_at_ms,
+  freshness_status=excluded.freshness_status,
+  quality_finding_count=excluded.quality_finding_count`;
 
 interface HiveCellViewportQuery {
   readonly sql: string;
@@ -121,7 +168,22 @@ function shortTitle(statement: string): string {
 
 /** Rebuildable global Hive display projection; Cognition remains graph truth. */
 export class CognitionHiveReadModel {
-  constructor(private readonly db: SqliteDatabase) {}
+  private readonly cellWrite: HiveCellWriteStrategy;
+
+  constructor(
+    private readonly db: SqliteDatabase,
+    cellWrite: HiveCellWriteStrategy = baselineHiveCellWriteStrategy,
+  ) {
+    if (
+      !Number.isSafeInteger(cellWrite.batchSize) ||
+      cellWrite.batchSize < 1 ||
+      (cellWrite.encoding !== 'json' && cellWrite.encoding !== 'values') ||
+      (cellWrite.encoding === 'values' && cellWrite.batchSize > HIVE_VALUES_MAX_BATCH_SIZE)
+    ) {
+      throw new Error('HIVE_CELL_WRITE_STRATEGY_INVALID');
+    }
+    this.cellWrite = Object.freeze({ ...cellWrite });
+  }
 
   /** Expand one immutable cognition operation into the canonical heads it changed. */
   applyCognitionOperations(operationIds: readonly string[], nowMs = Date.now()): void {
@@ -201,55 +263,73 @@ export class CognitionHiveReadModel {
       currentById.get(id)!.position_seq = layout.first_position + index;
     }
 
-    const rows = current.map((row) => {
-      const position = row.position_seq;
-      if (position === null) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
-      const coordinate = hiveCoordinateForPosition(position);
-      return {
-        cognitionId: row.cognition_id,
-        revisionId: row.cognitive_revision_id,
-        title: shortTitle(row.statement),
-        cognitionType: row.cognition_type,
-        q: coordinate.q,
-        r: coordinate.r,
-        tileQ: Math.floor(coordinate.q / TILE_SIZE),
-        tileR: Math.floor(coordinate.r / TILE_SIZE),
-        layoutVersion: layout.layout_version,
-        position,
-        freshnessStatus: cognitionFreshness(
+    this.writeCells(current, layout.layout_version, nowMs, newIds.length === current.length);
+  }
+
+  private writeCells(rows: readonly CurrentCognitionRow[], layoutVersion: number, nowMs: number, allRowsNew: boolean): void {
+    for (let offset = 0; offset < rows.length; offset += this.cellWrite.batchSize) {
+      const end = Math.min(offset + this.cellWrite.batchSize, rows.length);
+      if (this.cellWrite.encoding === 'json') {
+        const batch: HiveCellProjectionRow[] = [];
+        for (let index = offset; index < end; index += 1) {
+          const row = rows[index]!;
+          const position = row.position_seq;
+          if (position === null) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
+          const coordinate = hiveCoordinateForPosition(position);
+          batch.push({
+            cognitionId: row.cognition_id,
+            revisionId: row.cognitive_revision_id,
+            title: shortTitle(row.statement),
+            cognitionType: row.cognition_type,
+            q: coordinate.q,
+            r: coordinate.r,
+            tileQ: Math.floor(coordinate.q / TILE_SIZE),
+            tileR: Math.floor(coordinate.r / TILE_SIZE),
+            position,
+            freshnessStatus: cognitionFreshness(
+              {
+                openFindingCount: row.open_finding_count,
+                firstActiveFromMs: row.first_active_from_ms,
+                firstTemporalReviewAtMs: row.first_temporal_review_at_ms,
+              },
+              nowMs,
+            ),
+            qualityFindingCount: row.open_finding_count,
+          });
+        }
+        this.db.run(`${HIVE_CELL_INSERT_SQL}\n${HIVE_CELL_JSON_SELECT_SQL}\n${HIVE_CELL_CONFLICT_SQL}`, layoutVersion, nowMs, JSON.stringify(batch));
+        continue;
+      }
+      const values = HIVE_CELL_VALUES_ROW + `, ${HIVE_CELL_VALUES_ROW}`.repeat(end - offset - 1);
+      const parameters = new Array<SqliteValue>((end - offset) * HIVE_CELL_COLUMN_COUNT);
+      let parameterIndex = 0;
+      for (let index = offset; index < end; index += 1) {
+        const row = rows[index]!;
+        const position = row.position_seq;
+        if (position === null) throw new Error('HIVE_LAYOUT_STATE_CORRUPT');
+        const coordinate = hiveCoordinateForPosition(position);
+        parameters[parameterIndex++] = layoutVersion;
+        parameters[parameterIndex++] = nowMs;
+        parameters[parameterIndex++] = row.cognition_id;
+        parameters[parameterIndex++] = row.cognitive_revision_id;
+        parameters[parameterIndex++] = shortTitle(row.statement);
+        parameters[parameterIndex++] = row.cognition_type;
+        parameters[parameterIndex++] = coordinate.q;
+        parameters[parameterIndex++] = coordinate.r;
+        parameters[parameterIndex++] = Math.floor(coordinate.q / TILE_SIZE);
+        parameters[parameterIndex++] = Math.floor(coordinate.r / TILE_SIZE);
+        parameters[parameterIndex++] = position;
+        parameters[parameterIndex++] = cognitionFreshness(
           {
             openFindingCount: row.open_finding_count,
             firstActiveFromMs: row.first_active_from_ms,
             firstTemporalReviewAtMs: row.first_temporal_review_at_ms,
           },
           nowMs,
-        ),
-        qualityFindingCount: row.open_finding_count,
-      };
-    });
-    for (let offset = 0; offset < rows.length; offset += HIVE_WRITE_BATCH_SIZE) {
-      this.db.run(
-        `INSERT INTO app_cognition_hive_cells (
-           cognition_id, cognitive_revision_id, title, cognition_type,
-           axial_q, axial_r, tile_q, tile_r, layout_version, row_updated_at_ms, position_seq,
-           freshness_status, quality_finding_count
-         )
-         SELECT json_extract(value, '$.cognitionId'), json_extract(value, '$.revisionId'),
-                json_extract(value, '$.title'), json_extract(value, '$.cognitionType'),
-                json_extract(value, '$.q'), json_extract(value, '$.r'),
-                json_extract(value, '$.tileQ'), json_extract(value, '$.tileR'),
-                json_extract(value, '$.layoutVersion'), ?, json_extract(value, '$.position'),
-                json_extract(value, '$.freshnessStatus'), json_extract(value, '$.qualityFindingCount')
-         FROM json_each(?) WHERE 1
-         ON CONFLICT(cognition_id) DO UPDATE SET
-           cognitive_revision_id=excluded.cognitive_revision_id, title=excluded.title,
-           cognition_type=excluded.cognition_type, layout_version=excluded.layout_version,
-           row_updated_at_ms=excluded.row_updated_at_ms,
-           freshness_status=excluded.freshness_status,
-           quality_finding_count=excluded.quality_finding_count`,
-        nowMs,
-        JSON.stringify(rows.slice(offset, offset + HIVE_WRITE_BATCH_SIZE)),
-      );
+        );
+        parameters[parameterIndex++] = row.open_finding_count;
+      }
+      this.db.run(`${HIVE_CELL_INSERT_SQL}\nVALUES ${values}${allRowsNew ? '' : `\n${HIVE_CELL_CONFLICT_SQL}`}`, ...parameters);
     }
   }
 

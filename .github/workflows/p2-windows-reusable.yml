@@ -34,6 +34,7 @@ jobs:
             CLINE_HOME = Join-Path $env:RUNNER_TEMP 'sapilume-cline'
             OPENCLAW_STATE_DIR = Join-Path $env:RUNNER_TEMP 'sapilume-openclaw'
             OPENCLAW_CONFIG_PATH = Join-Path $env:RUNNER_TEMP 'sapilume-openclaw/openclaw.json'
+            GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/gitconfig'
             USERPROFILE = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile'
             APPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Roaming'
             LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/AppData/Local'
@@ -53,9 +54,10 @@ jobs:
             $environment.PLAYWRIGHT_BROWSERS_PATH, $environment.TEMP
           ) | ForEach-Object { New-Item -ItemType Directory -Path $_ -Force | Out-Null }
           New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') -Force | Out-Null
+          git config --file $environment.GIT_CONFIG_GLOBAL core.autocrlf false
       - name: Checkout exact event commit
         id: checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # releases/v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - name: Bootstrap exact published Node and pnpm artifacts
@@ -96,35 +98,53 @@ jobs:
         id: install
         shell: pwsh
         run: |
-          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
-            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' `
-            --allow-frozen-lockfile-fetch -- install --frozen-lockfile `
-            --store-dir (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
-          if ($LASTEXITCODE -ne 0) { throw 'Frozen workspace install failed' }
+          & scripts/p2-windows-cell-process-owner.ps1 `
+            -Suite '${{ inputs.suite }}' -Stage install -Commit '${{ github.sha }}' `
+            -DeadlineMilliseconds 600000 `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
+            -Executable '${{ steps.toolchain.outputs.node_executable }}' `
+            -CommandArguments @(
+              'scripts/run-locked-pnpm.mjs',
+              '--node-archive', '${{ steps.toolchain.outputs.node_archive }}',
+              '--node-headers-archive', '${{ steps.toolchain.outputs.node_headers_archive }}',
+              '--node-import-library', '${{ steps.toolchain.outputs.node_import_library }}',
+              '--allow-frozen-lockfile-fetch', '--', 'install', '--frozen-lockfile',
+              '--store-dir', (Join-Path $env:RUNNER_TEMP 'sapilume-pnpm-store')
+            )
       - name: Run shared platform preflight
         id: preflight
         if: inputs.suite == 'shared-preflight'
         shell: pwsh
         run: |
-          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
-            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
-            run check:p2-windows-shared-preflight
-          if ($LASTEXITCODE -ne 0) { throw 'Windows shared preflight failed' }
+          & scripts/p2-windows-cell-process-owner.ps1 `
+            -Suite '${{ inputs.suite }}' -Stage preflight -Commit '${{ github.sha }}' `
+            -DeadlineMilliseconds 2700000 `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
+            -Executable '${{ steps.toolchain.outputs.node_executable }}' `
+            -CommandArguments @(
+              'scripts/run-locked-pnpm.mjs',
+              '--node-archive', '${{ steps.toolchain.outputs.node_archive }}',
+              '--node-headers-archive', '${{ steps.toolchain.outputs.node_headers_archive }}',
+              '--node-import-library', '${{ steps.toolchain.outputs.node_import_library }}',
+              '--', 'run', 'check:p2-windows-shared-preflight'
+            )
       - name: Install and inventory the pinned Playwright Chromium
         id: browser
         if: inputs.suite == 'core-lifecycle'
         shell: pwsh
         run: |
-          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
-            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
-            exec playwright install chromium
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned Playwright Chromium installation failed' }
+          & scripts/p2-windows-cell-process-owner.ps1 `
+            -Suite '${{ inputs.suite }}' -Stage browser -Commit '${{ github.sha }}' `
+            -DeadlineMilliseconds 600000 `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
+            -Executable '${{ steps.toolchain.outputs.node_executable }}' `
+            -CommandArguments @(
+              'scripts/run-locked-pnpm.mjs',
+              '--node-archive', '${{ steps.toolchain.outputs.node_archive }}',
+              '--node-headers-archive', '${{ steps.toolchain.outputs.node_headers_archive }}',
+              '--node-import-library', '${{ steps.toolchain.outputs.node_import_library }}',
+              '--', 'exec', 'playwright', 'install', 'chromium'
+            )
           $receipt = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/playwright-browser-receipt.json'
           & '${{ steps.toolchain.outputs.node_executable }}' scripts/p2-windows-browser-receipt.mjs --output $receipt
           if ($LASTEXITCODE -ne 0) { throw 'Playwright Chromium inventory failed' }
@@ -133,25 +153,60 @@ jobs:
         if: inputs.suite != 'shared-preflight'
         shell: pwsh
         run: |
-          & '${{ steps.toolchain.outputs.node_executable }}' scripts/install-p2-windows-agent.mjs `
-            --suite '${{ inputs.suite }}' `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
-            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}'
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned synthetic Agent CLI installation failed' }
+          & scripts/p2-windows-cell-process-owner.ps1 `
+            -Suite '${{ inputs.suite }}' -Stage agent -Commit '${{ github.sha }}' `
+            -DeadlineMilliseconds 900000 `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
+            -Executable '${{ steps.toolchain.outputs.node_executable }}' `
+            -CommandArguments @(
+              'scripts/install-p2-windows-agent.mjs', '--suite', '${{ inputs.suite }}',
+              '--node-archive', '${{ steps.toolchain.outputs.node_archive }}',
+              '--node-headers-archive', '${{ steps.toolchain.outputs.node_headers_archive }}',
+              '--node-import-library', '${{ steps.toolchain.outputs.node_import_library }}'
+            )
       - name: Run current canonical suite
         id: suite
         if: inputs.suite != 'shared-preflight'
         shell: pwsh
         run: |
-          & '${{ steps.toolchain.outputs.node_executable }}' scripts/run-locked-pnpm.mjs `
-            --node-archive '${{ steps.toolchain.outputs.node_archive }}' `
-            --node-headers-archive '${{ steps.toolchain.outputs.node_headers_archive }}' `
-            --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' -- `
-            run check:p2-windows-ci '${{ inputs.suite }}'
-          if ($LASTEXITCODE -ne 0) { throw 'Windows suite failed' }
+          & scripts/p2-windows-cell-process-owner.ps1 `
+            -Suite '${{ inputs.suite }}' -Stage suite -Commit '${{ github.sha }}' `
+            -DeadlineMilliseconds 2700000 `
+            -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
+            -Executable '${{ steps.toolchain.outputs.node_executable }}' `
+            -CommandArguments @(
+              'scripts/run-locked-pnpm.mjs',
+              '--node-archive', '${{ steps.toolchain.outputs.node_archive }}',
+              '--node-headers-archive', '${{ steps.toolchain.outputs.node_headers_archive }}',
+              '--node-import-library', '${{ steps.toolchain.outputs.node_import_library }}',
+              '--', 'run', 'check:p2-windows-ci', '${{ inputs.suite }}'
+            )
+      - name: Finalize canonical process owners
+        id: cleanup
+        if: always()
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence'
+          $output = Join-Path $evidence 'windows-cell-process-cleanup.json'
+          & node scripts/p2-windows-cell-process-finalizer.mjs `
+            --suite '${{ inputs.suite }}' --commit '${{ github.sha }}' `
+            --evidence-directory $evidence --output $output
+          if ($LASTEXITCODE -ne 0) { throw 'Windows cell process-owner cleanup was not proven' }
+          "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Write same-commit content-free receipt
         id: receipt
+        if: >-
+          always() &&
+          steps.initialize.outcome == 'success' &&
+          steps.checkout.outcome == 'success' &&
+          steps.toolchain.outcome == 'success' &&
+          steps.install.outcome == 'success' &&
+          steps.cleanup.outcome == 'success' &&
+          (
+            (inputs.suite == 'shared-preflight' && steps.preflight.outcome == 'success') ||
+            (inputs.suite == 'core-lifecycle' && steps.browser.outcome == 'success' && steps.agent.outcome == 'success' && steps.suite.outcome == 'success') ||
+            (inputs.suite != 'shared-preflight' && inputs.suite != 'core-lifecycle' && steps.agent.outcome == 'success' && steps.suite.outcome == 'success')
+          )
         shell: pwsh
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/windows-ci-receipt.json'
@@ -162,6 +217,8 @@ jobs:
             --node-import-library '${{ steps.toolchain.outputs.node_import_library }}' `
             --toolchain-receipt '${{ steps.toolchain.outputs.toolchain_receipt }}' `
             --browser-receipt (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence/playwright-browser-receipt.json') `
+            --process-cleanup-receipt '${{ steps.cleanup.outputs.path }}' `
+            --process-owner-evidence-directory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
             --output $output
           if ($LASTEXITCODE -ne 0) { throw 'Windows CI receipt failed' }
           "path=$output" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -180,18 +237,19 @@ jobs:
             browser = '${{ steps.browser.outcome }}'
             agent = '${{ steps.agent.outcome }}'
             suite = '${{ steps.suite.outcome }}'
+            cleanup = '${{ steps.cleanup.outcome }}'
             receipt = '${{ steps.receipt.outcome }}'
           }
           $requiredStageNames = if ('${{ inputs.suite }}' -eq 'shared-preflight') {
-            @('initialize', 'checkout', 'toolchain', 'install', 'preflight', 'receipt')
+            @('initialize', 'checkout', 'toolchain', 'install', 'preflight', 'cleanup', 'receipt')
           } elseif ('${{ inputs.suite }}' -eq 'core-lifecycle') {
-            @('initialize', 'checkout', 'toolchain', 'install', 'agent', 'browser', 'suite', 'receipt')
+            @('initialize', 'checkout', 'toolchain', 'install', 'agent', 'browser', 'suite', 'cleanup', 'receipt')
           } else {
-            @('initialize', 'checkout', 'toolchain', 'install', 'agent', 'suite', 'receipt')
+            @('initialize', 'checkout', 'toolchain', 'install', 'agent', 'suite', 'cleanup', 'receipt')
           }
           $failed = $requiredStageNames | Where-Object { $outcomes[$_] -ne 'success' } | Select-Object -First 1
           $body = [ordered]@{
-            schema = 'P2_WINDOWS_CELL_OUTCOME_V2'
+            schema = 'P2_WINDOWS_CELL_OUTCOME_V3'
             suite = '${{ inputs.suite }}'
             commit = '${{ github.sha }}'
             runner = '${{ inputs.runner }}'
@@ -205,7 +263,7 @@ jobs:
           [IO.File]::WriteAllText($output, "$(ConvertTo-Json $body -Compress -Depth 3)`n", [Text.UTF8Encoding]::new($false))
       - name: Upload immutable short-lived receipt
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: p2-${{ inputs.suite }}-${{ runner.arch }}-${{ github.sha }}
           path: ${{ runner.temp }}/sapilume-cell-evidence

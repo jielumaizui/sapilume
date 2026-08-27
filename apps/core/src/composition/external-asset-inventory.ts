@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { materializeArtifactRoot, removeOwnedArtifactTree, type ArtifactMaterializerFile } from './artifact-materializer.js';
+import { type ArtifactMaterializerFile, materializeArtifactRoot, removeOwnedArtifactTree } from './artifact-materializer.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
@@ -34,6 +35,7 @@ export function materializeExternalAssets(input: {
     files: sourceFiles(input.sourceRoot),
     inventorySchema: 'EXTERNAL_ASSET_INVENTORY_V1',
     inventoryFields: {},
+    copySecurity: canonicalArtifactSecurityPlatformPolicy.artifactCopy,
     platform: input.platform,
     acceptExisting: true,
   });

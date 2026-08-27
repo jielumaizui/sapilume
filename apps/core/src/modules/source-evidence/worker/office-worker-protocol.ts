@@ -20,6 +20,7 @@ export const OFFICE_ZIP_MAX_ENTRIES = 10_000;
 export const OFFICE_ZIP_MAX_RATIO = 100;
 export const OFFICE_ZIP_MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
 export const OFFICE_CANONICAL_MAX_BYTES = 64 * 1024 * 1024;
+export const OFFICE_LOCATOR_MAX_BYTES = 64 * 1024 * 1024;
 export const OFFICE_LOCATOR_MAX_COUNT = 1_000_000;
 
 const WorkerIdSchema = z.string().min(1).max(256);

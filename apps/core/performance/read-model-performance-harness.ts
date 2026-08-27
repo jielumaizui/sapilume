@@ -18,12 +18,12 @@ export function expectLatency(
     maxResponseBytes: metrics.maxResponseBytes,
   };
   console.info(`${label}: ${JSON.stringify(result)}`);
-  expect(result.p95, `${label} p95`).toBeLessThanOrEqual(limits.p95);
-  expect(result.p99, `${label} p99`).toBeLessThanOrEqual(limits.p99);
-  expect(result.max, `${label} max`).toBeLessThanOrEqual(limits.max);
-  expect(result.rssDeltaBytes, `${label} RSS delta`).toBeLessThanOrEqual(limits.rss);
-  expect(result.lagP99Ms, `${label} event-loop lag p99`).toBeLessThanOrEqual(limits.lag);
-  expect(result.maxResponseBytes, `${label} response bytes`).toBeLessThanOrEqual(limits.response);
+  expect.soft(result.p95, `${label} p95`).toBeLessThanOrEqual(limits.p95);
+  expect.soft(result.p99, `${label} p99`).toBeLessThanOrEqual(limits.p99);
+  expect.soft(result.max, `${label} max`).toBeLessThanOrEqual(limits.max);
+  expect.soft(result.rssDeltaBytes, `${label} RSS delta`).toBeLessThanOrEqual(limits.rss);
+  expect.soft(result.lagP99Ms, `${label} event-loop lag p99`).toBeLessThanOrEqual(limits.lag);
+  expect.soft(result.maxResponseBytes, `${label} response bytes`).toBeLessThanOrEqual(limits.response);
 }
 
 export function reportLatency(label: string, metrics: Metrics): void {

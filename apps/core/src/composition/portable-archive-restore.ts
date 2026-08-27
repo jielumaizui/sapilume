@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { runMigrations, highestAvailableMigrationVersion } from '../adapters/sqlite/migrations.js';
 import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
@@ -14,12 +14,14 @@ import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lo
 import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import type { InstallLayout } from './install-layout.js';
 import { removeLifecycleDataGeneration } from './lifecycle-owned-artifact-cleanup.js';
+import { baselinePortableArchiveCryptoPolicy, type PortableArchiveCryptoPolicy } from './portable-archive-format.js';
 import { readPortableArchive, type PortableArchiveSemanticReadReceipt } from './portable-archive-reader.js';
 import { runPortableRestoreReadPass } from './portable-restore-read-pass.js';
 import { PortableRestoreActivationCoordinator, portableRestoreHandoffDigest } from './portable-restore-activation.js';
 import { inspectPortableRestoreTarget, type PortableRestoreTargetInspection } from './portable-restore-empty-target.js';
 import { attestPortableStagingGeneration } from './portable-staging-attestation.js';
 import { restorePortableArchiveToStaging } from './portable-staging-restore.js';
+import type { ReadModelPublicationStrategy } from './read-model-publication.js';
 
 export class PortableArchiveRestoreError extends Error {
   readonly code = 'PORTABLE_ARCHIVE_RESTORE_INVALID';
@@ -102,6 +104,7 @@ export interface PortableRestoreAccepted {
 
 export class PortableArchiveRestoreCoordinator {
   private readonly activation: PortableRestoreActivationCoordinator;
+  private readonly cryptoPolicy: PortableArchiveCryptoPolicy;
 
   constructor(
     private readonly dependencies: {
@@ -122,8 +125,11 @@ export class PortableArchiveRestoreCoordinator {
       readonly drainOwnerWrites: () => Promise<void>;
       readonly resumeOwnerWrites: () => void;
       readonly scheduleGracefulExit: () => void;
+      readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
+      readonly readModelPublication: ReadModelPublicationStrategy;
     },
   ) {
+    this.cryptoPolicy = dependencies.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy;
     this.activation = new PortableRestoreActivationCoordinator(dependencies.lifecycleStore, dependencies.operations);
   }
 
@@ -143,6 +149,7 @@ export class PortableArchiveRestoreCoordinator {
       sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
       consume: ({ chunks, inventory, relationships }) =>
         readPortableArchive({
+          cryptoPolicy: this.cryptoPolicy,
           chunks,
           passphrase: input.passphrase,
           inventory,
@@ -417,6 +424,7 @@ export class PortableArchiveRestoreCoordinator {
       sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
       consume: ({ chunks, inventory, relationships }) =>
         readPortableArchive({
+          cryptoPolicy: this.cryptoPolicy,
           chunks,
           passphrase: input.passphrase,
           inventory,
@@ -523,7 +531,9 @@ export class PortableArchiveRestoreCoordinator {
         sqliteBusyTimeoutMs: this.dependencies.sqliteBusyTimeoutMs,
         consume: ({ chunks, inventory, relationships }) =>
           restorePortableArchiveToStaging({
+            cryptoPolicy: this.cryptoPolicy,
             database: database!,
+            readModelPublication: this.dependencies.readModelPublication,
             chunks,
             passphrase: input.passphrase,
             inventory,

@@ -1,31 +1,63 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
-import { canonicalJsonScj1 } from '../src/support/canonical-json.js';
-import { readSapkgTestFiles, writeSapkgTestPackage, type SapkgTestFile } from '../src/test-support/sapkg-test-package.js';
 import { developmentExecutableContract } from '../src/composition/development-executable-contract.js';
 import { rootIdentityV1 } from '../src/composition/fs-target-discipline.js';
+import type { InstallationLifecyclePayloadV3 } from '../src/composition/installation-lifecycle-contract.js';
 import { ActivePairSchema } from '../src/composition/installation-lifecycle-contract.js';
+import type { InstallationLifecycleLockBaton } from '../src/composition/installation-lifecycle-lock.js';
+import { InstallationLifecycleStore } from '../src/composition/installation-lifecycle-store.js';
+import { attestStableCoreActivation } from '../src/composition/lifecycle-activation.js';
 import { materializeVerifiedSapkg01, runPackageCandidateAttestation } from '../src/composition/package-candidate.js';
 import { readVerifiedSapkg01 } from '../src/composition/package-format.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
-import { createPackageUpgradeScenario } from '../src/test-support/package-upgrade-scenario.js';
-import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../src/test-support/isolated-package-upgrade-harness.js';
-import { InstallationLifecycleStore } from '../src/composition/installation-lifecycle-store.js';
-import type { InstallationLifecyclePayloadV3 } from '../src/composition/installation-lifecycle-contract.js';
-import type { InstallationLifecycleLockBaton } from '../src/composition/installation-lifecycle-lock.js';
-import { applyStableLauncherTransition } from '../src/composition/stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from '../src/composition/stable-launcher-files.js';
-import { attestStableCoreActivation } from '../src/composition/lifecycle-activation.js';
+import { applyStableLauncherTransition } from '../src/composition/stable-launcher-store.js';
+import { canonicalJsonScj1 } from '../src/support/canonical-json.js';
+import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../src/test-support/isolated-package-upgrade-harness.js';
+import { createPackageUpgradeScenario } from '../src/test-support/package-upgrade-scenario.js';
+import { readSapkgTestFiles, type SapkgTestFile, writeSapkgTestPackage } from '../src/test-support/sapkg-test-package.js';
 
 const roots: string[] = [];
+const PACKAGE_PERFORMANCE_BUDGETS = Object.freeze(
+  process.platform === 'win32'
+    ? {
+        packageVerifyMs: 1_000,
+        packageMaterializeMs: 9_500,
+        candidateMigrationMs: 5_000,
+        candidateAttestationMs: 5_000,
+        candidatePreparationMs: 10_000,
+        rssDeltaBytes: 256 * 1024 * 1024,
+      }
+    : {
+        packageVerifyMs: 1_000,
+        packageMaterializeMs: 8_000,
+        candidateMigrationMs: 5_000,
+        candidateAttestationMs: 5_000,
+        candidatePreparationMs: 10_000,
+        rssDeltaBytes: 256 * 1024 * 1024,
+      },
+);
+const PACKAGE_PERFORMANCE_BUDGET_RATIONALE =
+  process.platform === 'win32'
+    ? [
+        'Five locked Node 24 Windows x64 samples after removing redundant native identity and DACL reopenings measured',
+        'materialization at 7370.557-7392.150 ms and complete candidate preparation at 7958.728-7986.438 ms;',
+        'the Windows ratchet retains bounded filesystem and security-provider jitter',
+        'without changing the 1000-file fsync or security denominator.',
+      ].join(' ')
+    : [
+        'The frozen Darwin arm64 ratchet measured 1000 independently fsynced files at 6.29 s;',
+        'its original materialization and candidate-preparation budgets remain unchanged.',
+      ].join(' ');
+const CLOSED_BARRIER_DOWNTIME_BUDGET_MS = 15_000;
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
@@ -220,6 +252,8 @@ describe('P2-06F package upgrade performance', () => {
     const candidateAttestationMs = performance.now() - attestStarted;
     const receipt = {
       schema: 'P2_06F_PACKAGE_PERFORMANCE_V1',
+      platform: process.platform,
+      arch: process.arch,
       corpus: files.length,
       packageBytes: verified.packageBytes,
       packageVerifyMs,
@@ -228,15 +262,16 @@ describe('P2-06F package upgrade performance', () => {
       candidateAttestationMs,
       candidatePreparationMs: packageMaterializeMs + candidateMigrationMs + candidateAttestationMs,
       rssDeltaBytes: Math.max(0, process.memoryUsage().rss - rssBefore),
+      thresholds: PACKAGE_PERFORMANCE_BUDGETS,
+      thresholdRationale: PACKAGE_PERFORMANCE_BUDGET_RATIONALE,
     };
     console.log(JSON.stringify(receipt));
-    expect(receipt.packageVerifyMs).toBeLessThanOrEqual(1_000);
-    // First frozen ratchet: 1000 independently fsynced files measured at 6.29 s on the reference arm64 host.
-    expect(receipt.packageMaterializeMs).toBeLessThanOrEqual(8_000);
-    expect(receipt.candidateMigrationMs).toBeLessThanOrEqual(5_000);
-    expect(receipt.candidateAttestationMs).toBeLessThanOrEqual(5_000);
-    expect(receipt.candidatePreparationMs).toBeLessThanOrEqual(10_000);
-    expect(receipt.rssDeltaBytes).toBeLessThanOrEqual(256 * 1024 * 1024);
+    expect(receipt.packageVerifyMs).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.packageVerifyMs);
+    expect(receipt.packageMaterializeMs).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.packageMaterializeMs);
+    expect(receipt.candidateMigrationMs).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.candidateMigrationMs);
+    expect(receipt.candidateAttestationMs).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.candidateAttestationMs);
+    expect(receipt.candidatePreparationMs).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.candidatePreparationMs);
+    expect(receipt.rssDeltaBytes).toBeLessThanOrEqual(PACKAGE_PERFORMANCE_BUDGETS.rssDeltaBytes);
   }, 30_000);
 
   it('bounds the full 1000-entry CLOSED-barrier transaction through terminal activation', async () => {
@@ -302,8 +337,17 @@ describe('P2-06F package upgrade performance', () => {
     });
     if (timingStore.closedAt === null) throw new Error('CLOSED barrier was not observed at its owner CAS');
     const closedBarrierDowntimeMs = performance.now() - timingStore.closedAt;
-    console.log(JSON.stringify({ schema: 'P2_06F_PACKAGE_DOWNTIME_V1', corpus: packageFiles.length, closedBarrierDowntimeMs }));
-    expect(closedBarrierDowntimeMs).toBeLessThanOrEqual(15_000);
+    console.log(
+      JSON.stringify({
+        schema: 'P2_06F_PACKAGE_DOWNTIME_V1',
+        platform: process.platform,
+        arch: process.arch,
+        corpus: packageFiles.length,
+        closedBarrierDowntimeMs,
+        thresholdMs: CLOSED_BARRIER_DOWNTIME_BUDGET_MS,
+      }),
+    );
+    expect(closedBarrierDowntimeMs).toBeLessThanOrEqual(CLOSED_BARRIER_DOWNTIME_BUDGET_MS);
     expect(scenario.store.readV3()).toMatchObject({ launcherControl: { applicationBarrier: { mode: 'OPEN' } } });
     scenario.baton.release();
   }, 30_000);

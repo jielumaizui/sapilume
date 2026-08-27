@@ -127,6 +127,9 @@ describe('stable launcher store projection', () => {
     };
     const activating = applyStableLauncherTransition({ control: prepared, transition: 'ADVANCE_PREPARED', nowMs: 2 });
     const target = applyStableLauncherTransition({ control: activating, transition: 'ACTIVATE_TARGET', nowMs: 3 });
+    const atomicTarget = applyStableLauncherTransition({ control: prepared, transition: 'ACTIVATE_PREPARED_TARGET_WINDOWS', nowMs: 2 });
+    expect({ ...atomicTarget, storeRevision: target.storeRevision }).toEqual(target);
+    expect(() => applyStableLauncherTransition({ control: activating, transition: 'ACTIVATE_PREPARED_TARGET_WINDOWS', nowMs: 3 })).toThrow('source is invalid');
     const attempted = applyStableLauncherTransition({
       control: target,
       transition: 'WRITE_TARGET_INTENT',

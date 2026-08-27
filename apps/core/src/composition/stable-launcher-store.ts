@@ -331,6 +331,7 @@ export function encodeStableLauncherStore(view: StableLauncherStoreView, nextCon
 
 export type StableLauncherTransition =
   | 'ADVANCE_PREPARED'
+  | 'ACTIVATE_PREPARED_TARGET_WINDOWS'
   | 'ACTIVATE_TARGET'
   | 'WRITE_TARGET_INTENT'
   | 'HANDLE_TARGET_HARD_CRASH'
@@ -359,6 +360,16 @@ export function applyStableLauncherTransition(input: {
     case 'ADVANCE_PREPARED':
       if (view?.activationPhase !== 'PREPARED') throw invalid('ADVANCE_PREPARED source is invalid');
       next = withView({ ...view, activationPhase: 'ACTIVATING' });
+      break;
+    case 'ACTIVATE_PREPARED_TARGET_WINDOWS':
+      if (view?.activationPhase !== 'PREPARED') throw invalid('ACTIVATE_PREPARED_TARGET_WINDOWS source is invalid');
+      next = withView(
+        { ...view, activationPhase: 'RESTART_VERIFYING' },
+        {
+          activePairRevision: view.baseActivePairRevision + 1,
+          installationState: { mode: 'ACTIVE', activePair: view.targetPair, retainedDataGeneration: null },
+        },
+      );
       break;
     case 'ACTIVATE_TARGET':
       if (view?.activationPhase !== 'ACTIVATING') throw invalid('ACTIVATE_TARGET source is invalid');

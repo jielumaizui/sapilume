@@ -9,11 +9,13 @@ import { SqliteSourceEvidencePortableRestoreRepository } from '../adapters/sqlit
 import { SqliteUserControlPortableExportRepository } from '../adapters/sqlite/user-control-portable-export-repository.js';
 import { SqliteUserControlPortableRestoreRepository } from '../adapters/sqlite/user-control-portable-restore-repository.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
+import type { PortableArchiveCryptoPolicy } from './portable-archive-format.js';
 import { readPortableArchive, type PortableArchiveSemanticReadReceipt } from './portable-archive-reader.js';
 import type { PortableArchiveInventoryJournal, PortableArchiveRelationshipIndex } from './portable-archive-semantic.js';
 import { createPortableOwnerCodecs } from './portable-owner-records.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
 import { rebuildPortableDerivedState } from './portable-derived-rebuild.js';
+import type { ReadModelPublicationStrategy } from './read-model-publication.js';
 
 export interface PortableStagingValidationChecks {
   readonly quickCheck: 'PASSED';
@@ -65,7 +67,11 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
   }
 }
 
-function assertPortableRoundTrip(database: SqliteDatabase, archive: PortableArchiveSemanticReadReceipt): void {
+function assertPortableRoundTrip(
+  database: SqliteDatabase,
+  archive: PortableArchiveSemanticReadReceipt,
+  cryptoPolicy: PortableArchiveCryptoPolicy | undefined,
+): void {
   const sources = {
     userControl: new SqliteUserControlPortableExportRepository(database),
     dataLifecycle: new SqliteDataLifecyclePortableExportRepository(database),
@@ -78,6 +84,7 @@ function assertPortableRoundTrip(database: SqliteDatabase, archive: PortableArch
     const origins = freezePortableExportOrigins({
       originAliasKey: aliasKey,
       facts: collectPortableOriginFacts(codecs, sources),
+      cryptoPolicy,
     });
     for (const [ordinal, codec] of codecs.entries()) {
       const actual = codec.estimate(sources, origins);
@@ -157,8 +164,10 @@ export function verifyPortableAutoincrementSeeds(database: SqliteDatabase): void
 
 export async function restorePortableArchiveToStaging(input: {
   readonly database: SqliteDatabase;
+  readonly readModelPublication: ReadModelPublicationStrategy;
   readonly chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
   readonly passphrase: string;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
   readonly inventory: PortableArchiveInventoryJournal;
   readonly relationships: PortableArchiveRelationshipIndex;
   readonly restoredAtMs: number;
@@ -180,6 +189,7 @@ export async function restorePortableArchiveToStaging(input: {
   try {
     input.database.exec('PRAGMA defer_foreign_keys = ON');
     const archive = await readPortableArchive({
+      cryptoPolicy: input.cryptoPolicy,
       chunks: input.chunks,
       passphrase: input.passphrase,
       inventory: input.inventory,
@@ -200,13 +210,13 @@ export async function restorePortableArchiveToStaging(input: {
     const installations = new SqliteInstallationRepository(input.database);
     installations.create(input.installation.controlCenterPort, input.installation.installationId, input.restoredAtMs);
     installations.bindActivePair(input.installation);
-    await rebuildPortableDerivedState(input.database, input.restoredAtMs);
+    await rebuildPortableDerivedState(input.database, input.restoredAtMs, input.readModelPublication);
     if (input.database.all(`PRAGMA foreign_key_check`).length !== 0) throw new Error('PORTABLE_STAGING_FOREIGN_KEY_INVALID');
     if (input.database.get<{ quick_check: string }>('PRAGMA quick_check')?.quick_check !== 'ok') {
       throw new Error('PORTABLE_STAGING_QUICK_CHECK_INVALID');
     }
     verifyPortableOwnerReferences(input.database);
-    assertPortableRoundTrip(input.database, archive);
+    assertPortableRoundTrip(input.database, archive, input.cryptoPolicy);
     verifyPortableAutoincrementSeeds(input.database);
     installations.assertActivePairBinding(input.installation);
     input.database.exec('COMMIT');

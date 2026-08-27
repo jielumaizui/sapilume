@@ -2,16 +2,19 @@ import { chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { databasePlatformPolicyFor, openDatabase as openProductionDatabase } from './database-platform-policy.js';
+import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, publishOwnerOnlyDirectory, rootIdentityV1, type DirectoryIdentity } from './fs-target-discipline.js';
 import { verifyLegacySnapshotEntry, type LegacySnapshotEntry } from './legacy-installation-snapshot.js';
+import { resourceCleanupPolicyFor } from '../support/resource-cleanup.js';
 
 const invalid = (detail: string): Error => new Error(`LEGACY_DATA_GENERATION_INVALID: ${detail}`);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Online-backs up and validates the one legacy SQLite payload before the store owns its binding intent. */
 export async function materializeLegacyDataGeneration(input: {
@@ -25,6 +28,8 @@ export async function materializeLegacyDataGeneration(input: {
   readonly platform: 'darwin' | 'win32';
 }) {
   if (!UUID.test(input.dataGenerationId) || input.activePairBindingId.length < 1) throw invalid('binding identities are invalid');
+  const databasePolicy = databasePlatformPolicyFor(input.platform);
+  const cleanup = resourceCleanupPolicyFor(input.platform);
   verifyLegacySnapshotEntry(input.legacyDatabase);
   const dataParentPath = join(input.generationsRoot, 'data');
   secureNativeFiles.ensureOwnerOnlyDirectory(dataParentPath);
@@ -36,7 +41,7 @@ export async function materializeLegacyDataGeneration(input: {
     if (files.length !== 1 || files[0]?.path !== 'sapilume.db' || files[0].modeClass !== 'REGULAR_0644') {
       throw invalid('existing data generation has a foreign file denominator');
     }
-    const database = openDatabase(join(existing.path, 'sapilume.db'), 5_000);
+    const database = databasePolicy.openDatabase(join(existing.path, 'sapilume.db'), 5_000);
     try {
       if (database.pragmaValue<string>('quick_check') !== 'ok' || database.all('PRAGMA foreign_key_check').length !== 0) {
         throw invalid('existing data generation integrity checks failed');
@@ -63,25 +68,43 @@ export async function materializeLegacyDataGeneration(input: {
       restoreEpoch: 0,
     });
   }
-  const stagedNative = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), `staging-${input.dataGenerationId}`);
+  const stagingLeaf = `staging-${input.dataGenerationId}`;
+  const abandonedStagingPath = join(parent.path, stagingLeaf);
+  if (input.platform === 'win32' && existsSync(abandonedStagingPath)) {
+    removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(abandonedStagingPath, invalid), parent, cleanup);
+  }
+  const stagedNative = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), stagingLeaf);
   const staging: DirectoryIdentity = { path: stagedNative.path, dev: stagedNative.dev, ino: stagedNative.ino };
   let published = false;
+  let cleanupRetainedByDatabase = false;
   try {
     const databasePath = join(staging.path, 'sapilume.db');
-    const source = openDatabase(input.legacyDatabase.path, 5_000);
+    const source = databasePolicy.openDatabase(input.legacyDatabase.path, 5_000);
     try {
       await source.backup(databasePath);
     } catch (error) {
-      if (process.platform === 'win32' && existsSync(databasePath)) sealWindowsOwnerOnlyPath(databasePath, false);
+      if (error instanceof WindowsDatabaseChildUnreapedError) {
+        cleanupRetainedByDatabase = true;
+        void error.settlement.then(() => {
+          try {
+            source.close();
+            removeOwnedArtifactTree(staging, parent, cleanup);
+          } catch (cleanupError) {
+            process.stderr.write(`[sapilume] legacy database materialization cleanup remains pending (${errorMessage(cleanupError)})\n`);
+          }
+        });
+      } else if (input.platform === 'win32' && existsSync(databasePath)) {
+        sealWindowsOwnerOnlyPath(databasePath, false);
+      }
       throw error;
     } finally {
-      source.close();
+      if (!cleanupRetainedByDatabase) source.close();
     }
     // SQLite created the destination itself. Adopt it before any later check
     // can fail so owner-only cleanup never masks that original failure.
-    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);
+    if (input.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);
     verifyLegacySnapshotEntry(input.legacyDatabase);
-    const target = openDatabase(databasePath, 5_000);
+    const target = databasePolicy.openDatabase(databasePath, 5_000);
     try {
       runMigrations(target, input.migrationsDir);
       if (target.pragmaValue<string>('quick_check') !== 'ok' || target.all('PRAGMA foreign_key_check').length !== 0)
@@ -89,17 +112,17 @@ export async function materializeLegacyDataGeneration(input: {
       const installation = new SqliteInstallationRepository(target).get();
       if (installation === null || installation.installationId !== input.installationId || installation.controlCenterPort !== input.controlCenterPort)
         throw invalid('copied database installation identity differs');
-      target.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      target.checkpointWriteAheadLog();
     } finally {
       target.close();
     }
-    if (process.platform !== 'win32') chmodSync(databasePath, 0o600);
+    if (input.platform !== 'win32') chmodSync(databasePath, 0o600);
     for (const suffix of ['-wal', '-shm', '-journal']) {
       if (existsSync(`${databasePath}${suffix}`)) throw invalid(`copied database retained ${suffix}`);
     }
     const publishedRoot = publishOwnerOnlyDirectory({ staging, destinationPath, parent, invalid });
     published = true;
-    const reopened = openDatabase(join(publishedRoot.path, 'sapilume.db'), 5_000);
+    const reopened = databasePolicy.openDatabase(join(publishedRoot.path, 'sapilume.db'), 5_000);
     try {
       const installation = new SqliteInstallationRepository(reopened).get();
       if (
@@ -122,7 +145,7 @@ export async function materializeLegacyDataGeneration(input: {
       restoreEpoch: 0,
     });
   } finally {
-    if (!published) removeOwnedArtifactTree(staging, parent);
+    if (!published && !cleanupRetainedByDatabase) removeOwnedArtifactTree(staging, parent, cleanup);
   }
 }
 
@@ -134,12 +157,12 @@ export function bindLegacyDataGeneration(input: {
   readonly dataGenerationId: string;
   readonly activePairBindingId: string;
 }): void {
-  const database = openDatabase(join(input.dataDir, 'sapilume.db'), 5_000);
+  const database = openProductionDatabase(join(input.dataDir, 'sapilume.db'), 5_000);
   try {
     const owner = new SqliteInstallationRepository(database);
     owner.bindActivePair(input);
     owner.assertActivePairBinding(input);
-    database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    database.checkpointWriteAheadLog();
   } finally {
     database.close();
   }

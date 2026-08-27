@@ -3,18 +3,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultHermesBridgeMainPath } from '../../composition/paths.js';
+import { windowsAgentCellCommand } from '../../test-support/windows-agent-cell.js';
+import { HERMES_INSTALLATION_ID_FILENAME } from './hermes-installation-identity.js';
 import { HermesPluginInstaller } from './hermes-plugin-installer.js';
 import { FileHermesPluginProbe } from './hermes-plugin-probe.js';
-import { HERMES_INSTALLATION_ID_FILENAME } from './hermes-installation-identity.js';
 import { HermesInstallationProbe } from './platform/hermes-probe.js';
-import { windowsAgentCellOwns } from '../../test-support/windows-agent-cell.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 // The pinned hermes CLI is installed only in the Hermes agent CI cell; in the other
 // agents' coverage cells it is absent by design, so this suite skips there.
-const cellOwnsCli = windowsAgentCellOwns('hermes');
+const cellCommand = windowsAgentCellCommand('hermes');
 
-describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('Hermes Windows remote-CI integration', () => {
+describe.skipIf(!nativeWindowsCi || cellCommand === null)('Hermes Windows remote-CI integration', () => {
   let root: string;
 
   beforeEach(() => {
@@ -22,13 +22,13 @@ describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('Hermes Windows remote-CI inte
   });
 
   afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('probes the official CLI and owns only one isolated native plugin through repair and removal', async () => {
     const hermesHome = join(root, 'hermes-home');
     const pluginDir = join(hermesHome, 'plugins', 'sapilume');
-    const initial = await new HermesInstallationProbe(30_000, { hermesHome, pluginDir }).probeHermes();
+    const initial = await new HermesInstallationProbe(30_000, { executable: cellCommand!.executable, hermesHome, pluginDir }).probeHermes();
     expect(initial.cli).toEqual({ version: '0.20.2', error: null });
     expect(initial.installationId).toBeNull();
     expect(initial.installationIdError).toBeNull();
@@ -40,12 +40,13 @@ describe.skipIf(!nativeWindowsCi || !cellOwnsCli)('Hermes Windows remote-CI inte
       installationIdPath: join(pluginDir, HERMES_INSTALLATION_ID_FILENAME),
       installationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
     };
-    const installer = new HermesPluginInstaller(hermesHome, expectation, { timeoutMs: 30_000 });
+    const installer = new HermesPluginInstaller(hermesHome, expectation, { executable: cellCommand!.executable, timeoutMs: 30_000 });
 
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await expect(
       new FileHermesPluginProbe(pluginDir, expectation, {
+        executable: cellCommand!.executable,
         hermesHome,
         timeoutMs: 30_000,
       }).probeHermesPlugin(),

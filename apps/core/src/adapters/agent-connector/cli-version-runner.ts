@@ -1,5 +1,7 @@
-import { execFile } from 'node:child_process';
 import { cliProcessInvocation, windowsCliNotFound } from './cli-process-invocation.js';
+import { runCliProcess } from './cli-process-runner.js';
+
+const VERSION_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 export type CliVersionRunner = (input: {
   readonly executable: string;
@@ -8,24 +10,11 @@ export type CliVersionRunner = (input: {
 }) => Promise<{ readonly output: string | null; readonly error: string | null }>;
 
 /** One bounded process mechanism for every adapter's documented read-only version command. */
-export const processCliVersionRunner: CliVersionRunner = (input) =>
-  new Promise((resolveRun) => {
-    const invocation = cliProcessInvocation({ executable: input.executable, args: ['--version'], environment: input.environment });
-    execFile(
-      invocation.executable,
-      invocation.args,
-      {
-        timeout: input.timeoutMs,
-        windowsHide: true,
-        env: invocation.env,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const absent = (error as NodeJS.ErrnoException).code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr);
-          resolveRun(absent ? { output: null, error: null } : { output: null, error: error.message });
-          return;
-        }
-        resolveRun({ output: stdout, error: null });
-      },
-    );
+export const processCliVersionRunner: CliVersionRunner = (input) => {
+  const invocation = cliProcessInvocation({ executable: input.executable, args: ['--version'], environment: input.environment });
+  return runCliProcess({ invocation, timeoutMs: input.timeoutMs, maxBuffer: VERSION_OUTPUT_LIMIT_BYTES }).then(({ error, stdout, stderr }) => {
+    if (error === null) return { output: stdout, error: null };
+    const absent = (error as NodeJS.ErrnoException).code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr);
+    return absent ? { output: null, error: null } : { output: null, error: error.message };
   });
+};

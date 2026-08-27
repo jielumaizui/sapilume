@@ -1,9 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { windowsAgentCellOwns } from './windows-agent-cell.js';
+import { windowsAgentCellCommand } from './windows-agent-cell.js';
 
 const roots: string[] = [];
 
@@ -18,40 +19,76 @@ function cellRoot(marker?: object): string {
   return root;
 }
 
+function codexCell(): { readonly runnerTemp: string; readonly executable: string } {
+  const runnerTemp = cellRoot();
+  const prefix = join(runnerTemp, 'sapilume-agent-cli');
+  mkdirSync(prefix);
+  const executable = join(prefix, 'codex.cmd');
+  writeFileSync(executable, 'pinned');
+  const executableSha256 = createHash('sha256').update('pinned').digest('hex');
+  writeFileSync(
+    join(prefix, 'agent-cell.json'),
+    `${JSON.stringify({
+      schema: 'P2_WINDOWS_AGENT_CELL_V3',
+      suite: 'codex',
+      executable,
+      executableIdentity: { relative: 'codex.cmd', bytes: 6, sha256: executableSha256 },
+      sourceIdentity: '@openai/codex@0.146.0',
+      sourceInventorySha256: 'a'.repeat(64),
+      installationInventory: { fileCount: 2, treeSha256: 'b'.repeat(64) },
+    })}\n`,
+  );
+  return { runnerTemp, executable };
+}
+
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 describe('Windows Agent CI cell ownership', () => {
   it('uses the ambient CLI only outside an explicitly bound CI cell', () => {
-    expect(windowsAgentCellOwns('codex', { commandPath: (name) => (name === 'codex' ? '/bin/true' : null) })).toBe(true);
-    expect(windowsAgentCellOwns('cline', { commandPath: () => null })).toBe(false);
+    expect(windowsAgentCellCommand('codex', { commandPath: (name) => (name === 'codex.cmd' ? '/bin/true' : null) })).toEqual({ executable: '/bin/true' });
+    expect(windowsAgentCellCommand('cline', { commandPath: () => null })).toBeNull();
   });
 
   it('runs only the suite named by the matching isolated install marker', () => {
-    const runnerTemp = cellRoot({ schema: 'P2_WINDOWS_AGENT_CELL_V1', suite: 'codex', executable: process.execPath });
-    const probe = { activeSuite: 'codex', runnerTemp, commandPath: () => process.execPath };
-    expect(windowsAgentCellOwns('codex', probe)).toBe(true);
-    expect(windowsAgentCellOwns('cline', probe)).toBe(false);
+    const { runnerTemp, executable } = codexCell();
+    const probe = { activeSuite: 'codex', runnerTemp, commandPath: () => '/ambient/codex.exe' };
+    expect(windowsAgentCellCommand('codex', probe)).toEqual({ executable });
+    expect(windowsAgentCellCommand('cline', probe)).toBeNull();
   });
 
   it.each([
     ['missing marker', undefined, 'Windows Agent CI cell has no installation marker'],
     [
       'foreign marker',
-      { schema: 'P2_WINDOWS_AGENT_CELL_V1', suite: 'cline', executable: process.execPath },
+      {
+        schema: 'P2_WINDOWS_AGENT_CELL_V3',
+        suite: 'cline',
+        executable: process.execPath,
+        executableIdentity: { relative: 'cline.cmd', bytes: 1, sha256: 'a'.repeat(64) },
+        sourceIdentity: 'cline@3.0.55',
+        sourceInventorySha256: 'b'.repeat(64),
+        installationInventory: { fileCount: 1, treeSha256: 'c'.repeat(64) },
+      },
       'Windows Agent CI suite and installation marker differ',
     ],
     ['malformed marker', { suite: 'codex', executable: process.execPath }, 'Windows Agent CI suite and installation marker differ'],
   ])('fails closed for a %s', (_name, marker, message) => {
     const runnerTemp = cellRoot(marker);
-    expect(() => windowsAgentCellOwns('codex', { activeSuite: 'codex', runnerTemp, commandPath: () => process.execPath })).toThrow(message);
+    expect(() => windowsAgentCellCommand('codex', { activeSuite: 'codex', runnerTemp, commandPath: () => process.execPath })).toThrow(message);
   });
 
-  it('rejects an ambient command when the owning cell marker names the pinned executable', () => {
-    const runnerTemp = cellRoot({ schema: 'P2_WINDOWS_AGENT_CELL_V1', suite: 'codex', executable: process.execPath });
-    expect(() => windowsAgentCellOwns('codex', { activeSuite: 'codex', runnerTemp, commandPath: () => '/usr/bin/false' })).toThrow(
-      'Windows Agent CI command escaped its pinned installation',
+  it('returns the marker executable even when an ambient cross-extension command resolves first', () => {
+    const { runnerTemp, executable } = codexCell();
+    expect(windowsAgentCellCommand('codex', { activeSuite: 'codex', runnerTemp, commandPath: () => 'C:\\ambient\\codex.exe' })).toEqual({ executable });
+  });
+
+  it('rejects byte drift in the exact installed executable before the integration test launches it', () => {
+    const { runnerTemp, executable } = codexCell();
+    writeFileSync(executable, 'foreign');
+    expect(() => windowsAgentCellCommand('codex', { activeSuite: 'codex', runnerTemp, commandPath: () => executable })).toThrow(
+      'Windows Agent CI marker executable is not its pinned regular file',
     );
   });
 });

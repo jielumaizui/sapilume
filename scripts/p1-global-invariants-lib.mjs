@@ -604,6 +604,8 @@ export function validateAnalysis(analysis) {
     if (!source.corpus) failures.push('performance: P1R-05 Source corpus denominator changed');
     if (!source.mutationProof) failures.push('performance: P1R-05 Source mutation proof is incomplete');
     if (!source.cascadeConfirmGate) failures.push('performance: 10k cascade confirm gate is missing or widened');
+    if (!source.platformBudgetGate) failures.push('performance: Source platform budget gate is missing or widened');
+    if (!source.completeMetricEvidence) failures.push('performance: P1R-05 Source performance evidence can fail fast');
     if (!source.byteOwner) failures.push('source: P1R-05 byte owner or batched import path regressed');
     if (!source.exactQuoteOwner) failures.push('source: P1R-05 exact-quote scan path returned');
     if (!source.foregroundScheduling) {

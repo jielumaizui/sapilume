@@ -14,6 +14,11 @@ const PLATFORM_TESTS = [
   'scripts/bootstrap-node-toolchain.test.mjs',
   'scripts/run-locked-pnpm.test.mjs',
   'scripts/install-p2-windows-agent.test.mjs',
+  'scripts/p2-windows-ci-contract.test.mjs',
+  'scripts/p2-windows-agent-installation-evidence.test.mjs',
+  'scripts/p2-windows-ci-receipt.test.mjs',
+  'scripts/p2-windows-cell-process-finalizer.test.mjs',
+  'scripts/p2-windows-cell-process-owner.windows.test.mjs',
   'scripts/check-node-runtime-version.test.mjs',
 ];
 

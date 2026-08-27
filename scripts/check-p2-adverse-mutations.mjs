@@ -17,24 +17,20 @@ const mutationGroups = await Promise.all(
 
 const inlineMutations = [
   {
-    name: 'directory post-read identity',
+    name: 'directory post-close path identity',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
-    search: 'const after = await handle.statBigInt();',
+    search: 'const after = await lstat(input.absolutePath, { bigint: true }).catch(() => null);',
     replacement: 'const after = before;',
     suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+    testNamePattern: 'rejects a path replacement after the first fd read chunk with zero Source revision',
   },
   {
-    name: 'office capability launcher',
-    target: 'apps/core/src/modules/source-evidence/office-worker-pool.ts',
-    search: 'const launch = officeWorkerLaunch(this.entryPath, stagingDir, OFFICE_WORKER_MEMORY_MB);',
-    replacement: [
-      'const launch = {',
-      '      execPath: process.execPath,',
-      '      execArgv: [],',
-      '      env: { ...process.env, SAPILUME_OFFICE_STAGING_DIR: stagingDir },',
-      '    };',
-    ].join('\n'),
-    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+    name: 'directory Windows same-handle content stability',
+    target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+    search: 'verification.compare(bytes, verified, verified + length, 0, length) !== 0',
+    replacement: 'false',
+    suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+    testNamePattern: 'rejects a same-inode overwrite after the first fd read chunk with zero Source revision',
   },
   {
     name: 'history page validation consumer',
@@ -701,7 +697,7 @@ const inlineMutations = [
     name: 'durable runner foreign owner rejection',
     target: 'apps/core/src/support/durable-work/durable-work-runner.ts',
     search: '        claim.ownerId !== participant.participantId ||',
-    replacement: '        false ||',
+    replacement: "        typeof claim.ownerId !== 'string' ||",
     suite: 'src/support/durable-work/durable-work-runner.test.ts',
   },
   {

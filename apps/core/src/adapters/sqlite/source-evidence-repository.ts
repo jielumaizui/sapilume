@@ -17,41 +17,45 @@ import type { ReadModelStore } from '../../support/read-models/read-model-store.
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import { SqliteSourceConnectorRepository } from './source-connector-repository.js';
 import {
+  type EvidenceRow,
   evidenceFromRow,
+  type ImportRow,
   importReceiptFromRow,
+  type RevisionRow,
   requireRevisionRow,
   requireSpanJoinRow,
   requireSpanRow,
   revisionFromRow,
-  type EvidenceRow,
-  type ImportRow,
-  type RevisionRow,
   type SpanJoinRow,
   type SpanRow,
 } from './source-evidence-row-codec.js';
+import { BaselineSourceEvidenceSpanWriter, type SourceEvidenceSpanWriter } from './source-evidence-span-writer.js';
 import {
-  EVIDENCE_COLUMNS,
-  REVISION_COLUMNS,
-  SPAN_COLUMNS,
-  IMPORT_RECEIPT_SELECT,
-  rawSha256 as withoutPrefix,
   bindImportTerminalResult,
+  EVIDENCE_COLUMNS,
+  IMPORT_RECEIPT_SELECT,
   insertImportReceiptRow,
-  removeSourceOwnedContent,
   sqlitePlaceholders as placeholders,
+  REVISION_COLUMNS,
+  removeSourceOwnedContent,
+  SPAN_COLUMNS,
   spanJoinSql,
+  rawSha256 as withoutPrefix,
 } from './source-evidence-sql.js';
 import { SqliteSourceExactQuoteIndexRepository } from './source-exact-quote-index-repository.js';
-
-const EVIDENCE_SPAN_INSERT_BATCH_SIZE = 1_000;
 
 /** SQLite SourceEvidence adapter. Every statement is confined to se_* tables. */
 export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorRepository implements SourceEvidenceRepository {
   readonly exactQuoteIndex: SqliteSourceExactQuoteIndexRepository;
 
-  constructor(db: SqliteDatabase, readModels: ReadModelStore) {
+  constructor(
+    db: SqliteDatabase,
+    readModels: ReadModelStore,
+    exactQuoteIndex: SqliteSourceExactQuoteIndexRepository = new SqliteSourceExactQuoteIndexRepository(db),
+    private readonly evidenceSpanWriter: SourceEvidenceSpanWriter = new BaselineSourceEvidenceSpanWriter(db),
+  ) {
     super(db, readModels);
-    this.exactQuoteIndex = new SqliteSourceExactQuoteIndexRepository(db);
+    this.exactQuoteIndex = exactQuoteIndex;
   }
 
   transact<T>(operation: () => T): T {
@@ -265,39 +269,15 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   ): EvidenceSpanRecord[] {
     if (inputs.length === 0) return [];
     const records: EvidenceSpanRecord[] = [];
-    for (let offset = 0; offset < inputs.length; offset += EVIDENCE_SPAN_INSERT_BATCH_SIZE) {
-      const selected = inputs.slice(offset, offset + EVIDENCE_SPAN_INSERT_BATCH_SIZE);
+    for (let offset = 0; offset < inputs.length; offset += this.evidenceSpanWriter.batchSize) {
+      const selected = inputs.slice(offset, offset + this.evidenceSpanWriter.batchSize);
       const idBytes = randomBytes(selected.length * 16).toString('hex');
       const batch = selected.map((input, index) => ({
         evidenceSpanId: idBytes.slice(index * 32, (index + 1) * 32),
         ...input,
         quoteSha256: withoutPrefix(input.quoteSha256),
       }));
-      const inserted = this.db.run(
-        `INSERT INTO se_evidence_spans (
-           evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
-           quote_sha256, line_start, line_end, created_at_ms
-         )
-         SELECT
-           json_extract(value, '$[0]'), json_extract(value, '$[1]'),
-           json_extract(value, '$[2]'), json_extract(value, '$[3]'),
-           json_extract(value, '$[4]'), json_extract(value, '$[5]'),
-           json_extract(value, '$[6]'), json_extract(value, '$[7]')
-         FROM json_each(?)`,
-        JSON.stringify(
-          batch.map((record) => [
-            record.evidenceSpanId,
-            record.evidenceId,
-            record.startUtf8Byte,
-            record.endUtf8Byte,
-            record.quoteSha256,
-            record.lineStart,
-            record.lineEnd,
-            record.createdAtMs,
-          ]),
-        ),
-      ).changes;
-      if (inserted !== batch.length) throw new SourceEvidenceStateCorrupt();
+      this.evidenceSpanWriter.insert(batch);
       records.push(...batch);
     }
     return records;

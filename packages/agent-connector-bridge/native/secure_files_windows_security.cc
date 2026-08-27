@@ -115,14 +115,28 @@ bool nt_set_relative_name(napi_env env, HANDLE file, HANDLE parent, const std::w
   information->root_directory = parent;
   information->file_name_length = name_bytes;
   std::memcpy(information->file_name, leaf.data(), name_bytes);
-  IO_STATUS_BLOCK status_block{};
-  const NTSTATUS status =
-      set_information(file, &status_block, information, static_cast<ULONG>(bytes.size()), information_class);
-  if (status < 0) {
-    throw_windows_error(env, code, path, nt_status_to_windows_error(status));
-    return false;
+  constexpr DWORD retry_delays_ms[] = {0, 10, 25, 50, 100, 200};
+  constexpr size_t attempts = sizeof(retry_delays_ms) / sizeof(*retry_delays_ms);
+  for (size_t attempt = 0; attempt < attempts; ++attempt) {
+    const DWORD delay_ms = retry_delays_ms[attempt];
+    if (delay_ms != 0)
+      Sleep(delay_ms);
+    IO_STATUS_BLOCK status_block{};
+    const NTSTATUS status =
+        set_information(file, &status_block, information, static_cast<ULONG>(bytes.size()), information_class);
+    if (status >= 0)
+      return true;
+    const DWORD error = nt_status_to_windows_error(status);
+    if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) {
+      throw_windows_error(env, code, path, error);
+      return false;
+    }
+    if (attempt + 1 == attempts) {
+      throw_windows_error(env, code, path, error);
+      return false;
+    }
   }
-  return true;
+  return false;
 }
 
 bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const char* code) {
@@ -226,8 +240,8 @@ bool open_windows_directory(napi_env env, const std::string& path, bool create, 
   for (size_t index = 0; index < segments.size(); ++index) {
     WindowsHandle next;
     const ACCESS_MASK final_extra_access = index + 1 == segments.size() ? extra_access : 0;
-    const ACCESS_MASK access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE |
-                               final_extra_access | (create ? FILE_ADD_SUBDIRECTORY : 0);
+    const ACCESS_MASK access =
+        FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | final_extra_access;
     if (!nt_open(env, create_file, current.get(), segments[index], access, create ? kFileOpenIf : kFileOpen,
                  kFileDirectoryFile, path, "CONNECTOR_PATH_NOT_DIRECTORY", &next) ||
         !reparse_free(env, next.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY"))
@@ -425,11 +439,12 @@ bool flush_windows_handle(napi_env env, HANDLE handle, const std::string& path, 
   return false;
 }
 
-bool well_known_sid(napi_env env, const std::string& path, WELL_KNOWN_SID_TYPE type, std::vector<BYTE>* output) {
+bool well_known_sid(napi_env env, const std::string& path, WELL_KNOWN_SID_TYPE type, const char* unavailable_code,
+                    std::vector<BYTE>* output) {
   DWORD bytes = SECURITY_MAX_SID_SIZE;
   output->resize(bytes);
   if (!CreateWellKnownSid(type, nullptr, output->data(), &bytes)) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
+    throw_windows_error(env, unavailable_code, path, GetLastError());
     return false;
   }
   output->resize(bytes);
@@ -452,18 +467,15 @@ bool windows_dacl_ace_flags(napi_env env, HANDLE file, const std::string& path, 
   return true;
 }
 
-bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path) {
-  std::vector<BYTE> user;
-  std::vector<BYTE> system;
-  std::vector<BYTE> administrators;
-  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
-    return false;
+bool verify_windows_exact_protected_dacl(napi_env env, HANDLE file, const std::string& path,
+                                         const std::vector<WindowsDaclEntry>& expected, const char* invalid_code,
+                                         const char* subject) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PACL dacl = nullptr;
   const DWORD result =
       GetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
   if (result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", path, result);
+    throw_windows_error(env, invalid_code, path, result);
     return false;
   }
   const auto release_descriptor = [&descriptor]() {
@@ -472,61 +484,132 @@ bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string
   };
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
-  if (dacl == nullptr || !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
-      (control & SE_DACL_PROTECTED) == 0) {
-    release_descriptor();
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path does not have the protected Sapilume DACL");
-    return false;
-  }
   ACL_SIZE_INFORMATION size{};
-  if (!GetAclInformation(dacl, &size, sizeof(size), AclSizeInformation) || size.AceCount != 3) {
+  if (dacl == nullptr || !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
+      (control & SE_DACL_PROTECTED) == 0 || !GetAclInformation(dacl, &size, sizeof(size), AclSizeInformation) ||
+      size.AceCount != expected.size()) {
     release_descriptor();
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path has an unexpected DACL entry count");
+    throw_error(env, invalid_code, std::string(subject) + " does not have the exact protected DACL");
     return false;
   }
-  bool seen_user = false;
-  bool seen_system = false;
-  bool seen_administrators = false;
-  BYTE expected_ace_flags = 0;
-  if (!windows_dacl_ace_flags(env, file, path, &expected_ace_flags)) {
-    release_descriptor();
-    return false;
-  }
+  std::vector<bool> seen(expected.size(), false);
   for (DWORD index = 0; index < size.AceCount; index += 1) {
     void* raw = nullptr;
     if (!GetAce(dacl, index, &raw)) {
       release_descriptor();
-      throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", path, GetLastError());
+      throw_windows_error(env, invalid_code, path, GetLastError());
       return false;
     }
     const auto* header = reinterpret_cast<const ACE_HEADER*>(raw);
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != expected_ace_flags) {
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
       release_descriptor();
-      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path DACL contains inheritance or a non-allow ACE");
+      throw_error(env, invalid_code, std::string(subject) + " DACL contains a non-allow ACE");
       return false;
     }
     const auto* allowed = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(raw);
     const PSID sid = reinterpret_cast<PSID>(const_cast<DWORD*>(&allowed->SidStart));
-    bool* matched = nullptr;
-    if (EqualSid(sid, user.data()))
-      matched = &seen_user;
-    else if (EqualSid(sid, system.data()))
-      matched = &seen_system;
-    else if (EqualSid(sid, administrators.data()))
-      matched = &seen_administrators;
-    if (matched == nullptr || *matched || allowed->Mask != FILE_ALL_ACCESS) {
+    size_t match = expected.size();
+    for (size_t candidate = 0; candidate < expected.size(); candidate += 1) {
+      if (!seen[candidate] && EqualSid(sid, expected[candidate].sid)) {
+        match = candidate;
+        break;
+      }
+    }
+    if (match == expected.size()) {
       release_descriptor();
-      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path DACL grants an unexpected principal or access mask");
+      throw_error(env, invalid_code, std::string(subject) + " DACL grants an unexpected principal or permission");
       return false;
     }
-    *matched = true;
+    const BYTE expected_ace_flags = expected[match].flags;
+    if (allowed->Mask != expected[match].mask || header->AceFlags != expected_ace_flags) {
+      release_descriptor();
+      throw_error(env, invalid_code, std::string(subject) + " DACL grants an unexpected principal or permission");
+      return false;
+    }
+    seen[match] = true;
   }
   release_descriptor();
-  if (!seen_user || !seen_system || !seen_administrators) {
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path DACL is missing a required principal");
+  if (std::find(seen.begin(), seen.end(), false) != seen.end()) {
+    throw_error(env, invalid_code, std::string(subject) + " DACL is missing a required principal");
     return false;
   }
   return true;
+}
+
+bool seal_windows_exact_protected_dacl(napi_env env, HANDLE file, const std::string& path,
+                                       const std::vector<WindowsDaclEntry>& expected, const char* unavailable_code,
+                                       const char* invalid_code, const char* subject) {
+  DWORD acl_bytes = sizeof(ACL);
+  for (const WindowsDaclEntry& entry : expected)
+    acl_bytes += sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(entry.sid);
+  std::vector<BYTE> bytes(acl_bytes);
+  PACL dacl = reinterpret_cast<PACL>(bytes.data());
+  if (!InitializeAcl(dacl, acl_bytes, ACL_REVISION)) {
+    throw_windows_error(env, unavailable_code, path, GetLastError());
+    return false;
+  }
+  for (const WindowsDaclEntry& entry : expected) {
+    if (!AddAccessAllowedAceEx(dacl, ACL_REVISION, entry.flags, entry.mask, entry.sid)) {
+      throw_windows_error(env, unavailable_code, path, GetLastError());
+      return false;
+    }
+  }
+  const DWORD result =
+      SetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                      nullptr, dacl, nullptr);
+  if (result != ERROR_SUCCESS) {
+    throw_windows_error(env, unavailable_code, path, result);
+    return false;
+  }
+  return verify_windows_exact_protected_dacl(env, file, path, expected, invalid_code, subject);
+}
+
+bool verify_windows_exact_owner(napi_env env, HANDLE file, const std::string& path, PSID expected,
+                                const char* unavailable_code, const char* invalid_code, const char* subject) {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  PSID owner = nullptr;
+  const DWORD result =
+      GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor);
+  if (result != ERROR_SUCCESS) {
+    throw_windows_error(env, unavailable_code, path, result);
+    return false;
+  }
+  const bool matches = owner != nullptr && EqualSid(owner, expected);
+  if (descriptor != nullptr)
+    LocalFree(descriptor);
+  if (!matches) {
+    throw_error(env, invalid_code, std::string(subject) + " owner does not match the current Windows user");
+    return false;
+  }
+  return true;
+}
+
+bool seal_windows_exact_owner(napi_env env, HANDLE file, const std::string& path, PSID expected,
+                              const char* unavailable_code, const char* invalid_code, const char* subject) {
+  const DWORD result =
+      SetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, expected, nullptr, nullptr, nullptr);
+  if (result != ERROR_SUCCESS) {
+    throw_windows_error(env, unavailable_code, path, result);
+    return false;
+  }
+  return verify_windows_exact_owner(env, file, path, expected, unavailable_code, invalid_code, subject);
+}
+
+bool verify_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path) {
+  std::vector<BYTE> user;
+  std::vector<BYTE> system;
+  std::vector<BYTE> administrators;
+  if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
+    return false;
+  BYTE expected_ace_flags = 0;
+  if (!windows_dacl_ace_flags(env, file, path, &expected_ace_flags))
+    return false;
+  const std::vector<WindowsDaclEntry> expected = {
+      {user.data(), FILE_ALL_ACCESS, expected_ace_flags},
+      {system.data(), FILE_ALL_ACCESS, expected_ace_flags},
+      {administrators.data(), FILE_ALL_ACCESS, expected_ace_flags},
+  };
+  return verify_windows_exact_protected_dacl(env, file, path, expected, "WINDOWS_OWNER_ONLY_DACL_INVALID", "path");
 }
 
 bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& path) {
@@ -535,54 +618,47 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
   std::vector<BYTE> administrators;
   if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
-  const DWORD acl_bytes = sizeof(ACL) + (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(user.data())) +
-                          (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(system.data())) +
-                          (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(administrators.data()));
-  std::vector<BYTE> bytes(acl_bytes);
-  PACL dacl = reinterpret_cast<PACL>(bytes.data());
   BYTE ace_flags = 0;
   if (!windows_dacl_ace_flags(env, file, path, &ace_flags))
     return false;
-  if (!InitializeAcl(dacl, acl_bytes, ACL_REVISION) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, user.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, system.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, administrators.data())) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
-    return false;
-  }
-  const DWORD result =
-      SetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
-                      nullptr, dacl, nullptr);
-  if (result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, result);
-    return false;
-  }
-  return verify_windows_owner_only_dacl(env, file, path);
+  const std::vector<WindowsDaclEntry> expected = {
+      {user.data(), FILE_ALL_ACCESS, ace_flags},
+      {system.data(), FILE_ALL_ACCESS, ace_flags},
+      {administrators.data(), FILE_ALL_ACCESS, ace_flags},
+  };
+  return seal_windows_exact_protected_dacl(env, file, path, expected, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE",
+                                           "WINDOWS_OWNER_ONLY_DACL_INVALID", "path");
 }
 
 bool current_security_context_owns_windows_path(napi_env env, HANDLE file, const std::string& path,
                                                 std::vector<BYTE>* user, std::vector<BYTE>* system,
                                                 std::vector<BYTE>* administrators) {
+  return windows_security_context_owns_path(env, file, path, user, system, administrators,
+                                            "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", "WINDOWS_OWNER_ONLY_DACL_INVALID");
+}
+
+bool windows_security_context_owns_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,
+                                        std::vector<BYTE>* system, std::vector<BYTE>* administrators,
+                                        const char* unavailable_code, const char* invalid_code) {
   std::vector<BYTE> default_owner;
-  if (!current_windows_user_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", user) ||
-      !current_windows_default_owner_sid(env, path, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", &default_owner) ||
-      !well_known_sid(env, path, WinLocalSystemSid, system) ||
-      !well_known_sid(env, path, WinBuiltinAdministratorsSid, administrators))
+  if (!current_windows_user_sid(env, path, unavailable_code, user) ||
+      !current_windows_default_owner_sid(env, path, unavailable_code, &default_owner) ||
+      !well_known_sid(env, path, WinLocalSystemSid, unavailable_code, system) ||
+      !well_known_sid(env, path, WinBuiltinAdministratorsSid, unavailable_code, administrators))
     return false;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PSID owner = nullptr;
   const DWORD result =
       GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor);
   if (result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, result);
+    throw_windows_error(env, unavailable_code, path, result);
     return false;
   }
   const bool owned = owner != nullptr && (EqualSid(owner, user->data()) || EqualSid(owner, default_owner.data()));
   if (descriptor != nullptr)
     LocalFree(descriptor);
   if (!owned) {
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID",
-                "refusing to change a path not owned by the current Windows security context");
+    throw_error(env, invalid_code, "refusing to change a path not owned by the current Windows security context");
     return false;
   }
   return true;
@@ -594,72 +670,14 @@ bool verify_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std:
   std::vector<BYTE> administrators;
   if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  PACL dacl = nullptr;
-  const DWORD result =
-      GetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
-  if (result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", path, result);
-    return false;
-  }
-  const auto release_descriptor = [&descriptor]() {
-    if (descriptor != nullptr)
-      LocalFree(descriptor);
-  };
-  SECURITY_DESCRIPTOR_CONTROL control = 0;
-  DWORD revision = 0;
-  if (dacl == nullptr || !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
-      (control & SE_DACL_PROTECTED) == 0) {
-    release_descriptor();
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "scratch directory DACL is not protected");
-    return false;
-  }
-  ACL_SIZE_INFORMATION size{};
-  if (!GetAclInformation(dacl, &size, sizeof(size), AclSizeInformation) || size.AceCount != 3) {
-    release_descriptor();
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "scratch directory has an unexpected DACL entry count");
-    return false;
-  }
-  bool seen_user = false;
-  bool seen_system = false;
-  bool seen_administrators = false;
   constexpr BYTE kScratchInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
-  for (DWORD index = 0; index < size.AceCount; index += 1) {
-    void* raw = nullptr;
-    if (!GetAce(dacl, index, &raw)) {
-      release_descriptor();
-      throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", path, GetLastError());
-      return false;
-    }
-    const auto* header = reinterpret_cast<const ACE_HEADER*>(raw);
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != kScratchInheritance) {
-      release_descriptor();
-      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "scratch directory DACL has an unexpected ACE profile");
-      return false;
-    }
-    const auto* allowed = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(raw);
-    const PSID sid = reinterpret_cast<PSID>(const_cast<DWORD*>(&allowed->SidStart));
-    bool* matched = nullptr;
-    if (EqualSid(sid, user.data()))
-      matched = &seen_user;
-    else if (EqualSid(sid, system.data()))
-      matched = &seen_system;
-    else if (EqualSid(sid, administrators.data()))
-      matched = &seen_administrators;
-    if (matched == nullptr || *matched || allowed->Mask != FILE_ALL_ACCESS) {
-      release_descriptor();
-      throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID",
-                  "scratch directory DACL grants an unexpected principal or access mask");
-      return false;
-    }
-    *matched = true;
-  }
-  release_descriptor();
-  if (!seen_user || !seen_system || !seen_administrators) {
-    throw_error(env, "WINDOWS_OWNER_ONLY_DACL_INVALID", "scratch directory DACL is missing a required principal");
-    return false;
-  }
-  return true;
+  const std::vector<WindowsDaclEntry> expected = {
+      {user.data(), FILE_ALL_ACCESS, kScratchInheritance},
+      {system.data(), FILE_ALL_ACCESS, kScratchInheritance},
+      {administrators.data(), FILE_ALL_ACCESS, kScratchInheritance},
+  };
+  return verify_windows_exact_protected_dacl(env, file, path, expected, "WINDOWS_OWNER_ONLY_DACL_INVALID",
+                                             "scratch directory");
 }
 
 bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path) {
@@ -668,27 +686,14 @@ bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::s
   std::vector<BYTE> administrators;
   if (!current_security_context_owns_windows_path(env, file, path, &user, &system, &administrators))
     return false;
-  const DWORD acl_bytes = sizeof(ACL) + (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(user.data())) +
-                          (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(system.data())) +
-                          (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(administrators.data()));
-  std::vector<BYTE> bytes(acl_bytes);
-  PACL dacl = reinterpret_cast<PACL>(bytes.data());
-  constexpr DWORD kScratchInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
-  if (!InitializeAcl(dacl, acl_bytes, ACL_REVISION) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, kScratchInheritance, FILE_ALL_ACCESS, user.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, kScratchInheritance, FILE_ALL_ACCESS, system.data()) ||
-      !AddAccessAllowedAceEx(dacl, ACL_REVISION, kScratchInheritance, FILE_ALL_ACCESS, administrators.data())) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, GetLastError());
-    return false;
-  }
-  const DWORD result =
-      SetSecurityInfo(file, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
-                      nullptr, dacl, nullptr);
-  if (result != ERROR_SUCCESS) {
-    throw_windows_error(env, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE", path, result);
-    return false;
-  }
-  return verify_windows_scratch_directory_dacl(env, file, path);
+  constexpr BYTE kScratchInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+  const std::vector<WindowsDaclEntry> expected = {
+      {user.data(), FILE_ALL_ACCESS, kScratchInheritance},
+      {system.data(), FILE_ALL_ACCESS, kScratchInheritance},
+      {administrators.data(), FILE_ALL_ACCESS, kScratchInheritance},
+  };
+  return seal_windows_exact_protected_dacl(env, file, path, expected, "WINDOWS_OWNER_ONLY_DACL_UNAVAILABLE",
+                                           "WINDOWS_OWNER_ONLY_DACL_INVALID", "scratch directory");
 }
 
 bool verify_windows_inherited_scratch_file_dacl(napi_env env, HANDLE file, const std::string& path) {

@@ -3,6 +3,7 @@ import type { CognitionPortableExportReadPort } from '../modules/cognition/porta
 import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecycle/portable-export-contract.js';
 import type { SourceEvidencePortableExportReadPort } from '../modules/source-evidence/portable-export-contract.js';
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
+import { windowsPortableArchiveCryptoPolicy } from './portable-archive-crypto-policy.js';
 import { freezePortableExportOrigins, PortableExportOriginError } from './portable-export-origins.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
 import { createPortableOwnerCodecs } from './portable-owner-records.js';
@@ -121,6 +122,28 @@ describe('portable export origin coordinator', () => {
     );
     expect(JSON.stringify([...origins.descriptors()])).not.toContain('native-stable-origin');
     expect(JSON.stringify([...origins.descriptors()])).not.toContain('installation-1');
+  });
+
+  it('keeps exact aliases when Windows protects the borrowed alias key as a KeyObject', () => {
+    const key = Buffer.alloc(32, 0x5a);
+    const facts = () =>
+      collectPortableOriginFacts(createPortableOwnerCodecs(), {
+        userControl,
+        dataLifecycle,
+        sourceEvidence: sourceEvidence(),
+        cognition,
+      });
+    const baseline = freezePortableExportOrigins({ originAliasKey: key, facts: facts() });
+    const windows = freezePortableExportOrigins({
+      originAliasKey: key,
+      facts: facts(),
+      cryptoPolicy: windowsPortableArchiveCryptoPolicy,
+    });
+
+    expect(windows.sourceAlias('source-1')).toBe(baseline.sourceAlias('source-1'));
+    expect(windows.cognitionAlias('REVISION', 'revision-1')).toBe(baseline.cognitionAlias('REVISION', 'revision-1'));
+    expect([...windows.descriptors()]).toEqual([...baseline.descriptors()]);
+    expect(key).toEqual(Buffer.alloc(32, 0x5a));
   });
 
   it('rejects raw provenance mismatches before a writer can emit public bytes', () => {

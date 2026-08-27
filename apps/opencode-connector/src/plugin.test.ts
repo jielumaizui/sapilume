@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
@@ -459,6 +459,17 @@ describe('Sapilume OpenCode plugin bridge', () => {
     bootstrapResponseGate = new Promise<void>((resolve) => {
       releaseBootstrapResponse = resolve;
     });
+    const bootstrapRequestsAtCapacity = new Promise<void>((resolve) => {
+      let requestCount = 0;
+      const observeRequest = (request: Parameters<Parameters<typeof server.on>[1]>[0]) => {
+        if (request.url !== '/internal/v2/connector/bootstrap') return;
+        requestCount += 1;
+        if (requestCount !== 128) return;
+        server.off('request', observeRequest);
+        resolve();
+      };
+      server.on('request', observeRequest);
+    });
 
     const operations = Array.from({ length: 129 }, (_, index) =>
       plugin.event({
@@ -468,7 +479,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
         },
       }),
     );
-    await vi.waitFor(() => expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128));
+    await bootstrapRequestsAtCapacity;
     releaseBootstrapResponse();
     await Promise.all(operations);
 

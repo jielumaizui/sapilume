@@ -8,37 +8,37 @@ import {
   ProposedCognitionTypeSchema,
   TemporalValiditySchema,
 } from '../../modules/cognition/cognition-domain-contract.js';
+import { CognitionWindowBoundaryReviewSchema, CognitionWindowContentResultSchema } from '../../modules/cognition/cognition-model-port.js';
 import type {
-  CognitionCommandFinalization,
   CognitionAdmissionDecisionInsert,
+  CognitionCommandFinalization,
   CognitionCommandRecord,
   CognitionExplicitCommandInsert,
   CognitionInterpretationInsert,
   CognitionInterpretationPageCursor,
   CognitionInterpretationRecord,
   CognitionModelCallInsert,
-  CognitionSuccessfulModelOutput,
   CognitionOperationClaim,
   CognitionOperationInsert,
   CognitionOperationRecord,
   CognitionOperationTransition,
   CognitionProposalInsert,
   CognitionProposalRecord,
+  CognitionSuccessfulModelOutput,
   CognitionTriggerInsert,
 } from '../../modules/cognition/cognition-persistence-contract.js';
-import { CognitionWindowBoundaryReviewSchema, CognitionWindowContentResultSchema } from '../../modules/cognition/cognition-model-port.js';
-import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
+import { type CognitionInterpretationRow, decodeCognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
 import {
-  OPERATION_SELECT,
+  type CommandRow,
   commandFromRow,
+  OPERATION_SELECT,
+  type OperationJoinRow,
   operationFromRow,
   parseCognitionTargetSpanRefs,
-  type CommandRow,
-  type OperationJoinRow,
 } from './cognition-operation-row-codec.js';
-import { decodeCognitionInterpretationRow, type CognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
+import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
+import type { SqliteDatabase } from './database.js';
 
 const NON_TERMINAL_STATES = ['received', 'waiting_for_evidence', 'target_resolved', 'interpreting', 'retry_pending', 'applying'] as const;
 

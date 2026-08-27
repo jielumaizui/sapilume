@@ -520,6 +520,15 @@ async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
   const globals = globalThis as typeof globalThis & { DOMMatrix?: new () => object };
   globals.DOMMatrix ??= class TextExtractionOnlyDomMatrix {};
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  if (process.env['SAPILUME_OFFICE_PDFJS_INLINE_WORKER'] === '1') {
+    const pdfWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+    const workerGlobals = globalThis as typeof globalThis & {
+      pdfjsWorker?: { readonly WorkerMessageHandler: typeof pdfWorker.WorkerMessageHandler };
+    };
+    // The isolated bundle carries its worker code in-process because no child
+    // or worker capability is granted to this parser process.
+    workerGlobals.pdfjsWorker ??= { WorkerMessageHandler: pdfWorker.WorkerMessageHandler };
+  }
   let document_: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),

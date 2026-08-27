@@ -49,6 +49,22 @@ export const mutations = [
     suite: 'src/composition/portable-restore-activation.test.ts',
   },
   {
+    name: 'Windows portable restore activation publishes its side-effect-free phase advance once',
+    target: 'apps/core/src/composition/stable-launcher-platform-policy.ts',
+    search: "  nextPortableRestoreActivationPhase: () => 'RESTART_VERIFYING',",
+    replacement: '  nextPortableRestoreActivationPhase: baselineStableLauncherPlatformPolicy.nextPortableRestoreActivationPhase,',
+    suite: 'src/composition/runtime-platform-policy.test.ts',
+    testNamePattern: 'keeps native durability and prepared transitions inside the stable launcher platform owner',
+  },
+  {
+    name: 'Windows portable restore stable launcher uses the atomic prepared activation transition',
+    target: 'apps/core/src/composition/stable-launcher-platform-policy.ts',
+    search: "? 'ACTIVATE_PREPARED_TARGET_WINDOWS' : 'ADVANCE_PREPARED'",
+    replacement: "? 'ADVANCE_PREPARED' : 'ADVANCE_PREPARED'",
+    suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    testNamePattern: 'keeps the explicit non-Windows branches at their canonical owners',
+  },
+  {
     name: 'portable lifecycle cleanup owns the empty generation scratch root',
     target: 'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
     search: "  cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);\n  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));",

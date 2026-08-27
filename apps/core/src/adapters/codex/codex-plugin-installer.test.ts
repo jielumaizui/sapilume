@@ -1,14 +1,15 @@
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from '../../composition/paths.js';
-import { FileCodexPluginProbe } from './codex-plugin-probe.js';
-import { CodexPluginInstaller, marketplaceRenderArtifactPaths, type CodexPluginLayout } from './codex-plugin-installer.js';
-import { ProcessCodexCliRunner, type CodexCliRunner } from './codex-cli-process.js';
 import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
+import { type CodexCliRunner, ProcessCodexCliRunner } from './codex-cli-process.js';
+import { createCodexPlatformPolicy } from './codex-platform-policy.js';
+import { CodexPluginInstaller, type CodexPluginLayout, marketplaceRenderArtifactPaths } from './codex-plugin-installer.js';
+import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 
 const describeMacosRealCodex = process.platform === 'darwin' ? describe : describe.skip;
 
@@ -490,7 +491,7 @@ describeMacosRealCodex('Codex hook trust gate (macOS real Codex CLI, isolated CO
 });
 
 describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
-  it('renders JSON templates with escaped values so Windows paths stay valid JSON', () => {
+  it('keeps the macOS hooks template byte-exact and renders the exact Windows command override', () => {
     // Windows node/bridge paths contain backslashes; raw substitution used to
     // corrupt hooks.json ("Bad escaped character"). JSON.parse must accept the
     // render on every host and the command must still carry the exact paths.
@@ -502,14 +503,29 @@ describe('CodexPluginInstaller marketplace render (platform-neutral)', () => {
         bridgeMainPath: defaultCodexBridgeMainPath,
         pluginVersion: '0.1.0',
       };
-      const installer = new CodexPluginInstaller(layout, new ProcessCodexCliRunner(30_000));
-      installer.renderMarketplace(join(scratch, 'marketplace'));
-      const rendered = JSON.parse(readFileSync(join(scratch, 'marketplace', 'plugins', 'sapilume', 'hooks', 'hooks.json'), 'utf8')) as {
-        hooks: { SessionStart: { hooks: { command: string }[] }[] };
+      const render = (platform: 'darwin' | 'win32') => {
+        const target = join(scratch, platform);
+        new CodexPluginInstaller(layout, new ProcessCodexCliRunner(30_000), createCodexPlatformPolicy(platform)).renderMarketplace(target);
+        return readFileSync(join(target, 'plugins', 'sapilume', 'hooks', 'hooks.json'), 'utf8');
       };
-      const command = rendered.hooks.SessionStart[0]!.hooks[0]!.command;
-      expect(command).toContain(process.execPath);
-      expect(command).toContain(defaultCodexBridgeMainPath);
+      const darwinContent = render('darwin');
+      const windowsContent = render('win32');
+      const expectedDarwinContent = readFileSync(join(codexPluginTemplatesDir, 'hooks.json'), 'utf8')
+        .replaceAll('__SAPILUME_NODE__', JSON.stringify(layout.nodePath).slice(1, -1))
+        .replaceAll('__SAPILUME_BRIDGE_MAIN__', JSON.stringify(layout.bridgeMainPath).slice(1, -1));
+      const windows = JSON.parse(windowsContent) as {
+        hooks: Record<string, Array<{ hooks: Array<{ command: string; commandWindows?: string }> }>>;
+      };
+
+      expect(darwinContent).toBe(expectedDarwinContent);
+      expect(darwinContent).not.toContain('commandWindows');
+      const windowsHooks = Object.values(windows.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks));
+      expect(windowsHooks).toHaveLength(4);
+      for (const hook of windowsHooks) {
+        expect(hook.command).toContain(process.execPath);
+        expect(hook.command).toContain(defaultCodexBridgeMainPath);
+        expect(hook.commandWindows).toBe(`& ${hook.command}`);
+      }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

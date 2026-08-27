@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import type { InstallationLifecyclePayloadV3 } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -226,6 +227,12 @@ describe('trusted package upgrade crash recovery', () => {
       const crashedOperation = scenario.store.readV3()!.coordinatorPayload.currentOperation;
       expect(crashedOperation).toMatchObject({ kind: 'PACKAGE_UPGRADE', phasePayload: { phase } });
       if (crashedOperation?.kind !== 'PACKAGE_UPGRADE') throw new Error('package operation disappeared');
+      const rollbackJournal = join(scenario.input.backupRoot, `.sapilume-package-snapshot-${crashedOperation.operationId}.db-journal`);
+      if (phase === 'BACKUP_VERIFYING' && process.platform === 'win32') {
+        secureNativeFiles.ensureOwnerOnlyDirectory(scenario.input.backupRoot);
+        writeFileSync(rollbackJournal, 'crash journal');
+        secureNativeFiles.sealWindowsOwnerOnlyPath(rollbackJournal, false);
+      }
       const prepared = await runIsolatedPackageUpgrade({
         ...scenario.input,
         isolationRoot: scenario.installationRoot,
@@ -234,6 +241,7 @@ describe('trusted package upgrade crash recovery', () => {
       scenario.liveDatabase.close();
       const resumable = ['CANDIDATE_ATTESTING', 'QUARANTINE_READY', 'ACTIVATING'].includes(phase);
       expect(prepared.operationId === crashedOperation.operationId).toBe(resumable);
+      if (phase === 'BACKUP_VERIFYING' && process.platform === 'win32') expect(existsSync(rollbackJournal)).toBe(false);
       expect(readdirSync(join(scenario.installationRoot, 'generations', 'executable')).sort()).toEqual(
         [scenario.previousExecutableGenerationId, prepared.targetPair.executableGenerationId].sort(),
       );

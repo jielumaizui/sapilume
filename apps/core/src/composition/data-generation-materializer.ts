@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, regularFileIdentity, reserveOwnerOnlyRegularFile, rootIdentityV1 } from './fs-target-discipline.js';

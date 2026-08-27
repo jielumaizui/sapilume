@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readProcessRecord, parseWindowsProcessRecord, resolveCodexHostProcessIdentity, type ProcessRecord } from './codex-host-process.js';
+import { readProcessRecord, resolveCodexHostProcessIdentity, type ProcessRecord } from './codex-host-process.js';
 
 function reader(records: readonly ProcessRecord[]) {
   return (pid: number) => records.find((record) => record.pid === pid) ?? null;
@@ -22,26 +22,6 @@ describe('Codex host process identity', () => {
     expect(record?.parentPid).toBeGreaterThan(0);
     expect(record?.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(record?.commandName.length).toBeGreaterThan(0);
-  });
-
-  it('parses one Windows CIM record without command-line content', () => {
-    expect(
-      parseWindowsProcessRecord(
-        JSON.stringify({
-          pid: 123456,
-          parentPid: 100000,
-          startedAt: '2026-08-16T04:00:00.0000000Z',
-          commandName: 'C:\\Tools\\codex.exe',
-        }),
-        123456,
-      ),
-    ).toEqual({
-      pid: 123456,
-      parentPid: 100000,
-      startedAt: '2026-08-16T04:00:00.0000000Z',
-      commandName: 'C:\\Tools\\codex.exe',
-    });
-    expect(() => parseWindowsProcessRecord('{}', 123456)).toThrow('WINDOWS_PROCESS_RECORD_INVALID');
   });
 
   it('accepts Codex as the direct parent when the Hook shell execs the bridge', () => {

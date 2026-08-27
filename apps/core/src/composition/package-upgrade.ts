@@ -1,30 +1,33 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { restoreBackupArchiveToFile } from './backup-archive.js';
 import { createAuthenticatedRollbackBackup } from './backup-restore.js';
-import { materializeVerifiedSapkg01, PackageCandidateInvalid, runPackageCandidateAttestation } from './package-candidate.js';
-import { readVerifiedSapkg01 } from './package-format.js';
-import { acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1 } from './package-trust-policy.js';
+import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
+import { databasePlatformPolicyFor } from './database-platform-policy.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+import { directoryIdentity, rootIdentityV1 } from './fs-target-discipline.js';
 import {
+  type ActivePair,
   ActivePairSchema,
+  type InstallationLifecyclePayloadV3,
   InstallationLifecyclePayloadV3Schema,
   PackageUpgradeFactsV3Schema,
   Sapbk02RollbackReceiptV1Schema,
-  type ActivePair,
-  type InstallationLifecyclePayloadV3,
 } from './installation-lifecycle-contract.js';
-import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
-import { directoryIdentity, rootIdentityV1 } from './fs-target-discipline.js';
-import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
+import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { publishLifecycleOperationArtifact, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
-import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
-import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
+import { materializeVerifiedSapkg01, PackageCandidateInvalid, runPackageCandidateAttestation } from './package-candidate.js';
+import { readVerifiedSapkg01 } from './package-format.js';
+import { acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1 } from './package-trust-policy.js';
 import { abortPackageUpgradeBeforeActivation, markPackageUpgradeRepairRequired } from './package-upgrade-activation.js';
+import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
+import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
 
 const invalid = (detail: string): Error => new Error(`PACKAGE_UPGRADE_INVALID: ${detail}`);
 const digest = (value: unknown): string =>
@@ -114,6 +117,7 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   )
     throw invalid('package upgrade requires one idle active installation');
   const previousPair = current.launcherControl.installationState.activePair;
+  const physicalFiles = databaseSwitchPlatformPolicyFor(previousPair.platform).physicalFiles;
   const parsedPolicy = parsePackageTrustPolicyV1(input.exactPolicyBytes);
   const verifiedPackage = readVerifiedSapkg01({
     packagePath: input.packagePath,
@@ -203,6 +207,9 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   const archivePath = join(input.backupRoot, backupRelative);
   const { manifest: backupManifest } = await createAuthenticatedRollbackBackup({
     liveDatabase: input.liveDatabase,
+    snapshotSecurity: canonicalArtifactSecurityPlatformPolicy.rollbackSnapshot,
+    physicalFiles,
+    databasePolicy: databasePlatformPolicyFor(previousPair.platform),
     scratchRoot: input.backupRoot,
     snapshotLeaf: `.sapilume-package-snapshot-${operationId}.db`,
     key: input.backupKey,

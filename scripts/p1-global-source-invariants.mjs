@@ -1,5 +1,5 @@
-import { analyzeHistoryAndExportRules, analyzePerformanceAndOfficeRules, analyzeSourceOwnerRules } from './p1-global-source-invariant-source-rules.mjs';
 import { analyzeModelOwnerRules, analyzeRetrievalRules } from './p1-global-source-invariant-model-rules.mjs';
+import { analyzeHistoryAndExportRules, analyzePerformanceAndOfficeRules, analyzeSourceOwnerRules } from './p1-global-source-invariant-source-rules.mjs';
 
 export function analyzeSourceContract(files, isProductionPath) {
   let definition = {};
@@ -9,12 +9,22 @@ export function analyzeSourceContract(files, isProductionPath) {
     // Governance reports the malformed package definition separately.
   }
   const sourceRunner = definition.scripts?.['test:performance:p1-global:source'] ?? '';
+  const sourcePerformanceRunner = files['scripts/run-p1-global-source-performance.mjs'] ?? '';
   const defaultPerformanceRunner = definition.scripts?.['test:performance'] ?? '';
   const sourcePerformance = files['apps/core/performance/p1-global-source.test.ts'] ?? '';
   const fileCommit = files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] ?? '';
   const officeFormats = files['apps/core/src/modules/source-evidence/source-import-formats.ts'] ?? '';
   const officePool = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] ?? '';
+  const officeWindowsPool = [
+    files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] ?? '',
+    files['apps/core/src/modules/source-evidence/windows-office-worker-artifacts.ts'] ?? '',
+    files['apps/core/src/modules/source-evidence/windows-office-worker-child.ts'] ?? '',
+  ].join('\n');
+  const officeComposition = files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] ?? '';
   const officeSandbox = files['apps/core/src/modules/source-evidence/office-worker-sandbox.ts'] ?? '';
+  const officeWindowsSandbox = files['apps/core/src/modules/source-evidence/windows-office-worker-sandbox.ts'] ?? '';
+  const officeWindowsLauncher = files['packages/agent-connector-bridge/native/windows_office_sandbox_launcher.cc'] ?? '';
+  const officeWindowsProfile = files['packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc'] ?? '';
   const officeProtocol = files['apps/core/src/modules/source-evidence/worker/office-worker-protocol.ts'] ?? '';
   const officeParsers = files['apps/core/src/modules/source-evidence/worker/office-worker-parsers.ts'] ?? '';
   const officeContract = files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] ?? '';
@@ -120,12 +130,18 @@ export function analyzeSourceContract(files, isProductionPath) {
     files,
     definition,
     sourceRunner,
+    sourcePerformanceRunner,
     defaultPerformanceRunner,
     sourcePerformance,
     fileCommit,
     officeFormats,
     officePool,
+    officeWindowsPool,
+    officeComposition,
     officeSandbox,
+    officeWindowsSandbox,
+    officeWindowsLauncher,
+    officeWindowsProfile,
     officeProtocol,
     officeParsers,
     officeContract,

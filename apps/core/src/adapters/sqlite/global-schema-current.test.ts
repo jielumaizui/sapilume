@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  createGlobalSchemaTestHarness,
   basename,
   canonicalModelDestinationJson,
   copyFileSync,
+  createGlobalSchemaTestHarness,
   createHash,
-  defaultMigrationsDir,
   DUE_CONNECTOR_INBOX_SQL,
+  defaultMigrationsDir,
   freezeModelDestination,
   GARDEN_SUMMARY_SQL,
   GLOBAL_SCHEMA_FAMILY,
   GLOBAL_SCHEMA_PAYLOAD_KIND,
   HIVE_VIEWPORT_EDGES_SQL,
   join,
-  readFileSync,
   READ_MODEL_CLAIM_DUE_SQL,
   READ_MODEL_FIRST_UNFINISHED_SQL,
+  readFileSync,
   runMigrations,
 } from '../../test-support/global-schema-test-support.js';
 

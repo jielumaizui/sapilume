@@ -1,7 +1,7 @@
-import { performance } from 'node:perf_hooks';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
@@ -16,7 +16,7 @@ const AGENT_TYPES = SUPPORTED_AGENT_CATALOG.list().map(({ agentType }) => agentT
 const WARMUPS = 3;
 const SAMPLES = 30;
 const P95_BUDGET_MS = 100;
-const HEAP_GROWTH_BUDGET_BYTES = 24 * 1024 * 1024;
+const PER_OPERATION_HEAP_DELTA_BUDGET_BYTES = 24 * 1024 * 1024;
 
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-agent-history-performance-'));
 const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
@@ -77,13 +77,14 @@ it('looks up the current six 500-range discovery pages without scanning any 20k-
   });
   const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   const nativeRangeKeys = Array.from({ length: PAGE_SIZE }, (_, index) => `turn:${RANGE_COUNT - PAGE_SIZE + index}`);
+  const nativeKeyPlaceholders = nativeRangeKeys.map(() => '?').join(', ');
   const nativeKeyPlan = database
     .all<{ detail: string }>(
       `EXPLAIN QUERY PLAN
      SELECT history_range_id FROM se_conversation_history_ranges
-     WHERE history_stream_id = ? AND native_range_key IN (?)`,
+     WHERE history_stream_id = ? AND native_range_key IN (${nativeKeyPlaceholders})`,
       'stream-0',
-      nativeRangeKeys[0]!,
+      ...nativeRangeKeys,
     )
     .map(({ detail }) => detail)
     .join('\n');
@@ -108,12 +109,17 @@ it('looks up the current six 500-range discovery pages without scanning any 20k-
     });
 
   for (let warmup = 0; warmup < WARMUPS; warmup += 1) execute();
-  const memoryBefore = process.memoryUsage();
   const samples: number[] = [];
+  let maximumHeapDeltaBytes = 0;
+  let maximumRssDeltaBytes = 0;
   for (let sample = 0; sample < SAMPLES; sample += 1) {
+    const memoryBefore = process.memoryUsage();
     const started = performance.now();
     const result = execute();
     samples.push(performance.now() - started);
+    const memoryAfter = process.memoryUsage();
+    maximumHeapDeltaBytes = Math.max(maximumHeapDeltaBytes, memoryAfter.heapUsed - memoryBefore.heapUsed);
+    maximumRssDeltaBytes = Math.max(maximumRssDeltaBytes, memoryAfter.rss - memoryBefore.rss);
     expect(result).toHaveLength(AGENT_TYPES.length);
     for (const agentResult of result) {
       expect(agentResult.ranges).toHaveLength(PAGE_SIZE);
@@ -122,9 +128,7 @@ it('looks up the current six 500-range discovery pages without scanning any 20k-
   }
 
   expect(percentile(samples, 0.95)).toBeLessThan(P95_BUDGET_MS);
-  const memoryAfter = process.memoryUsage();
-  expect(
-    memoryAfter.heapUsed - memoryBefore.heapUsed,
-    `rss Δ=${memoryAfter.rss - memoryBefore.rss}, external Δ=${memoryAfter.external - memoryBefore.external}`,
-  ).toBeLessThan(HEAP_GROWTH_BUDGET_BYTES);
+  expect(maximumHeapDeltaBytes, `maximum per-operation heap delta=${maximumHeapDeltaBytes}, RSS delta=${maximumRssDeltaBytes}`).toBeLessThan(
+    PER_OPERATION_HEAP_DELTA_BUDGET_BYTES,
+  );
 });

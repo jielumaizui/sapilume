@@ -6,17 +6,17 @@ import {
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { OPENCLAW_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/openclaw-connector-extension-contract';
-import { processOpenClawCommandRunner, type OpenClawCommandResult, type OpenClawCommandRunner } from './openclaw-cli.js';
+import { type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import {
+  isOpenClawPluginExpectationAbsolute,
   OPENCLAW_PLUGIN_ENTRY_FILENAME,
   OPENCLAW_PLUGIN_ID,
   OPENCLAW_PLUGIN_MANIFEST_FILENAME,
   OPENCLAW_PLUGIN_PACKAGE_FILENAME,
-  isOpenClawPluginExpectationAbsolute,
+  type OpenClawPluginExpectation,
   openClawPluginEntrySource,
   openClawPluginManifestSource,
   openClawPluginPackageSource,
-  type OpenClawPluginExpectation,
 } from './openclaw-plugin-definition.js';
 import { FileOpenClawPluginProbe } from './openclaw-plugin-probe.js';
 

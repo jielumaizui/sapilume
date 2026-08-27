@@ -49,6 +49,20 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   titleFiltered['package.json'] = JSON.stringify(filteredDefinition);
   assert.match(failures(titleFiltered).join('\n'), /skip or select zero cases/);
 
+  const missingRunnerCase = p1r05Fixture();
+  missingRunnerCase['scripts/run-p1-global-source-performance.mjs'] = missingRunnerCase['scripts/run-p1-global-source-performance.mjs'].replace(
+    "['source', 'cascade']",
+    "['source']",
+  );
+  assert.match(failures(missingRunnerCase).join('\n'), /skip or select zero cases/);
+
+  const failFastRunner = p1r05Fixture();
+  failFastRunner['scripts/run-p1-global-source-performance.mjs'] = failFastRunner['scripts/run-p1-global-source-performance.mjs'].replace(
+    'if (result.status !== 0) exitCode = result.status ?? 1;',
+    'if (result.status !== 0) process.exit(result.status ?? 1);',
+  );
+  assert.match(failures(failFastRunner).join('\n'), /skip or select zero cases/);
+
   const missingCase = p1r05Fixture();
   missingCase['apps/core/performance/p1-global-source.test.ts'] = missingCase['apps/core/performance/p1-global-source.test.ts'].replace(
     "it.runIf(expectedPerformanceCase === 'cascade')",
@@ -116,6 +130,150 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
     'p95: 1_301',
   );
   assert.match(failures(widenedConfirm).join('\n'), /cascade confirm gate/);
+
+  const widenedWindowsConfirm = p1r05Fixture();
+  widenedWindowsConfirm['apps/core/performance/p1-global-source.test.ts'] = widenedWindowsConfirm['apps/core/performance/p1-global-source.test.ts'].replace(
+    'p95: 2_500',
+    'p95: 2_501',
+  );
+  assert.match(failures(widenedWindowsConfirm).join('\n'), /cascade confirm gate/);
+
+  const widenedWindowsSource = p1r05Fixture();
+  widenedWindowsSource['apps/core/performance/p1-global-source.test.ts'] = widenedWindowsSource['apps/core/performance/p1-global-source.test.ts'].replace(
+    'p95: 50_000',
+    'p95: 50_001',
+  );
+  assert.match(failures(widenedWindowsSource).join('\n'), /Source platform budget gate/);
+
+  const widenedWindowsSafety = p1r05Fixture();
+  widenedWindowsSafety['apps/core/performance/p1-global-source.test.ts'] = widenedWindowsSafety['apps/core/performance/p1-global-source.test.ts'].replace(
+    'candidateOverflowMaxMs: 600',
+    'candidateOverflowMaxMs: 601',
+  );
+  assert.match(failures(widenedWindowsSafety).join('\n'), /Source platform budget gate/);
+
+  const failFastMetric = p1r05Fixture();
+  failFastMetric['apps/core/performance/p1-global-source.test.ts'] = failFastMetric['apps/core/performance/p1-global-source.test.ts'].replace(
+    'expect.soft(result.maxBindMs)',
+    'expect(result.maxBindMs)',
+  );
+  assert.match(failures(failFastMetric).join('\n'), /performance evidence can fail fast/);
+});
+
+test('Office invariants follow the platform composition owner and preserve bounded Windows staging reads', () => {
+  const files = {
+    'apps/core/src/composition/core-stack.ts': 'createOfficeParseWorkerPool(deps.requestedDataDir);',
+    'apps/core/src/composition/office-parse-worker-pool-composition.ts': [
+      "if (process.platform !== 'win32') return new OfficeParseWorkerPool({ tempDir: join(dataDir, 'office-parse-staging') });",
+      'return new WindowsOfficeParseWorkerPool({',
+      "  tempDir: join(dataDir, 'office-parse-staging'),",
+      '  sandbox: {',
+      '    createProfile: secureNativeFiles.createWindowsOfficeSandboxProfile,',
+      '    assertWorkspace: secureNativeFiles.assertWindowsOfficeSandboxWorkspace,',
+      '    pinLauncher: secureNativeFiles.pinWindowsOfficeSandboxProcess,',
+      '    settleLauncher: secureNativeFiles.settleWindowsOfficeSandboxProcess,',
+      '    terminateLauncher: secureNativeFiles.terminateWindowsOfficeSandboxProcess,',
+      '    deleteProfile: secureNativeFiles.deleteWindowsOfficeSandboxProfile,',
+      '  },',
+      '});',
+    ].join('\n'),
+    'apps/core/src/modules/source-evidence/office-worker-pool.ts': [
+      "await writeFile(paths.inputPath, originalBytes, { flag: 'wx' });",
+      'Promise.all([rm(paths.inputPath, { force: true }), rm(paths.outputPath, { force: true }), rm(paths.locatorPath, { force: true })]);',
+      'officeWorkerLaunch(this.entryPath, stagingDir, memoryMb);',
+      'const canonical = await readFile(paths.outputPath);',
+      'canonical.byteLength > OFFICE_CANONICAL_MAX_BYTES;',
+      'const locatorBytes = await readFile(paths.locatorPath);',
+      'lines.length > OFFICE_LOCATOR_MAX_COUNT;',
+      'private static readonly SIGKILL_GRACE_MS = 100;',
+      "slot.child.kill('SIGTERM'); slot.child.kill('SIGKILL');",
+      'this.replenishmentBlocked = true;',
+    ].join('\n'),
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts': [
+      "await writeFile(paths.inputPath, originalBytes, { flag: 'wx' });",
+      'Promise.all([rm(paths.inputPath, { force: true }), rm(paths.outputPath, { force: true }), rm(paths.locatorPath, { force: true })]);',
+      'const launch = windowsOfficeWorkerLaunch({',
+      'launcherPath: this.options.sandbox.launcherPath,',
+      'profileName: this.artifactOwner.active!.profileName,',
+      'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES);',
+      'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES);',
+      'this.startupDeadlineMs = options.startupDeadlineMs ?? 5_000;',
+      'this.closeDeadlineMs = options.closeDeadlineMs ?? 5_000;',
+      'waitForExactChildClose(child.settlement, this.closeDeadlineMs);',
+      'startupTimedOut(slot: WorkerSlot);',
+      'pending.reject(failure); this.fail(slot, failure);',
+      'const SIGKILL_GRACE_MS = 100;',
+      'owner.terminateLauncher(child.settlement.launcher.handle, profileName);',
+      "slot.child.kill('SIGKILL');",
+      'this.replenishmentBlocked = true;',
+    ].join('\n'),
+    'apps/core/src/modules/source-evidence/office-worker-sandbox.ts': [
+      "const args = ['--max-old-space-size', '--permission', '--allow-fs-read=', '--allow-fs-write='];",
+      'macosProfile();',
+      "const launcher = '/usr/bin/sandbox-exec';",
+      "const profile = '(deny network*)';",
+      "const env = { LANG: 'C', SAPILUME_OFFICE_STAGING_DIR: stagingDir };",
+    ].join('\n'),
+    'apps/core/src/modules/source-evidence/windows-office-worker-sandbox.ts': [
+      "const permissions = ['--max-old-space-size', '--preserve-symlinks', '--preserve-symlinks-main', '--permission', '--allow-fs-read=', '--allow-fs-write='];",
+      'execPath: input.launcherPath,',
+      'execArgv: [input.profileName, input.stagingDir, input.nodePath, ...permissions],',
+      "const env = { LANG: 'C', SAPILUME_OFFICE_STAGING_DIR: input.stagingDir };",
+    ].join('\n'),
+    'packages/agent-connector-bridge/native/windows_office_sandbox_launcher.cc': [
+      'PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES',
+      'PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT',
+      'TokenIsLessPrivilegedAppContainer',
+      'exact_app_container_sid exact_capabilities S-1-15-2-1 S-1-15-2-2',
+      'JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE registryRead lpacCom',
+    ].join('\n'),
+    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc': 'CreateAppContainerProfile WINDOWS_OFFICE_SANDBOX_PROFILE_EXISTS',
+    'apps/core/src/modules/source-evidence/worker/office-worker-protocol.ts': [
+      'const OFFICE_LOCATOR_MAX_BYTES = 64 * 1024 * 1024;',
+      'const OFFICE_WORKER_DEADLINE_MS = 30_000;',
+      'const inputSha256 = true;',
+    ].join('\n'),
+  };
+  const office = () => analyzeSourceContract(files, () => true).officeWorker;
+  assert.equal(office().workerCapabilityStructure, true);
+  assert.equal(office().boundedStaging, true);
+  assert.equal(office().deadlineBreakerAndMemory, true);
+
+  files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
+    'apps/core/src/composition/office-parse-worker-pool-composition.ts'
+  ].replace('secureNativeFiles.createWindowsOfficeSandboxProfile', 'undefined');
+  assert.equal(office().workerCapabilityStructure, false);
+
+  files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
+    'apps/core/src/composition/office-parse-worker-pool-composition.ts'
+  ].replace('undefined', 'secureNativeFiles.createWindowsOfficeSandboxProfile');
+  files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
+  ].replace('readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)', 'readFile(paths.outputPath)');
+  assert.equal(office().boundedStaging, false);
+
+  files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
+  ].replace('readFile(paths.outputPath)', 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] += "\nif (process.platform === 'win32') throw new Error('second owner');";
+  assert.equal(office().workerCapabilityStructure, false);
+
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'].replace(
+    "\nif (process.platform === 'win32') throw new Error('second owner');",
+    '',
+  );
+  files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
+    'apps/core/src/composition/office-parse-worker-pool-composition.ts'
+  ].replace('new WindowsOfficeParseWorkerPool', 'new OfficeParseWorkerPool');
+  assert.equal(office().workerCapabilityStructure, false);
+
+  files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
+    'apps/core/src/composition/office-parse-worker-pool-composition.ts'
+  ].replace('new OfficeParseWorkerPool({\n  tempDir', 'new WindowsOfficeParseWorkerPool({\n  tempDir');
+  files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
+  ].replace('options.closeDeadlineMs ?? 5_000', 'options.closeDeadlineMs ?? 5_001');
+  assert.equal(office().deadlineBreakerAndMemory, false);
 });
 
 test('P1R-06 Context mutations fail for denominator, child boundary, budgets and fallback drift', () => {

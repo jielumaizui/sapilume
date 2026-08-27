@@ -1,16 +1,16 @@
+import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import type {
   CognitionCollection,
   CognitionDeliveryException,
+  CognitionOrganizationCreateReceipt,
   CognitionOrganizationReadPosition,
   CognitionOrganizationReadSlice,
   CognitionOrganizationRepository,
-  CognitionOrganizationCreateReceipt,
   CognitionTopic,
 } from '../../modules/cognition/cognition-organization-contract.js';
-import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import type { SqliteDatabase } from './database.js';
-import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
+import type { SqliteDatabase } from './database.js';
 
 interface TopicRow {
   topic_id: string;

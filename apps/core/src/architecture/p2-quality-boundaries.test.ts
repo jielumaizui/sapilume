@@ -43,6 +43,8 @@ describe('P2-03E cognition milestone boundaries', () => {
     expect(userControl.match(/needsAttention: options\.needsAttention\.pageOpen\(\)/gu)).toHaveLength(2);
     expect(routes).toContain("app.get('/api/v1/needs-attention'");
     expect(readModelStore).toContain("for (const space of ['hive', 'garden'] as const)");
+    expect(readModelStore).toContain('INDEXED BY app_projection_work_scheduled');
+    expect(readModelStore).not.toMatch(/nextScheduledDueAtMs|observeScheduledDueAt|readNextScheduledDueAtMs|SELECT DISTINCT projection_kind/u);
     expect(readModelStore).toContain("!['garden', 'hive'].includes(input.space)");
     expect(hive).toContain('LEFT JOIN cg_quality_cognition_summary AS quality\n         ON quality.cognition_id = cognition.cognition_id');
     expect(hive).not.toContain('CROSS JOIN cg_quality_finding_versions AS finding');

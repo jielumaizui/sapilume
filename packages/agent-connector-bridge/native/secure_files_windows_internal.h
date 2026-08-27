@@ -105,6 +105,12 @@ struct WindowsFileSnapshot {
   uint32_t links;
 };
 
+struct WindowsDaclEntry {
+  PSID sid;
+  ACCESS_MASK mask;
+  BYTE flags;
+};
+
 bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
 extern std::atomic<uint64_t> windows_temporary_file_nonce;
 NtCreateFileFunction nt_create_file();
@@ -144,6 +150,19 @@ bool seal_windows_owner_only_dacl(napi_env env, HANDLE file, const std::string& 
 bool current_security_context_owns_windows_path(napi_env env, HANDLE file, const std::string& path,
                                                 std::vector<BYTE>* user, std::vector<BYTE>* system,
                                                 std::vector<BYTE>* administrators);
+bool windows_security_context_owns_path(napi_env env, HANDLE file, const std::string& path, std::vector<BYTE>* user,
+                                        std::vector<BYTE>* system, std::vector<BYTE>* administrators,
+                                        const char* unavailable_code, const char* invalid_code);
+bool verify_windows_exact_protected_dacl(napi_env env, HANDLE file, const std::string& path,
+                                         const std::vector<WindowsDaclEntry>& expected, const char* invalid_code,
+                                         const char* subject);
+bool seal_windows_exact_protected_dacl(napi_env env, HANDLE file, const std::string& path,
+                                       const std::vector<WindowsDaclEntry>& expected, const char* unavailable_code,
+                                       const char* invalid_code, const char* subject);
+bool verify_windows_exact_owner(napi_env env, HANDLE file, const std::string& path, PSID expected,
+                                const char* unavailable_code, const char* invalid_code, const char* subject);
+bool seal_windows_exact_owner(napi_env env, HANDLE file, const std::string& path, PSID expected,
+                              const char* unavailable_code, const char* invalid_code, const char* subject);
 bool verify_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
 bool seal_windows_scratch_directory_dacl(napi_env env, HANDLE file, const std::string& path);
 bool verify_windows_inherited_scratch_file_dacl(napi_env env, HANDLE file, const std::string& path);

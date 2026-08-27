@@ -7,6 +7,7 @@ import { acquireInstallationLifecycleLock, type InstallationLifecycleLockBaton }
 import { attestStableLaunchArtifacts } from './stable-launcher-attestation.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 import { applyStableLauncherTransition, decideStableLaunch } from './stable-launcher-store.js';
+import { stableLauncherPlatformPolicyForPair, type StableLauncherPlatformPolicy } from './stable-launcher-platform-policy.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
 
@@ -17,23 +18,14 @@ function stableNativeDurability(input: {
   readonly installationRoot: string;
   readonly launcherPath: string;
   readonly control: LauncherControl;
+  readonly policy: StableLauncherPlatformPolicy;
 }): ProcessDirectoryLockDurability {
   if (input.control.installationState.mode !== 'ACTIVE') throw new Error('STABLE_LAUNCHER_ACTIVE_PAIR_REQUIRED');
   const activePair = input.control.installationState.activePair;
   attestStableLaunchArtifacts({ installationRoot: input.installationRoot, launcherPath: input.launcherPath, control: input.control, pair: activePair });
   const addonPath = join(activePair.executableRoot, 'build', 'Release', 'secure_files.node');
   const loaded = createRequire(resolve(input.launcherPath))(addonPath) as Partial<ProcessDirectoryLockDurability>;
-  if (typeof loaded.syncDirectory !== 'function' || typeof loaded.syncRegularFile !== 'function') {
-    throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
-  }
-  if (process.platform === 'win32' && typeof loaded.windowsProcessIdentity !== 'function') {
-    throw new Error('STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID');
-  }
-  return {
-    syncDirectory: (path) => loaded.syncDirectory!(path),
-    syncRegularFile: (path) => loaded.syncRegularFile!(path),
-    ...(process.platform === 'win32' ? { windowsProcessIdentity: (pid: number) => loaded.windowsProcessIdentity!(pid) } : {}),
-  };
+  return input.policy.nativeDurability(loaded);
 }
 
 function installationRootArgument(argv: readonly string[]): string {
@@ -77,8 +69,11 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
     return;
   const launcherPath = process.argv[1];
   if (launcherPath === undefined) throw new Error('STABLE_LAUNCHER_PATH_UNAVAILABLE');
-  const durability = stableNativeDurability({ installationRoot, launcherPath, control: initial.launcherControl });
+  if (initial.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('STABLE_LAUNCHER_ACTIVE_PAIR_REQUIRED');
+  const policy = stableLauncherPlatformPolicyForPair(initial.launcherControl.installationState.activePair.platform);
+  const durability = stableNativeDurability({ installationRoot, launcherPath, control: initial.launcherControl, policy });
   const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', durability);
+  let failed = false;
   try {
     const start = async (pair: ActivePair, control: LauncherControl, launchAttemptToken: string | null): Promise<void> => {
       attestStableLaunchArtifacts({ installationRoot, launcherPath, control, pair });
@@ -109,7 +104,7 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
       )
         return;
       if (decision.action === 'HOLD_TRANSITION') {
-        const transition = control.launcherView?.activationPhase === 'PREPARED' ? 'ADVANCE_PREPARED' : 'ACTIVATE_TARGET';
+        const transition = control.launcherView?.activationPhase === 'PREPARED' ? policy.preparedTransition(control) : 'ACTIVATE_TARGET';
         writeStableLauncherStoreFile(storePath, control.storeRevision, applyStableLauncherTransition({ control, transition, nowMs: Date.now() }), baton);
         continue;
       }
@@ -161,8 +156,11 @@ async function runStableLaunch(argv: readonly string[]): Promise<void> {
       return;
     }
     throw new Error('STABLE_LAUNCHER_TRANSITION_BOUND_EXCEEDED');
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    baton.release();
+    if (policy.releaseBatonAfterLaunch(failed)) baton.release();
   }
 }
 

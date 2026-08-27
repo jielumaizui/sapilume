@@ -8,7 +8,11 @@ import {
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import type { ResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
+import type { DatabasePhysicalFiles } from './backup-restore.js';
+import { databaseSwitchPlatformPolicyFor } from './database-switch-platform-policy.js';
+import { databasePlatformPolicyFor } from './database-platform-policy.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import {
@@ -158,21 +162,20 @@ async function removeRollbackBackup(backupRoot: string, receipt: NonNullable<Pac
   secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs);
 }
 
-function removeUncommittedRollbackBackup(backupRoot: string, operationId: string): void {
-  for (const leaf of [
-    `package-upgrade-${operationId}.sapbk`,
-    `.sapilume-package-snapshot-${operationId}.db`,
-    `.sapilume-package-snapshot-${operationId}.db-wal`,
-    `.sapilume-package-snapshot-${operationId}.db-shm`,
-  ]) {
-    const path = join(backupRoot, leaf);
-    if (!existsSync(path)) continue;
-    const metadata = lstatSync(path, { bigint: true });
-    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
-      throw invalid('uncommitted rollback artifact is not one direct regular file');
-    }
-    secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs);
-  }
+function removeUncommittedRollbackBackup(backupRoot: string, operationId: string, physicalFiles: DatabasePhysicalFiles, cleanup: ResourceCleanupPolicy): void {
+  const snapshotPath = join(backupRoot, `.sapilume-package-snapshot-${operationId}.db`);
+  const paths = [join(backupRoot, `package-upgrade-${operationId}.sapbk`), ...physicalFiles.fileSetPaths(snapshotPath)];
+  cleanup.run(
+    'uncommitted rollback artifact cleanup failed',
+    paths.map((path) => () => {
+      if (!existsSync(path)) return;
+      const metadata = lstatSync(path, { bigint: true });
+      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
+        throw invalid('uncommitted rollback artifact is not one direct regular file');
+      }
+      secureNativeFiles.removeOwnerOnlyRegularFile(path, metadata.dev, metadata.ino, Number(metadata.size), metadata.mtimeNs, metadata.ctimeNs);
+    }),
+  );
 }
 
 function currentExecutableInventory(pair: ActivePair): Buffer {
@@ -252,7 +255,9 @@ export async function abortPackageUpgradeBeforeActivation(input: {
   if (value.phasePayload.backupReceipt !== null) {
     await removeRollbackBackup(input.backupRoot, value.phasePayload.backupReceipt);
   } else {
-    removeUncommittedRollbackBackup(input.backupRoot, value.operationId);
+    const platform = current.launcherControl.installationState.activePair.platform;
+    const physicalFiles = databaseSwitchPlatformPolicyFor(platform).physicalFiles;
+    removeUncommittedRollbackBackup(input.backupRoot, value.operationId, physicalFiles, databasePlatformPolicyFor(platform).cleanup);
   }
   let descriptor = value.phasePayload.operationArtifact;
   if (descriptor === null) {

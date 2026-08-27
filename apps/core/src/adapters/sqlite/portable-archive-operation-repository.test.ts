@@ -54,6 +54,10 @@ function targetBinding() {
   return target;
 }
 
+function createdStagingIdentity(): Buffer {
+  return portableFileIdentityScj1({ bytes: 0, dev: 1, ino: 3, mtimeNs: 3 });
+}
+
 function publishedFile() {
   return {
     publishedIdentityScj1: portableFileIdentityScj1({ bytes: 7, dev: 1, ino: 3, mtimeNs: 4 }),
@@ -247,6 +251,9 @@ describe('portable archive operation repository', () => {
       }),
     ).toBe(true);
     expect(subject.recordTargetBinding(operationId, targetBinding(), 15)).toBe(true);
+    expect(subject.recordStagingIdentity(operationId, createdStagingIdentity(), 15)).toBe(true);
+    expect(subject.recordStagingIdentity(operationId, createdStagingIdentity(), 15)).toBe(false);
+    expect(subject.find(operationId)?.stagingIdentityScj1).toEqual(createdStagingIdentity());
     expect(subject.beginVerifying(operationId, 16)).toBe(true);
     expect(subject.recordPublishIntent(operationId, publishIntent(), 17)).toBe(true);
     expect(subject.beginPublishing(operationId, 18)).toBe(true);
@@ -261,6 +268,30 @@ describe('portable archive operation repository', () => {
       completedBytes: 7,
       publishedFile: { publishedSha256: digest, publishedBytes: 7 },
     });
+  });
+
+  it('never upgrades a post-create staging identity to a different inode at publication intent', () => {
+    const subject = repository();
+    subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 10, expiresAtMs: 20 });
+    expect(subject.beginPreparingCut(operationId, operationId, 11)).toBe(true);
+    expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
+    expect(markCutReady(subject, { totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
+    expect(subject.beginEncrypting(operationId, 14)).toBe(true);
+    expect(subject.recordTargetBinding(operationId, targetBinding(), 15)).toBe(true);
+    expect(subject.recordStagingIdentity(operationId, createdStagingIdentity(), 15)).toBe(true);
+    expect(subject.beginVerifying(operationId, 16)).toBe(true);
+    const intent = publishIntent();
+    expect(
+      subject.recordPublishIntent(
+        operationId,
+        {
+          ...intent,
+          stagingIdentityScj1: portableFileIdentityScj1({ bytes: 7, dev: 1, ino: 4, mtimeNs: 4 }),
+        },
+        17,
+      ),
+    ).toBe(false);
+    expect(subject.find(operationId)).toMatchObject({ state: 'VERIFYING', publishIntent: null });
   });
 
   it('keeps a failed outcome when cleanup requires a later retry', () => {

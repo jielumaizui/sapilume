@@ -5,6 +5,8 @@ import { createP2GateRuntime } from './p2-gate-runtime.mjs';
 
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LIFECYCLE_TEST_FILES = Object.freeze([
+  'src/composition/core-stack-lifecycle.test.ts',
+  'src/composition/online-backup-restore.test.ts',
   'src/composition/installation-lifecycle-store.test.ts',
   'src/composition/installation-lifecycle-coordinator.test.ts',
   'src/composition/installation-lifecycle-repair.test.ts',

@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { codexProcessInvocation } from './codex-cli-process.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const processMocks = vi.hoisted(() => ({ runCliProcess: vi.fn() }));
+
+vi.mock('../agent-connector/cli-process-runner.js', () => ({ runCliProcess: processMocks.runCliProcess }));
+
+import { codexProcessInvocation, ProcessCodexCliRunner } from './codex-cli-process.js';
+
+beforeEach(() => {
+  processMocks.runCliProcess.mockReset();
+});
 
 describe('Codex process command owner', () => {
   it('uses direct argv on POSIX and an encoded fixed PowerShell script on Windows', () => {
@@ -28,13 +37,49 @@ describe('Codex process command owner', () => {
   });
 
   it('allows an exact executable only for isolated tests and pinned callers', () => {
-    expect(
-      codexProcessInvocation({
-        args: ['fake.mjs'],
-        codexHome: '/tmp/test',
-        executable: '/usr/bin/node',
-        platform: 'win32',
-      }),
-    ).toMatchObject({ executable: '/usr/bin/node', args: ['fake.mjs'] });
+    const invocation = codexProcessInvocation({
+      args: ['--version'],
+      codexHome: 'C:\\codex-home',
+      executable: 'C:\\pinned\\codex.cmd',
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+    });
+    const script = Buffer.from(invocation.args.at(-1)!, 'base64').toString('utf16le');
+    expect(invocation.executable).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    expect(invocation.env['SAPILUME_CODEX_EXECUTABLE_JSON']).toBe('"C:\\\\pinned\\\\codex.cmd"');
+    expect(script).toContain('Test-Path -LiteralPath $codexExecutable -PathType Leaf');
+    expect(script).not.toContain('Get-Command');
+  });
+
+  it('preserves the canonical Windows cleanup code and cause even when stderr is nonempty', async () => {
+    const treeFailure = new Error('synthetic tree helper failure');
+    const processFailure = Object.assign(new Error('AGENT_CLI_PROCESS_TERMINATION_FAILED', { cause: treeFailure }), {
+      code: 'AGENT_CLI_PROCESS_TERMINATION_FAILED',
+      killed: true,
+    });
+    processMocks.runCliProcess.mockResolvedValue({ error: processFailure, stdout: '', stderr: 'misleading command stderr' });
+
+    const failure = await new ProcessCodexCliRunner(10_000, 'C:\\pinned\\codex.cmd').run(['plugin', 'list'], 'C:\\codex-home').catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
+      code: 'CODEX_CLI_FAILED',
+      processErrorCode: 'AGENT_CLI_PROCESS_TERMINATION_FAILED',
+      message: 'codex plugin list failed: AGENT_CLI_PROCESS_TERMINATION_FAILED',
+    });
+    expect((failure as Error).cause).toBe(processFailure);
+  });
+
+  it('keeps the baseline stderr-first Codex failure envelope for ordinary command failures', async () => {
+    const processFailure = Object.assign(new Error('ordinary exit'), { code: 23 });
+    processMocks.runCliProcess.mockResolvedValue({ error: processFailure, stdout: '', stderr: 'baseline stderr' });
+
+    const failure = await new ProcessCodexCliRunner(10_000).run(['plugin', 'list'], '/tmp/codex-home').catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
+      code: 'CODEX_CLI_FAILED',
+      message: 'codex plugin list failed: baseline stderr',
+    });
+    expect('processErrorCode' in (failure as object)).toBe(false);
+    expect((failure as Error).cause).toBeUndefined();
   });
 });

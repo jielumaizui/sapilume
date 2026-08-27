@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { openReadonlyDatabase } from '../adapters/sqlite/database.js';
+import { openReadonlyDatabase } from './database-platform-policy.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';

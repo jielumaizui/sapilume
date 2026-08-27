@@ -1,4 +1,4 @@
-import { analyzeRepository, validateAnalysis, validateGovernance, INVARIANT_COMMAND } from './p1-global-invariants-lib.mjs';
+import { analyzeRepository, INVARIANT_COMMAND, validateAnalysis, validateGovernance } from './p1-global-invariants-lib.mjs';
 
 export function packageJson(name, exports = undefined) {
   return JSON.stringify({ name, type: 'module', exports });
@@ -58,11 +58,18 @@ export function p1r05Fixture() {
   ].join('\n');
   files['db/global-migrations/0002_source_contract.sql'] = 'SELECT 2;\n';
   const definition = JSON.parse(files['package.json']);
-  definition.scripts['test:performance:p1-global:source'] = [
-    'SAPILUME_SOURCE_PERFORMANCE_CASE=source vitest run performance/p1-global-source.test.ts',
-    'SAPILUME_SOURCE_PERFORMANCE_CASE=cascade vitest run performance/p1-global-source.test.ts',
-  ].join(' && ');
+  definition.scripts['test:performance:p1-global:source'] = 'pnpm build && node scripts/run-p1-global-source-performance.mjs';
   files['package.json'] = JSON.stringify(definition);
+  files['scripts/run-p1-global-source-performance.mjs'] = [
+    'let exitCode = 0;',
+    "for (const performanceCase of ['source', 'cascade']) {",
+    "  const result = spawnSync(process.execPath, [pnpmEntrypoint, 'performance/p1-global-source.test.ts'], {",
+    '    env: { ...process.env, SAPILUME_SOURCE_PERFORMANCE_CASE: performanceCase },',
+    '  });',
+    '  if (result.status !== 0) exitCode = result.status ?? 1;',
+    '}',
+    'process.exitCode = exitCode;',
+  ].join('\n');
   files['apps/core/performance/p1-global-source.test.ts'] = [
     "import { afterAll, it } from 'vitest';",
     "const expectedPerformanceCase = process.env['SAPILUME_SOURCE_PERFORMANCE_CASE'];",
@@ -72,6 +79,38 @@ export function p1r05Fixture() {
     'const sourceCount = 300_000;',
     'const overCap = 50_001;',
     "const receiptBytes = '界'.repeat(171);",
+    'const result = { maxBindMs }; expect.soft(result.maxBindMs);',
+    'expect.soft(coldImportMetrics.maxHealthLatencyMs);',
+    'expect.soft(hotImportMetrics.maxHealthLatencyMs);',
+    'expect.soft(percentile(gardenSamples, 0.99));',
+    "process.stdout.write('Source cascade safety metrics:');",
+    'expect.soft(safetyMetrics.candidateOverflowMaxMs).toBeLessThanOrEqual(SOURCE_PERFORMANCE_BUDGETS.cascadeSafety.candidateOverflowMaxMs);',
+    'expect.soft(safetyMetrics.receiptOverflowMs).toBeLessThanOrEqual(SOURCE_PERFORMANCE_BUDGETS.cascadeSafety.receiptOverflowMaxMs);',
+    'expect.soft(safetyMetrics.previewPageBytes).toBeLessThanOrEqual(SOURCE_PERFORMANCE_BUDGETS.cascadeSafety.previewPageMaxBytes);',
+    'expect.soft(safetyMetrics.rejectionMaxBytes).toBeLessThanOrEqual(SOURCE_PERFORMANCE_BUDGETS.cascadeSafety.rejectionMaxBytes);',
+    'const BASELINE_SOURCE_PERFORMANCE_BUDGETS = {',
+    'import: { p95: 1_500, p99: 2_000, max: 2_500, rss: 192 * 1024 * 1024, lag: 75, response: 64 * 1024 },',
+    'exactIndex: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },',
+    'sources: { p95: 45_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },',
+    'joint: { p95: 60_000, p99: 60_000, max: 60_000, rss: 512 * 1024 * 1024, lag: 50, response: 64 * 1024, bindMax: 1_000 },',
+    'quote: { p95: 100, p99: 200, max: 350, rss: 64 * 1024 * 1024, lag: 25, response: 16 * 1024 },',
+    'cascadePreview: { p95: 1_500, p99: 2_500, max: 3_000, rss: 256 * 1024 * 1024, lag: 75, response: 256 * 1024 },',
+    'cascadeConfirm: { p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024, lag: 800, response: 64 * 1024 },',
+    'cascadeSafety: { candidateOverflowMaxMs: 500, receiptOverflowMaxMs: 500, previewPageMaxBytes: 256 * 1024, rejectionMaxBytes: 64 * 1024 },',
+    '};',
+    'const WINDOWS_SOURCE_PERFORMANCE_BUDGETS = {',
+    'import: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.import, lag: 150 },',
+    'exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_000 },',
+    'sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_000 },',
+    'joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_000 },',
+    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, rss: 80 * 1024 * 1024, lag: 35 },',
+    'cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 },',
+    'cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 },',
+    'cascadeSafety: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeSafety, candidateOverflowMaxMs: 600 },',
+    '};',
+    "const SOURCE_PERFORMANCE_BUDGETS = process.platform === 'win32' ? WINDOWS_SOURCE_PERFORMANCE_BUDGETS : BASELINE_SOURCE_PERFORMANCE_BUDGETS;",
+    "const SOURCE_PERFORMANCE_BUDGET_RATIONALE = 'platform evidence';",
+    'process.stdout.write(`P1 global Source performance budgets: ${JSON.stringify({ platform: process.platform, arch: process.arch })}`);',
     "it.runIf(expectedPerformanceCase === 'source')('source', async () => {",
     "  executedPerformanceCases.add('source');",
     '  await measureConcurrentHttp(core, 3, 30, 32, operation);',
@@ -80,10 +119,7 @@ export function p1r05Fixture() {
     "it.runIf(expectedPerformanceCase === 'cascade')('cascade', async () => {",
     "  executedPerformanceCases.add('cascade');",
     "  database.exec('DROP INDEX cg_revision_evidence_source_basis');",
-    "  expectLatency('10k cascade confirm (production HTTP)', metrics, {",
-    '    p95: 1_300, p99: 1_600, max: 1_800, rss: 192 * 1024 * 1024,',
-    '    lag: 800, response: 64 * 1024,',
-    '  });',
+    "  expectLatency('10k cascade confirm (production HTTP)', confirmMetrics, SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm);",
     '});',
   ].join('\n');
   files['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = [
@@ -161,8 +197,9 @@ export function p1r06Fixture() {
     '  const healthy = worker.rssBytes <= 256 * 1024 * 1024;',
     "  process.kill(worker.pid, 'SIGSTOP');",
     "  expect(outcomes).toEqual(['TIMEOUT', 'TIMEOUT']);",
-    '  const rowsBeforeTimeout = { packs: 1, runs: database.get("SELECT COUNT(*) FROM ar_run_coordination_records"), deliveries: database.get("SELECT COUNT(*) FROM ar_context_delivery_results") };',
-    '  expect({ packs: 1, runs: 1, deliveries: 1 }).toEqual(rowsBeforeTimeout);',
+    '  const rowCounts = () => ({ packs: 1, runs: database.get("SELECT COUNT(*) FROM ar_run_coordination_records"), deliveries: database.get("SELECT COUNT(*) FROM ar_context_delivery_results") });',
+    '  const rowsBeforeTimeout = rowCounts();',
+    '  expect(rowCounts()).toEqual(rowsBeforeTimeout);',
     '  await waitForExit(stoppedWorkers.map((worker) => worker.pid));',
     '  expect(replacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);',
     '});',
@@ -234,44 +271,106 @@ export function p1r07Fixture() {
   files['package.json'] = JSON.stringify(definition);
   files['apps/core/performance/p1-global-projection.test.ts'] = [
     'let claimExecuted = false;',
+    "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);",
     "afterAll(() => { if (!claimExecuted) throw new Error('missing'); });",
     'const backlog = 250_000;',
+    'const claimDatabase = runtimePlatformPolicy.database.openDatabase(claimPath, 5_000);',
+    "if (process.platform === 'win32') runtimePlatformPolicy.startDatabasePublication(claimDatabase);",
     'await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));',
     'expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);',
     'const SERIAL_CLAIM_SAMPLE_TARGET = 400;',
     'const SERIAL_CLAIM_BATCH_PER_SPACE = 64;',
     'expect(serialSamples.length).toBe(SERIAL_CLAIM_SAMPLE_TARGET);',
     'expect(serialClaimedReceipts).toBeGreaterThanOrEqual(SERIAL_CLAIM_MIN_RECEIPTS);',
-    'expect(claimResult.p95).toBeLessThanOrEqual(5);',
-    'expect(claimResult.p99).toBeLessThanOrEqual(10);',
+    'const BASELINE_PROJECTION_PERFORMANCE_BUDGETS = { p95Ms: 5, p99Ms: 10, maxMs: 25, throughputPerSecond: 2_000, rssDeltaBytes: 128 * 1024 * 1024, lagP99Ms: 25, };',
+    'const WINDOWS_PROJECTION_PERFORMANCE_BUDGETS = { ...BASELINE_PROJECTION_PERFORMANCE_BUDGETS, lagP99Ms: 35, };',
+    "const PROJECTION_PERFORMANCE_BUDGETS = process.platform === 'win32' ? WINDOWS_PROJECTION_PERFORMANCE_BUDGETS : BASELINE_PROJECTION_PERFORMANCE_BUDGETS;",
+    'expect.soft(claimResult.p95).toBeLessThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.p95Ms);',
+    'expect.soft(claimResult.p99).toBeLessThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.p99Ms);',
+    'expect.soft(claimResult.max).toBeLessThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.maxMs);',
+    'expect.soft(claimResult.throughputPerSecond).toBeGreaterThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.throughputPerSecond);',
+    'expect.soft(claimResult.rssDeltaBytes).toBeLessThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.rssDeltaBytes);',
+    'expect.soft(claimResult.lagP99Ms).toBeLessThanOrEqual(PROJECTION_PERFORMANCE_BUDGETS.lagP99Ms);',
     'database.exec("DROP INDEX app_projection_work_space_due");',
   ].join('\n');
   files['apps/core/performance/p1-global-source.test.ts'] += [
     '\nconst sourceProjectionRuns = [];',
     "for (let run = 1; run <= 5; run += 1) { await waitForSourceDerivation(core, 'sources', run); }",
     "await waitForSourceDerivation(jointCore, 'joint', 1);",
-    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exact, { p95: 45_000 });",
-    "expectLatency('300k Source owner-receipt to Sources CURRENT', metrics, { p95: 45_000 });",
-    "expectSourceConvergence('300k Source exact-index and projection linkage', joint, { p95: 60_000 });",
+    "expectSourceConvergence('300k exact-quote index owner regression ceiling', exactIndexRuns, SOURCE_PERFORMANCE_BUDGETS.exactIndex);",
+    "expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, SOURCE_PERFORMANCE_BUDGETS.sources);",
+    "expectSourceConvergence('300k Source exact-index and projection linkage', [joint], SOURCE_PERFORMANCE_BUDGETS.joint);",
     'canonicalSourceOwnerDigest(database);',
+    'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
     'let executed = false; const INCREMENTAL_SAMPLES = 30;',
+    "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);",
+    "const HIVE_COLD_BUDGETS = { p95Ms: process.platform === 'win32' ? 6_000 : 5_000, lagP99Ms: process.platform === 'win32' ? 200 : 50, bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000 };",
+    "const HIVE_TILE_BUDGETS = { lag: process.platform === 'win32' ? 100 : 30, response: 2 * 1024 * 1024 };",
     "afterAll(() => { if (!executed) throw new Error('missing'); });",
     'const coldCount = 200_000; const starCount = 100_001;',
     'for (let run = 1; run <= 5; run += 1) {}',
-    'expect(cold.p95).toBeLessThanOrEqual(5_000);',
-    'expect(incremental.p95).toBeLessThanOrEqual(100);',
-    'const limits = { response: 2 * 1024 * 1024 };',
+    'const cold = { maxBindMs: Math.max(...convergence.map((metric) => metric.bindMs)) };',
+    'expect.soft(cold.p95).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.p95Ms);',
+    'expect.soft(cold.maxBindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);',
+    'expect.soft(starConvergence.bindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);',
+    'expect.soft(incremental.p95).toBeLessThanOrEqual(100);',
+    'expectLatency(measurement.label, measurement.metrics, HIVE_TILE_BUDGETS);',
+    "expectLatency('Hive 1-to-100k star tile', starMetrics, HIVE_TILE_BUDGETS);",
+    'const publication = runtimePlatformPolicy.readModelPublication;',
+    'const hive = new CognitionHiveReadModel(database, publication.hiveCellWrite);',
+    'const maintenance = new ReadModelMaintenance({ receiptBatchLimits: publication.receiptBatchLimits });',
     'database.exec("DROP INDEX app_cognition_hive_edges_from");',
     "expect(canonicalHiveOwnerDigest(database), 'owner').toBe(expectedIncrementalOwnerDigest);",
+    'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
   ].join('\n');
   files['apps/core/src/support/read-models/read-model-store.ts'] = [
-    'export const READ_MODEL_CLAIM_DUE_SQL = `WITH heads AS (SELECT 1)',
-    'UPDATE app_projection_work_receipts SET status = 1',
-    'WHERE rowid IN (SELECT rowid FROM app_projection_work_receipts INDEXED BY app_projection_work_space_due)`;',
+    'export class ReadModelStore {',
+    'recordOwnerChanges() { return this.db.transaction(() => { return []; }); }',
+    'claimDue(nowMs: number) { const sql = `UPDATE app_projection_work_receipts SET status = 1 WHERE rowid IN (SELECT rowid FROM app_projection_work_receipts INDEXED BY app_projection_work_space_due)`; }',
+    'recoverExpiredClaims(nowMs: number) {}',
+    'completeBatch() { this.advanceAppliedWatermark(space); }',
+    'private advanceAppliedWatermark(space) {}',
+    '}',
   ].join('\n');
+  files['apps/core/src/support/read-models/read-model-maintenance.ts'] = [
+    'export const READ_MODEL_RECEIPT_BATCH_LIMITS = Object.freeze({ sources: 128, workshop: 128, hive: 1_000, garden: 960 });',
+    'export class ReadModelMaintenance {',
+    'claimDue() { return this.dependencies.store.claimDue(nowMs, this.dependencies.receiptBatchLimits ?? READ_MODEL_RECEIPT_BATCH_LIMITS, this.dependencies.claimLeaseMs); }',
+    'executeClaim() { this.dependencies.store.completeBatch(batch, nowMs, (receipts) => {',
+    'this.dependencies.hive.applyCognitions(cognitionIds, nowMs);',
+    'this.dependencies.garden.applyCognitions(cognitionIds, nowMs);',
+    '}); }',
+    '}',
+  ].join('\n');
+  files['apps/core/src/composition/read-model-publication.ts'] = [
+    'export interface ReadModelPublicationStrategy {',
+    'readonly sourceSelection: SourceLibrarySelection;',
+    'readonly hiveCellWrite: HiveCellWriteStrategy;',
+    'readonly receiptBatchLimits: ReadModelReceiptBatchLimits;',
+    '}',
+    'export const baselineReadModelPublication = { hiveCellWrite: baselineHiveCellWriteStrategy, receiptBatchLimits: READ_MODEL_RECEIPT_BATCH_LIMITS };',
+  ].join('\n');
+  files['apps/core/src/composition/windows-read-model-publication.ts'] = [
+    "const windowsHiveCellWrite = { batchSize: 1_500, encoding: 'values' };",
+    'const windowsReceiptBatchLimits = { sources: 192, workshop: 128, hive: 2_000, garden: 960 };',
+    'export const windowsReadModelPublication: ReadModelPublicationStrategy = { sourceSelection, hiveCellWrite: windowsHiveCellWrite, receiptBatchLimits: windowsReceiptBatchLimits };',
+  ].join('\n');
+  files['apps/core/src/composition/read-model-stack.ts'] = [
+    'const hive = new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite);',
+    'maintenance: new ReadModelMaintenance({',
+    'receiptBatchLimits: input.publication.receiptBatchLimits',
+    '})',
+  ].join('\n');
+  files['apps/core/src/composition/core-stack.ts'] += 'const readModelStore = new ReadModelStore(database);\n';
+  files['apps/core/src/composition/core-stack-owner-work.ts'] = 'const durableWorkRunner = new DurableWorkRunner({ registry });\n';
   files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] = [
+    "const baselineHiveCellWriteStrategy = { batchSize: 1_000, encoding: 'json' };",
+    'const HIVE_VALUES_MAX_BATCH_SIZE = 2_520;',
+    "if (!Number.isSafeInteger(cellWrite.batchSize)) throw new Error('HIVE_CELL_WRITE_STRATEGY_INVALID');",
+    'this.db.run(`INSERT INTO app_cognition_hive_cells',
+    'FROM json_each(?) WHERE 1`);',
     'const sql = `forward AS (SELECT relation_id FROM edge ORDER BY edge.relation_id LIMIT 1),',
     'reverse AS (SELECT relation_id FROM edge ORDER BY edge.relation_id LIMIT 1)`;',
   ].join('\n');
@@ -286,6 +385,19 @@ export function p1r07Fixture() {
   files['apps/control-center/src/display-cache/indexed-display-cache.ts'] = 'const key = { permissionGeneration, deletionGeneration };\n';
   files['apps/control-center/src/display-cache/read-model-cache.ts'] =
     "export function sessionCacheRevision() {}\nif (response.readModel.readiness !== 'CURRENT') return;\n";
+  files['apps/core/performance/source-core-process.mjs'] =
+    "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);\n" +
+    'startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false });\n' +
+    'const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;\n' +
+    'const lag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });\n' +
+    'lag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS;\n';
+  files['apps/core/performance/read-model-performance-runtime.ts'] = [
+    'socket?.destroy();',
+    'if (settled) return; if (signal.aborted) return;',
+    "child.off('message', onMessage);",
+  ].join('\n');
+  files['apps/core/performance/hive-performance-fixture.ts'] =
+    "const ownerDigest = await canonicalHiveOwnerDigest(database);\nif (qualityState === 'CURRENT') await convergeQualityOwner(database);\nreturn ownerDigest;\n";
   return files;
 }
 
@@ -299,11 +411,10 @@ export function p1r08Fixture() {
   files['apps/core/performance/read-model-performance-runtime.ts'] = [
     "httpRequest({ hostname: '127.0.0.1', host: canonicalHost });",
     'try { await start(); } catch (error) { await terminateFailedStartup(child); }',
+    'socket?.destroy();',
+    'if (settled) return; if (signal.aborted) return;',
+    "child.off('message', onMessage);",
   ].join('\n');
-  files['apps/core/performance/source-core-process.mjs'] =
-    'const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;\n' +
-    'const lag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });\n' +
-    'lag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS;\n';
   files['tests/performance/p1-global-web.spec.ts'] = [
     'const CORPUS_SIZE = 1_000;',
     'const WARMUPS = 3;',
@@ -390,8 +501,8 @@ export function p1r09Fixture() {
       WHERE garden.summary_id = 1\`);\n`;
   files['apps/core/src/support/read-models/global-discovery-read-model.ts'] =
     'constructor(private readonly garden: GardenSummaryReadModel) {} gardenSummary() { return this.garden.read(); }\n';
-  files['apps/core/src/support/read-models/read-model-maintenance.ts'] =
-    "if (receipt.space === 'garden') apply(receipt); else if (space === 'garden') { garden.applyOperations(ids); garden.applyCognitions(ids); }\n";
+  files['apps/core/src/support/read-models/read-model-maintenance.ts'] +=
+    "\nif (receipt.space === 'garden') apply(receipt); else if (space === 'garden') { garden.applyOperations(ids); garden.applyCognitions(ids); }\n";
   files['apps/core/src/adapters/loopback-http/discovery-routes.ts'] = "const response = { readModel: readModelStatus.status('garden') };\n";
   files['apps/control-center/src/features/garden/GardenExperience.tsx'] =
     'const readState = globalReadState(input); return <div data-read-state={readState.kind} />;\n';

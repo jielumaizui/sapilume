@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
 import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';

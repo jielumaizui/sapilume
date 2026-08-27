@@ -1,4 +1,5 @@
 import { openControlCenter } from '../dist/composition/control-center-launcher.js';
+import { coreRuntimePlatformPolicyFor } from '../dist/composition/core-runtime-platform-policy.js';
 import { startCore } from '../dist/composition/root.js';
 import { FakePlatformAdapter } from '../dist/platform/platform-adapter.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
@@ -11,12 +12,13 @@ if (!dataDir || !Number.isInteger(port) || port < 1) {
 }
 
 const platform = new FakePlatformAdapter(dataDir);
+const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 
 const EVENT_LOOP_DELAY_RESOLUTION_MS = 10;
 const eventLoopLag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });
 eventLoopLag.enable();
 await new Promise((resolve) => setImmediate(resolve));
-const core = await startCore({ dataDir, port, platform, autoOpen: false, ...ISOLATED_AGENT_PROBES });
+const core = await startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false, ...ISOLATED_AGENT_PROBES });
 const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
 process.send?.({
   kind: 'ready',
@@ -46,6 +48,10 @@ process.on('message', (message) => {
       requestId: message.requestId,
       p99Ms: Math.max(0, eventLoopLag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS),
     });
+    return;
+  }
+  if (typeof message === 'object' && message !== null && message.kind === 'read-rss') {
+    process.send?.({ kind: 'rss-result', requestId: message.requestId, rssBytes: process.memoryUsage.rss() });
     return;
   }
   if (message === 'close') void close();

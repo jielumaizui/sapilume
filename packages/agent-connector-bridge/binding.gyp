@@ -15,7 +15,9 @@
         "native/secure_files_windows_desktop.cc",
         "native/secure_files_windows_credentials.cc",
         "native/secure_files_windows_task_commands.cc",
-        "native/secure_files_windows_process.cc"
+        "native/secure_files_windows_process.cc",
+        "native/secure_files_windows_office_support.cc",
+        "native/secure_files_windows_office_sandbox.cc"
       ],
       "defines": ["NAPI_VERSION=8"],
       "cflags_cc": ["-std=c++20"],
@@ -27,7 +29,7 @@
           "AdditionalOptions": ["/std:c++20"]
         },
         "VCLinkerTool": {
-          "AdditionalDependencies": ["advapi32.lib", "ole32.lib", "oleaut32.lib", "secur32.lib", "taskschd.lib"]
+          "AdditionalDependencies": ["advapi32.lib", "ole32.lib", "oleaut32.lib", "secur32.lib", "taskschd.lib", "userenv.lib"]
         }
       },
       "conditions": [
@@ -38,6 +40,21 @@
         }],
         ["OS=='win'", {
           "defines": ["_WIN32_WINNT=0x0A00", "WINVER=0x0A00"]
+        }]
+      ]
+    },
+    {
+      "target_name": "windows_office_sandbox_launcher",
+      "type": "none",
+      "conditions": [
+        ["OS=='win'", {
+          "type": "executable",
+          "sources": ["native/windows_office_sandbox_launcher.cc"],
+          "defines": ["_WIN32_WINNT=0x0A00", "WINVER=0x0A00"],
+          "msvs_settings": {
+            "VCCLCompilerTool": { "AdditionalOptions": ["/std:c++20"] },
+            "VCLinkerTool": { "AdditionalDependencies": ["OneCoreUAP.lib", "userenv.lib"] }
+          }
         }]
       ]
     }

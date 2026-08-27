@@ -1,0 +1,12 @@
+{
+  "name": "@sapilume/p2-windows-codex-cell",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "@openai/codex": "https://registry.npmjs.org/@openai/codex/-/codex-0.146.0.tgz"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@openai/codex"]
+  }
+}

@@ -1,0 +1,149 @@
+import { expect, it, vi } from 'vitest';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import { baselineDatabasePhysicalFiles } from './backup-restore.js';
+import { baselineCoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import {
+  baselineDatabaseSwitchPlatformPolicy,
+  databaseSwitchPlatformPolicyFor,
+  windowsDatabasePhysicalFiles,
+  windowsDatabaseSwitchPlatformPolicy,
+} from './database-switch-platform-policy.js';
+import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
+import type { CoreStack } from './core-stack.js';
+import { baselinePortableArchivePlatformPolicy, windowsPortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
+import {
+  baselineStableLauncherPlatformPolicy,
+  stableLauncherPlatformPolicyForPair,
+  stableLauncherPlatformPolicyForService,
+  type StableLauncherPlatformPolicy,
+  windowsStableLauncherPlatformPolicy,
+} from './stable-launcher-platform-policy.js';
+
+it('selects all runtime and switch owners from explicit platform identities', () => {
+  expect(coreRuntimePlatformPolicyFor('windows')).toBe(windowsCoreRuntimePlatformPolicy);
+  expect(coreRuntimePlatformPolicyFor('macos')).toBe(baselineCoreRuntimePlatformPolicy);
+  expect(coreRuntimePlatformPolicyFor('fake')).toBe(baselineCoreRuntimePlatformPolicy);
+  expect(baselineCoreRuntimePlatformPolicy.portableArchive).toBe(baselinePortableArchivePlatformPolicy);
+  expect(windowsCoreRuntimePlatformPolicy.portableArchive).toBe(windowsPortableArchivePlatformPolicy);
+  expect(databaseSwitchPlatformPolicyFor('windows')).toBe(windowsDatabaseSwitchPlatformPolicy);
+  expect(databaseSwitchPlatformPolicyFor('win32')).toBe(windowsDatabaseSwitchPlatformPolicy);
+  expect(databaseSwitchPlatformPolicyFor('macos')).toBe(baselineDatabaseSwitchPlatformPolicy);
+  expect(baselineDatabaseSwitchPlatformPolicy.physicalFiles).toBe(baselineDatabasePhysicalFiles);
+  expect(windowsDatabaseSwitchPlatformPolicy.physicalFiles).toBe(windowsDatabasePhysicalFiles);
+  expect(baselineDatabasePhysicalFiles.fileSetPaths('sapilume.db')).toEqual(['sapilume.db', 'sapilume.db-wal', 'sapilume.db-shm']);
+  expect(windowsDatabasePhysicalFiles.fileSetPaths('sapilume.db')).toEqual(['sapilume.db', 'sapilume.db-wal', 'sapilume.db-shm', 'sapilume.db-journal']);
+});
+
+it('keeps database publication baseline by default and requires the typed Windows checkpoint port', () => {
+  const checkpointWriteAheadLog = vi.fn();
+  const generic = { checkpointWriteAheadLog } as unknown as SqliteDatabase;
+  baselineCoreRuntimePlatformPolicy.startDatabasePublication(generic);
+  expect(checkpointWriteAheadLog).toHaveBeenCalledOnce();
+  expect(() => windowsCoreRuntimePlatformPolicy.startDatabasePublication(generic)).toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+});
+
+it('binds the portable snapshot owner to the same runtime platform identity', async () => {
+  const backup = vi.fn(async () => undefined);
+  const generic = { backup } as unknown as SqliteDatabase;
+  const withClaimsSuspended = vi.fn(async <T>(operation: () => Promise<T>) => operation());
+  const durableWorkRunner = { withClaimsSuspended } as unknown as DurableWorkRunner;
+  const snapshotTarget = {
+    path: 'baseline-snapshot.db',
+    dev: 1n,
+    ino: 2n,
+    size: 0,
+    mtimeNs: 3n,
+    changeNs: 4n,
+  };
+
+  await expect(
+    baselineCoreRuntimePlatformPolicy.portableArchive.snapshot.capture({
+      database: generic,
+      durableWorkRunner,
+      snapshotPath: 'baseline-snapshot.db',
+      snapshotTarget,
+    }),
+  ).resolves.toBeUndefined();
+  expect(backup).toHaveBeenCalledWith('baseline-snapshot.db');
+  expect(withClaimsSuspended).not.toHaveBeenCalled();
+
+  await expect(
+    windowsCoreRuntimePlatformPolicy.portableArchive.snapshot.capture({
+      database: generic,
+      durableWorkRunner,
+      snapshotPath: 'windows-snapshot.db',
+      snapshotTarget: { ...snapshotTarget, path: 'windows-snapshot.db' },
+    }),
+  ).rejects.toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+  expect(withClaimsSuspended).toHaveBeenCalledOnce();
+  expect(backup).toHaveBeenCalledOnce();
+});
+
+it('routes pre-composition Windows startup retirement through the canonical unattached owner', async () => {
+  const drainWriteAheadLogCheckpoint = vi.fn(async () => undefined);
+  const closeRetiredWriteAheadLog = vi.fn(function (this: { isOpen: boolean }) {
+    this.isOpen = false;
+    return Object.freeze({
+      kind: 'WINDOWS_SQLITE_CLOSED_WAL' as const,
+      checkpointOutcome: 'DRAINED' as const,
+      databasePath: 'test.db',
+      writeGeneration: 0n,
+      checkpointedWriteGeneration: 0n,
+      physicalFiles: Object.freeze([]),
+    });
+  });
+  const database = {
+    isOpen: true,
+    enableAutomaticWriteAheadLogCheckpoints: vi.fn(),
+    waitForWriteAheadLogCheckpoint: vi.fn(async () => undefined),
+    drainWriteAheadLogCheckpoint,
+    closeRetiredWriteAheadLog,
+  } as unknown as SqliteDatabase;
+  const stack = {
+    db: database,
+    stopBackgroundWork: vi.fn(async () => undefined),
+    closeForDatabaseReplacement: vi.fn(async () => undefined),
+  } as unknown as CoreStack;
+  const release = vi.fn();
+
+  await expect(windowsCoreRuntimePlatformPolicy.retireUncomposedStartup(database, { release }, stack)).resolves.toEqual({
+    failures: [],
+    credentialCleanupSafe: true,
+  });
+  expect(stack.closeForDatabaseReplacement).toHaveBeenCalledOnce();
+  expect(drainWriteAheadLogCheckpoint).not.toHaveBeenCalled();
+  expect(closeRetiredWriteAheadLog).toHaveBeenCalledOnce();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('keeps native durability and prepared transitions inside the stable launcher platform owner', () => {
+  const syncDirectory = vi.fn();
+  const syncRegularFile = vi.fn();
+  const windowsProcessIdentity = vi.fn(() => 'identity');
+  const loaded: Partial<ProcessDirectoryLockDurability> = { syncDirectory, syncRegularFile, windowsProcessIdentity };
+
+  expect(baselineStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity).toBeUndefined();
+  expect(windowsStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity?.(1)).toBe('identity');
+  expect(() => windowsStableLauncherPlatformPolicy.nativeDurability({ syncDirectory, syncRegularFile })).toThrow(
+    'STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID',
+  );
+
+  type LauncherControl = Parameters<StableLauncherPlatformPolicy['preparedTransition']>[0];
+  const portable = { operationControl: { kindToken: 'PORTABLE_RESTORE_ACTIVATION' } } as LauncherControl;
+  const install = { operationControl: { kindToken: 'INSTALL' } } as LauncherControl;
+  expect(windowsStableLauncherPlatformPolicy.preparedTransition(portable)).toBe('ACTIVATE_PREPARED_TARGET_WINDOWS');
+  expect(windowsStableLauncherPlatformPolicy.preparedTransition(install)).toBe('ADVANCE_PREPARED');
+  expect(baselineStableLauncherPlatformPolicy.preparedTransition(portable)).toBe('ADVANCE_PREPARED');
+  expect(windowsStableLauncherPlatformPolicy.releaseBatonAfterLaunch(true)).toBe(false);
+  expect(baselineStableLauncherPlatformPolicy.releaseBatonAfterLaunch(true)).toBe(true);
+  expect(windowsStableLauncherPlatformPolicy.nextPortableRestoreActivationPhase('PREPARED')).toBe('RESTART_VERIFYING');
+  expect(baselineStableLauncherPlatformPolicy.nextPortableRestoreActivationPhase('PREPARED')).toBe('ACTIVATING');
+});
+
+it('selects stable launcher behavior from persisted pair and service identities', () => {
+  expect(stableLauncherPlatformPolicyForPair('win32')).toBe(windowsStableLauncherPlatformPolicy);
+  expect(stableLauncherPlatformPolicyForPair('darwin')).toBe(baselineStableLauncherPlatformPolicy);
+  expect(stableLauncherPlatformPolicyForService('windows-task')).toBe(windowsStableLauncherPlatformPolicy);
+  expect(stableLauncherPlatformPolicyForService('macos-launch-agent')).toBe(baselineStableLauncherPlatformPolicy);
+});

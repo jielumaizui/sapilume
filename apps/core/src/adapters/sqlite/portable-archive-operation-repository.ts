@@ -364,6 +364,24 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
     );
   }
 
+  recordStagingIdentity(operationId: string, stagingIdentityScj1: Buffer, nowMs: number): boolean {
+    const identity = exactBinary(stagingIdentityScj1, 16 * 1024);
+    if (!validNonnegative(nowMs)) invalidState();
+    parsePortableFileIdentity(identity, invalidState);
+    return (
+      this.db.run(
+        `UPDATE dl_portable_archive_operations
+         SET staging_identity_scj1 = ?, updated_at_ms = max(updated_at_ms, ?)
+         WHERE operation_id = ? AND state = 'ENCRYPTING'
+           AND target_parent_identity_scj1 IS NOT NULL AND target_leaf_name IS NOT NULL AND target_path_token IS NOT NULL
+           AND staging_identity_scj1 IS NULL AND expected_sha256 IS NULL AND expected_bytes IS NULL`,
+        identity,
+        nowMs,
+        operationId,
+      ).changes === 1
+    );
+  }
+
   beginVerifying(operationId: string, nowMs: number): boolean {
     return this.transition(operationId, 'ENCRYPTING', 'VERIFYING', nowMs);
   }
@@ -383,14 +401,21 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
     parsePortableDirectoryIdentity(parent, invalidState);
     const token = parsePortableTargetPathToken(intent.targetPathToken, invalidState);
     if (token.leafName !== intent.targetLeafName) invalidState();
-    parsePortableFileIdentity(staging, invalidState);
+    const finalIdentity = parsePortableFileIdentity(staging, invalidState);
+    const current = this.find(operationId);
+    if (current === null || current.state !== 'VERIFYING') return false;
+    const recorded = current.stagingIdentityScj1;
+    if (recorded !== null) {
+      const createdIdentity = parsePortableFileIdentity(recorded, invalidState);
+      if (createdIdentity.dev !== finalIdentity.dev || createdIdentity.ino !== finalIdentity.ino) return false;
+    }
     return (
       this.db.run(
         `UPDATE dl_portable_archive_operations
        SET state = 'PUBLISH_INTENT', staging_identity_scj1 = ?, expected_sha256 = ?, expected_bytes = ?, updated_at_ms = max(updated_at_ms, ?)
        WHERE operation_id = ? AND state = 'VERIFYING'
-         AND target_parent_identity_scj1 = ? AND target_leaf_name = ? AND target_path_token = ?
-         AND staging_identity_scj1 IS NULL AND expected_sha256 IS NULL AND expected_bytes IS NULL`,
+          AND target_parent_identity_scj1 = ? AND target_leaf_name = ? AND target_path_token = ?
+          AND staging_identity_scj1 IS ? AND expected_sha256 IS NULL AND expected_bytes IS NULL`,
         staging,
         intent.expectedSha256,
         intent.expectedBytes,
@@ -399,6 +424,7 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
         parent,
         intent.targetLeafName,
         intent.targetPathToken,
+        recorded,
       ).changes === 1
     );
   }

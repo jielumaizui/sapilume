@@ -7,26 +7,29 @@ import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.j
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
+import { baselineReadModelPublication, type ReadModelPublicationStrategy } from '../composition/read-model-publication.js';
+import { windowsReadModelPublication } from '../composition/windows-read-model-publication.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { commitFileFixture } from './source-evidence-fixture.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import { GardenSummaryReadModel } from '../support/read-models/garden-summary-read-model.js';
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import { commitFileFixture } from './source-evidence-fixture.js';
 
 export function createGlobalReadModelsTestHarness() {
   const directories: string[] = [];
   const databases: SqliteDatabase[] = [];
 
-  const setup = async () => {
+  const setupWithPublication = async (publication: ReadModelPublicationStrategy) => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-read-models-'));
     directories.push(directory);
-    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    const databasePath = join(directory, 'sapilume.db');
+    const database = openDatabase(databasePath, 1_000);
     databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
@@ -109,9 +112,9 @@ export function createGlobalReadModelsTestHarness() {
       ],
       createdAtMs: 12,
     });
-    const sources = new SourceLibraryReadModel(database);
+    const sources = new SourceLibraryReadModel(database, publication.sourceSelection);
     const workshop = new CognitionWorkshopReadModel(database);
-    const hive = new CognitionHiveReadModel(database);
+    const hive = new CognitionHiveReadModel(database, publication.hiveCellWrite);
     const garden = new GardenSummaryReadModel(database);
     const needsAttention = new NeedsAttention(database);
     const maintenance = new ReadModelMaintenance({
@@ -124,8 +127,10 @@ export function createGlobalReadModelsTestHarness() {
       needsAttention,
       retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
       claimLeaseMs: 1_000,
+      receiptBatchLimits: publication.receiptBatchLimits,
     });
     return {
+      databasePath,
       database,
       imported,
       cognition,
@@ -141,18 +146,30 @@ export function createGlobalReadModelsTestHarness() {
     };
   };
 
-  const drainReadModels = async (maintenance: ReadModelMaintenance, nowMs = Number.MAX_SAFE_INTEGER): Promise<void> => {
-    for (;;) {
+  const setup = async () => {
+    return setupWithPublication(baselineReadModelPublication);
+  };
+
+  const setupWindows = async () => {
+    return setupWithPublication(windowsReadModelPublication);
+  };
+
+  const drainReadModels = async (maintenance: ReadModelMaintenance, nowMs = Number.MAX_SAFE_INTEGER - 1_000): Promise<void> => {
+    for (let quantum = 0; quantum < 100_000; quantum += 1) {
       const claim = maintenance.claimDue(nowMs, 1)[0];
       if (claim === undefined) return;
       await maintenance.executeClaim(claim, new AbortController().signal);
     }
+    throw new Error('read-model test drain exceeded its 100,000-quantum safety bound');
   };
 
   const cleanup = (): void => {
-    while (databases.length > 0) databases.pop()?.close();
+    while (databases.length > 0) {
+      const database = databases.pop();
+      if (database?.isOpen === true) database.close();
+    }
     while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
   };
 
-  return { setup, drainReadModels, cleanup };
+  return { setup, setupWindows, setupWithPublication, drainReadModels, cleanup };
 }

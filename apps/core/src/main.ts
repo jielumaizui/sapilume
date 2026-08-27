@@ -18,6 +18,7 @@ import { attestStableCoreActivation } from './composition/lifecycle-activation.j
 import { createProductionLifecycleExternalEffectRegistries, ProductionInstallationLifecycle } from './composition/production-installation-lifecycle.js';
 import { readStableLauncherStoreFile } from './composition/stable-launcher-files.js';
 import { acknowledgeStableRollbackBootstrap } from './composition/stable-core-bootstrap.js';
+import { coreRuntimePlatformPolicyFor } from './composition/core-runtime-platform-policy.js';
 
 export { openControlCenter } from './composition/control-center-launcher.js';
 
@@ -107,18 +108,7 @@ export async function startStableCore(input: StableCoreLaunchInput, baton: Insta
     return;
   }
   process.stdout.write(`Sapilume Control Center: ${core.url}\n`);
-  await new Promise<void>((resolveShutdown, rejectShutdown) => {
-    let closing = false;
-    const close = (): void => {
-      if (closing) return;
-      closing = true;
-      process.off('SIGINT', close);
-      process.off('SIGTERM', close);
-      void core.close().then(resolveShutdown, rejectShutdown);
-    };
-    process.once('SIGINT', close);
-    process.once('SIGTERM', close);
-  });
+  await coreRuntimePlatformPolicyFor(platform.kind).waitForShutdown(core);
 }
 
 export interface CliFlags {

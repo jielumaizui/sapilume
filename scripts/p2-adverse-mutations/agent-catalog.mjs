@@ -1,3 +1,16 @@
+const posixMutations =
+  process.platform === 'win32'
+    ? []
+    : [
+        {
+          name: 'POSIX Codex probe rejects unsupported operating systems',
+          target: 'apps/core/src/adapters/codex/platform/posix-codex-probe.ts',
+          search: "  if (process.platform === 'darwin' || process.platform === 'linux') return process.platform;",
+          replacement: '  return process.platform;',
+          suite: 'src/adapters/codex/platform/posix-codex-probe.test.ts',
+        },
+      ];
+
 export const mutations = [
   {
     name: 'Agent catalog duplicate descriptor rejection',
@@ -97,13 +110,7 @@ export const mutations = [
     replacement: '       WHERE issue.code=? AND issue.active_from_ms <= ?`,',
     suite: 'src/support/needs-attention.test.ts',
   },
-  {
-    name: 'POSIX Codex probe rejects unsupported operating systems',
-    target: 'apps/core/src/adapters/codex/platform/posix-codex-probe.ts',
-    search: "  if (process.platform === 'darwin' || process.platform === 'linux') return process.platform;",
-    replacement: '  return process.platform;',
-    suite: 'src/adapters/codex/platform/posix-codex-probe.test.ts',
-  },
+  ...posixMutations,
   {
     name: 'Agent permission display uses canonical DataLifecycle coverage',
     target: 'apps/control-center/src/features/agents/agent-presentation.ts',

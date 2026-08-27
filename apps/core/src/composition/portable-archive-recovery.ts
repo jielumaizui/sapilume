@@ -19,6 +19,7 @@ import {
   portableArchiveFileIdentityScj1,
   portableArchiveFileSha256,
 } from './portable-archive-operation-files.js';
+import type { PortableArchivePlatformPolicy, PortableArchiveStagingStrategy } from './portable-archive-platform-policy.js';
 import {
   cleanupPortableScratchLeaf,
   findPortableScratchLeaf,
@@ -48,6 +49,10 @@ export class PortableArchiveRecovery {
       readonly admissionGate: ApplicationAdmissionGate;
       readonly dataDir: string;
       readonly isOperationActive: (operationId: string) => boolean;
+      readonly deferActiveScratchSweep?: boolean | undefined;
+      readonly staging: PortableArchiveStagingStrategy;
+      readonly cleanup: PortableArchivePlatformPolicy['cleanup'];
+      readonly strictCleanupReceipts: boolean;
     },
   ) {}
 
@@ -157,8 +162,16 @@ export class PortableArchiveRecovery {
         if (this.dependencies.isOperationActive(operation.operationId)) continue;
         try {
           await this.recoverOperation(operation, nowMs);
-        } catch {
-          this.dependencies.operationStore.markCleanupPending(operation.operationId, nowMs);
+        } catch (recoveryError) {
+          if (!this.dependencies.strictCleanupReceipts) {
+            this.dependencies.operationStore.markCleanupPending(operation.operationId, nowMs);
+            continue;
+          }
+          try {
+            this.recordCleanupPending(operation.operationId, nowMs);
+          } catch (receiptError) {
+            throw new AggregateError([recoveryError, receiptError], 'portable recovery and durable cleanup receipt both failed');
+          }
         }
       }
       if (candidates.length < 128) {
@@ -275,42 +288,71 @@ export class PortableArchiveRecovery {
     // between them has already released every resource, so recovery must only
     // resume the receipt CAS instead of treating idempotent cleanup as failure.
     if (operation.cleanupState === 'RELEASED') return true;
-    try {
-      if (operation.targetBinding !== null) {
-        const destination = reopenPortableTarget({
-          binding: {
-            parentIdentityScj1: operation.targetBinding.targetParentIdentityScj1,
-            leafName: operation.targetBinding.targetLeafName,
-            pathToken: operation.targetBinding.targetPathToken,
-          },
-          invalid,
-        });
-        const stagingPath = join(destination.parent.path, `.sapilume-${operation.operationId}.sappa-staging`);
-        const staging = findOwnerOnlyRegularFile(stagingPath, invalid, { ownerOnly: true });
-        if (staging !== null) {
-          if (operation.publishIntent !== null && !matchesPortableArchiveFileIdentity(operation.publishIntent.stagingIdentityScj1, staging)) {
-            throw invalid('staging');
-          }
-          unlinkRegularFileNoFollow(staging.path, staging, invalid);
-        }
-      }
-      if (operation.scratchLeafToken !== null) {
-        const scratch = findPortableScratchLeaf(this.dependencies.dataDir, operation.scratchLeafToken, invalid);
-        if (scratch !== null) {
-          cleanupPortableScratchLeaf({
-            leaf: scratch,
-            ownedLeafNames: PORTABLE_ARCHIVE_SCRATCH_FILES,
-            stabilizeLeafNames: [...PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS.slice(1), ...PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS],
+    const physicalCleanups: Array<() => void> = [
+      () => {
+        if (operation.targetBinding !== null) {
+          const destination = reopenPortableTarget({
+            binding: {
+              parentIdentityScj1: operation.targetBinding.targetParentIdentityScj1,
+              leafName: operation.targetBinding.targetLeafName,
+              pathToken: operation.targetBinding.targetPathToken,
+            },
             invalid,
           });
+          const stagingPath = join(destination.parent.path, `.sapilume-${operation.operationId}.sappa-staging`);
+          const staging = findOwnerOnlyRegularFile(
+            stagingPath,
+            invalid,
+            this.dependencies.strictCleanupReceipts ? { ownerOnly: true, requireSingleLink: operation.publishedFile === null } : { ownerOnly: true },
+          );
+          if (staging !== null) {
+            if (!this.dependencies.staging.canRelease({ operation, current: staging })) throw invalid('staging');
+            unlinkRegularFileNoFollow(staging.path, staging, invalid);
+          }
         }
+      },
+      () => {
+        if (operation.scratchLeafToken !== null) {
+          const scratch = findPortableScratchLeaf(this.dependencies.dataDir, operation.scratchLeafToken, invalid);
+          if (scratch !== null) {
+            cleanupPortableScratchLeaf({
+              leaf: scratch,
+              ownedLeafNames: PORTABLE_ARCHIVE_SCRATCH_FILES,
+              stabilizeLeafNames: [...PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS.slice(1), ...PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS],
+              invalid,
+            });
+          }
+        }
+      },
+    ];
+    if (!this.dependencies.strictCleanupReceipts) {
+      try {
+        this.dependencies.cleanup.run('unused', physicalCleanups);
+        if (!this.dependencies.operationStore.markResourcesReleased(operation.operationId, nowMs)) throw invalid('cleanup');
+        return true;
+      } catch {
+        this.dependencies.operationStore.markCleanupPending(operation.operationId, nowMs);
+        return false;
       }
+    }
+    let cleanupError: unknown;
+    try {
+      this.dependencies.cleanup.run('portable physical resource cleanup failed', physicalCleanups);
       if (!this.dependencies.operationStore.markResourcesReleased(operation.operationId, nowMs)) throw invalid('cleanup');
       return true;
-    } catch {
-      this.dependencies.operationStore.markCleanupPending(operation.operationId, nowMs);
-      return false;
+    } catch (error) {
+      cleanupError = error;
     }
+    try {
+      this.recordCleanupPending(operation.operationId, nowMs);
+    } catch (receiptError) {
+      throw new AggregateError([cleanupError, receiptError], 'portable resource cleanup and durable receipt both failed');
+    }
+    return false;
+  }
+
+  private recordCleanupPending(operationId: string, nowMs: number): void {
+    if (!this.dependencies.operationStore.markCleanupPending(operationId, nowMs)) throw invalid('cleanup receipt');
   }
 
   private sweepPortableScratch(nowMs: number): void {
@@ -331,6 +373,7 @@ export class PortableArchiveRecovery {
         reportScratchRepair('an unknown scratch entry was left untouched');
         continue;
       }
+      if (this.dependencies.deferActiveScratchSweep === true && this.dependencies.isOperationActive(operation.operationId)) continue;
       if (operation.cleanupState === 'RELEASED') {
         reportScratchRepair('a released operation still has a scratch entry');
         continue;
@@ -344,22 +387,74 @@ export class PortableArchiveRecovery {
   }
 
   failAndCleanup(operationId: string, nowMs: number, scratch: PortableScratchLeaf | null): void {
-    this.dependencies.operationStore.fail(operationId, 'PORTABLE_CUT_FAILED', nowMs);
-    if (scratch === null) {
-      const operation = this.dependencies.operationStore.find(operationId);
-      if (operation !== null) this.releaseResources(operation, nowMs);
+    if (!this.dependencies.strictCleanupReceipts) {
+      this.dependencies.operationStore.fail(operationId, 'PORTABLE_CUT_FAILED', nowMs);
+      if (scratch === null) {
+        const operation = this.dependencies.operationStore.find(operationId);
+        if (operation !== null) this.releaseResources(operation, nowMs);
+        return;
+      }
+      try {
+        cleanupPortableScratchLeaf({
+          leaf: scratch,
+          ownedLeafNames: PORTABLE_ARCHIVE_SCRATCH_FILES,
+          stabilizeLeafNames: [...PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS.slice(1), ...PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS],
+          invalid,
+        });
+        this.dependencies.operationStore.markResourcesReleased(operationId, nowMs);
+      } catch {
+        this.dependencies.operationStore.markCleanupPending(operationId, nowMs);
+      }
       return;
     }
+    const failures: unknown[] = [];
+    let operation: PortableArchiveOperationView | null = null;
     try {
-      cleanupPortableScratchLeaf({
-        leaf: scratch,
-        ownedLeafNames: PORTABLE_ARCHIVE_SCRATCH_FILES,
-        stabilizeLeafNames: [...PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS.slice(1), ...PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS],
-        invalid,
-      });
-      this.dependencies.operationStore.markResourcesReleased(operationId, nowMs);
-    } catch {
-      this.dependencies.operationStore.markCleanupPending(operationId, nowMs);
+      const transitioned = this.dependencies.operationStore.fail(operationId, 'PORTABLE_CUT_FAILED', nowMs);
+      operation = this.dependencies.operationStore.find(operationId);
+      if (
+        !transitioned &&
+        operation !== null &&
+        operation.state !== 'FAILED' &&
+        operation.state !== 'CANCELLED' &&
+        operation.state !== 'EXPIRED' &&
+        operation.state !== 'CLEANUP_PENDING' &&
+        operation.state !== 'COMPLETED'
+      ) {
+        throw invalid('failure transition');
+      }
+    } catch (error) {
+      failures.push(error);
+      try {
+        operation = this.dependencies.operationStore.find(operationId);
+      } catch (lookupError) {
+        failures.push(lookupError);
+      }
     }
+
+    if (operation === null) {
+      failures.push(invalid('failed operation is absent'));
+      if (scratch !== null) {
+        try {
+          cleanupPortableScratchLeaf({
+            leaf: scratch,
+            ownedLeafNames: PORTABLE_ARCHIVE_SCRATCH_FILES,
+            stabilizeLeafNames: [...PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS.slice(1), ...PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS],
+            invalid,
+          });
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    } else {
+      try {
+        this.releaseResources(operation, nowMs);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, 'portable failure transition and cleanup were incomplete');
   }
 }

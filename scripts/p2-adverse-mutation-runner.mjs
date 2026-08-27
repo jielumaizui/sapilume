@@ -3,14 +3,20 @@ import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import ts from 'typescript';
-import { createP2GateRuntime } from './p2-gate-runtime.mjs';
+import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
+
+export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform) {
+  return join(platform === 'win32' ? dirname(repositoryRoot) : temporaryDirectory, 's2m-');
+}
 
 function repositoryPaths() {
   return execFileSync('git', ['-C', REPOSITORY_ROOT, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
     encoding: 'utf8',
+    timeout: 60_000,
   })
     .split('\0')
     .filter(Boolean);
@@ -57,6 +63,44 @@ function runSuite(root, mutation) {
       stdio: 'pipe',
     },
   );
+}
+
+export function normalizeMutationTestOutput(output) {
+  return stripVTControlCharacters(output);
+}
+
+export function executableMutationBaselinePassCount(output) {
+  return [...normalizeMutationTestOutput(output).matchAll(/\bTests\s+(\d+)\s+passed\b/gu)].reduce((total, match) => total + Number(match[1]), 0);
+}
+
+function baselineSelectionKey(mutation) {
+  return JSON.stringify([mutation.package ?? '@sapilume/core', mutation.coverage === true, mutation.suite, mutation.testNamePattern ?? null]);
+}
+
+function validateExecutableBaselines(root, mutations) {
+  const selections = new Map();
+  for (const mutation of mutations) {
+    const key = baselineSelectionKey(mutation);
+    const selection = selections.get(key);
+    if (selection === undefined) selections.set(key, { mutation, names: [mutation.name] });
+    else selection.names.push(mutation.name);
+  }
+
+  const failures = [];
+  for (const { mutation, names } of selections.values()) {
+    const baseline = runSuite(root, mutation);
+    const output = `${baseline.stdout ?? ''}\n${baseline.stderr ?? ''}`;
+    if (baseline.error !== undefined) {
+      failures.push(`${names.join(', ')}: baseline launcher failed: ${baseline.error.message}`);
+    } else if (isWindowsProcessStartupFailure(baseline)) {
+      failures.push(`${names.join(', ')}: baseline process failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt`);
+    } else if (baseline.status !== 0) {
+      failures.push(`${names.join(', ')}: isolated baseline failed\n${output}`);
+    } else if (executableMutationBaselinePassCount(output) === 0) {
+      failures.push(`${names.join(', ')}: baseline selected no executable tests\n${output}`);
+    }
+  }
+  if (failures.length > 0) throw new Error(`P2 mutation baseline preflight failed:\n${failures.join('\n')}`);
 }
 
 function buildPackage(root, packageName) {
@@ -151,7 +195,8 @@ function validateMutationTargets(mutations) {
 
 function runMutationGate(mutations, buildPackages) {
   validateMutationTargets(mutations);
-  const scratch = mkdtempSync(join(tmpdir(), 'sapilume-p2-mutations-'));
+  const scratch = mkdtempSync(mutationScratchTemplate());
+  let primaryFailure;
   try {
     materialize(scratch);
     if (buildPackages) {
@@ -160,30 +205,42 @@ function runMutationGate(mutations, buildPackages) {
       cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'), resolve(scratch, 'apps/core/dist/development-executable'), { recursive: true });
     } else {
       cpSync(resolve(REPOSITORY_ROOT, 'packages/agent-connector-bridge/build'), resolve(scratch, 'packages/agent-connector-bridge/build'), { recursive: true });
+      cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist'), resolve(scratch, 'apps/core/dist'), { recursive: true });
     }
 
+    validateExecutableBaselines(scratch, mutations);
     for (const mutation of mutations) {
-      const baseline = runSuite(scratch, mutation);
-      if (baseline.error !== undefined) throw baseline.error;
-      if (baseline.status !== 0) {
-        throw new Error(`${mutation.name}: isolated baseline failed\n${baseline.stdout}\n${baseline.stderr}`);
-      }
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
       writeFileSync(target, replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name));
       const mutated = runSuite(scratch, mutation);
       writeFileSync(target, original);
       if (mutated.error !== undefined) throw mutated.error;
-      const output = `${mutated.stdout}\n${mutated.stderr}`;
+      const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
       const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
-      if (mutated.status === 0 || !failurePattern.test(output)) {
-        throw new Error(`${mutation.name}: mutation did not cause an executable test failure\n${output}`);
+      if (isWindowsProcessStartupFailure(mutated)) {
+        throw new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt`);
+      }
+      if (mutated.status === 0) {
+        throw new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);
+      }
+      if (!failurePattern.test(output)) {
+        throw new Error(`${mutation.name}: mutation test exited ${mutated.status ?? 'without status'} without expected failure evidence\n${output}`);
       }
       console.log(`P2 mutation killed: ${mutation.name}`);
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  } catch (error) {
+    primaryFailure = error;
   }
+  try {
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (cleanupFailure) {
+    if (primaryFailure !== undefined) {
+      throw new AggregateError([primaryFailure, cleanupFailure], 'P2 mutation execution and scratch cleanup both failed');
+    }
+    throw cleanupFailure;
+  }
+  if (primaryFailure !== undefined) throw primaryFailure;
 
   console.log(`P2 adverse mutation gate: PASS (${mutations.length} mutations killed)`);
 }

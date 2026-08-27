@@ -6,29 +6,29 @@ import type {
   CognitionQualitySummary,
 } from '../../modules/cognition/cognition-quality-contract.js';
 import { qualityFindingOwnerObjectId } from '../../modules/cognition/cognition-quality-contract.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import { SqliteCognitionQualityCurrentIndex } from './cognition-quality-current-index.js';
 import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
+import { SqliteCognitionQualityCurrentIndex } from './cognition-quality-current-index.js';
 import {
   CognitionQualityStateCorrupt,
+  type DesiredFinding,
+  type DesiredFindingBatch,
   digest,
+  FINDING_INSERT_BATCH_SIZE,
+  type FindingRow,
   findingBatch,
   findingFromRow,
   findingIdentity,
   nextQualityStage,
-  FINDING_INSERT_BATCH_SIZE,
   QUALITY_EVALUATION_BATCH_SIZE,
   QUALITY_EVALUATION_INTERVAL_MS,
   QUALITY_EVALUATION_STAGES,
-  STALE_OPEN_TAIL_AFTER_MS,
-  type DesiredFinding,
-  type DesiredFindingBatch,
-  type FindingRow,
-  type QualityEvaluationStateRow,
   type QualityEvaluationStage,
+  type QualityEvaluationStateRow,
   type RevisionHealthRow,
+  STALE_OPEN_TAIL_AFTER_MS,
 } from './cognition-quality-store-model.js';
-import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
 
 /** SQLite adapter for the one versioned Cognition quality owner. */

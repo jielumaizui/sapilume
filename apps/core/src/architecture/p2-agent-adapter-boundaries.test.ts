@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 const toPosixPath = (path: string): string => path.split(sep).join('/');
 
 const coreRoot = fileURLToPath(new URL('../', import.meta.url));
+const codexConnectorRoot = fileURLToPath(new URL('../../../codex-connector/src/', import.meta.url));
 const gatewayRoot = join(coreRoot, 'gateway', 'local-agent-gateway');
 const loopbackRoot = join(coreRoot, 'adapters', 'loopback-http');
 const agentAdapterRoots = ['codex', 'claude-code', 'opencode', 'hermes', 'cline', 'openclaw'].map((name) => join(coreRoot, 'adapters', name));
@@ -103,9 +104,137 @@ describe('shared local Agent gateway boundary', () => {
       'platform/macos-codex-probe.ts',
       'platform/macos-process-identity.ts',
       'adapters/codex/platform/macos-codex-probe.ts',
+      'adapters/codex/platform/windows-process-tree.ts',
+      'adapters/openclaw/windows-openclaw-plugin-composition.ts',
+      'adapters/openclaw/windows-openclaw-probe-composition.ts',
     ].filter((path) => existsSync(join(coreRoot, path)));
 
     expect(retired).toEqual([]);
+  });
+
+  it('keeps one bounded Windows process-tree owner and exact-close Agent cleanup', () => {
+    const adapterRoot = join(coreRoot, 'adapters');
+    const processTreePath = join(adapterRoot, 'agent-connector', 'windows-process-tree.ts');
+    const processTree = readFileSync(processTreePath, 'utf8');
+    const runner = readFileSync(join(adapterRoot, 'agent-connector', 'cli-process-runner.ts'), 'utf8');
+    const taskkillOwners = productionFiles(adapterRoot)
+      .filter((path) => readFileSync(path, 'utf8').includes("execFile('taskkill.exe'"))
+      .map((path) => toPosixPath(relative(coreRoot, path)));
+
+    expect(taskkillOwners).toEqual(['adapters/agent-connector/windows-process-tree.ts']);
+    expect(processTree).toContain('const WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS = 5_000;');
+    expect(processTree).toContain("taskkill?.kill('SIGKILL')");
+    expect(processTree).toContain("new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED'");
+    expect(processTree).toContain('finish(unreaped, unreaped.message, false);');
+    expect(runner).toContain('await terminateWindowsProcessTree(child.pid, true);');
+    expect(runner).toContain('await waitForChildClose(closed, WINDOWS_CHILD_CLOSE_MAX_MS)');
+    expect(runner).toContain("child.kill('SIGKILL')");
+    expect(runner).toContain('AGENT_CLI_STDOUT_ERROR');
+    expect(runner).toContain('AGENT_CLI_STDERR_ERROR');
+    expect(runner).toContain("finish(cleanupFailure('AGENT_CLI_PROCESS_CLOSE_TIMEOUT'");
+    expect(runner).toContain("finish(cleanupFailure('AGENT_CLI_PROCESS_TERMINATION_FAILED'");
+    expect(runner.match(/\.off\(/gu)).toHaveLength(6);
+  });
+
+  it('keeps OpenClaw Windows registration and config observation behind its Windows owner', () => {
+    const baselineInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-installer.ts'), 'utf8');
+    const baselineProbe = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-probe.ts'), 'utf8');
+    const windowsInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-installer.ts'), 'utf8');
+    const windowsObservation = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-observation.ts'), 'utf8');
+    const composition = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-platform-composition.ts'), 'utf8');
+    const agentStack = readFileSync(join(coreRoot, 'composition/agent-adapter-stack.ts'), 'utf8');
+    const effects = readFileSync(join(coreRoot, 'composition/production-lifecycle-external-effects.ts'), 'utf8');
+    const platformSelectors = productionFiles(join(coreRoot, 'adapters', 'openclaw'))
+      .filter((path) => /process\.platform|platform\s*===\s*['"]win32['"]/u.test(readFileSync(path, 'utf8')))
+      .map((path) => toPosixPath(relative(coreRoot, path)));
+
+    expect(`${baselineInstaller}\n${baselineProbe}`).not.toMatch(/process\.platform|win32|config', 'get', 'plugins'/u);
+    expect(baselineInstaller).not.toContain('Promise<readonly string[]>');
+    expect(windowsInstaller).toContain('async residue(): Promise<readonly string[]>');
+    expect(windowsObservation).toContain("['config', 'get', 'plugins', '--json']");
+    expect(platformSelectors).toEqual(['adapters/openclaw/openclaw-platform-composition.ts']);
+    expect(composition).toContain("const windows = (input.platform ?? process.platform) === 'win32';");
+    expect(composition).toContain('lifecycle: windows ? new WindowsOpenClawPluginInstaller');
+    expect(composition).toContain('plugin: windows ? new WindowsOpenClawPluginProbe');
+    expect(agentStack).toContain('createOpenClawPlatformComposition({');
+    expect(effects).toContain('createOpenClawPlatformComposition({');
+  });
+
+  it('keeps Codex platform capabilities behind one policy and only transport-local host readers', () => {
+    const adapterRoot = join(coreRoot, 'adapters/codex');
+    const policy = readFileSync(join(adapterRoot, 'codex-platform-policy.ts'), 'utf8');
+    const posix = readFileSync(join(coreRoot, 'adapters/codex/codex-app-server-process-lifecycle.ts'), 'utf8');
+    const windows = readFileSync(join(coreRoot, 'adapters/codex/platform/windows-codex-app-server-process-lifecycle.ts'), 'utf8');
+    const integration = readFileSync(join(adapterRoot, 'codex-history-integration.ts'), 'utf8');
+    const nativeHistory = readFileSync(join(adapterRoot, 'codex-native-history-source.ts'), 'utf8');
+    const threadClient = readFileSync(join(adapterRoot, 'codex-app-server-thread-client.ts'), 'utf8');
+    const sessionObservation = readFileSync(join(adapterRoot, 'codex-session-end-observation.ts'), 'utf8');
+    const pluginInstaller = readFileSync(join(adapterRoot, 'codex-plugin-installer.ts'), 'utf8');
+    const pluginProbe = readFileSync(join(adapterRoot, 'codex-plugin-probe.ts'), 'utf8');
+    const windowsCi = readFileSync(join(adapterRoot, 'codex-windows-ci.integration.test.ts'), 'utf8');
+    const agentStack = readFileSync(join(coreRoot, 'composition/agent-adapter-stack.ts'), 'utf8');
+    const connectorHostProcess = readFileSync(join(codexConnectorRoot, 'codex-host-process.ts'), 'utf8');
+    const platformReaders = productionFiles(adapterRoot)
+      .filter((path) => readFileSync(path, 'utf8').includes('process.platform'))
+      .map((path) => toPosixPath(relative(coreRoot, path)))
+      .sort();
+    const highLevelPlatformConstructors = productionFiles(adapterRoot)
+      .filter((path) => /new (?:Windows|Posix)(?:CodexProbe|CodexAppServerProcessLifecycle|ProcessStartMarkerProbe)\b/u.test(readFileSync(path, 'utf8')))
+      .map((path) => toPosixPath(relative(coreRoot, path)))
+      .sort();
+
+    expect(`${integration}\n${nativeHistory}\n${threadClient}\n${sessionObservation}\n${pluginInstaller}\n${pluginProbe}`).not.toContain('process.platform');
+    expect(platformReaders).toEqual([
+      'adapters/codex/codex-cli-process.ts',
+      'adapters/codex/codex-platform-policy.ts',
+      'adapters/codex/platform/posix-codex-probe.ts',
+    ]);
+    expect(highLevelPlatformConstructors).toEqual(['adapters/codex/codex-platform-policy.ts']);
+    expect(connectorHostProcess.match(/process\.platform/gu)).toHaveLength(1);
+    expect(connectorHostProcess).toContain("process.platform === 'win32' ? readWindowsProcessRecord(pid) : readPosixProcessRecord(pid)");
+    expect(policy).toContain("platform === 'win32'");
+    expect(policy).toContain("supportedThreadCliVersion: '0.146.0'");
+    expect(policy).toContain("supportedThreadCliVersion: '0.147.0'");
+    expect(policy).toContain('createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs)');
+    expect(policy).toContain('new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) })');
+    expect(policy).toContain('createProcessStartMarkerProbe: () => new WindowsProcessStartMarkerProbe()');
+    expect(policy).toContain('pluginHookCommand: (command) => ({ command, commandWindows: `& ${command}` })');
+    expect(agentStack).not.toMatch(/process\.platform|WindowsCodexProbe|PosixCodexProbe/u);
+    expect(agentStack).toContain('const codexPlatformPolicy = createCodexPlatformPolicy();');
+    expect(agentStack).toContain('deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value)');
+    expect(agentStack).toContain('codexPlatformPolicy,');
+    expect(integration).toContain('platformPolicy.supportedThreadCliVersion');
+    expect(sessionObservation).toContain('platformPolicy.createProcessStartMarkerProbe(config.codexHostProcessProbeTimeoutMs.value)');
+    expect(nativeHistory).toContain('parsed.data.thread.cliVersion !== this.supportedThreadCliVersion');
+    expect(existsSync(join(adapterRoot, 'codex-app-server-process-composition.ts'))).toBe(false);
+    expect(posix).toContain('const POSIX_CHILD_FORCE_EXIT_MAX_MS = 1_000;');
+    expect(posix).toContain("readonly sessionSettlement = 'baseline-posix';");
+    expect(posix).toContain('process.kill(-processGroupId, signal)');
+    expect(posix).toContain('await waitForProcessGroupExit(child.pid, POSIX_CHILD_FORCE_EXIT_MAX_MS)');
+    expect(posix).not.toContain('waitForProcessGroupSettlement');
+    expect(windows).toContain('const WINDOWS_CHILD_FORCE_EXIT_MAX_MS = 5_000;');
+    expect(windows).toContain("readonly sessionSettlement = 'bounded-windows';");
+    expect(windows).toContain('await terminateWindowsProcessTree(child.pid, true);');
+    expect(windows).toContain('await waitAtMost(closed, WINDOWS_CHILD_FORCE_EXIT_MAX_MS)');
+    expect(threadClient.match(/function executeJsonRpcRequests</gu)).toHaveLength(1);
+    expect(threadClient.match(/function createJsonRpcOutputReader\(/gu)).toHaveLength(1);
+    expect(threadClient).toContain('async function runBaselineSession<T>');
+    expect(threadClient).toContain('async function runBoundedWindowsSession<T>');
+    expect(threadClient).toContain("this.options.processLifecycle.sessionSettlement === 'baseline-posix'");
+    expect(threadClient).toContain('const remaining = input.deadlineAtMs - Date.now();');
+    expect(windowsCi).toContain("const cellCommand = formalCodexCell ? windowsAgentCellCommand('codex') : null;");
+    expect(windowsCi).toContain("expect(initial.cli).toEqual({ version: '0.146.0', error: null });");
+    expect(windowsCi).toContain('const completion = runCliProcess({');
+    expect(windowsCi).toContain('function observeRunCompletion<T>(run: Promise<T>)');
+    expect(windowsCi).toContain('async function requireRunResult<T>');
+    expect(windowsCi).toContain('function assertExpectedFormalCliSettlement(result: CliProcessResult)');
+    expect(windowsCi).toContain('const observation = observeRunCompletion<CliProcessResult>(completion);');
+    expect(windowsCi).toContain('const result = await requireRunResult(observation);');
+    expect(windowsCi).toContain('assertExpectedFormalCliSettlement(result);');
+    expect(windowsCi).toContain('await expect(settleWithin(observation.settled, 500)).resolves.toEqual({ ok: false, error: failure });');
+    expect(windowsCi).toContain('await expect(settleWithin(requireRunResult(observation), 500)).rejects.toBe(failure);');
+    expect(windowsCi).not.toContain('void completion.then(() =>');
+    expect(windowsCi).not.toMatch(/\bspawn\(|terminateWindowsProcessTree/u);
   });
 
   it('projects the canonical catalog descriptor without a second field owner', () => {

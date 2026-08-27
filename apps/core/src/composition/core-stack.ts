@@ -1,97 +1,98 @@
 import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
-import { join } from 'node:path';
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
+import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
+import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
+import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
+import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
+import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
+import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
+import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
+import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
-import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
-import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
-import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
-import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
-import { SqliteCognitionQualityStore } from '../adapters/sqlite/cognition-quality-store.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
-import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
-import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
+import { SqliteCognitionQualityStore } from '../adapters/sqlite/cognition-quality-store.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { SqliteCognitionVectorStore } from '../adapters/sqlite/cognition-vector-store.js';
+import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
+import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteEvidenceQaQualificationRepository } from '../adapters/sqlite/evidence-qa-qualification-repository.js';
-import { OfficeParseWorkerPool } from '../modules/source-evidence/office-worker-pool.js';
+import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
+import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
+import { ApplicationCommandRouter } from '../application/application-command-router.js';
+import { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
+import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
+import { ModelProfileService } from '../application/model-profiles.js';
+import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
+import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
+import { SourceIngestion } from '../application/source-ingestion.js';
 import { config } from '../config.js';
-import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
-import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
-import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
-import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
-import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import { Context } from '../modules/context/context.js';
-import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
-import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
-import { ContextConfiguration } from '../modules/context/context-configuration.js';
-import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnavailable } from '../modules/context/cognition-vector-generation.js';
-import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { Cognition } from '../modules/cognition/cognition.js';
-import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import {
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   COGNITION_EVIDENCE_WAIT_MAX_MS,
   type CognitionLexicalProjectionPort,
 } from '../modules/cognition/cognition-contract.js';
+import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
-import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
-import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
-import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
-import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
-import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
-import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
-import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
-import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
-import { createCognitionModelResolver } from './cognition-model-resolver.js';
-import { ApplicationCommandRouter } from '../application/application-command-router.js';
-import { SourceIngestion } from '../application/source-ingestion.js';
-import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
-import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
-import { HumanReadableExportCoordinator } from './export-composer.js';
-import { ConfigurationCatalog } from '../application/configuration-catalog.js';
-import { ModelProfileService } from '../application/model-profiles.js';
-import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
-import { UserControl } from '../modules/user-control/user-control.js';
+import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnavailable } from '../modules/context/cognition-vector-generation.js';
+import { Context } from '../modules/context/context.js';
+import { ContextConfiguration } from '../modules/context/context-configuration.js';
+import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
+import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
+import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
+import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
-import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
-import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
-import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
-import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
-import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
-import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
-import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
+import { UserControl } from '../modules/user-control/user-control.js';
+import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { ActivityLog } from '../support/activity-log.js';
+import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
+import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
+import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { NeedsAttention } from '../support/needs-attention.js';
-import { recordActivityWithAttention, type ActivitySupportProjection } from '../support/activity-log-support.js';
-import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
-import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import type { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
 import type { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
+import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
+import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
-import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
-import { buildRetrievalStack } from './retrieval-stack.js';
-import { buildReadModelStack } from './read-model-stack.js';
-import { buildFailureProjection } from './failure-projection.js';
-import { buildConversationHistoryStack, type ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
+import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
-import { createCoreStackLifecycle, type CoreStackLifecycle } from './core-stack-lifecycle.js';
+import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
+import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
-import { createPortableArchive } from './portable-archive-stack.js';
-import { SupportBundleService } from './support-bundle.js';
+import { type CoreStackLifecycle, createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
+import { HumanReadableExportCoordinator } from './export-composer.js';
+import { buildFailureProjection } from './failure-projection.js';
+import { createOfficeParseWorkerPool } from './office-parse-worker-pool-composition.js';
+import { createPortableArchive } from './portable-archive-stack.js';
+import { buildReadModelStack } from './read-model-stack.js';
+import { buildRetrievalStack } from './retrieval-stack.js';
+import { buildConversationHistoryStack, type ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
+import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
+import { createSourceExactQuoteOwner } from './source-exact-quote-index-composition.js';
+import { SupportBundleService } from './support-bundle.js';
 
 /** Every database-bound object, rebuilt atomically when a restore swaps the file. */
 export interface CoreStack extends CoreStackLifecycle {
@@ -281,9 +282,9 @@ function prepareOwnerWork(input: {
  * lifecycle and owner-work registries; there is no second, hardcoded owner
  * path. Building never activates the
  * stack: beginCoreEpoch, catalog sync and runner start stay with the live
- * caller. Construction only repairs expired owner-work leases (restart
- * recovery recycles expired leases, nothing else). The Context worker pool is
- * warmed only after the complete owned stack has been constructed.
+ * caller. Construction repairs expired durable-owner leases and reclaims any
+ * process-local read-model epoch that cannot survive a restart. The Context
+ * worker pool is warmed only after the complete owned stack is constructed.
  */
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const database = deps.database;
@@ -291,17 +292,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
   const modelProfileRepository = new SqliteModelProfileRepository(database);
+  const readModelPublication = deps.readModelPublication;
   const readModelStore = new ReadModelStore(database);
   const agentCatalog = SUPPORTED_AGENT_CATALOG;
   const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, agentCatalog);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModelStore));
   const configurationStore = new SqliteConfigurationRepository(database);
-  const sourceEvidenceRepository = new SqliteSourceEvidenceRepository(database, readModelStore);
+  const sourcePersistence = createSourceEvidencePersistenceComposition(database, readModelStore);
+  const sourceEvidenceRepository = sourcePersistence.repository;
   // P2-01B: office/pdf/html parsing runs only in the bounded worker pool;
   // original bytes are staged as bounded temp files inside the data dir.
-  const officeParsePool = new OfficeParseWorkerPool({
-    tempDir: join(deps.requestedDataDir, 'office-parse-staging'),
-  });
+  const officeParsePool = createOfficeParseWorkerPool(deps.requestedDataDir);
   const sourceEvidence = new SourceEvidence(sourceEvidenceRepository, dataLifecycle, configurationStore, officeParsePool);
   const sourceIngestion = new SourceIngestion(sourceEvidence, {
     transact: <T>(operation: () => T): T => database.transaction(operation),
@@ -334,20 +335,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceRepository: sourceEvidenceRepository,
     needsAttention,
   });
-  const sourceExactQuoteIndex = new SourceExactQuoteIndexWork({
-    repository: sourceEvidenceRepository.exactQuoteIndex,
+  const sourceExactQuoteIndex = createSourceExactQuoteOwner({
+    composition: sourcePersistence.exactQuoteIndex,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => {
-      recordActivityWithAttention(
-        supportProjection,
-        'BACKGROUND_WORK_FAILED',
-        'source-exact-quote-index',
-        failure.receiptId,
-        `Exact quote indexing exhausted ${failure.attempts} attempts (${failure.errorCode})`,
-      );
-      failureProjection.exactQuote();
-    },
+    supportProjection,
+    onTerminalFailure: failureProjection.exactQuote,
   });
   const cognitionConfiguration = new CognitionConfiguration(configurationStore);
   const contextConfiguration = new ContextConfiguration(configurationStore);
@@ -651,6 +644,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const readModels = buildReadModelStack({
     database,
     store: readModelStore,
+    publication: readModelPublication,
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
@@ -675,7 +669,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelCredentialCleanup,
     cognitionVectorGeneration,
   });
-
   const captureWork = new SourceConnectorCaptureWork({
     capture: sourceEvidence.connectorCapture,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
@@ -713,6 +706,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const commandRouter = new ApplicationCommandRouter({
     cognition,
+    foregroundPublisher: createCognitionForegroundPublisher(cognition, database),
     foregroundWork: durableWorkRunner,
     interactiveBudgetMs: config.cognitionCommandInteractiveBudgetMs.value,
   });
@@ -721,12 +715,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     admissionGate: deps.admissionGate,
     durableWorkRunner,
+    platformPolicy: deps.portableArchivePlatformPolicy,
     dataDir: deps.requestedDataDir,
     sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
   });
   const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle);
   const supportBundle = new SupportBundleService(diagnosticsReadModel, deps.requestedDataDir);
-  const lifecycle = createCoreStackLifecycle({ durableWorkRunner, portableArchive, context, officeParsePool });
+  const lifecycle = (deps.createLifecycle ?? createCoreStackLifecycle)({
+    database,
+    durableWorkRunner,
+    portableArchive,
+    context,
+    officeParsePool,
+  });
   const stack: CoreStack = {
     db: database,
     installations,

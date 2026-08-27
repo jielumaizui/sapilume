@@ -20,7 +20,19 @@ describe('production lifecycle external effects', () => {
     const templates = join(layout.externalAssetsRoot, 'codex-marketplace');
     mkdirSync(templates, { recursive: true });
     for (const name of ['marketplace.json', 'plugin.json', 'mcp.json', 'hooks.json']) {
-      writeFileSync(join(templates, name), `${name}:__SAPILUME_NODE__:__SAPILUME_BRIDGE_MAIN__:__SAPILUME_PLUGIN_VERSION__\n`);
+      const content =
+        name === 'hooks.json'
+          ? JSON.stringify({
+              hooks: {
+                SessionStart: [
+                  {
+                    hooks: [{ type: 'command', command: '"__SAPILUME_NODE__" "__SAPILUME_BRIDGE_MAIN__" --hook' }],
+                  },
+                ],
+              },
+            })
+          : `${name}:__SAPILUME_NODE__:__SAPILUME_BRIDGE_MAIN__:__SAPILUME_PLUGIN_VERSION__\n`;
+      writeFileSync(join(templates, name), content);
     }
     const payload = lifecyclePayloadFixture(layout.installationRoot, 'ACTIVE');
     const registry = createProductionLifecycleExternalEffects({

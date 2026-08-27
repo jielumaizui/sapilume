@@ -1,0 +1,54 @@
+import type { CoreServiceKind } from '@sapilume/agent-connector-bridge/core-service';
+import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
+import type { StableLauncherTransition } from './stable-launcher-store.js';
+
+type LauncherControl = InstallationLifecyclePayload['launcherControl'];
+type PortableRestoreActivationPhase = 'PREPARED' | 'ACTIVATING' | 'RESTART_VERIFYING';
+
+function baselineDurability(loaded: Partial<ProcessDirectoryLockDurability>): ProcessDirectoryLockDurability {
+  if (typeof loaded.syncDirectory !== 'function' || typeof loaded.syncRegularFile !== 'function') {
+    throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
+  }
+  return {
+    syncDirectory: (path) => loaded.syncDirectory!(path),
+    syncRegularFile: (path) => loaded.syncRegularFile!(path),
+  };
+}
+
+export interface StableLauncherPlatformPolicy {
+  nativeDurability(loaded: Partial<ProcessDirectoryLockDurability>): ProcessDirectoryLockDurability;
+  preparedTransition(control: LauncherControl): StableLauncherTransition;
+  releaseBatonAfterLaunch(failed: boolean): boolean;
+  nextPortableRestoreActivationPhase(phase: Exclude<PortableRestoreActivationPhase, 'RESTART_VERIFYING'>): PortableRestoreActivationPhase;
+}
+
+export const baselineStableLauncherPlatformPolicy: StableLauncherPlatformPolicy = Object.freeze({
+  nativeDurability: baselineDurability,
+  preparedTransition: () => 'ADVANCE_PREPARED',
+  releaseBatonAfterLaunch: () => true,
+  nextPortableRestoreActivationPhase: (phase: Exclude<PortableRestoreActivationPhase, 'RESTART_VERIFYING'>) =>
+    phase === 'PREPARED' ? 'ACTIVATING' : 'RESTART_VERIFYING',
+});
+
+export const windowsStableLauncherPlatformPolicy: StableLauncherPlatformPolicy = Object.freeze({
+  nativeDurability: (loaded: Partial<ProcessDirectoryLockDurability>) => {
+    const durability = baselineDurability(loaded);
+    if (typeof loaded.windowsProcessIdentity !== 'function') {
+      throw new Error('STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID');
+    }
+    return { ...durability, windowsProcessIdentity: (pid: number) => loaded.windowsProcessIdentity!(pid) };
+  },
+  preparedTransition: (control: LauncherControl) =>
+    control.operationControl?.kindToken === 'PORTABLE_RESTORE_ACTIVATION' ? 'ACTIVATE_PREPARED_TARGET_WINDOWS' : 'ADVANCE_PREPARED',
+  releaseBatonAfterLaunch: (failed: boolean) => !failed,
+  nextPortableRestoreActivationPhase: () => 'RESTART_VERIFYING',
+});
+
+export function stableLauncherPlatformPolicyForPair(platform: 'darwin' | 'win32'): StableLauncherPlatformPolicy {
+  return platform === 'win32' ? windowsStableLauncherPlatformPolicy : baselineStableLauncherPlatformPolicy;
+}
+
+export function stableLauncherPlatformPolicyForService(serviceKind: CoreServiceKind): StableLauncherPlatformPolicy {
+  return serviceKind === 'windows-task' ? windowsStableLauncherPlatformPolicy : baselineStableLauncherPlatformPolicy;
+}

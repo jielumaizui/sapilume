@@ -2,11 +2,13 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
+import { defaultMigrationsDir, defaultWindowsOfficeSandboxLauncherPath } from '../../composition/paths.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import {
   buildDocx,
   buildPdf,
@@ -16,17 +18,26 @@ import {
   InProcessOfficeParsePort,
   withExternalRelationship,
 } from '../../test-support/office-import-fixture.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import type { IngestFileCommand } from './source-evidence-contract.js';
-import { SourceEvidence } from './source-evidence.js';
-import { SourceExactQuoteIndexWork } from './source-exact-quote-index-work.js';
-import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParseTimeout } from './source-evidence-values.js';
 import { OfficeParseWorkerPool } from './office-worker-pool.js';
+import { SourceEvidence } from './source-evidence.js';
+import type { IngestFileCommand } from './source-evidence-contract.js';
+import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParseTimeout } from './source-evidence-values.js';
+import { BaselineSourceExactQuoteIndexExecution, SourceExactQuoteIndexWork } from './source-exact-quote-index-work.js';
 import type { OfficeParsePort } from './source-parsers.js';
+import { WindowsOfficeParseWorkerPool } from './windows-office-worker-pool.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
-const pools: OfficeParseWorkerPool[] = [];
+const pools: Array<OfficeParseWorkerPool | WindowsOfficeParseWorkerPool> = [];
+const windowsSandbox = {
+  launcherPath: defaultWindowsOfficeSandboxLauncherPath,
+  createProfile: (profileName: string, workspacePath: string) => secureNativeFiles.createWindowsOfficeSandboxProfile(profileName, workspacePath),
+  assertWorkspace: (profileName: string, workspacePath: string) => secureNativeFiles.assertWindowsOfficeSandboxWorkspace(profileName, workspacePath),
+  pinLauncher: (pid: number) => secureNativeFiles.pinWindowsOfficeSandboxProcess(pid, process.pid, defaultWindowsOfficeSandboxLauncherPath),
+  settleLauncher: (handle: object, timeoutMs: number) => secureNativeFiles.settleWindowsOfficeSandboxProcess(handle, timeoutMs) !== null,
+  terminateLauncher: (handle: object, profileName: string) => secureNativeFiles.terminateWindowsOfficeSandboxProcess(handle, profileName),
+  deleteProfile: (profileName: string, workspacePath: string) => secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath),
+};
 
 function harness(officeParser: OfficeParsePort = new InProcessOfficeParsePort()) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-office-import-'));
@@ -38,6 +49,7 @@ function harness(officeParser: OfficeParsePort = new InProcessOfficeParsePort())
   const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
   const exactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: repository.exactQuoteIndex,
+    execution: new BaselineSourceExactQuoteIndexExecution(repository.exactQuoteIndex),
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
@@ -46,11 +58,15 @@ function harness(officeParser: OfficeParsePort = new InProcessOfficeParsePort())
 }
 
 async function convergeExactQuoteIndex(work: SourceExactQuoteIndexWork): Promise<void> {
-  for (;;) {
+  const maximumClaims = 10_000;
+  let claimCount = 0;
+  while (claimCount < maximumClaims) {
     const claims = work.claimDue(Date.now(), 100);
     if (claims.length === 0) return;
     for (const claim of claims) await work.executeClaim(claim, new AbortController().signal);
+    claimCount += claims.length;
   }
+  throw new Error('OFFICE_EXACT_QUOTE_INDEX_DID_NOT_CONVERGE');
 }
 
 function command(fileName: string, declaredMimeType: string, bytes: Buffer, requestId = 'import-1') {
@@ -78,16 +94,18 @@ function locatorRows(database: SqliteDatabase) {
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.close()));
   while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  while (directories.length > 0)
+    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
 });
 
-function realWorkerPool(): OfficeParseWorkerPool {
+function realWorkerPool(): OfficeParseWorkerPool | WindowsOfficeParseWorkerPool {
   const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-real-'));
   directories.push(tempDir);
-  const pool = new OfficeParseWorkerPool({
+  const common = {
     tempDir: join(tempDir, 'staging'),
     workerEntryPath: fileURLToPath(new URL('../../../dist/modules/source-evidence/worker/office-worker-entry.js', import.meta.url)),
-  });
+  };
+  const pool = process.platform === 'win32' ? new WindowsOfficeParseWorkerPool({ ...common, sandbox: windowsSandbox }) : new OfficeParseWorkerPool(common);
   pools.push(pool);
   return pool;
 }

@@ -1,4 +1,4 @@
-import { openReadonlyDatabase } from '../../../adapters/sqlite/database.js';
+import { openReadonlyDatabase } from '../../../composition/database-platform-policy.js';
 import { CONTEXT_WORKER_IPC_MAX_BYTES, ContextWorkerRequestSchema, ipcBytes } from './context-worker-protocol.js';
 import { recheckContextCandidateSelection, selectContextCandidates } from './context-worker-selection.js';
 
@@ -15,8 +15,8 @@ process.on('message', (message: unknown) => {
   try {
     const response = parsed.data.kind === 'SELECT' ? selectContextCandidates(db, parsed.data) : recheckContextCandidateSelection(db, parsed.data);
     if (ipcBytes(response) > CONTEXT_WORKER_IPC_MAX_BYTES) process.exit(66);
+    busy = false;
     process.send?.(response, (error) => {
-      busy = false;
       if (error !== null) process.exit(67);
     });
   } catch {

@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase } from './database-platform-policy.js';
 import { classifyLegacyInstallationRoot, LegacyInstallationSnapshotInvalid, type LegacyInstallationSnapshot } from './legacy-installation-snapshot.js';
 
 const invalid = (detail: string): LegacyInstallationSnapshotInvalid => new LegacyInstallationSnapshotInvalid(detail);

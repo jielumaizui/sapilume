@@ -1,0 +1,12 @@
+{
+  "name": "@sapilume/p2-windows-openclaw-cell",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "openclaw": "https://registry.npmjs.org/openclaw/-/openclaw-2026.7.1-2.tgz"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["openclaw"]
+  }
+}

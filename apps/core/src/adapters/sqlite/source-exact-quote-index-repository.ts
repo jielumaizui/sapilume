@@ -9,7 +9,7 @@ import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source
 import type { SqliteDatabase } from './database.js';
 import { EXACT_QUOTE_CANDIDATES_SQL } from './source-evidence-sql.js';
 
-interface WorkRow {
+export interface SqliteExactQuoteIndexWorkRow {
   receipt_id: string;
   evidence_id: string;
   source_revision_id: string;
@@ -58,7 +58,7 @@ export const EXACT_QUOTE_SMALL_BATCH_SETTLE_SQL = `WITH selected(receipt_id) AS 
 
 /** SourceEvidence-owned durable trigram index work and derived candidate reads. */
 export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIndexRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  constructor(protected readonly db: SqliteDatabase) {}
 
   recordWork(input: { evidenceId: string; sourceRevisionId: string; createdAtMs: number }): void {
     const receipt = this.db.run(
@@ -104,13 +104,13 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     const claimToken = randomUUID();
     const leaseUntilMs = nowMs + leaseMs;
     return this.db
-      .all<WorkRow>(EXACT_QUOTE_CLAIM_DUE_SQL, claimToken, leaseUntilMs, nowMs, limit)
+      .all<SqliteExactQuoteIndexWorkRow>(EXACT_QUOTE_CLAIM_DUE_SQL, claimToken, leaseUntilMs, nowMs, limit)
       .map((row) => this.claimOf(row))
       .sort((left, right) => left.receiptId.localeCompare(right.receiptId));
   }
 
   findClaimed(receiptId: string): ExactQuoteIndexClaim | null {
-    const row = this.db.get<WorkRow>(
+    const row = this.db.get<SqliteExactQuoteIndexWorkRow>(
       `SELECT receipt_id, evidence_id, source_revision_id, claim_token, lease_until_ms,
               next_utf8_byte_offset, next_chunk_ordinal, attempt_count, status
        FROM se_exact_quote_index_work WHERE receipt_id = ?`,
@@ -276,8 +276,14 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
     });
   }
 
-  private claimOf(row: WorkRow): ExactQuoteIndexClaim {
-    if (row.status !== 'processing' || row.claim_token === null || row.lease_until_ms === null) {
+  protected claimOf(row: SqliteExactQuoteIndexWorkRow): ExactQuoteIndexClaim {
+    if (
+      row.status !== 'processing' ||
+      row.claim_token === null ||
+      row.lease_until_ms === null ||
+      !Number.isSafeInteger(row.next_utf8_byte_offset) ||
+      row.next_utf8_byte_offset < 0
+    ) {
       throw new SourceEvidenceStateCorrupt();
     }
     return {
@@ -293,6 +299,13 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
   }
 
   appendChunk(claim: ExactQuoteIndexClaim, chunk: string, nextUtf8ByteOffset: number, finalChunk: boolean): boolean {
+    return this.appendChunkTransaction(claim, chunk, () => {
+      if (finalChunk) this.completeChunkProgress(claim, nextUtf8ByteOffset);
+      else this.advanceHeldChunkProgress(claim, nextUtf8ByteOffset);
+    });
+  }
+
+  protected appendChunkTransaction(claim: ExactQuoteIndexClaim, chunk: string, settle: () => void): boolean {
     return this.db.transaction(() => {
       if (!this.isTargetReadable(claim)) return false;
       const documentId =
@@ -317,35 +330,48 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
         throw new SourceEvidenceStateCorrupt();
       }
       this.db.run('INSERT INTO se_exact_quote_index (rowid, content) VALUES (?, ?)', documentId, chunk);
-      const result = finalChunk
-        ? this.db.run(
-            `UPDATE se_exact_quote_index_work
-             SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1,
-                 status = 'done', claim_token = NULL, lease_until_ms = NULL,
-                 last_error_code = NULL, completed_at_ms = ?
-             WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
-               AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
-            nextUtf8ByteOffset,
-            Date.now(),
-            claim.receiptId,
-            claim.claimToken,
-            claim.nextUtf8ByteOffset,
-            claim.nextChunkOrdinal,
-          )
-        : this.db.run(
-            `UPDATE se_exact_quote_index_work
-             SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1
-             WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
-               AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
-            nextUtf8ByteOffset,
-            claim.receiptId,
-            claim.claimToken,
-            claim.nextUtf8ByteOffset,
-            claim.nextChunkOrdinal,
-          );
-      if (result.changes !== 1) throw new SourceEvidenceStateCorrupt();
+      settle();
       return true;
     });
+  }
+
+  protected completeChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number): void {
+    if (
+      this.db.run(
+        `UPDATE se_exact_quote_index_work
+         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1,
+             status = 'done', claim_token = NULL, lease_until_ms = NULL,
+             last_error_code = NULL, completed_at_ms = ?
+         WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
+           AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
+        nextUtf8ByteOffset,
+        Date.now(),
+        claim.receiptId,
+        claim.claimToken,
+        claim.nextUtf8ByteOffset,
+        claim.nextChunkOrdinal,
+      ).changes !== 1
+    ) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+  }
+
+  private advanceHeldChunkProgress(claim: ExactQuoteIndexClaim, nextUtf8ByteOffset: number): void {
+    if (
+      this.db.run(
+        `UPDATE se_exact_quote_index_work
+         SET next_utf8_byte_offset = ?, next_chunk_ordinal = next_chunk_ordinal + 1
+         WHERE receipt_id = ? AND claim_token = ? AND status = 'processing'
+           AND next_utf8_byte_offset = ? AND next_chunk_ordinal = ?`,
+        nextUtf8ByteOffset,
+        claim.receiptId,
+        claim.claimToken,
+        claim.nextUtf8ByteOffset,
+        claim.nextChunkOrdinal,
+      ).changes !== 1
+    ) {
+      throw new SourceEvidenceStateCorrupt();
+    }
   }
 
   completeClaim(claim: ExactQuoteIndexClaim): void {

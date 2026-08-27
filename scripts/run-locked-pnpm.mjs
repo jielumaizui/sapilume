@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
+import { NODE_VERSION } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { readAgentLockInventory } from './p2-windows-agent-inventory.mjs';
 import { nodeGypNpmConfigPath, nodeGypShim, pnpmShim, prependExecutableDirectory } from './process-platform-contract.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,31 +36,34 @@ function exactFrozenInstall(args) {
   return frozen;
 }
 
-function exactVerifiedPackageInstall(args, archive, name) {
-  const runnerTemp = process.env.RUNNER_TEMP;
-  if (runnerTemp === undefined) return false;
-  const prefix = resolve(runnerTemp, 'sapilume-agent-cli');
+function exactAgentLockCommand(args, project, store, phase) {
+  const command = phase === 'fetch' ? 'fetch' : 'install';
+  const offline = phase === 'fetch' ? [] : ['--offline'];
   return (
-    args.length === 8 &&
-    args[0] === 'add' &&
-    args[1] === '--global' &&
-    args[2] === '--global-dir' &&
-    resolve(args[3]) === resolve(prefix, 'global') &&
-    args[4] === '--global-bin-dir' &&
-    resolve(args[5]) === prefix &&
-    args[6] === `--allow-build=${name}` &&
-    dirname(archive) === prefix &&
-    resolve(args[7]) === archive
+    args.length === 8 + offline.length &&
+    args[0] === command &&
+    args[1] === '--prod' &&
+    args[2] === '--frozen-lockfile' &&
+    args[3] === '--ignore-workspace' &&
+    args[4] === '--dir' &&
+    resolve(args[5]) === project &&
+    args[6] === '--store-dir' &&
+    resolve(args[7]) === store &&
+    (phase === 'fetch' || args[8] === '--offline')
   );
 }
 
-function verifyPackageArchive(path, expectedBytes, expectedIntegrity) {
-  const metadata = lstatSync(path);
-  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size !== expectedBytes) {
-    fail('verified Agent package is not the exact bounded regular file');
+function verifyAgentLockProject(contract, project) {
+  for (const [name, expected] of [
+    ['package.json', contract.manifestBytes],
+    ['pnpm-lock.yaml', contract.lockfileBytes],
+  ]) {
+    const path = join(project, name);
+    const metadata = lstatSync(path);
+    if (!metadata.isFile() || metadata.isSymbolicLink() || !readFileSync(path).equals(expected)) {
+      fail('Agent lock project differs from its committed inventory');
+    }
   }
-  const actual = `sha512-${createHash('sha512').update(readFileSync(path)).digest('base64')}`;
-  if (actual !== expectedIntegrity) fail('verified Agent package integrity mismatch');
 }
 
 function parseArguments(argv) {
@@ -69,7 +72,7 @@ function parseArguments(argv) {
   let nodeHeadersArchive = null;
   let nodeImportLibrary = null;
   let allowFrozenLockfileFetch = false;
-  let verifiedPackage = null;
+  let verifiedAgentLock = null;
   if (args[0] === '--node-archive') {
     nodeArchive = args[1]?.startsWith('--') === false ? args[1] : null;
     if (nodeArchive === null) fail('requires an explicit verified Node runtime archive after --node-archive');
@@ -89,19 +92,23 @@ function parseArguments(argv) {
     allowFrozenLockfileFetch = true;
     args.shift();
   }
-  if (args[0] === '--verified-agent-package') {
-    const archive = args[1] === undefined ? null : resolve(args[1]);
-    const bytes = Number(args[2]);
-    const integrity = args[3];
-    const name = args[4];
-    if (archive === null || !Number.isSafeInteger(bytes) || bytes < 1 || typeof integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+=*$/u.test(integrity)) {
-      fail('verified Agent package contract is invalid');
+  if (args[0] === '--verified-agent-lock') {
+    const suite = args[1];
+    const inventoryDigest = args[2];
+    const phase = args[3];
+    if (typeof suite !== 'string' || !/^[a-f0-9]{64}$/u.test(inventoryDigest ?? '') || !['fetch', 'install'].includes(phase)) {
+      fail('verified Agent lock contract is invalid');
     }
-    if (typeof name !== 'string' || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/iu.test(name)) {
-      fail('verified Agent package contract is invalid');
-    }
-    verifiedPackage = { archive, bytes, integrity, name };
-    args.splice(0, 5);
+    const runnerTemp = process.env.RUNNER_TEMP;
+    if (runnerTemp === undefined) fail('verified Agent lock requires the isolated runner root');
+    const prefix = resolve(runnerTemp, 'sapilume-agent-cli');
+    const project = resolve(prefix, 'npm-agent-project');
+    const store = resolve(prefix, 'pnpm-store');
+    const contract = readAgentLockInventory(suite);
+    if (contract.digest !== inventoryDigest) fail('verified Agent inventory digest drifted');
+    if (!exactAgentLockCommand(args.slice(4), project, store, phase)) fail('verified Agent lock command escaped its exact phase');
+    verifiedAgentLock = { contract, phase, project };
+    args.splice(0, 4);
   }
   if (args[0] === '--') args.shift();
   if ((nodeArchive === null) !== (nodeHeadersArchive === null)) fail('verified Node runtime and headers archives must be supplied together');
@@ -113,11 +120,8 @@ function parseArguments(argv) {
   if (allowFrozenLockfileFetch && !exactFrozenInstall(args)) {
     fail('network fetch is allowed only for an exact frozen-lockfile install');
   }
-  if (verifiedPackage !== null && !exactVerifiedPackageInstall(args, verifiedPackage.archive, verifiedPackage.name)) {
-    fail('verified Agent package fetch is allowed only for one exact global archive install');
-  }
-  if (allowFrozenLockfileFetch && verifiedPackage !== null) fail('network fetch exceptions cannot be combined');
-  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs: args, verifiedPackage };
+  if (verifiedAgentLock !== null && allowFrozenLockfileFetch) fail('network fetch exceptions cannot be combined');
+  return { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs: args, verifiedAgentLock };
 }
 
 function prepareHeaders(nodeExecutable, archive, nodeImportLibrary, destination) {
@@ -157,13 +161,13 @@ function mayBuildNativeAddons(pnpmArgs) {
 }
 
 function main() {
-  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs, verifiedPackage } = parseArguments(process.argv.slice(2));
+  const { allowFrozenLockfileFetch, nodeArchive, nodeHeadersArchive, nodeImportLibrary, pnpmArgs, verifiedAgentLock } = parseArguments(process.argv.slice(2));
   const { nodeExecutable, toolchainRoot } = requirePublishedNodeRuntime();
   const pnpmEntrypoint = join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs');
   const nodeGypEntrypoint = join(toolchainRoot, 'pnpm', 'dist', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
   regularFile(pnpmEntrypoint);
   regularFile(nodeGypEntrypoint);
-  if (verifiedPackage !== null) verifyPackageArchive(verifiedPackage.archive, verifiedPackage.bytes, verifiedPackage.integrity);
+  if (verifiedAgentLock !== null) verifyAgentLockProject(verifiedAgentLock.contract, verifiedAgentLock.project);
   if ((nodeArchive === null || nodeHeadersArchive === null) && mayBuildNativeAddons(pnpmArgs)) {
     fail('verified Node runtime and headers archives are required before a command that may build native addons');
   }
@@ -179,7 +183,13 @@ function main() {
     chmodSync(nodeGypShimPath, 0o700);
     writeFileSync(pnpmShimPath, lockedPnpmShim.bytes, { mode: 0o700, flag: 'wx' });
     chmodSync(pnpmShimPath, 0o700);
-    const headersRoot = prepareHeaders(nodeExecutable, nodeHeadersArchive, nodeImportLibrary, join(buildRoot, 'node-headers'));
+    const windowsHeadersRoot = join(buildRoot, `node-v${NODE_VERSION}`);
+    const headersRoot = prepareHeaders(
+      nodeExecutable,
+      nodeHeadersArchive,
+      nodeImportLibrary,
+      process.platform === 'win32' ? windowsHeadersRoot : join(buildRoot, 'node-headers'),
+    );
     const result = spawnSync(nodeExecutable, [pnpmEntrypoint, ...pnpmArgs], {
       cwd: process.cwd(),
       env: {
@@ -189,8 +199,9 @@ function main() {
         npm_config_nodedir: headersRoot,
         npm_config_devdir: join(buildRoot, 'node-gyp-devdir'),
         npm_config_build_from_source: 'true',
-        npm_config_offline: allowFrozenLockfileFetch || verifiedPackage !== null ? 'false' : 'true',
-        npm_config_prefer_offline: allowFrozenLockfileFetch || verifiedPackage !== null ? 'false' : 'true',
+        npm_config_offline: allowFrozenLockfileFetch || verifiedAgentLock?.phase === 'fetch' ? 'false' : 'true',
+        npm_config_prefer_offline: allowFrozenLockfileFetch || verifiedAgentLock?.phase === 'fetch' ? 'false' : 'true',
+        ...(verifiedAgentLock !== null || allowFrozenLockfileFetch ? { npm_config_registry: 'https://registry.npmjs.org/' } : {}),
         npm_config_update_notifier: 'false',
         npm_config_audit: 'false',
         npm_config_fund: 'false',

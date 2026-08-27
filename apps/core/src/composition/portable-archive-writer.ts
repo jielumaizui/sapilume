@@ -5,11 +5,13 @@ import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '
 import { PORTABLE_RECORD_TYPES } from './portable-owner-records.js';
 import {
   writePortableArchiveFrames,
+  type PortableArchiveCryptoPolicy,
   type PortableArchiveFrame,
   type PortableArchiveFrameContext,
   type PortableArchivePhysicalFrame,
   type PortableArchiveWriteReceipt,
 } from './portable-archive-format.js';
+import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import {
   FRAME_MAX_BYTES,
   MAX_CONTENT_BYTES,
@@ -340,7 +342,10 @@ export async function writePortableArchive(input: {
   readonly salt?: Uint8Array | undefined;
   readonly archiveId?: Uint8Array | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
+  readonly platformPolicy: PortableArchivePlatformPolicy;
 }): Promise<PortableArchiveWriteReceipt> {
+  const platformPolicy = input.platformPolicy;
   let emittedRoot: Buffer | null = null;
   let afterFrame: ((frame: PortableArchivePhysicalFrame) => Promise<void>) | null = null;
   const receipt = await writePortableArchiveFrames({
@@ -349,6 +354,7 @@ export async function writePortableArchive(input: {
     archiveId: input.archiveId,
     write: input.write,
     signal: input.signal,
+    cryptoPolicy: input.cryptoPolicy,
     afterFrame: async (frame) => {
       if (afterFrame === null) invalid();
       await afterFrame(frame);
@@ -358,8 +364,8 @@ export async function writePortableArchive(input: {
       if (
         plan.owners.length !== OWNER_IDS.length ||
         plan.connectorVersion !== 14 ||
-        plan.producer.platform !== process.platform ||
-        plan.producer.arch !== process.arch ||
+        plan.producer.platform !== platformPolicy.producer.platform ||
+        plan.producer.arch !== platformPolicy.producer.arch ||
         !validSha256(plan.cut.snapshotSha256) ||
         !validSha256(plan.cut.pinDigest) ||
         !validText(plan.cut.operationId, 128) ||

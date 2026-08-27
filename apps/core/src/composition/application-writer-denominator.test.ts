@@ -24,8 +24,8 @@ function holdingParticipant(input: { readonly lane: OwnerWorkLane; readonly ente
     ownerId: `denominator-${input.lane.toLowerCase()}`,
     workId: 'work-1',
     claimToken: 'claim-1',
-    leaseUntilMs: 1,
-    deadlineMs: 1,
+    leaseUntilMs: Number.MAX_SAFE_INTEGER,
+    deadlineMs: Number.MAX_SAFE_INTEGER,
   };
   return {
     participantId: claim.ownerId,

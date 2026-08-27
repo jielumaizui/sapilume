@@ -2,16 +2,19 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
+import { BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS, SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
 import { SourceEvidenceEventConflict, SourceFileImportDeleted } from '../../modules/source-evidence/source-evidence-values.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
-import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { WINDOWS_EXACT_QUOTE_SMALL_BATCH_RECEIPTS } from './windows-source-exact-quote-index-execution.js';
+import { BASELINE_EVIDENCE_SPAN_INSERT_BATCH_SIZE } from './source-evidence-span-writer.js';
+import { WINDOWS_EVIDENCE_SPAN_INSERT_BATCH_SIZE } from './windows-source-evidence-span-writer.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -35,7 +38,7 @@ function fileCommand(text: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
-function harness() {
+function harness(platform: NodeJS.Platform = 'darwin') {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-source-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -43,9 +46,11 @@ function harness() {
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES (?, 'en', 'done', 1, 1)`, 'user-1');
   database.run(`INSERT INTO uc_agent_registrations VALUES (?, 'codex', 'primary', 1, 1)`, 'agent-1');
-  const repository = new SqliteSourceEvidenceRepository(database, new ReadModelStore(database));
+  const sourcePersistence = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database), platform);
+  const repository = sourcePersistence.repository;
   const exactQuoteIndex = new SourceExactQuoteIndexWork({
     repository: repository.exactQuoteIndex,
+    execution: sourcePersistence.exactQuoteIndex.execution,
     retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
     claimLeaseMs: 1_000,
   });
@@ -58,11 +63,15 @@ function harness() {
 }
 
 async function convergeExactQuoteIndex(work: SourceExactQuoteIndexWork): Promise<void> {
-  for (;;) {
+  const maximumClaims = 10_000;
+  let claimCount = 0;
+  while (claimCount < maximumClaims) {
     const claims = work.claimDue(Date.now(), 100);
     if (claims.length === 0) return;
     for (const claim of claims) await work.executeClaim(claim, new AbortController().signal);
+    claimCount += claims.length;
   }
+  throw new Error('SOURCE_EXACT_QUOTE_INDEX_DID_NOT_CONVERGE');
 }
 
 afterEach(() => {
@@ -71,6 +80,59 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it.each([
+    { platform: 'darwin' as const, batchSize: BASELINE_EVIDENCE_SPAN_INSERT_BATCH_SIZE },
+    { platform: 'win32' as const, batchSize: WINDOWS_EVIDENCE_SPAN_INSERT_BATCH_SIZE },
+  ])('binds evidence spans in bounded $platform batches with equivalent records', async (strategy) => {
+    const { database, sourceEvidence } = harness(strategy.platform);
+    const run = vi.spyOn(database, 'run');
+    const paragraphs = Array.from({ length: 4_001 }, (_, index) => `paragraph ${index}`);
+    const committed = await commitFileFixture(sourceEvidence, fileCommand(paragraphs.join('\n\n')));
+
+    expect(committed.outcome).toBe('COMMITTED');
+    expect(sourceEvidence.inspectSource(committed.sourceId)?.evidenceSpanCount).toBe(paragraphs.length);
+    expect(run.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO se_evidence_spans')).length).toBe(
+      Math.ceil(paragraphs.length / strategy.batchSize),
+    );
+    run.mockRestore();
+  });
+
+  it.each([{ platform: 'darwin' as const }, { platform: 'win32' as const }])(
+    'rolls back a failing $platform evidence-span batch atomically',
+    async ({ platform }) => {
+      const { database, repository, sourceEvidence } = harness(platform);
+      const committed = await commitFileFixture(sourceEvidence, fileCommand('atomic span seed'));
+      const evidence = repository.findEvidenceByRevision(committed.sourceRevisionId);
+      if (evidence === null) throw new Error('span atomicity fixture has no evidence');
+      const count = () => database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_evidence_spans')!.count;
+      const before = count();
+
+      expect(() =>
+        repository.insertEvidenceSpans([
+          {
+            evidenceId: evidence.evidenceId,
+            startUtf8Byte: 0,
+            endUtf8Byte: 1,
+            quoteSha256: `sha256:${'a'.repeat(64)}`,
+            lineStart: null,
+            lineEnd: null,
+            createdAtMs: 2,
+          },
+          {
+            evidenceId: 'missing-evidence',
+            startUtf8Byte: 0,
+            endUtf8Byte: 1,
+            quoteSha256: `sha256:${'b'.repeat(64)}`,
+            lineStart: null,
+            lineEnd: null,
+            createdAtMs: 2,
+          },
+        ]),
+      ).toThrow();
+      expect(count()).toBe(before);
+    },
+  );
+
   it('commits and replays a Project-free connector turn through one Source lineage', () => {
     const { database, sourceEvidence } = harness();
     const payload = 'hello global cognition';
@@ -688,12 +750,26 @@ describe('global SourceEvidence owner', () => {
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toEqual({ outcome: 'AMBIGUOUS' });
   });
 
-  it('resolves a maximum-length Unicode quote across the 64 KiB index boundary', async () => {
-    const { sourceEvidence, exactQuoteIndex } = harness();
+  it.each([
+    { platform: 'darwin' as const, expectedIntermediateStatus: 'done', expectedIntermediateChunks: 2 },
+    { platform: 'win32' as const, expectedIntermediateStatus: 'pending', expectedIntermediateChunks: 1 },
+  ])('resolves a maximum-length Unicode quote across the 64 KiB index boundary on $platform', async (strategy) => {
+    const { database, sourceEvidence, exactQuoteIndex } = harness(strategy.platform);
     const quote = '界'.repeat(2_000);
     const prefix = 'x'.repeat(64 * 1024 - 1_000);
     const content = `${prefix}${quote}tail`;
     await commitFileFixture(sourceEvidence, fileCommand(content));
+    const firstClaim = exactQuoteIndex.claimDue(Date.now(), 1)[0]!;
+    await exactQuoteIndex.executeClaim(firstClaim, new AbortController().signal);
+    const intermediate = database.get<{ status: string; nextOffset: number; chunks: number }>(
+      `SELECT status, next_utf8_byte_offset AS nextOffset, next_chunk_ordinal AS chunks
+         FROM se_exact_quote_index_work`,
+    );
+    expect(intermediate).toEqual({
+      status: strategy.expectedIntermediateStatus,
+      nextOffset: strategy.platform === 'win32' ? 65_535 : Buffer.byteLength(content),
+      chunks: strategy.expectedIntermediateChunks,
+    });
     await convergeExactQuoteIndex(exactQuoteIndex);
 
     await expect(sourceEvidence.resolveExactQuote({ quote })).resolves.toMatchObject({
@@ -728,9 +804,14 @@ describe('global SourceEvidence owner', () => {
     });
   });
 
-  it('coalesces one bounded small-document quantum before the same owner drains the tail', async () => {
-    const { database, sourceEvidence, exactQuoteIndex } = harness();
-    for (let index = 0; index < 160; index += 1) {
+  it.each([
+    { platform: 'darwin' as const, receiptLimit: BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS },
+    { platform: 'win32' as const, receiptLimit: WINDOWS_EXACT_QUOTE_SMALL_BATCH_RECEIPTS },
+  ])('coalesces one bounded small-document quantum and converges the same $platform owner backlog', async (strategy) => {
+    const { database, sourceEvidence, exactQuoteIndex } = harness(strategy.platform);
+    const sourceCount = 160;
+    const firstQuantumCount = Math.min(sourceCount, strategy.receiptLimit);
+    for (let index = 0; index < sourceCount; index += 1) {
       await commitFileFixture(
         sourceEvidence,
         fileCommand(`small corpus ${index}`, {
@@ -748,9 +829,9 @@ describe('global SourceEvidence owner', () => {
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
       ),
-    ).toEqual({ pending: 96, done: 64 });
-    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_documents`)?.count).toBe(160);
-    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_index`)?.count).toBe(64);
+    ).toEqual({ pending: sourceCount - firstQuantumCount, done: firstQuantumCount });
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_documents`)?.count).toBe(sourceCount);
+    expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_exact_quote_index`)?.count).toBe(firstQuantumCount);
     await convergeExactQuoteIndex(exactQuoteIndex);
     expect(
       database.get<{ pending: number; done: number }>(
@@ -758,8 +839,8 @@ describe('global SourceEvidence owner', () => {
               COUNT(*) FILTER (WHERE status = 'done') AS done
        FROM se_exact_quote_index_work`,
       ),
-    ).toEqual({ pending: 0, done: 160 });
-    await expect(sourceEvidence.resolveExactQuote({ quote: 'corpus 159' })).resolves.toMatchObject({
+    ).toEqual({ pending: 0, done: sourceCount });
+    await expect(sourceEvidence.resolveExactQuote({ quote: `corpus ${sourceCount - 1}` })).resolves.toMatchObject({
       outcome: 'UNIQUE',
     });
   });

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { CodexHistorySnapshot, CodexHistorySession, CodexHistorySource, CodexHistoryTurn } from './codex-conversation-history-reader.js';
 
-export const CODEX_THREAD_READ_CLI_VERSION = '0.147.0';
+export const BASELINE_CODEX_THREAD_READ_CLI_VERSION = '0.147.0';
+export type SupportedCodexThreadCliVersion = '0.146.0' | typeof BASELINE_CODEX_THREAD_READ_CLI_VERSION;
 
 export class CodexThreadReadUnavailable extends Error {
   constructor(message: string) {
@@ -122,6 +123,7 @@ export class CodexNativeHistorySource implements CodexHistorySource {
   constructor(
     private readonly threadRead: CodexThreadReadClient,
     private readonly rollout: CodexRolloutSource,
+    private readonly supportedThreadCliVersion: SupportedCodexThreadCliVersion = BASELINE_CODEX_THREAD_READ_CLI_VERSION,
   ) {}
 
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly CodexHistorySession[]> {
@@ -177,7 +179,7 @@ export class CodexNativeHistorySource implements CodexHistorySource {
     ) {
       throw new Error('CODEX_THREAD_READ_INVALID');
     }
-    if (parsed.data.thread.cliVersion !== CODEX_THREAD_READ_CLI_VERSION) {
+    if (parsed.data.thread.cliVersion !== this.supportedThreadCliVersion) {
       return this.rollout.read(input);
     }
     if (parsed.data.thread.turns.some(({ itemsView }) => itemsView !== 'full')) {

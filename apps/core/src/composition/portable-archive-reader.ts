@@ -10,7 +10,7 @@ import {
   type PortableOwnerRestoreWritePort,
 } from './portable-owner-records.js';
 import { restorePortableOwnerRecord } from './portable-owner-registry.js';
-import { readPortableArchiveFrames, type PortableArchiveReadReceipt } from './portable-archive-format.js';
+import { readPortableArchiveFrames, type PortableArchiveCryptoPolicy, type PortableArchiveReadReceipt } from './portable-archive-format.js';
 import {
   FRAME_MAX_BYTES,
   INVENTORY_CHUNK_SCHEMA,
@@ -195,6 +195,7 @@ export async function readPortableArchive(input: {
       }
     | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
 }): Promise<PortableArchiveSemanticReadReceipt> {
   const metadata: ({ readonly segment: PortableArchiveOwnerSegment; readonly digest: string } | null)[] = [null, null, null, null];
   const progress: ReadOwnerProgress[] = OWNER_IDS.map(() => ({
@@ -329,6 +330,7 @@ export async function readPortableArchive(input: {
     chunks: input.chunks,
     passphrase: input.passphrase,
     signal: input.signal,
+    cryptoPolicy: input.cryptoPolicy,
     onPhysicalFrame: async (physical) => {
       currentPhysicalGlobalSequence = physical.globalSequence;
       const bytes = physical.header.length + physical.ciphertext.length + physical.tag.length;

@@ -7,21 +7,21 @@ import { Cognition } from '../../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
 import { scheduleConsolidationCuts } from '../../modules/cognition/cognition-consolidation-worker.js';
 import type { CognitionDependencies } from '../../modules/cognition/cognition-dependencies.js';
-import { digestOfStatement } from '../../modules/cognition/cognition-orchestration-internals.js';
 import type { CognitionInterpretationBatch, CognitionModelPort, CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
+import { digestOfStatement } from '../../modules/cognition/cognition-orchestration-internals.js';
 import { DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
 import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
-import { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
 import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
-import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { broadApplicability } from '../../test-support/global-cognition-test-support.js';
-import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { CognitionOrganizationStore } from './cognition-organization-store.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { CognitionWorkshopStore } from './cognition-workshop-store.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
@@ -532,7 +532,11 @@ describe('P2-03B Cognition consolidation owner', () => {
       reasonCode: 'MULTI_HEAD_SEMANTIC_MERGE',
       revisionId: result!.result!,
     });
-    new CognitionHiveReadModel(harness.database).applyCognitions(['seed-cognition-1', 'seed-cognition-2'], 6);
+    // Production applies Hive receipts inside completeProjectionQuantum's
+    // canonical projection transaction; this direct owner probe mirrors it.
+    harness.database.transaction(() => {
+      new CognitionHiveReadModel(harness.database).applyCognitions(['seed-cognition-1', 'seed-cognition-2'], 6);
+    });
     expect(
       harness.database.all(
         `SELECT cognition_id AS cognitionId,cognitive_revision_id AS revisionId

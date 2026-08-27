@@ -400,6 +400,7 @@ describe('portable restore lifecycle activation owner', () => {
     transition(value, 'ACTIVATE_TARGET');
     const attemptId = randomUUID();
     transition(value, 'WRITE_TARGET_INTENT', attemptId);
+    const activationRevision = value.store.read()!.launcherControl.storeRevision;
     await expect(
       attestStableCoreActivation({
         storePath: value.storePath,
@@ -414,6 +415,7 @@ describe('portable restore lifecycle activation owner', () => {
       }),
     ).resolves.toBe(true);
     const completed = value.store.read()!;
+    expect(completed.launcherControl.storeRevision - activationRevision).toBe(4);
     expect(completed.launcherControl).toMatchObject({
       applicationBarrier: { mode: 'OPEN' },
       operationControl: null,
@@ -505,6 +507,7 @@ describe('portable restore lifecycle activation owner', () => {
     const finalizing = value.store.read()!;
     const operation = finalizing.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
+    if (process.platform === 'win32') writeFileSync(join(value.previousPair.dataDir, 'sapilume.db-journal'), 'crash journal');
     removeLifecycleDataGeneration(value.previousPair, { generationsRoot: value.generationsRoot });
     unlinkSync(join(operation.phasePayload.operationArtifact.root, 'facts.scj1'));
 

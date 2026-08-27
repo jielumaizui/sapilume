@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
-
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { PORTABLE_RECORD_TYPES, type PortableOwnerRecord } from '../composition/portable-owner-records.js';
 import {
   comparePortableArchiveInventoryEntries,
-  type PortableArchiveLogicalItem,
   type PortableArchiveInventoryEntry,
   type PortableArchiveInventoryJournal,
+  type PortableArchiveLogicalItem,
   type PortableArchiveOwnerSegment,
   type PortableArchiveRelationshipIndex,
 } from '../composition/portable-archive-semantic.js';
 import { writePortableArchive } from '../composition/portable-archive-writer.js';
+import { createPortableArchivePlatformPolicy } from '../composition/portable-archive-platform-policy.js';
+import { PORTABLE_RECORD_TYPES, type PortableOwnerRecord } from '../composition/portable-owner-records.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
 export class MemoryPortableInventoryJournal implements PortableArchiveInventoryJournal {
   private readonly values: PortableArchiveInventoryEntry[] = [];
@@ -147,7 +147,7 @@ export function portableTestProducer(): { readonly platform: 'darwin' | 'win32';
 }
 
 /** One valid archive shared by staging, coordinator and HTTP restore tests. */
-export async function portableTestArchive(
+async function buildPortableTestArchive(
   passphrase = 'portable restore passphrase',
   options: {
     readonly boundedContentBytes?: number;
@@ -488,6 +488,7 @@ export async function portableTestArchive(
   uncertainty.fill(0);
   const parts: Buffer[] = [];
   await writePortableArchive({
+    platformPolicy: createPortableArchivePlatformPolicy(),
     passphrase,
     relationships: new MemoryPortableRelationshipIndex(),
     write: async (bytes) => {
@@ -522,4 +523,27 @@ export async function portableTestArchive(
     }),
   });
   return Buffer.concat(parts);
+}
+
+let defaultArchive: Promise<Buffer> | undefined;
+
+/** Reuses the immutable default corpus while returning caller-owned bytes. */
+export async function portableTestArchive(
+  passphrase = 'portable restore passphrase',
+  options: {
+    readonly boundedContentBytes?: number;
+    readonly relationTargetRevisionId?: string;
+    readonly sourceCount?: number;
+  } = {},
+): Promise<Buffer> {
+  if (
+    passphrase !== 'portable restore passphrase' ||
+    options.boundedContentBytes !== undefined ||
+    options.relationTargetRevisionId !== undefined ||
+    options.sourceCount !== undefined
+  ) {
+    return buildPortableTestArchive(passphrase, options);
+  }
+  defaultArchive ??= buildPortableTestArchive(passphrase, options);
+  return Buffer.from(await defaultArchive);
 }

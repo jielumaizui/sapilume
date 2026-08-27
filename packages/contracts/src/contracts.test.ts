@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -77,7 +78,7 @@ describe('shared connector contracts', () => {
       expect(pattern.test(uuid)).toBe(true);
       expect(pattern.test('not-an-id')).toBe(false);
     }
-    expect(openClawInstallationIdPathForDataDir('/data')).toBe('/data/agent-extensions/openclaw/.sapilume-installation-id');
+    expect(openClawInstallationIdPathForDataDir('/data')).toBe(join('/data', 'agent-extensions', 'openclaw', '.sapilume-installation-id'));
     expect(canonicalProcessStartMarker('  one   two ')).toBe('one two');
     expect(CodexHostProcessIdentitySchema.safeParse({ pid: 2, startedAt: 'one two' }).success).toBe(true);
     expect(

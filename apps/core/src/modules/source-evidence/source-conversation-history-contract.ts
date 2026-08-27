@@ -98,7 +98,8 @@ export interface HistoryImportPreviewRecord {
   readonly importOperationId: string | null;
 }
 
-export const HISTORY_READER_CALL_TIMEOUT_MS = 5_000;
+// Windows readers can include cold CLI startup and scheduler delay.
+export const HISTORY_READER_CALL_TIMEOUT_MS = process.platform === 'win32' ? 15_000 : 5_000;
 export const HISTORY_RANGE_PAGE_MAX_RANGES = 500;
 export const HISTORY_RANGE_PAGE_MAX_BYTES = 1024 * 1024;
 export const HISTORY_EVENT_PAGE_MAX_EVENTS = 100;

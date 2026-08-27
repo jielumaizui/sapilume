@@ -83,6 +83,8 @@ function harness(
     countEntryRowScans?: boolean;
     /** Deterministic filesystem fault injection after an fd read chunk. */
     fileReadAfterChunk?: (absolutePath: string, chunkIndex: number) => void;
+    /** Exercises the Windows content-stability fence on every host. */
+    fileReadPlatform?: NodeJS.Platform;
   } = {},
 ) {
   const database = openDatabase(join(temporaryDirectory('sapilume-directory-db-'), 'sapilume.db'), 1_000);
@@ -161,7 +163,7 @@ function harness(
       },
     },
     fileRead: {
-      read: (input) => readDirectoryFileAtCut(input, (chunkIndex) => options.fileReadAfterChunk?.(input.absolutePath, chunkIndex)),
+      read: (input) => readDirectoryFileAtCut(input, (chunkIndex) => options.fileReadAfterChunk?.(input.absolutePath, chunkIndex), options.fileReadPlatform),
     },
     retryPolicy: { maxAttempts: options.maxAttempts ?? 2, delayMs: () => 1 },
     claimLeaseMs: options.claimLeaseMs ?? 60_000,
@@ -740,21 +742,35 @@ describe('global SourceEvidence directory owner', () => {
   });
 
   it.each([
-    ['overwrite', (path: string) => writeFileSync(path, Buffer.alloc(192 * 1024, 0x62))],
-    ['truncate', (path: string) => truncateSync(path, 96 * 1024)],
-    ['append', (path: string) => appendFileSync(path, Buffer.alloc(64 * 1024, 0x63))],
-  ] as const)('rejects an in-place %s after the first fd read chunk with zero Source revision', async (_mutationName, mutate) => {
+    ['same-inode overwrite', (path: string) => writeFileSync(path, Buffer.alloc(192 * 1024, 0x62)), true],
+    ['same-inode truncate', (path: string) => truncateSync(path, 96 * 1024), true],
+    ['same-inode append', (path: string) => appendFileSync(path, Buffer.alloc(64 * 1024, 0x63)), true],
+    [
+      'path replacement',
+      (path: string) => {
+        const staging = `${path}.replacement`;
+        const previous = `${path}.previous`;
+        writeFileSync(staging, Buffer.alloc(192 * 1024, 0x64));
+        renameSync(path, previous);
+        renameSync(staging, path);
+      },
+      false,
+    ],
+  ] as const)('rejects a %s after the first fd read chunk with zero Source revision', async (_mutationName, mutate, preservesInode) => {
     const root = temporaryDirectory('sapilume-directory-root-');
     let armed = false;
     let mutated = false;
     let inodeBeforeMutation: bigint | null = null;
     const { sourceEvidence, service } = harness({
+      fileReadPlatform: 'win32',
       fileReadAfterChunk: (absolutePath, chunkIndex) => {
         if (!armed || mutated || chunkIndex !== 0) return;
         mutated = true;
         inodeBeforeMutation = lstatSync(absolutePath, { bigint: true }).ino;
         mutate(absolutePath);
-        expect(lstatSync(absolutePath, { bigint: true }).ino).toBe(inodeBeforeMutation);
+        const inodeAfterMutation = lstatSync(absolutePath, { bigint: true }).ino;
+        if (preservesInode) expect(inodeAfterMutation).toBe(inodeBeforeMutation);
+        else expect(inodeAfterMutation).not.toBe(inodeBeforeMutation);
       },
     });
     write(root, 'x.md', '# original\n');

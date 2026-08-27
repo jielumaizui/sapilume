@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
 
 describe('FileCodexPluginProbe', () => {
@@ -21,7 +22,7 @@ describe('FileCodexPluginProbe', () => {
     writeFileSync(join(codexHome, 'config.toml'), content);
   }
 
-  function writeCache(version: string): string {
+  function writeCache(version: string, platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy('darwin')): string {
     const pluginDir = join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume', version);
     mkdirSync(join(pluginDir, '.codex-plugin'), { recursive: true });
     writeFileSync(
@@ -39,7 +40,7 @@ describe('FileCodexPluginProbe', () => {
       hooks: [
         {
           type: 'command',
-          command,
+          ...platformPolicy.pluginHookCommand(command),
           timeout,
           ...(additionalContextLimit === undefined ? {} : { additionalContextLimit }),
         },
@@ -65,11 +66,15 @@ describe('FileCodexPluginProbe', () => {
     return pluginDir;
   }
 
-  function probe() {
-    return new FileCodexPluginProbe(codexHome, {
-      nodePath: process.execPath,
-      bridgeMainPath,
-    }).probeCodexPlugin();
+  function probe(platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy('darwin')) {
+    return new FileCodexPluginProbe(
+      codexHome,
+      {
+        nodePath: process.execPath,
+        bridgeMainPath,
+      },
+      platformPolicy,
+    ).probeCodexPlugin();
   }
 
   const CONFIG_INSTALLED = `
@@ -115,6 +120,20 @@ enabled = true
       error: null,
     });
     expect(status.definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+  });
+
+  it('accepts macOS and Windows hook definitions only under their exact platform policy', async () => {
+    const macos = createCodexPlatformPolicy('darwin');
+    const windows = createCodexPlatformPolicy('win32');
+    writeConfig(CONFIG_INSTALLED);
+
+    writeCache('0.1.0', macos);
+    expect((await probe(macos)).definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect((await probe(windows)).definitionDigest).toBeNull();
+
+    writeCache('0.1.0', windows);
+    expect((await probe(windows)).definitionDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect((await probe(macos)).definitionDigest).toBeNull();
   });
 
   it('reads the TOML literal-string source the official CLI writes on Windows', async () => {

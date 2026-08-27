@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -71,7 +72,11 @@ test('static lint rejects an unused import', () => {
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true }, include: ['apps/**/*.ts'] }));
     writeFileSync(join(sourceRoot, 'unused-import.ts'), "import { readFile } from 'node:fs';\nexport const value = 1;\n");
     const binary = join(repositoryRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'biome.cmd' : 'biome');
-    const lint = (path) => spawnSync(binary, ['lint', '--config-path', root, path], { cwd: root, encoding: 'utf8' });
+    const lint = (path) => {
+      if (process.platform !== 'win32') return spawnSync(binary, ['lint', '--config-path', root, path], { cwd: root, encoding: 'utf8' });
+      const biomeEntry = createRequire(join(repositoryRoot, 'package.json')).resolve('@biomejs/biome/bin/biome');
+      return spawnSync(process.execPath, [biomeEntry, 'lint', '--config-path', root, path], { cwd: root, encoding: 'utf8' });
+    };
     const unused = lint('apps/core/src/unused-import.ts');
     const unusedOutput = `${unused.stdout ?? ''}\n${unused.stderr ?? ''}`;
     assert.notEqual(unused.status, 0, unusedOutput);

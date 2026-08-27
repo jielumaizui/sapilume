@@ -1,52 +1,62 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cleanupAndRethrow, runAllCleanups } from './resource-cleanup.js';
+import { baselineResourceCleanupPolicy, resourceCleanupPolicyFor, windowsResourceCleanupPolicy } from './resource-cleanup.js';
 
-describe('resource cleanup', () => {
-  it('attempts every cleanup and keeps the primary failure first', () => {
-    const calls: string[] = [];
-    const primary = new Error('primary');
-    let failure: unknown;
+describe('resource cleanup platform policy', () => {
+  it('preserves the baseline sequential order and first cleanup failure', () => {
+    const failure = new Error('FIRST_CLEANUP_FAILED');
+    const later = vi.fn();
+
+    expect(() =>
+      baselineResourceCleanupPolicy.run('unused', [
+        () => undefined,
+        () => {
+          throw failure;
+        },
+        later,
+      ]),
+    ).toThrow(failure);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('preserves baseline finally semantics where cleanup failure replaces the primary failure', () => {
+    const primary = new Error('PRIMARY_FAILED');
+    const cleanup = new Error('CLEANUP_FAILED');
+
+    expect(() =>
+      baselineResourceCleanupPolicy.rethrow(primary, 'unused', [
+        () => {
+          throw cleanup;
+        },
+      ]),
+    ).toThrow(cleanup);
+  });
+
+  it('keeps the primary Windows failure first while attempting every cleanup', () => {
+    const primary = new Error('PRIMARY_FAILED');
+    const first = new Error('FIRST_CLEANUP_FAILED');
+    const later = vi.fn();
+    let thrown: unknown;
+
     try {
-      cleanupAndRethrow(primary, 'cleanup failed', [
+      windowsResourceCleanupPolicy.rethrow(primary, 'cleanup incomplete', [
         () => {
-          calls.push('first');
-          throw new Error('cleanup one');
+          throw first;
         },
-        () => calls.push('second'),
-        () => {
-          calls.push('third');
-          throw new Error('cleanup three');
-        },
+        later,
       ]);
     } catch (error) {
-      failure = error;
+      thrown = error;
     }
 
-    expect(calls).toEqual(['first', 'second', 'third']);
-    expect(failure).toBeInstanceOf(AggregateError);
-    expect((failure as AggregateError).errors).toEqual([
-      primary,
-      expect.objectContaining({ message: 'cleanup one' }),
-      expect.objectContaining({ message: 'cleanup three' }),
-    ]);
+    expect(later).toHaveBeenCalledOnce();
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([primary, first]);
   });
 
-  it('rethrows the original object unchanged when cleanup succeeds', () => {
-    const primary = new Error('primary');
-    expect(() => cleanupAndRethrow(primary, 'unused', [vi.fn()])).toThrow(primary);
-  });
-
-  it('runs every standalone cleanup before reporting failures', () => {
-    const calls: string[] = [];
-    expect(() =>
-      runAllCleanups('standalone cleanup failed', [
-        () => {
-          calls.push('first');
-          throw new Error('one');
-        },
-        () => calls.push('second'),
-      ]),
-    ).toThrow(AggregateError);
-    expect(calls).toEqual(['first', 'second']);
+  it('selects Windows cleanup only for Windows platform names', () => {
+    expect(resourceCleanupPolicyFor('darwin')).toBe(baselineResourceCleanupPolicy);
+    expect(resourceCleanupPolicyFor('linux')).toBe(baselineResourceCleanupPolicy);
+    expect(resourceCleanupPolicyFor('windows')).toBe(windowsResourceCleanupPolicy);
+    expect(resourceCleanupPolicyFor('win32')).toBe(windowsResourceCleanupPolicy);
   });
 });

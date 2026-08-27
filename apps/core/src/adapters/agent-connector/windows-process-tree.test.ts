@@ -1,0 +1,137 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
+import { terminateWindowsProcessTree, type WindowsTaskkillProcess } from './windows-process-tree.js';
+
+function waitForClose(closed: Promise<unknown>, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('test child did not close')), timeoutMs);
+    void closed.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+describe('Windows process-tree termination state machine', () => {
+  it('fails closed when taskkill rejects a live target', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const launchTaskkill = vi.fn((_args: readonly string[], complete: (error: Error | null) => void) => {
+      queueMicrotask(() => {
+        complete(new Error('synthetic taskkill failure'));
+        taskkill.emit('close');
+      });
+      return taskkill;
+    });
+
+    await expect(terminateWindowsProcessTree(process.pid, true, { deadlineMs: 100, launchTaskkill })).rejects.toThrow(
+      'WINDOWS_PROCESS_TREE_TERMINATION_FAILED',
+    );
+    expect(launchTaskkill).toHaveBeenCalledWith(['/PID', String(process.pid), '/T', '/F'], expect.any(Function));
+    expect(taskkill.kill).not.toHaveBeenCalled();
+  });
+
+  it('kills and exactly closes a hung taskkill before reporting its deadline', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => {
+      queueMicrotask(() => taskkill.emit('close'));
+      return true;
+    });
+    const startedAt = Date.now();
+
+    await expect(
+      terminateWindowsProcessTree(process.pid, true, {
+        deadlineMs: 50,
+        launchTaskkill: () => taskkill,
+      }),
+    ).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_DEADLINE');
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(taskkill.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('reports an explicitly unreaped helper instead of abandoning it after kill', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+
+    await expect(
+      terminateWindowsProcessTree(process.pid, true, {
+        deadlineMs: 25,
+        launchTaskkill: () => taskkill,
+      }),
+    ).rejects.toThrow('WINDOWS_PROCESS_TREE_HELPER_UNREAPED');
+    expect(taskkill.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(taskkill.listenerCount('close')).toBe(0);
+  });
+
+  it('does not settle a successful taskkill callback before the helper close event', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    let complete = (_error: Error | null): void => undefined;
+    let settled = false;
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 500,
+      launchTaskkill: (_args, callback) => {
+        complete = callback;
+        return taskkill;
+      },
+    }).then(() => {
+      settled = true;
+    });
+
+    complete(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    taskkill.emit('close');
+    await termination;
+    expect(settled).toBe(true);
+    expect(taskkill.listenerCount('close')).toBe(0);
+  });
+
+  it('bounds a helper that closes without ever delivering its completion callback', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 25,
+      launchTaskkill: () => {
+        queueMicrotask(() => taskkill.emit('close'));
+        return taskkill;
+      },
+    });
+
+    await expect(termination).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_DEADLINE');
+    expect(taskkill.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(taskkill.listenerCount('close')).toBe(0);
+  });
+
+  it.skipIf(process.platform !== 'win32')('is idempotent when the owned process already exited', async () => {
+    const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore', windowsHide: true });
+    if (child.pid === undefined) throw new Error('test child pid is unavailable');
+    const pid = child.pid;
+    await waitForClose(once(child, 'close'), 1_000);
+
+    await expect(terminateWindowsProcessTree(pid, true)).resolves.toBeUndefined();
+  });
+
+  it.skipIf(process.platform !== 'win32')('terminates a live owned process tree', async () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)'], { stdio: 'ignore', windowsHide: true });
+    if (child.pid === undefined) throw new Error('test child pid is unavailable');
+    const closed = once(child, 'close');
+    try {
+      await terminateWindowsProcessTree(child.pid, true);
+      await waitForClose(closed, 1_000);
+      expect(child.exitCode === null && child.signalCode === null).toBe(false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await waitForClose(closed, 1_000);
+      }
+    }
+  });
+});

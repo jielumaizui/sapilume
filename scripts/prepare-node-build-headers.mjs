@@ -1,8 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-
-import { NODE_HEADERS_ARTIFACT, NODE_VERSION, nodeImportLibraryArtifactFor } from './node-toolchain-contract.mjs';
 import { approvedRegularArtifact, extractTarSelection, tarEntries } from './node-toolchain-archive.mjs';
+import { NODE_HEADERS_ARTIFACT, NODE_VERSION, nodeImportLibraryArtifactFor } from './node-toolchain-contract.mjs';
 
 function fail(message) {
   throw new Error(`NODE_BUILD_HEADERS_FAILED: ${message}`);
@@ -72,15 +71,20 @@ function main() {
   const entries = tarEntries(archive, 'z', fail);
   const parent = dirname(destination);
   safeDirectory(parent, 'header destination parent is not a real directory');
-  const staging = join(parent, `.sapilume-node-headers-${process.pid}-${Date.now()}`);
-  if (!inside(staging, parent) || existsSync(staging)) fail('header staging path is unsafe');
-  mkdirSync(staging, { mode: 0o700 });
+  const staging = process.platform === 'win32' ? parent : join(parent, `.sapilume-node-headers-${process.pid}-${Date.now()}`);
+  if (process.platform === 'win32') {
+    if (!inside(destination, parent) || destination !== join(parent, root)) fail('header destination must use the artifact root name');
+  } else {
+    if (!inside(staging, parent) || existsSync(staging)) fail('header staging path is unsafe');
+    mkdirSync(staging, { mode: 0o700 });
+  }
+  const extractionRoot = process.platform === 'win32' ? parent : staging;
   let published = false;
   try {
     const selected = entries.filter((entry) => entry.name.startsWith(`${root}/include/node/`) && entry.type === '-').map((entry) => entry.name);
     if (selected.length === 0) fail('approved Node headers artifact has no headers');
-    extractTarSelection(archive, 'z', selected, staging, fail);
-    const extractedRoot = join(staging, root);
+    extractTarSelection(archive, 'z', selected, extractionRoot, fail);
+    const extractedRoot = process.platform === 'win32' ? destination : join(staging, root);
     safeDirectory(extractedRoot, 'header archive did not produce its exact root');
     const expected = expectedTree(selected.map((entry) => entry.slice(root.length + 1)));
     const actual = walk(extractedRoot)
@@ -93,13 +97,13 @@ function main() {
       copyFileSync(nodeImportLibrary, join(release, 'node.lib'));
       chmodSync(join(release, 'node.lib'), 0o600);
     }
-    renameSync(extractedRoot, destination);
+    if (process.platform !== 'win32') renameSync(extractedRoot, destination);
     published = true;
     safeDirectory(destination, 'published header root changed identity');
     process.stdout.write(`${JSON.stringify({ schema: 'NODE_BUILD_HEADERS_V2', headersRoot: destination })}\n`);
   } finally {
     if (!published && existsSync(destination)) rmSync(destination, { recursive: true, force: true });
-    if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+    if (process.platform !== 'win32' && existsSync(staging)) rmSync(staging, { recursive: true, force: true });
   }
 }
 

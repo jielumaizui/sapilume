@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
-import { openDatabase } from '../src/adapters/sqlite/database.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
-import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
 import { SourceExactQuoteIndexWork } from '../src/modules/source-evidence/source-exact-quote-index-work.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
+import { createSourceExactQuoteIndexComposition } from '../src/composition/source-exact-quote-index-composition.js';
+import { createSourceEvidencePersistenceComposition } from '../src/composition/source-evidence-persistence-composition.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
@@ -27,6 +28,7 @@ const SOURCE_OWNER_TABLES = [
   ['se_evidence_spans', 'evidence_span_id'],
   ['se_import_receipts', 'import_request_id'],
 ] as const;
+const MAX_SOURCE_DERIVATION_CLAIMS = 500_001;
 
 export function canonicalSourceOwnerDigest(database: ReturnType<typeof openDatabase>): string {
   const digest = createHash('sha256');
@@ -54,10 +56,8 @@ export async function buildCanonicalSourceCorpus(
     runMigrations(database, defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const readModels = new ReadModelStore(database);
-    const sourceEvidence = new SourceEvidence(
-      new SqliteSourceEvidenceRepository(database, readModels),
-      new DataLifecycle(new SqliteDataLifecycleRepository(database, readModels)),
-    );
+    const sourcePersistence = createSourceEvidencePersistenceComposition(database, readModels);
+    const sourceEvidence = new SourceEvidence(sourcePersistence.repository, new DataLifecycle(new SqliteDataLifecycleRepository(database, readModels)));
     const quote = 'unique exact quote ζeta';
     const repeatedQuote = 'repeated exact quote λambda';
     let quoteSource: SourceFileImportCommit | null = null;
@@ -107,10 +107,12 @@ export async function convergeCanonicalSourceDerivation(dataDir: string, target:
   const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
   try {
     const store = new ReadModelStore(database);
+    const exactQuoteIndex = createSourceExactQuoteIndexComposition(database);
     const owner =
       target === 'exact-quote'
         ? new SourceExactQuoteIndexWork({
-            repository: new SqliteSourceEvidenceRepository(database, store).exactQuoteIndex,
+            repository: exactQuoteIndex.repository,
+            execution: exactQuoteIndex.execution,
             retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
             claimLeaseMs: 60_000,
           })
@@ -126,11 +128,12 @@ export async function convergeCanonicalSourceDerivation(dataDir: string, target:
             claimLeaseMs: 60_000,
           });
     const signal = new AbortController().signal;
-    for (;;) {
+    for (let claimCount = 0; claimCount < MAX_SOURCE_DERIVATION_CLAIMS; claimCount += 1) {
       const claim = owner.claimDue(Date.now(), 1)[0];
-      if (claim === undefined) break;
+      if (claim === undefined) return;
       await owner.executeClaim(claim, signal);
     }
+    throw new Error('SOURCE_PERFORMANCE_DERIVATION_DID_NOT_CONVERGE');
   } finally {
     database.close();
   }

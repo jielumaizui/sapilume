@@ -1,11 +1,9 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-
-import { afterEach, describe, expect, it } from 'vitest';
-
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
+import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { portableTestArchive } from '../test-support/portable-archive-test-support.js';
 import { createPortableRestoreFixture } from '../test-support/portable-restore-fixture.js';
 import { prepareDataGenerationRoot } from './data-generation-materializer.js';
@@ -66,6 +64,15 @@ function confirmInput(value: ReturnType<typeof fixture>, result: Awaited<ReturnT
 }
 
 describe('portable archive restore coordinator', () => {
+  it('reuses the immutable default archive corpus without sharing mutable bytes', async () => {
+    const first = await portableTestArchive();
+    const second = await portableTestArchive();
+    expect(first).not.toBe(second);
+    expect(first).toEqual(second);
+    first.fill(0);
+    await expect(portableTestArchive()).resolves.toEqual(second);
+  });
+
   it('cancels or replaces one preview without leaving a second durable operation', async () => {
     const value = fixture();
     const first = await preview(value);

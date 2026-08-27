@@ -60,14 +60,14 @@ function requireCommitted(result: TurnDelivery | TransientContextTimeout): TurnD
   return result;
 }
 
-function childProcesses(): Array<{ pid: number; rssBytes: number }> {
-  return childProcessesByCommandFragment(process.pid, 'context-worker-entry.js');
+function childProcesses(commandFragment = 'context-worker-entry.js'): Array<{ pid: number; rssBytes: number }> {
+  return childProcessesByCommandFragment(process.pid, commandFragment);
 }
 
-async function waitForExit(pids: readonly number[]): Promise<void> {
+async function waitForExit(pids: readonly number[], commandFragment = 'context-worker-entry.js'): Promise<void> {
   const deadline = performance.now() + 1_000;
   while (performance.now() < deadline) {
-    const live = new Set(childProcesses().map((child) => child.pid));
+    const live = new Set(childProcesses(commandFragment).map((child) => child.pid));
     if (pids.every((pid) => !live.has(pid))) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -276,62 +276,66 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
     candidateRefs: expect.any(Array),
   });
+  const contextDatabase = database;
   const credentials = new InMemorySecureCredentialStore();
-  const selector = new HybridRetrievalSelector({
-    worker: pool,
-    embeddingQuery: new EmbeddingQueryStage({
-      vectors: {
-        queryAdmission: () => {
-          throw new VectorGenerationUnavailable();
+  const createContext = (worker: ContextWorkerPool) => {
+    const selector = new HybridRetrievalSelector({
+      worker,
+      embeddingQuery: new EmbeddingQueryStage({
+        vectors: {
+          queryAdmission: () => {
+            throw new VectorGenerationUnavailable();
+          },
         },
-      },
-      dataLifecycle,
-      profiles: () => [],
-      userId: () => 'user-1',
-      credentials,
-      credentialService: 'performance-embedding',
-      adapterFactory: () => {
-        throw new Error('disabled Embedding adapter was called');
-      },
-    }),
-    reranker: new RerankerStage({
-      cognition,
-      dataLifecycle,
-      profiles: () => [],
-      userId: () => 'user-1',
-      credentials,
-      credentialService: 'performance-reranker',
-      adapterFactory: () => {
-        throw new Error('disabled Reranker adapter was called');
-      },
+        dataLifecycle,
+        profiles: () => [],
+        userId: () => 'user-1',
+        credentials,
+        credentialService: 'performance-embedding',
+        adapterFactory: () => {
+          throw new Error('disabled Embedding adapter was called');
+        },
+      }),
+      reranker: new RerankerStage({
+        cognition,
+        dataLifecycle,
+        profiles: () => [],
+        userId: () => 'user-1',
+        credentials,
+        credentialService: 'performance-reranker',
+        adapterFactory: () => {
+          throw new Error('disabled Reranker adapter was called');
+        },
+        deadlineNowMs: () => performance.now(),
+        wallNowMs: () => Date.now(),
+      }),
       deadlineNowMs: () => performance.now(),
       wallNowMs: () => Date.now(),
-    }),
-    deadlineNowMs: () => performance.now(),
-    wallNowMs: () => Date.now(),
-  });
-  context = new Context({
-    repository: new SqliteContextRepository(database),
-    selector,
-    evidencePackager,
-    evidenceAnswer: {
-      answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
-      qualify: async () => undefined,
-      status: () => ({
-        state: 'UNQUALIFIED',
-        qualifiedModes: 0,
-        executableModes: 1,
-        modelIdentityKind: null,
-        expiresAtMs: null,
-      }),
-      isCurrent: () => true,
-    },
-    outputBudgetChars: () => 2_200,
-    maxItems: () => 20,
-    retentionDays: () => 30,
-    nowMs: () => Date.now(),
-    deadlineNowMs: () => performance.now(),
-  });
+    });
+    return new Context({
+      repository: new SqliteContextRepository(contextDatabase),
+      selector,
+      evidencePackager,
+      evidenceAnswer: {
+        answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
+        qualify: async () => undefined,
+        status: () => ({
+          state: 'UNQUALIFIED',
+          qualifiedModes: 0,
+          executableModes: 1,
+          modelIdentityKind: null,
+          expiresAtMs: null,
+        }),
+        isCurrent: () => true,
+      },
+      outputBudgetChars: () => 2_200,
+      maxItems: () => 20,
+      retentionDays: () => 30,
+      nowMs: () => Date.now(),
+      deadlineNowMs: () => performance.now(),
+    });
+  };
+  context = createContext(pool);
   const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS);
   let ordinal = 0;
   const deliver = () =>
@@ -396,30 +400,80 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   expect(burst.filter((result) => deliveryOutcome(result) === 'PREPARED')).toHaveLength(2);
   expect(burst.filter((result) => deliveryOutcome(result) === 'UNAVAILABLE')).toHaveLength(6);
 
-  const stoppedWorkers = childProcesses();
-  expect(stoppedWorkers).toHaveLength(2);
-  for (const worker of stoppedWorkers) process.kill(worker.pid, 'SIGSTOP');
-  const rowsBeforeTimeout = {
-    packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
-    runs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
-    deliveries: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
-  };
-  const timeoutStarted = performance.now();
-  const timedOut = await Promise.all([deliver(), deliver()]);
-  const timeoutMs = performance.now() - timeoutStarted;
-  expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
+  const rowCounts = () => ({
+    packs: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
+    runs: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
+    deliveries: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
+  });
+  const rowsBeforeTimeout = rowCounts();
+  let timeoutMs: number;
+  let timeoutReplacements: Array<{ pid: number; rssBytes: number }>;
+  if (process.platform !== 'win32') {
+    const stoppedWorkers = childProcesses();
+    expect(stoppedWorkers).toHaveLength(2);
+    for (const worker of stoppedWorkers) process.kill(worker.pid, 'SIGSTOP');
+    const timeoutStarted = performance.now();
+    const timedOut = await Promise.all([deliver(), deliver()]);
+    timeoutMs = performance.now() - timeoutStarted;
+    expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
+    expect(rowCounts()).toEqual(rowsBeforeTimeout);
+    await waitForExit(stoppedWorkers.map((worker) => worker.pid));
+    timeoutReplacements = childProcesses();
+    expect(timeoutReplacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);
+  } else {
+    const timeoutWorkerCommand = 'context-worker-fixture.mjs';
+    const timeoutPool = new ContextWorkerPool({
+      databasePath: dbPath,
+      workerEntryPath: fileURLToPath(new URL('../test-fixtures/context-worker-fixture.mjs', import.meta.url)),
+      defaultSize: 2,
+      maxSize: 2,
+    });
+    const timeoutContext = createContext(timeoutPool);
+    const timeoutRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), timeoutContext, CONTEXT_DEADLINE_MS);
+    let timeoutOrdinal = 0;
+    const timeoutDeliver = () =>
+      timeoutRuntime.beginTurnAndDeliverContext(
+        {
+          turnId: `performance-timeout-turn-${timeoutOrdinal}`,
+          userId: 'user-1',
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          agentSessionGeneration: 1,
+          nativeSessionId: 'session-1',
+          nativeTurnId: `native-timeout-turn-${timeoutOrdinal++}`,
+          contextPermissionGeneration: grant.generation,
+          deletionGenerationObserved: 0,
+          taskText: 'slow',
+          currentCwd: '/synthetic/performance',
+          signal: new AbortController().signal,
+        },
+        () => 'ALLOWED',
+      );
+    try {
+      timeoutPool.start();
+      const stalledWorkers = childProcesses(timeoutWorkerCommand);
+      expect(stalledWorkers).toHaveLength(2);
+      const timeoutStarted = performance.now();
+      const timedOut = await Promise.all([timeoutDeliver(), timeoutDeliver()]);
+      timeoutMs = performance.now() - timeoutStarted;
+      expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
+      expect(rowCounts()).toEqual(rowsBeforeTimeout);
+      await waitForExit(
+        stalledWorkers.map((worker) => worker.pid),
+        timeoutWorkerCommand,
+      );
+      timeoutReplacements = childProcesses(timeoutWorkerCommand);
+      expect(timeoutReplacements).toHaveLength(2);
+      expect(timeoutReplacements.some((worker) => !stalledWorkers.some((old) => old.pid === worker.pid))).toBe(true);
+    } finally {
+      await timeoutContext.close();
+    }
+  }
   expect(timeoutMs).toBeLessThanOrEqual(1_750);
-  expect({
-    packs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
-    runs: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
-    deliveries: database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
-  }).toEqual(rowsBeforeTimeout);
-  await waitForExit(stoppedWorkers.map((worker) => worker.pid));
 
   expect(requireCommitted(await deliver()).delivery.outcome).toBe('PREPARED');
   const replacements = childProcesses();
   expect(replacements.length).toBeGreaterThanOrEqual(1);
   expect(replacements.every((worker) => worker.rssBytes <= 256 * 1024 * 1024)).toBe(true);
-  expect(replacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);
-  console.info(`P1R-06 Context timeout: ${JSON.stringify({ timeoutMs, replacements })}`);
+  console.info(`P1R-06 Context timeout: ${JSON.stringify({ timeoutMs, timeoutReplacements, productionWorkers: replacements })}`);
 }, 60_000);

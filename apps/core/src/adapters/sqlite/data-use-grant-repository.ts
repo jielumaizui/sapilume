@@ -1,14 +1,14 @@
+import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
-  DataUseGrantSchema,
   canonicalDataUseScopeJson,
-  parseDataUseScopeJson,
   type DataUseGrant,
+  DataUseGrantSchema,
   type DataUseKind,
   type ParsedGrantDataUseCommand,
+  parseDataUseScopeJson,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
-import type { SqliteDatabase } from './database.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { SqliteDatabase } from './database.js';
 
 interface GrantRow {
   permission_id: string;

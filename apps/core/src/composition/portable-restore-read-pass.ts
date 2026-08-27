@@ -56,11 +56,12 @@ export async function runPortableRestoreReadPass<T>(input: {
         throw invalid('relationship index');
       },
     });
-    return await inspectPortableArchiveFile({
+    const inspected = await inspectPortableArchiveFile({
       requestedPath: input.requestedPath,
       expectedIdentity: input.expectedIdentity,
       consume: (chunks) => input.consume({ chunks, inventory: inventory!, relationships: relationships! }),
     });
+    return inspected;
   } catch (error) {
     failure = error;
     throw error;

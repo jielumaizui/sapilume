@@ -2,65 +2,58 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
 import { SqliteDataLifecyclePortableExportRepository } from '../adapters/sqlite/data-lifecycle-portable-export-repository.js';
-import { openReadonlyDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { openReadonlyDatabase } from './database-platform-policy.js';
 import { SqlitePortableArchiveRelationshipIndex } from '../adapters/sqlite/portable-archive-relationship-index.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { SqliteUserControlPortableExportRepository } from '../adapters/sqlite/user-control-portable-export-repository.js';
-import type {
-  PortableArchiveOperationStore,
-  PortableArchiveOperationView,
-  PortableContentPin,
-} from '../modules/data-lifecycle/portable-archive-operation-contract.js';
-import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
 import {
   createPortableArchiveCutDescriptor,
   createPortableSnapshotIdentity,
   updatePortableContentPinDigest,
 } from '../modules/data-lifecycle/portable-archive-cut.js';
-import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
-import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
+import type { PortableArchiveOperationView, PortableContentPin } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
   ensureFreeSpace,
   portableTargetBinding,
   publishRegularFileNoFollow,
+  type RegularFileIdentity,
   readOwnerOnlyRegularFileChunks,
   reserveOwnerOnlyRegularFile,
   sameDirectory,
   unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
-  type RegularFileIdentity,
 } from './fs-target-discipline.js';
+import { PortableArchiveExportError } from './portable-archive-errors.js';
+import { cancelPortableArchiveOperation } from './portable-archive-cancellation.js';
+import { runPortableCutMutationExclusive } from './portable-archive-cut-admission.js';
+import { PortableArchiveDeferredSnapshotCleanupOwner } from './portable-archive-deferred-snapshot-cleanup.js';
+import { settlePortableArchiveExportFailure } from './portable-archive-export-failure.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
+import { baselinePortableArchiveCryptoPolicy, isPortableArchivePassphrase, type PortableArchiveCryptoPolicy } from './portable-archive-format.js';
+import { PortableArchiveOperationActivity } from './portable-archive-operation-activity.js';
+import { baselinePortableArchivePlatformPolicy, type PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
+import {
+  discardPortableArchiveRelationshipIndex as discardPortableRelationshipIndex,
+  portableArchiveFileIdentityScj1 as identityScj1,
+  PORTABLE_ARCHIVE_RELATION_INDEX_LEAF_NAMES as RELATION_INDEX_LEAF_NAMES,
+  PORTABLE_ARCHIVE_SNAPSHOT_NAME as SNAPSHOT_NAME,
+  PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS as SNAPSHOT_SIDECARS,
+  portableArchiveFileSha256 as sha256File,
+} from './portable-archive-operation-files.js';
+import { readPortableArchive } from './portable-archive-reader.js';
+import { PortableArchiveRecovery } from './portable-archive-recovery.js';
 import type { PortableArchiveLogicalItem } from './portable-archive-semantic.js';
 import { portableArchiveWorstCaseBytes, writePortableArchive } from './portable-archive-writer.js';
-import { readPortableArchive } from './portable-archive-reader.js';
-import { isPortableArchivePassphrase } from './portable-archive-format.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
 import { createPortableOwnerCodecs } from './portable-owner-records.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
-import { PortableArchiveExportError } from './portable-archive-errors.js';
-import {
-  cleanupPortableScratchLeaf,
-  createPortableScratchLeaf,
-  openPortableScratchLeaf,
-  verifyPortableScratchFiles,
-  type PortableScratchLeaf,
-} from './portable-scratch-discipline.js';
-import {
-  PORTABLE_ARCHIVE_RELATION_INDEX_LEAF_NAMES as RELATION_INDEX_LEAF_NAMES,
-  PORTABLE_ARCHIVE_RELATION_INDEX_SIDECARS as RELATION_INDEX_SIDECARS,
-  PORTABLE_ARCHIVE_SCRATCH_FILES as PORTABLE_SCRATCH_FILES,
-  PORTABLE_ARCHIVE_SNAPSHOT_NAME as SNAPSHOT_NAME,
-  PORTABLE_ARCHIVE_SNAPSHOT_SIDECARS as SNAPSHOT_SIDECARS,
-  discardPortableArchiveRelationshipIndex as discardPortableRelationshipIndex,
-  portableArchiveFileIdentityScj1 as identityScj1,
-  portableArchiveFileSha256 as sha256File,
-} from './portable-archive-operation-files.js';
-import { PortableArchiveRecovery } from './portable-archive-recovery.js';
+import { createPortableScratchLeaf, openPortableScratchLeaf, type PortableScratchLeaf, verifyPortableScratchFiles } from './portable-scratch-discipline.js';
 
 export { PortableArchiveExportError } from './portable-archive-errors.js';
+
 const PIN_BATCH_SIZE = 1_000;
 export const PORTABLE_ARCHIVE_PREVIEW_TTL_MS = 10 * 60 * 1000;
 export { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
@@ -69,84 +62,95 @@ import {
   cutFromOperation,
   invalid,
   operationStatus,
-  schemaVersion,
-  snapshotReservationBytes,
-  throwIfAborted,
   type PortableArchiveCutPreview,
+  type PortableArchiveExportCoordinatorDependencies,
   type PortableArchiveExportInput,
   type PortableArchiveOperationStatus,
   type PortableArchiveOwnerPreview,
+  type PortableArchivePreviewInput,
+  type PortableArchiveStartInput,
+  schemaVersion,
+  snapshotReservationBytes,
+  throwIfAborted,
 } from './portable-archive-export-support.js';
+
 export type { PortableArchiveCutPreview, PortableArchiveOperationStatus, PortableArchiveOwnerPreview } from './portable-archive-export-support.js';
 
-/**
- * The C export cut owner. It writes only DataLifecycle's operation/pin state;
- * all canonical data is read through four snapshot-only Module ports.
- */
+/** C export cut owner: writes operation/pin state and reads canonical data through snapshot-only Module ports. */
 export class PortableArchiveExportCoordinator {
   /**
    * Ephemeral executor leases only. Durable operation rows remain recovery
    * truth; this map prevents the local maintenance owner from treating a
    * live preview or export as a crashed process.
    */
-  private readonly activeOperations = new Map<string, AbortController | null>();
-  private readonly idleWaiters = new Set<() => void>();
+  private readonly activeOperations = new PortableArchiveOperationActivity(() => invalid('conflict'));
+  private readonly deferredSnapshotCleanup: PortableArchiveDeferredSnapshotCleanupOwner;
   private readonly recovery: PortableArchiveRecovery;
+  private readonly cryptoPolicy: PortableArchiveCryptoPolicy;
+  private readonly platformPolicy: PortableArchivePlatformPolicy;
 
-  constructor(
-    private readonly dependencies: {
-      readonly liveDatabase: SqliteDatabase;
-      readonly operationStore: PortableArchiveOperationStore;
-      readonly admissionGate: ApplicationAdmissionGate;
-      readonly durableWorkRunner: DurableWorkRunner;
-      readonly dataDir: string;
-      readonly sqliteBusyTimeoutMs: number;
-      readonly nowMs: () => number;
-    },
-  ) {
+  constructor(private readonly dependencies: PortableArchiveExportCoordinatorDependencies) {
+    this.cryptoPolicy = dependencies.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy;
+    this.platformPolicy = dependencies.platformPolicy ?? baselinePortableArchivePlatformPolicy;
     this.recovery = new PortableArchiveRecovery({
       operationStore: dependencies.operationStore,
       admissionGate: dependencies.admissionGate,
       dataDir: dependencies.dataDir,
       isOperationActive: (operationId) => this.activeOperations.has(operationId),
+      deferActiveScratchSweep: this.platformPolicy.deferActiveScratchSweep,
+      staging: this.platformPolicy.staging,
+      cleanup: this.platformPolicy.cleanup,
+      strictCleanupReceipts: this.platformPolicy.strictCleanupReceipts,
+    });
+    this.deferredSnapshotCleanup = new PortableArchiveDeferredSnapshotCleanupOwner({
+      operationStore: dependencies.operationStore,
+      recovery: this.recovery,
+      activity: this.activeOperations,
+      nowMs: () => this.nowMs(),
     });
   }
 
-  async createPreview(input: {
-    readonly nowMs: number;
-    readonly expiresAtMs: number;
-    readonly userId?: string | undefined;
-    readonly operationId?: string | undefined;
-    /** Reuses the current HTTP mutation lease; direct callers acquire their own short lease. */
-    readonly runMutationExclusive?: ((operation: () => Promise<void>) => Promise<void>) | undefined;
-  }): Promise<PortableArchiveCutPreview> {
+  async createPreview(input: PortableArchivePreviewInput): Promise<PortableArchiveCutPreview> {
     if (!Number.isSafeInteger(input.nowMs) || input.nowMs < 0 || !Number.isSafeInteger(input.expiresAtMs) || input.expiresAtMs < input.nowMs) {
       throw invalid('time');
     }
     const operationId = input.operationId ?? randomUUID();
-    const user = new SqliteUserControlPortableExportRepository(this.dependencies.liveDatabase).user();
-    if (input.userId !== undefined && input.userId !== user.userId) throw invalid('user');
-    this.dependencies.operationStore.createRequested({
-      operationId,
-      userId: user.userId,
-      createdAtMs: input.nowMs,
-      expiresAtMs: input.expiresAtMs,
-    });
-    this.activateOperation(operationId, null);
+    this.activeOperations.activate(operationId, null);
+    let user: ReturnType<SqliteUserControlPortableExportRepository['user']>;
+    try {
+      user = new SqliteUserControlPortableExportRepository(this.dependencies.liveDatabase).user();
+      if (input.userId !== undefined && input.userId !== user.userId) throw invalid('user');
+      this.dependencies.operationStore.createRequested({
+        operationId,
+        userId: user.userId,
+        createdAtMs: input.nowMs,
+        expiresAtMs: input.expiresAtMs,
+      });
+    } catch (error) {
+      this.activeOperations.deactivate(operationId);
+      throw error;
+    }
     let scratch: PortableScratchLeaf | null = null;
+    let cleanupDeferred = false;
     try {
       // Bind the UUID before touching disk: recovery can then prove ownership
       // of a leaf created immediately before a process interruption.
       if (!this.dependencies.operationStore.beginPreparingCut(operationId, operationId, input.nowMs)) throw invalid('conflict');
       scratch = createPortableScratchLeaf(this.dependencies.dataDir, operationId, invalid);
       ensureFreeSpace(scratch.path, snapshotReservationBytes(this.dependencies.liveDatabase), invalid);
-      const snapshotPath = reserveOwnerOnlyRegularFile({
+      const snapshotTarget = reserveOwnerOnlyRegularFile({
         parent: scratch.identity,
         leafName: SNAPSHOT_NAME,
         scratch: true,
         invalid,
-      }).path;
-      await this.dependencies.liveDatabase.backup(snapshotPath);
+      });
+      const snapshotPath = snapshotTarget.path;
+      await this.platformPolicy.snapshot.capture({
+        database: this.dependencies.liveDatabase,
+        durableWorkRunner: this.dependencies.durableWorkRunner,
+        snapshotPath,
+        snapshotTarget,
+      });
       const reopenedScratch = openPortableScratchLeaf(this.dependencies.dataDir, operationId, invalid);
       if (!sameDirectory(reopenedScratch.root, scratch.root) || !sameDirectory(reopenedScratch.identity, scratch.identity)) {
         throw invalid('scratch');
@@ -191,6 +195,7 @@ export class PortableArchiveExportCoordinator {
           const origins = freezePortableExportOrigins({
             originAliasKey: aliasKey,
             facts: collectPortableOriginFacts(codecs, sources),
+            cryptoPolicy: this.cryptoPolicy,
           });
           for (const codec of codecs) {
             const estimate = codec.estimate(sources, origins);
@@ -272,23 +277,21 @@ export class PortableArchiveExportCoordinator {
           })
         )
           throw invalid('conflict');
-        const commitCut = async (): Promise<void> => {
-          await this.dependencies.durableWorkRunner.withClaimsSuspended(async () => {
-            if (!this.dependencies.operationStore.markCutReady(operationId, input.nowMs)) throw invalid('conflict');
-          });
+        const markCutReady = async (): Promise<void> => {
+          if (!this.dependencies.operationStore.markCutReady(operationId, input.nowMs)) throw invalid('conflict');
         };
         try {
-          if (input.runMutationExclusive !== undefined) {
-            await input.runMutationExclusive(commitCut);
-          } else {
-            const leaseId = `portable-cut:${operationId}`;
-            await this.dependencies.admissionGate.enter(leaseId, 'MUTATION');
-            try {
-              await this.dependencies.admissionGate.runExclusive(leaseId, 'MUTATION', commitCut);
-            } finally {
-              this.dependencies.admissionGate.leave(leaseId);
-            }
-          }
+          // Drain claim admission before requesting mutation exclusivity. The
+          // inverse order can leave an active tick waiting on the exclusive
+          // gate while the cut waits for that same tick to drain.
+          await this.dependencies.durableWorkRunner.withClaimsSuspended(() =>
+            runPortableCutMutationExclusive({
+              admissionGate: this.dependencies.admissionGate,
+              operationId,
+              inherited: input.runMutationExclusive,
+              operation: markCutReady,
+            }),
+          );
         } finally {
           descriptor.fill(0);
         }
@@ -315,11 +318,22 @@ export class PortableArchiveExportCoordinator {
         snapshot.close();
       }
     } catch (error) {
-      this.recovery.failAndCleanup(operationId, input.nowMs, scratch);
-      if (error instanceof PortableArchiveExportError) throw error;
-      throw invalid('snapshot');
+      const primary = error instanceof PortableArchiveExportError ? error : invalid('snapshot');
+      const deferredCleanup = this.platformPolicy.snapshot.deferredCleanup(error);
+      if (deferredCleanup !== null) {
+        const registrationFailure = this.deferredSnapshotCleanup.retain(operationId, deferredCleanup, input.nowMs);
+        cleanupDeferred = true;
+        if (registrationFailure !== null) {
+          throw new AggregateError([error, registrationFailure], 'portable snapshot and deferred cleanup registration both failed');
+        }
+      } else {
+        this.platformPolicy.cleanup.rethrow(primary, 'portable snapshot and cleanup both failed', [
+          () => this.recovery.failAndCleanup(operationId, input.nowMs, scratch),
+        ]);
+      }
+      throw primary;
     } finally {
-      this.deactivateOperation(operationId);
+      if (!cleanupDeferred) this.activeOperations.deactivate(operationId);
     }
   }
 
@@ -336,11 +350,11 @@ export class PortableArchiveExportCoordinator {
     else input.signal?.addEventListener('abort', relayAbort, { once: true });
     let active = false;
     try {
-      this.activateOperation(input.operationId, controller);
+      this.activeOperations.activate(input.operationId, controller);
       active = true;
       return await this.exportWithLease({ ...input, signal: controller.signal }, false);
     } finally {
-      if (active) this.deactivateOperation(input.operationId);
+      if (active) this.activeOperations.deactivate(input.operationId);
       input.signal?.removeEventListener('abort', relayAbort);
       this.dependencies.admissionGate.leave(leaseId);
     }
@@ -417,6 +431,13 @@ export class PortableArchiveExportCoordinator {
         invalid,
       });
       stagingWriter = writer;
+      this.platformPolicy.staging.recordCreated({
+        operationId: input.operationId,
+        createdIdentity: () => writer.createdIdentity(),
+        operationStore: this.dependencies.operationStore,
+        nowMs: this.nowMs(),
+        invalid,
+      });
       const writerInventory = new PortableArchiveFileInventoryJournal(scratch, invalid, 'write');
       writeInventory = writerInventory;
       const writeRelationshipFile = reserveOwnerOnlyRegularFile({
@@ -441,6 +462,8 @@ export class PortableArchiveExportCoordinator {
         const sources = { userControl, dataLifecycle, sourceEvidence, cognition };
         const codecs = createPortableOwnerCodecs();
         const receipt = await writePortableArchive({
+          cryptoPolicy: this.cryptoPolicy,
+          platformPolicy: this.platformPolicy,
           passphrase: input.passphrase,
           write: writer.write,
           relationships: writeRelationships,
@@ -449,6 +472,7 @@ export class PortableArchiveExportCoordinator {
             const origins = freezePortableExportOrigins({
               originAliasKey: context.originAliasKey,
               facts: collectPortableOriginFacts(codecs, sources),
+              cryptoPolicy: this.cryptoPolicy,
             });
             const owners = codecs.map((codec) => ({
               ownerId: codec.ownerId,
@@ -457,9 +481,6 @@ export class PortableArchiveExportCoordinator {
               criticality: codec.criticality,
               estimate: codec.estimate(sources, origins),
             }));
-            const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : null;
-            const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
-            if (platform === null || arch === null) throw invalid('platform');
             return {
               owners,
               items: async function* (): AsyncIterable<PortableArchiveLogicalItem> {
@@ -480,7 +501,7 @@ export class PortableArchiveExportCoordinator {
                 }
               },
               inventory: writerInventory,
-              producer: { platform, arch },
+              producer: this.platformPolicy.producer,
               cut,
               connectorVersion: 14,
             };
@@ -521,6 +542,7 @@ export class PortableArchiveExportCoordinator {
         },
       });
       await readPortableArchive({
+        cryptoPolicy: this.cryptoPolicy,
         chunks: readOwnerOnlyRegularFileChunks({ expected: staged, invalid }),
         passphrase: input.passphrase,
         inventory: verifierInventory,
@@ -590,72 +612,52 @@ export class PortableArchiveExportCoordinator {
       } finally {
         publishedIdentity.fill(0);
       }
-      try {
-        unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid);
-        cleanupPortableScratchLeaf({
-          leaf: scratch,
-          ownedLeafNames: PORTABLE_SCRATCH_FILES,
-          stabilizeLeafNames: [...SNAPSHOT_SIDECARS.slice(1), ...RELATION_INDEX_SIDECARS],
-          invalid,
-        });
-        const completedAtMs = this.nowMs();
-        if (
-          !this.dependencies.operationStore.markResourcesReleased(input.operationId, completedAtMs) ||
-          !this.dependencies.operationStore.complete(input.operationId, completedAtMs)
-        )
-          throw invalid('cleanup');
-      } catch {
-        this.dependencies.operationStore.markCleanupPending(input.operationId, this.nowMs());
+      unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid);
+      staged = null;
+      const completedAtMs = this.nowMs();
+      const publishedOperation = this.dependencies.operationStore.find(input.operationId);
+      if (
+        publishedOperation === null ||
+        !this.recovery.releaseResources(publishedOperation, completedAtMs) ||
+        !this.dependencies.operationStore.complete(input.operationId, completedAtMs)
+      )
         throw invalid('cleanup');
-      }
       return { sha256, bytes: publishedFile.size };
     } catch (error) {
-      writeRelationships?.close();
-      verifyRelationships?.close();
+      const primary = error instanceof PortableArchiveExportError ? error : invalid('archive');
       // Once PUBLISHING is durable, a physical no-replace link may already
       // exist even when the call that created or checked it throws.  Its exact
       // intent is the sole recovery authority; a generic failure cleanup must
       // never erase staging or manufacture a terminal receipt around it.
-      if (publishingStarted) {
-        const current = this.dependencies.operationStore.find(input.operationId);
-        if (current !== null) {
-          await this.recovery.recoverOperation(current, this.nowMs());
-          const recovered = this.dependencies.operationStore.find(input.operationId);
-          if (recovered?.state === 'COMPLETED' && recovered.publishedFile !== null) {
-            return {
-              sha256: recovered.publishedFile.publishedSha256,
-              bytes: recovered.publishedFile.publishedBytes,
-            };
+      return settlePortableArchiveExportFailure({
+        primary,
+        platformPolicy: this.platformPolicy,
+        publishingStarted,
+        relationshipCleanups: [() => writeRelationships?.close(), () => verifyRelationships?.close()],
+        transientCleanups: [
+          () => verifyInventory?.discard(),
+          () => writeInventory?.discard(),
+          () => {
+            if (staged === null) stagingWriter?.discard();
+            else unlinkRegularFileNoFollow(staged.path, staged, invalid);
+          },
+        ],
+        recoverPublication: async () => {
+          const current = this.dependencies.operationStore.find(input.operationId);
+          if (current !== null) {
+            await this.recovery.recoverOperation(current, this.nowMs());
+            const recovered = this.dependencies.operationStore.find(input.operationId);
+            if (recovered?.state === 'COMPLETED' && recovered.publishedFile !== null) {
+              return {
+                sha256: recovered.publishedFile.publishedSha256,
+                bytes: recovered.publishedFile.publishedBytes,
+              };
+            }
           }
-        }
-        if (error instanceof PortableArchiveExportError) throw error;
-        throw invalid('archive');
-      }
-      try {
-        verifyInventory?.discard();
-      } catch {
-        /* cleanup below records an unresolved owner path */
-      }
-      try {
-        writeInventory?.discard();
-      } catch {
-        /* cleanup below records an unresolved owner path */
-      }
-      try {
-        stagingWriter?.discard();
-      } catch {
-        /* a changed external leaf is never deleted by pathname */
-      }
-      if (staged !== null) {
-        try {
-          unlinkRegularFileNoFollow(staged.path, staged, invalid);
-        } catch {
-          /* a changed external leaf is never deleted by pathname */
-        }
-      }
-      this.recovery.failAndCleanup(input.operationId, this.nowMs(), scratch);
-      if (error instanceof PortableArchiveExportError) throw error;
-      throw invalid('archive');
+          return null;
+        },
+        failAndCleanup: () => this.recovery.failAndCleanup(input.operationId, this.nowMs(), scratch),
+      });
     }
   }
 
@@ -664,13 +666,8 @@ export class PortableArchiveExportCoordinator {
     return operation === null ? null : operationStatus(operation);
   }
 
-  async start(input: {
-    readonly userId: string;
-    readonly operationId: string;
-    readonly passphrase: string;
-    readonly destinationPath: string;
-    readonly nowMs: number;
-  }): Promise<PortableArchiveOperationStatus | null> {
+  async start(input: PortableArchiveStartInput): Promise<PortableArchiveOperationStatus | null> {
+    this.activeOperations.assertOpen();
     const operation = this.ownedOperation(input.userId, input.operationId);
     if (operation === null) return null;
     if (!isPortableArchivePassphrase(input.passphrase)) throw invalid('passphrase');
@@ -686,9 +683,14 @@ export class PortableArchiveExportCoordinator {
     const controller = new AbortController();
     const leaseId = `portable-export:${operation.operationId}`;
     await this.dependencies.admissionGate.enter(leaseId, 'MUTATION', controller.signal);
+    let active = false;
+    let detached = false;
     try {
+      this.activeOperations.activate(operation.operationId, controller);
+      active = true;
+      throwIfAborted(controller.signal);
       if (!this.dependencies.operationStore.beginEncrypting(operation.operationId, input.nowMs)) throw invalid('conflict');
-      this.activateOperation(operation.operationId, controller);
+      detached = true;
       void this.exportWithLease(
         {
           operationId: operation.operationId,
@@ -701,40 +703,56 @@ export class PortableArchiveExportCoordinator {
       )
         .catch(() => undefined)
         .finally(() => {
-          this.deactivateOperation(operation.operationId);
+          this.activeOperations.deactivate(operation.operationId);
           this.dependencies.admissionGate.leave(leaseId);
         });
       const started = this.dependencies.operationStore.find(operation.operationId);
       return started === null ? null : operationStatus(started);
     } catch (error) {
-      this.dependencies.admissionGate.leave(leaseId);
+      if (!detached) {
+        if (active) this.activeOperations.deactivate(operation.operationId);
+        this.dependencies.admissionGate.leave(leaseId);
+      }
       throw error;
     }
   }
 
-  cancel(input: { readonly userId: string; readonly operationId: string; readonly nowMs: number }): PortableArchiveOperationStatus | null {
+  async cancel(input: { readonly userId: string; readonly operationId: string; readonly nowMs: number }): Promise<PortableArchiveOperationStatus | null> {
+    this.activeOperations.assertOpen();
     const operation = this.ownedOperation(input.userId, input.operationId);
     if (operation === null) return null;
-    if (!this.dependencies.operationStore.cancel(operation.operationId, input.nowMs)) return operationStatus(operation);
-    this.activeOperations.get(operation.operationId)?.abort();
-    if (!this.activeOperations.has(operation.operationId)) {
-      const cancelled = this.dependencies.operationStore.find(operation.operationId);
-      if (cancelled !== null) this.recovery.releaseResources(cancelled, input.nowMs);
+    const primaryWasActive = this.activeOperations.retainSettlement(operation.operationId);
+    try {
+      return operationStatus(
+        await cancelPortableArchiveOperation({
+          operation,
+          nowMs: input.nowMs,
+          operationStore: this.dependencies.operationStore,
+          activity: this.activeOperations,
+          recovery: this.recovery,
+          strategy: this.platformPolicy.cancellation,
+          primaryWasActive,
+        }),
+      );
+    } finally {
+      this.activeOperations.releaseSettlement(operation.operationId);
     }
-    const cancelled = this.dependencies.operationStore.find(operation.operationId);
-    return cancelled === null ? null : operationStatus(cancelled);
   }
 
   async recover(nowMs: number): Promise<void> {
+    this.activeOperations.assertOpen();
     await this.recovery.recover(nowMs);
   }
 
   /** Settles every DB-bound operation before SAPBK02 replaces its owning database. */
   async prepareForDatabaseReplacement(nowMs: number): Promise<void> {
+    if (this.platformPolicy.databaseReplacementRequiresStoppedLifecycle) this.activeOperations.assertStopped();
     await this.recovery.prepareForDatabaseReplacement(nowMs);
   }
 
   startMaintenance(intervalMs: number): void {
+    if (!Number.isSafeInteger(intervalMs) || intervalMs < 1) throw invalid('maintenance interval');
+    this.activeOperations.resume();
     this.recovery.startMaintenance(intervalMs);
   }
 
@@ -744,10 +762,12 @@ export class PortableArchiveExportCoordinator {
 
   /** Stops timers, aborts live executors and waits until no DB writer remains. */
   async stop(): Promise<void> {
+    this.activeOperations.beginStopping();
     await this.stopMaintenance();
-    for (const controller of this.activeOperations.values()) controller?.abort();
-    if (this.activeOperations.size === 0) return;
-    await new Promise<void>((resolve) => this.idleWaiters.add(resolve));
+    await this.activeOperations.waitForActiveIdle();
+    this.deferredSnapshotCleanup.assertSettled();
+    await this.activeOperations.waitForAllIdle();
+    this.activeOperations.finishStopping();
   }
 
   private nowMs(): number {
@@ -758,18 +778,5 @@ export class PortableArchiveExportCoordinator {
   private ownedOperation(userId: string, operationId: string): PortableArchiveOperationView | null {
     const operation = this.dependencies.operationStore.find(operationId);
     return operation?.userId === userId ? operation : null;
-  }
-
-  private activateOperation(operationId: string, controller: AbortController | null): void {
-    if (this.activeOperations.has(operationId)) throw invalid('conflict');
-    this.activeOperations.set(operationId, controller);
-  }
-
-  private deactivateOperation(operationId: string): void {
-    this.activeOperations.delete(operationId);
-    if (this.activeOperations.size === 0) {
-      for (const resolve of this.idleWaiters) resolve();
-      this.idleWaiters.clear();
-    }
   }
 }

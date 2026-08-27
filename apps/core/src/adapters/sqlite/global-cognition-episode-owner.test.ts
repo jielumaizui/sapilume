@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WindowsCognitionForegroundPublisher } from '../../composition/cognition-foreground-publisher-composition.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { CognitionOrganizationStore } from './cognition-organization-store.js';
@@ -218,6 +219,62 @@ function setup(respond: (request: CognitionModelRequest, call: number) => Cognit
 }
 
 describe('P2-03A Cognition episode owner', () => {
+  it('isolates an invalid Windows group-admission request while durably claiming its valid neighbor', async () => {
+    const harness = setup(() => closed('UNUSED'));
+    const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
+    const [invalid, valid] = await Promise.allSettled([
+      publisher.admit({ kind: 'DISTILL' } as never),
+      publisher.admit({
+        kind: 'DISTILL',
+        channel: 'BROWSER',
+        commandText: 'distill the selected evidence',
+        callerIdempotencyKey: 'batch-valid',
+        agentRegistrationId: null,
+        targetHint: null,
+      }),
+    ]);
+
+    expect(invalid).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
+    expect(valid).toMatchObject({ status: 'fulfilled', value: { receipt: { replayed: false }, claim: { ownerId: 'cognition' } } });
+    if (valid.status !== 'fulfilled') throw new Error('valid group-admission request was rejected');
+    expect(harness.repository.getOperation(valid.value.receipt.operationId)).toMatchObject({
+      state: 'received',
+      claimToken: valid.value.claim?.claimToken,
+    });
+  });
+
+  it('rolls back the whole Windows admission group when a durable write fails', async () => {
+    const harness = setup(() => closed('UNUSED'));
+    const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
+    const insert = harness.repository.insertExplicitCommand.bind(harness.repository);
+    let calls = 0;
+    const spy = vi.spyOn(harness.repository, 'insertExplicitCommand').mockImplementation((command) => {
+      calls += 1;
+      if (calls === 2) throw new Error('SYNTHETIC_DURABLE_WRITE_FAILURE');
+      insert(command);
+    });
+    const request = (callerIdempotencyKey: string) => ({
+      kind: 'DISTILL' as const,
+      channel: 'BROWSER' as const,
+      commandText: 'distill the selected evidence',
+      callerIdempotencyKey,
+      agentRegistrationId: null,
+      targetHint: null,
+    });
+
+    try {
+      const results = await Promise.allSettled([publisher.admit(request('batch-rollback-1')), publisher.admit(request('batch-rollback-2'))]);
+      expect(results).toEqual([
+        expect.objectContaining({ status: 'rejected', reason: expect.objectContaining({ message: 'SYNTHETIC_DURABLE_WRITE_FAILURE' }) }),
+        expect.objectContaining({ status: 'rejected', reason: expect.objectContaining({ message: 'SYNTHETIC_DURABLE_WRITE_FAILURE' }) }),
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(harness.repository.findCommandByIdempotency('BROWSER', 'batch-rollback-1')).toBeNull();
+    expect(harness.repository.findCommandByIdempotency('BROWSER', 'batch-rollback-2')).toBeNull();
+  });
+
   it('records an honest file-window result without inventing a conversation boundary', async () => {
     const harness = setup((request) =>
       request.windowBoundaryConstraint === undefined ? fileCovered('FILE_HAS_NO_DURABLE_CANDIDATE') : closed('CONVERSATION_COMPLETE'),

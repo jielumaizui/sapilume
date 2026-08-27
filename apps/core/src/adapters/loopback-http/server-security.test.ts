@@ -17,9 +17,27 @@ const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
 
 afterEach(async () => {
-  while (runningCores.length > 0) await runningCores.pop()?.close();
+  const cleanupFailures: unknown[] = [];
+  while (runningCores.length > 0) {
+    try {
+      await runningCores.pop()?.close();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+  }
   while (tempDirectories.length > 0) {
-    rmSync(tempDirectories.pop()!, { recursive: true, force: true });
+    try {
+      rmSync(tempDirectories.pop()!, { recursive: true, force: true });
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+  }
+  if (cleanupFailures.length > 0) {
+    const details = cleanupFailures
+      .flatMap((failure) => (failure instanceof AggregateError ? failure.errors : [failure]))
+      .map((failure) => (failure instanceof Error ? `${failure.name}: ${failure.message}` : String(failure)))
+      .join('; ');
+    throw new AggregateError(cleanupFailures, `TEST_CORE_CLEANUP_FAILED: ${details}`);
   }
 });
 

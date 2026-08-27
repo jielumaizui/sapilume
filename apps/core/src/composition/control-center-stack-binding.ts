@@ -76,8 +76,3 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     commandRouter: stack.commandRouter,
   };
 }
-
-/** Rebinds every database-owned HTTP port after an online restore. */
-export function bindCoreStackToServerOptions(target: ControlCenterServerOptions, stack: CoreStack): void {
-  Object.assign(target, coreStackServerOptions(stack));
-}

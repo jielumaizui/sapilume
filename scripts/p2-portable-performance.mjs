@@ -77,11 +77,12 @@ function startPeakRssMonitor() {
 }
 
 async function loadOwners() {
-  const [database, migrations, paths, archive, durable, registry, admission] = await Promise.all([
+  const [database, migrations, paths, archive, archiveCrypto, durable, registry, admission] = await Promise.all([
     import('../apps/core/dist/adapters/sqlite/database.js'),
     import('../apps/core/dist/adapters/sqlite/migrations.js'),
     import('../apps/core/dist/composition/paths.js'),
     import('../apps/core/dist/composition/portable-archive-export.js'),
+    import('../apps/core/dist/composition/portable-archive-crypto-policy.js'),
     import('../apps/core/dist/support/durable-work/durable-work-runner.js'),
     import('../apps/core/dist/support/durable-work/owner-work-registry.js'),
     import('../apps/core/dist/support/request-quiescence.js'),
@@ -92,6 +93,7 @@ async function loadOwners() {
     ...migrations,
     ...paths,
     ...archive,
+    ...archiveCrypto,
     ...durable,
     ...registry,
     ...admission,
@@ -158,6 +160,7 @@ async function main() {
       }),
       dataDir: dataDirectory,
       sqliteBusyTimeoutMs: 1_000,
+      cryptoPolicy: owners.createPortableArchiveCryptoPolicy(),
     });
     const sampleCut = async (nowMs, verifyArchive) => {
       const heldWriterLease = `portable-performance-held:${randomUUID()}`;
@@ -229,7 +232,7 @@ async function main() {
           archiveRoundTripMs,
         };
       }
-      const cancelled = coordinator.cancel({
+      const cancelled = await coordinator.cancel({
         userId: 'portable-performance-user',
         operationId: result.operationId,
         nowMs: nowMs + 1,

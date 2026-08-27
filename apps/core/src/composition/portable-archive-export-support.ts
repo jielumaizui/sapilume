@@ -1,5 +1,9 @@
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import type { PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import type { PortableArchiveCryptoPolicy } from './portable-archive-format.js';
+import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { parsePortableArchiveCutDescriptor } from '../modules/data-lifecycle/portable-archive-cut.js';
 import type { PortableArchiveCut } from './portable-archive-semantic.js';
@@ -59,6 +63,35 @@ export interface PortableArchiveExportInput {
   readonly destinationPath: string;
   readonly nowMs: number;
   readonly signal?: AbortSignal | undefined;
+}
+
+export interface PortableArchiveExportCoordinatorDependencies {
+  readonly liveDatabase: SqliteDatabase;
+  readonly operationStore: PortableArchiveOperationStore;
+  readonly admissionGate: ApplicationAdmissionGate;
+  readonly durableWorkRunner: DurableWorkRunner;
+  readonly dataDir: string;
+  readonly sqliteBusyTimeoutMs: number;
+  readonly nowMs: () => number;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
+  readonly platformPolicy?: PortableArchivePlatformPolicy | undefined;
+}
+
+export interface PortableArchivePreviewInput {
+  readonly nowMs: number;
+  readonly expiresAtMs: number;
+  readonly userId?: string | undefined;
+  readonly operationId?: string | undefined;
+  /** Reuses the current HTTP mutation lease; direct callers acquire their own short lease. */
+  readonly runMutationExclusive?: ((operation: () => Promise<void>) => Promise<void>) | undefined;
+}
+
+export interface PortableArchiveStartInput {
+  readonly userId: string;
+  readonly operationId: string;
+  readonly passphrase: string;
+  readonly destinationPath: string;
+  readonly nowMs: number;
 }
 
 export function invalid(detail: string): Error {

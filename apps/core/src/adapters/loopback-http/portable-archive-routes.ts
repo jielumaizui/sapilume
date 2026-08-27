@@ -92,11 +92,8 @@ export function registerPortableArchiveRoutes(context: PortableArchiveRouteConte
     if (!params.success) return sendError(reply, 400, 'PORTABLE_ARCHIVE_COMMAND_INVALID');
     const before = options.portableArchive.status({ userId: currentUserId(), operationId: params.data.operationId });
     if (before === null) return sendError(reply, 404, 'PORTABLE_ARCHIVE_OPERATION_NOT_FOUND');
-    const status = options.portableArchive.cancel({
-      userId: currentUserId(),
-      operationId: params.data.operationId,
-      nowMs: Date.now(),
-    });
+    const cancellation = { userId: currentUserId(), operationId: params.data.operationId, nowMs: Date.now() };
+    const status = await options.portableArchive.cancel(cancellation);
     if (status === null) return sendError(reply, 404, 'PORTABLE_ARCHIVE_OPERATION_NOT_FOUND');
     if (status.state === before.state && status.state !== 'CANCELLED') {
       return sendError(reply, 409, 'PORTABLE_ARCHIVE_NOT_CANCELLABLE');

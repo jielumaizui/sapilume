@@ -58,6 +58,8 @@ export interface PortableArchiveOperationView {
   readonly cutDescriptorScj1: Buffer | null;
   readonly cutDescriptorSha256: string | null;
   readonly targetBinding: PortableArchiveTargetBinding | null;
+  /** Exact external staging inode, persisted only after the file exists. */
+  readonly stagingIdentityScj1: Buffer | null;
   readonly publishIntent: PortableArchivePublishIntent | null;
   readonly publishedFile: PortableArchivePublishedFile | null;
   readonly completedItems: number;
@@ -110,6 +112,7 @@ export interface PortableArchiveOperationStore {
   markCutReady(operationId: string, nowMs: number): boolean;
   beginEncrypting(operationId: string, nowMs: number): boolean;
   recordTargetBinding(operationId: string, target: PortableArchiveTargetBinding, nowMs: number): boolean;
+  recordStagingIdentity(operationId: string, stagingIdentityScj1: Buffer, nowMs: number): boolean;
   beginVerifying(operationId: string, nowMs: number): boolean;
   recordPublishIntent(operationId: string, intent: PortableArchivePublishIntent, nowMs: number): boolean;
   beginPublishing(operationId: string, nowMs: number): boolean;

@@ -10,6 +10,7 @@ import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.j
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex, portableTestArchive } from '../test-support/portable-archive-test-support.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
+import { baselineReadModelPublication } from './read-model-publication.js';
 import { restorePortableArchiveToStaging } from './portable-staging-restore.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -44,6 +45,7 @@ describe('portable staging restore', () => {
     runMigrations(database, defaultMigrationsDir);
     const receipt = await restorePortableArchiveToStaging({
       database,
+      readModelPublication: baselineReadModelPublication,
       chunks: [await portableTestArchive()],
       passphrase: 'portable restore passphrase',
       inventory: new MemoryPortableInventoryJournal(),
@@ -116,6 +118,7 @@ describe('portable staging restore', () => {
     runMigrations(second, defaultMigrationsDir);
     await restorePortableArchiveToStaging({
       database: second,
+      readModelPublication: baselineReadModelPublication,
       chunks: [readFileSync(reexportPath)],
       passphrase: 'second portable passphrase',
       inventory: new MemoryPortableInventoryJournal(),
@@ -148,6 +151,7 @@ describe('portable staging restore', () => {
     await expect(
       restorePortableArchiveToStaging({
         database,
+        readModelPublication: baselineReadModelPublication,
         chunks: [await portableTestArchive()],
         passphrase: 'wrong but valid passphrase',
         inventory: new MemoryPortableInventoryJournal(),

@@ -2,11 +2,13 @@ import { createServer as createTcpServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { BACKUP_KEY_SERVICE } from './backup-archive.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
@@ -19,6 +21,8 @@ import { ControlCenterPortConflict, ControlCenterPortInvalid } from './control-c
 import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider, urlHttp as http } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
+import { Context } from '../modules/context/context.js';
+import { windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
@@ -41,6 +45,7 @@ afterEach(async () => {
 
 function makeDataDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sapilume-core-'));
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(dir, true);
   tempDirs.push(dir);
   return dir;
 }
@@ -140,6 +145,24 @@ async function bootstrapBrowserSession(
 }
 
 describe('core lifecycle', () => {
+  it.runIf(process.platform === 'win32')('sweeps sidecar-only Windows restore scratch before opening the live database', async () => {
+    const dataDir = makeDataDir();
+    const journalPath = join(dataDir, '.sapilume-restore-03c22714-745a-4bbd-92aa-6ca0af814a58.db-journal');
+    writeFileSync(journalPath, 'crash journal');
+    const core = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform: new FakePlatformAdapter(dataDir),
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(core);
+
+    expect(existsSync(journalPath)).toBe(false);
+  });
+
   it('auto-opens the Control Center exactly once and keeps the stable port across restarts', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
@@ -318,6 +341,145 @@ describe('core lifecycle', () => {
     await expect(first.close()).resolves.toBeUndefined();
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
     expect(live.status).toBe(200);
+  });
+
+  it.runIf(process.platform === 'win32')('retains the open database and instance lock until an unsettled child closes on retry', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const port = await freePort();
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port,
+      autoOpen: false,
+    });
+    const contextClose = first.stack.context.close.bind(first.stack.context);
+    const childFailure = new Error('CONTEXT_CLOSE_FAILED_BEFORE_SETTLEMENT');
+    const closeSpy = vi.spyOn(first.stack.context, 'close').mockRejectedValueOnce(childFailure).mockImplementation(contextClose);
+
+    await expect(first.close()).rejects.toMatchObject({
+      errors: [childFailure],
+    });
+    expect(first.stack.db.isOpen).toBe(true);
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+        port,
+        autoOpen: false,
+      }),
+    ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
+
+    await expect(first.close()).resolves.toBeUndefined();
+    closeSpy.mockRestore();
+    const recovered = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port,
+      autoOpen: false,
+    });
+    running.push(recovered);
+  });
+
+  it.runIf(process.platform === 'win32')('retains the instance lock until a retry closes the database handle', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const port = await freePort();
+    const first = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port,
+      autoOpen: false,
+    });
+    const retireSpy = vi.spyOn(first.stack, 'closeForDatabaseReplacement');
+    const database = requireWindowsSqliteCheckpointPort(first.stack.db);
+    const databaseClose = database.closeRetiredWriteAheadLog.bind(database);
+    const closeFailure = new Error('DATABASE_CLOSE_FAILED_ONCE');
+    const closeSpy = vi.spyOn(database, 'closeRetiredWriteAheadLog').mockImplementationOnce(() => {
+      throw closeFailure;
+    });
+
+    await expect(first.close()).rejects.toMatchObject({ errors: [closeFailure] });
+    expect(first.stack.db.isOpen).toBe(true);
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+        port,
+        autoOpen: false,
+      }),
+    ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
+
+    closeSpy.mockImplementation(databaseClose);
+    await expect(first.close()).resolves.toBeUndefined();
+    expect(retireSpy).toHaveBeenCalledOnce();
+    closeSpy.mockRestore();
+    retireSpy.mockRestore();
+    expect(first.stack.db.isOpen).toBe(false);
+    const recovered = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port,
+      autoOpen: false,
+    });
+    running.push(recovered);
+  });
+
+  it.runIf(process.platform === 'win32')('settles a startup replacement failure before closing the database and releasing its lock', async () => {
+    const dataDir = makeDataDir();
+    const platform = new FakePlatformAdapter(dataDir);
+    const contextClose = Context.prototype.close;
+    const childFailure = new Error('STARTUP_CONTEXT_CLOSE_FAILED_BEFORE_SETTLEMENT');
+    const closeSpy = vi
+      .spyOn(Context.prototype, 'close')
+      .mockRejectedValueOnce(childFailure)
+      .mockImplementation(async function (this: Context) {
+        await contextClose.call(this);
+      });
+
+    await expect(
+      startCore({
+        codexProbe: NOT_DETECTED_PROBE,
+        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+        dataDir,
+        platform,
+        runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+        port: 0,
+        autoOpen: false,
+      }),
+    ).rejects.toMatchObject({
+      errors: [expect.any(ControlCenterPortInvalid), childFailure],
+    });
+    closeSpy.mockRestore();
+
+    const recovered = await startCore({
+      codexProbe: NOT_DETECTED_PROBE,
+      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+      dataDir,
+      platform,
+      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+      port: await freePort(),
+      autoOpen: false,
+    });
+    running.push(recovered);
   });
 
   it('releases the instance lock when a pre-open log rotation fails', async () => {

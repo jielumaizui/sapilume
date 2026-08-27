@@ -1,4 +1,5 @@
-import { openTransientScratchDatabase, type SqliteDatabase } from './database.js';
+import type { SqliteDatabase } from './database.js';
+import { openTransientScratchDatabase } from '../../composition/database-platform-policy.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle/portable-archive-limits.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { PortableArchiveRelationshipIndex } from '../../composition/portable-archive-semantic.js';

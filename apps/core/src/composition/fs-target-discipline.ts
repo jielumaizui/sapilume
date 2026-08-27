@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, fsyncSync, readSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, fsyncSync, readSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import {
@@ -38,6 +38,8 @@ export interface RegularFileIdentity {
 
 export interface OwnerOnlyRegularFileWriter {
   readonly path: string;
+  /** Rechecks the still-open descriptor against its owner-only path before any bytes are written. */
+  createdIdentity(): RegularFileIdentity;
   write(bytes: Buffer): Promise<void>;
   finish(): RegularFileIdentity;
   /** Discards an unfinished file through the same identity-pinned owner. */
@@ -184,14 +186,77 @@ export function createOwnerOnlyRegularFileWriter(input: {
     if (isAlreadyExists(error)) throw input.invalid('regular file leaf already exists');
     return rejectFilesystemError(error, input.invalid, 'regular file cannot be created');
   }
+  let createdDescriptor: ReturnType<typeof fstatSync> | null = null;
+  const captureCreatedDescriptor = (descriptor: number): ReturnType<typeof fstatSync> => {
+    const created = fstatSync(descriptor, { bigint: true });
+    if (!created.isFile() || created.nlink !== 1n || created.dev === 0n || created.ino === 0n || created.size !== 0n) {
+      throw input.invalid('created regular file descriptor identity is invalid');
+    }
+    createdDescriptor = created;
+    return created;
+  };
+  if (process.platform === 'win32') {
+    try {
+      captureCreatedDescriptor(fd);
+    } catch (error) {
+      try {
+        closeSync(fd);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'created regular file identity and descriptor cleanup both failed');
+      }
+      throw error;
+    }
+  }
   let finished = false;
+  let bytesWritten = 0;
+  let closedIdentity: RegularFileIdentity | null = null;
   const contentHash = createHash('sha256');
   const requireOpen = (): number => {
     if (fd === null || finished) throw input.invalid('regular file writer is closed');
     return fd;
   };
+  const descriptorIdentity = (descriptor: number): RegularFileIdentity => {
+    const opened = fstatSync(descriptor, { bigint: true });
+    const created = createdDescriptor;
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1n ||
+      created === null ||
+      opened.dev !== created.dev ||
+      opened.ino !== created.ino ||
+      !Number.isSafeInteger(Number(opened.size))
+    ) {
+      throw input.invalid('created regular file descriptor identity changed');
+    }
+    return {
+      path,
+      dev: opened.dev,
+      ino: opened.ino,
+      size: Number(opened.size),
+      mtimeNs: opened.mtimeNs,
+      changeNs: opened.ctimeNs,
+    };
+  };
+  const sameCreatedFile = (current: RegularFileIdentity): boolean => {
+    const created = createdDescriptor;
+    return created === null || (current.dev === created.dev && current.ino === created.ino);
+  };
   return Object.freeze({
     path,
+    createdIdentity(): RegularFileIdentity {
+      const descriptor = requireOpen();
+      if (bytesWritten !== 0) throw input.invalid('created regular file identity is no longer pre-write');
+      if (createdDescriptor === null) captureCreatedDescriptor(descriptor);
+      const opened = descriptorIdentity(descriptor);
+      const identity = regularFileIdentity(path, input.invalid, { ownerOnly: true, requireSingleLink: true });
+      const parent = scratch
+        ? ownerOnlyScratchDirectoryIdentity(dirname(identity.path), input.invalid)
+        : publicationDirectoryIdentity(dirname(identity.path), input.invalid);
+      if (!sameDirectory(parent, input.parent) || !sameRegularFile(identity, opened)) {
+        throw input.invalid('created regular file identity changed before first write');
+      }
+      return identity;
+    },
     async write(bytes: Buffer): Promise<void> {
       const descriptor = requireOpen();
       if (!Buffer.isBuffer(bytes) || bytes.length > 1024 * 1024 + 56) throw input.invalid('regular file write exceeds the bounded frame size');
@@ -202,49 +267,83 @@ export function createOwnerOnlyRegularFileWriter(input: {
         if (written <= 0) throw input.invalid('regular file write made no progress');
         offset += written;
       }
+      bytesWritten += bytes.length;
+      if (!Number.isSafeInteger(bytesWritten)) throw input.invalid('regular file writer byte count is unsafe');
       contentHash.update(bytes);
     },
     finish(): RegularFileIdentity {
       const descriptor = requireOpen();
       try {
         fsyncSync(descriptor);
+        if (createdDescriptor !== null) {
+          closedIdentity = descriptorIdentity(descriptor);
+          if (closedIdentity.size !== bytesWritten) throw input.invalid('regular file writer byte count changed');
+        }
         closeSync(descriptor);
         fd = null;
         const identity = regularFileIdentity(path, input.invalid, { ownerOnly: true, requireSingleLink: true });
         const parent = scratch
           ? ownerOnlyScratchDirectoryIdentity(dirname(identity.path), input.invalid)
           : publicationDirectoryIdentity(dirname(identity.path), input.invalid);
-        if (!sameDirectory(parent, input.parent)) {
+        if (!sameDirectory(parent, input.parent) || (closedIdentity !== null && !sameRegularFile(identity, closedIdentity))) {
           throw input.invalid('regular file parent identity changed after close');
         }
         finished = true;
         return { ...identity, contentSha256: contentHash.digest('hex') };
       } catch (error) {
-        // A failed fsync/close is not a finished artifact.  Keep its identity
-        // removable by discard() so the owning operation cannot strand a
-        // partial external staging file.
+        if (createdDescriptor === null) {
+          if (fd !== null) {
+            fd = null;
+            try {
+              closeSync(descriptor);
+            } catch {
+              /* discard reopens and validates the unfinished leaf below */
+            }
+          }
+          throw error;
+        }
+        const cleanupErrors: unknown[] = [];
         if (fd !== null) {
           fd = null;
           try {
             closeSync(descriptor);
-          } catch {
-            /* discard verifies and removes the leaf below */
+          } catch (cleanupError) {
+            cleanupErrors.push(cleanupError);
           }
         }
+        if (cleanupErrors.length > 0) throw new AggregateError([error, ...cleanupErrors], 'regular file finalization and descriptor cleanup both failed');
         throw error;
       }
     },
     discard(): void {
       if (fd !== null) {
-        closeSync(fd);
-        fd = null;
+        if (createdDescriptor === null) {
+          closeSync(fd);
+          fd = null;
+        } else {
+          const descriptor = fd;
+          fd = null;
+          const cleanupErrors: unknown[] = [];
+          try {
+            closedIdentity = descriptorIdentity(descriptor);
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+          try {
+            closeSync(descriptor);
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+          if (cleanupErrors.length === 1) throw cleanupErrors[0];
+          if (cleanupErrors.length > 1) throw new AggregateError(cleanupErrors, 'regular file identity and descriptor cleanup both failed');
+        }
       }
       if (!finished) {
         const identity = regularFileIdentity(path, input.invalid, { ownerOnly: true, requireSingleLink: true });
         const parent = scratch
           ? ownerOnlyScratchDirectoryIdentity(dirname(identity.path), input.invalid)
           : publicationDirectoryIdentity(dirname(identity.path), input.invalid);
-        if (!sameDirectory(parent, input.parent)) {
+        if (!sameDirectory(parent, input.parent) || !sameCreatedFile(identity) || (closedIdentity !== null && !sameRegularFile(identity, closedIdentity))) {
           throw input.invalid('regular file parent identity changed before discard');
         }
         try {

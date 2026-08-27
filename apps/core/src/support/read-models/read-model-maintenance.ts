@@ -5,20 +5,22 @@ import type { CognitionHiveReadModel } from './cognition-hive-read-model.js';
 import type { CognitionMocReadModel } from './cognition-moc-read-model.js';
 import type { CognitionWorkshopReadModel } from './cognition-workshop-read-model.js';
 import type { GardenSummaryReadModel } from './garden-summary-read-model.js';
-import type { ReadModelBatchClaim } from './read-model-contract.js';
+import type { ReadModelBatchClaim, ReadModelSpace } from './read-model-contract.js';
 import { type ReadModelStore, ReadModelStoreCorrupt } from './read-model-store.js';
 import type { SourceLibraryReadModel } from './source-library-read-model.js';
 
 // Each projection has a different set-based apply cost. Production-shaped
-// profiling includes the writer's FULL-durability WAL checkpoint cost and
-// keeps every synchronous transaction below 50 ms while minimizing total
-// catch-up time; one store and one claim state machine still own all.
-export const READ_MODEL_RECEIPT_BATCH_LIMITS = {
+// profiling balances bounded synchronous transactions against total catch-up
+// time under FULL durability; one store and one claim state machine still own
+// all spaces.
+export type ReadModelReceiptBatchLimits = Readonly<Record<ReadModelSpace, number>>;
+
+export const READ_MODEL_RECEIPT_BATCH_LIMITS = Object.freeze({
   sources: 128,
   workshop: 128,
   hive: 1_000,
   garden: 960,
-} as const;
+} as const satisfies ReadModelReceiptBatchLimits);
 const WORK_ID_PREFIX = 'read-model-batch:';
 
 interface ReadModelOwnerWorkClaim extends OwnerWorkClaim {
@@ -49,12 +51,17 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
       needsAttention: NeedsAttention;
       retryPolicy: DeletionRetryPolicy;
       claimLeaseMs: number;
+      receiptBatchLimits?: ReadModelReceiptBatchLimits;
     },
   ) {}
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     if (limit < 1) return [];
-    const batch = this.dependencies.store.claimDue(nowMs, READ_MODEL_RECEIPT_BATCH_LIMITS, this.dependencies.claimLeaseMs);
+    const batch = this.dependencies.store.claimDue(
+      nowMs,
+      this.dependencies.receiptBatchLimits ?? READ_MODEL_RECEIPT_BATCH_LIMITS,
+      this.dependencies.claimLeaseMs,
+    );
     if (batch === null) return [];
     const claim: ReadModelOwnerWorkClaim = {
       ownerId: this.participantId,

@@ -1,8 +1,24 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual, type KeyObject } from 'node:crypto';
 
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { isPortableArchivePassphrase } from '../modules/data-lifecycle/portable-archive-passphrase.js';
+
+export type PortableArchiveCryptoKey = Buffer | KeyObject;
+
+export interface PortableArchiveCryptoPolicy {
+  protectBorrowedKey(key: Buffer): PortableArchiveCryptoKey;
+  protectDerivedKey(derived: Buffer): PortableArchiveCryptoKey;
+  disposeKey(key: PortableArchiveCryptoKey): void;
+}
+
+export const baselinePortableArchiveCryptoPolicy: PortableArchiveCryptoPolicy = {
+  protectBorrowedKey: (key) => key,
+  protectDerivedKey: (derived) => derived,
+  disposeKey: (key) => {
+    if (Buffer.isBuffer(key)) key.fill(0);
+  },
+};
 
 export { isPortableArchivePassphrase } from '../modules/data-lifecycle/portable-archive-passphrase.js';
 
@@ -218,40 +234,42 @@ function frameDomain(kind: PortableArchiveFrameKind, ownerOrdinal: number): stri
 
 /** Per-archive key material: no key escapes an active reader or writer. */
 class ArchiveFrameKeyMaterial {
-  private readonly frameKeys = new Map<string, Buffer>();
-  private readonly nonceKeys = new Map<string, Buffer>();
+  private readonly frameKeys = new Map<string, PortableArchiveCryptoKey>();
+  private readonly nonceKeys = new Map<string, PortableArchiveCryptoKey>();
 
   constructor(
     private readonly masterKey: Buffer,
     private readonly headerDigest: Buffer,
+    private readonly cryptoPolicy: PortableArchiveCryptoPolicy,
   ) {}
 
-  frameKey(kind: PortableArchiveFrameKind, ownerOrdinal: number): Buffer {
+  frameKey(kind: PortableArchiveFrameKind, ownerOrdinal: number): PortableArchiveCryptoKey {
     const label = isOwnerFrame(kind) ? `sapilume-portable/v1/frame-key/${ownerId(ownerOrdinal)}` : 'sapilume-portable/v1/manifest-key';
     return this.keyFor(this.frameKeys, label);
   }
 
-  nonceKey(domain: string): Buffer {
+  nonceKey(domain: string): PortableArchiveCryptoKey {
     return this.keyFor(this.nonceKeys, `sapilume-portable/v1/nonce-key/${domain}`);
   }
 
   dispose(): void {
-    for (const key of this.frameKeys.values()) key.fill(0);
-    for (const key of this.nonceKeys.values()) key.fill(0);
+    for (const key of this.frameKeys.values()) this.cryptoPolicy.disposeKey(key);
+    for (const key of this.nonceKeys.values()) this.cryptoPolicy.disposeKey(key);
     this.frameKeys.clear();
     this.nonceKeys.clear();
   }
 
-  private keyFor(keys: Map<string, Buffer>, label: string): Buffer {
+  private keyFor(keys: Map<string, PortableArchiveCryptoKey>, label: string): PortableArchiveCryptoKey {
     const existing = keys.get(label);
     if (existing !== undefined) return existing;
     const derived = deriveKey(this.masterKey, this.headerDigest, label);
-    keys.set(label, derived);
-    return derived;
+    const key = this.cryptoPolicy.protectDerivedKey(derived);
+    keys.set(label, key);
+    return key;
   }
 }
 
-function expectedNonce(nonceKey: Buffer, archiveId: Buffer, domain: string, domainSequence: number): Buffer {
+function expectedNonce(nonceKey: PortableArchiveCryptoKey, archiveId: Buffer, domain: string, domainSequence: number): Buffer {
   assertSafeInteger(domainSequence, Number.MAX_SAFE_INTEGER);
   const domainBytes = Buffer.from(domain, 'utf8');
   if (domainBytes.length > 0xffff) invalid();
@@ -428,6 +446,7 @@ export async function writePortableArchiveFrames(input: {
   readonly write: (bytes: Buffer) => Promise<void>;
   readonly afterFrame?: (frame: PortableArchivePhysicalFrame) => Promise<void>;
   readonly signal?: AbortSignal | undefined;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
   readonly salt?: Uint8Array | undefined;
   readonly archiveId?: Uint8Array | undefined;
 }): Promise<PortableArchiveWriteReceipt> {
@@ -450,7 +469,7 @@ export async function writePortableArchiveFrames(input: {
   const order = new FrameOrder();
   let frameCount = 0;
   const originAliasKey = deriveKey(masterKey, created.digest, 'sapilume-portable/v1/origin-alias-key');
-  const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, created.digest);
+  const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, created.digest, input.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy);
   try {
     const frames =
       typeof input.frames === 'function'
@@ -541,6 +560,7 @@ export async function readPortableArchiveFrames(input: {
   readonly onFrame: (frame: PortableArchiveFrame) => Promise<void>;
   readonly onPhysicalFrame?: (frame: PortableArchivePhysicalFrame) => Promise<void>;
   readonly signal?: AbortSignal | undefined;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
 }): Promise<PortableArchiveReadReceipt> {
   throwIfAborted(input.signal);
   const reader = new ArchiveByteReader(asByteChunks(input.chunks)[Symbol.asyncIterator]());
@@ -562,7 +582,7 @@ export async function readPortableArchiveFrames(input: {
   const domainSequences = new Map<string, number>();
   const order = new FrameOrder();
   let frameCount = 0;
-  const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, parsedHeader.digest);
+  const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, parsedHeader.digest, input.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy);
   try {
     while (true) {
       throwIfAborted(input.signal);

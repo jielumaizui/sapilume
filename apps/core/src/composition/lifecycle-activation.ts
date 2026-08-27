@@ -11,6 +11,7 @@ import { appendLifecycleTerminalReceipt, type LifecycleTerminalReceipt } from '.
 import { finalizePackageUpgradeActivation, finalizePackageUpgradeRollback } from './package-upgrade-activation.js';
 import { readStableLauncherStoreFile } from './stable-launcher-files.js';
 import { attestStableCoreService } from './stable-core-bootstrap.js';
+import { stableLauncherPlatformPolicyForService, type StableLauncherPlatformPolicy } from './stable-launcher-platform-policy.js';
 
 function sha256Scj1(value: unknown): string {
   const invalid = (detail: string): Error => new Error(detail);
@@ -56,6 +57,7 @@ function advancePortableRestoreToRestartVerifying(
   store: InstallationLifecycleStore,
   initial: CurrentInstallationLifecyclePayload,
   baton: InstallationLifecycleLockBaton,
+  policy: StableLauncherPlatformPolicy,
 ): CurrentInstallationLifecyclePayload {
   const phases = ['PREPARED', 'ACTIVATING', 'RESTART_VERIFYING'] as const;
   let current = initial;
@@ -67,7 +69,7 @@ function advancePortableRestoreToRestartVerifying(
     const index = phases.indexOf(operation.phasePayload.phase as (typeof phases)[number]);
     if (index === phases.length - 1) return current;
     if (index < 0) throw new Error('PORTABLE_RESTORE_ACTIVATION_PHASE_INVALID');
-    const next = phases[index + 1]!;
+    const next = policy.nextPortableRestoreActivationPhase(operation.phasePayload.phase as 'PREPARED' | 'ACTIVATING');
     current = store.compareAndSwap(current.launcherControl.storeRevision, baton, (value) => {
       const live = value.coordinatorPayload.currentOperation;
       if (
@@ -635,7 +637,12 @@ export async function attestStableCoreActivation(input: {
   }
   if (operation.kind === 'PORTABLE_RESTORE_ACTIVATION') {
     if (current.storeVersion === 1) throw new Error('PORTABLE_RESTORE_STORE_VERSION_INVALID');
-    const restoreCurrent = advancePortableRestoreToRestartVerifying(store, current, input.baton);
+    const restoreCurrent = advancePortableRestoreToRestartVerifying(
+      store,
+      current,
+      input.baton,
+      stableLauncherPlatformPolicyForService(input.service.serviceKind),
+    );
     const restoreOperation = restoreCurrent.coordinatorPayload.currentOperation;
     if (restoreOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') {
       throw new Error('PORTABLE_RESTORE_ACTIVATION_CONTEXT_INVALID');

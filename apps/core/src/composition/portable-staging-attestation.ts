@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
-import { openReadonlyDatabase } from '../adapters/sqlite/database.js';
+import { openReadonlyDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { PortableStagingValidationReceiptSchema, type ActivePair } from './installation-lifecycle-contract.js';

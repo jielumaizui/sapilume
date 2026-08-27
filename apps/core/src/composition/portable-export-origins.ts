@@ -1,9 +1,10 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, type KeyObject } from 'node:crypto';
 
 import type { PortableCognitionOriginFact } from '../modules/cognition/portable-export-contract.js';
 import type { PortableDeletionGeneration, PortableDeletionTombstone } from '../modules/data-lifecycle/portable-export-contract.js';
 import type { PortableSourceOriginFact } from '../modules/source-evidence/portable-export-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { baselinePortableArchiveCryptoPolicy, type PortableArchiveCryptoPolicy } from './portable-archive-format.js';
 
 const MAX_ORIGIN_FACTS = 65_536;
 const MAX_ORIGIN_FACT_BYTES = 64 * 1024 * 1024;
@@ -123,8 +124,7 @@ function descriptorWithoutAlias(descriptor: Omit<PortableOriginDescriptor, 'orig
   };
 }
 
-function aliasFor(key: Buffer, preimage: Buffer): string {
-  if (!Buffer.isBuffer(key) || key.length !== 32) fail('ORIGIN_INPUT_MISMATCH');
+function aliasFor(key: Buffer | KeyObject, preimage: Buffer): string {
   try {
     return createHmac('sha256', key).update(preimage).digest('base64url');
   } finally {
@@ -174,8 +174,10 @@ function assertOrdered(previous: PortableExportOriginFact | null, current: Porta
 export function freezePortableExportOrigins(input: {
   readonly originAliasKey: Buffer;
   readonly facts: Iterable<PortableExportOriginFact>;
+  readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
 }): PortableExportOrigins {
   if (!Buffer.isBuffer(input.originAliasKey) || input.originAliasKey.length !== 32) fail('ORIGIN_INPUT_MISMATCH');
+  const originAliasKey = (input.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy).protectBorrowedKey(input.originAliasKey);
   let factCount = 0;
   let factBytes = 0;
   let descriptorCount = 0;
@@ -242,7 +244,7 @@ export function freezePortableExportOrigins(input: {
   const descriptorsByAlias = new Map<string, PortableOriginDescriptor>();
   const addAlias = (lookup: Map<string, string>, lookupKey: string, descriptor: Omit<PortableOriginDescriptor, 'originAlias'>, preimage: Buffer): void => {
     if (lookup.has(lookupKey)) fail('ORIGIN_INPUT_MISMATCH');
-    const originAlias = aliasFor(input.originAliasKey, preimage);
+    const originAlias = aliasFor(originAliasKey, preimage);
     const publicDescriptor = Object.freeze({ originAlias, ...descriptor });
     const existing = descriptorsByAlias.get(originAlias);
     if (existing !== undefined) {

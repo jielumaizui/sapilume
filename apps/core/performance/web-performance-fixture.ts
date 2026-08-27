@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { openDatabase } from '../src/adapters/sqlite/database.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { appendCanonicalHiveComponent } from './hive-performance-fixture.js';
 import { buildCanonicalSourceCorpus } from './source-performance-fixture.js';

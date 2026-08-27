@@ -2,22 +2,27 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
-const requiredOutputs = [
+export const requiredOutputs = [
   'apps/claude-code-connector/dist/main.js',
   'apps/cline-connector/dist/plugin.js',
   'apps/codex-connector/dist/main.js',
   'apps/control-center/dist/index.html',
   'apps/core/dist/main.js',
+  ...(process.platform === 'win32'
+    ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js', 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js']
+    : []),
   'apps/core/dist/modules/context/worker/context-worker-entry.js',
+  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
   'apps/core/dist/development-executable/package.json',
   'apps/hermes-connector/dist/main.js',
   'apps/openclaw-connector/dist/plugin.js',
   'apps/opencode-connector/dist/plugin.js',
   'packages/agent-connector-bridge/build/Release/secure_files.node',
+  ...(process.platform === 'win32' ? ['packages/agent-connector-bridge/build/Release/windows_office_sandbox_launcher.exe'] : []),
   'packages/agent-connector-bridge/dist/core-client.js',
   'packages/contracts/dist/agent-connector-contract.js',
 ];
@@ -56,9 +61,9 @@ function repositoryInputsDigest() {
   return digestBytes(parts);
 }
 
-function outputReceipts() {
+export function outputReceipts(root = repositoryRoot) {
   return requiredOutputs.map((relativePath) => {
-    const path = join(repositoryRoot, relativePath);
+    const path = join(root, relativePath);
     const metadata = lstatSync(path);
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`BUILD_RECEIPT_OUTPUT_INVALID: ${relativePath}`);
@@ -67,50 +72,58 @@ function outputReceipts() {
   });
 }
 
-function sameOutputs(expected) {
+export function sameOutputs(expected, root = repositoryRoot) {
   if (!Array.isArray(expected) || expected.length !== requiredOutputs.length) return false;
   try {
-    return JSON.stringify(outputReceipts()) === JSON.stringify(expected);
+    return JSON.stringify(outputReceipts(root)) === JSON.stringify(expected);
   } catch {
     return false;
   }
 }
 
-const inputDigest = repositoryInputsDigest();
-if (typeof receiptPath === 'string' && existsSync(receiptPath)) {
-  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
-  if (receipt.schema === 'SAPILUME_BUILD_RECEIPT_V1' && receipt.inputDigest === inputDigest && sameOutputs(receipt.outputs)) {
-    process.stdout.write('SAPILUME_BUILD_RECEIPT_REUSED\n');
-    process.exit(0);
+export function canReuseReceipt(receipt, inputDigest, root = repositoryRoot) {
+  return receipt?.schema === 'SAPILUME_BUILD_RECEIPT_V1' && receipt.inputDigest === inputDigest && sameOutputs(receipt.outputs, root);
+}
+
+function run() {
+  const inputDigest = repositoryInputsDigest();
+  if (typeof receiptPath === 'string' && existsSync(receiptPath)) {
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    if (canReuseReceipt(receipt, inputDigest)) {
+      process.stdout.write('SAPILUME_BUILD_RECEIPT_REUSED\n');
+      return;
+    }
+  }
+
+  const pnpmEntrypoint = process.env.npm_execpath;
+  if (typeof pnpmEntrypoint !== 'string' || !isAbsolute(pnpmEntrypoint)) {
+    throw new Error('BUILD_RECEIPT_PNPM_ENTRYPOINT_MISSING');
+  }
+  for (const [executable, argumentsList] of [
+    [process.execPath, [pnpmEntrypoint, '-r', 'build']],
+    [process.execPath, [join(repositoryRoot, 'scripts', 'build-development-executable-generation.mjs')]],
+  ]) {
+    const result = spawnSync(executable, argumentsList, { cwd: repositoryRoot, env: process.env, stdio: 'inherit' });
+    if (result.error !== undefined) throw result.error;
+    if (result.status !== 0) process.exit(result.status ?? 1);
+  }
+
+  if (typeof receiptPath === 'string') {
+    if (!isAbsolute(receiptPath)) throw new Error('BUILD_RECEIPT_PATH_NOT_ABSOLUTE');
+    const parent = realpathSync(dirname(receiptPath));
+    if (!lstatSync(parent).isDirectory()) throw new Error('BUILD_RECEIPT_PARENT_INVALID');
+    const temporary = join(parent, `.sapilume-build-receipt-${randomUUID()}`);
+    writeFileSync(
+      temporary,
+      `${JSON.stringify({
+        schema: 'SAPILUME_BUILD_RECEIPT_V1',
+        inputDigest,
+        outputs: outputReceipts(),
+      })}\n`,
+      { flag: 'wx', mode: 0o600 },
+    );
+    renameSync(temporary, receiptPath);
   }
 }
 
-const pnpmEntrypoint = process.env.npm_execpath;
-if (typeof pnpmEntrypoint !== 'string' || !isAbsolute(pnpmEntrypoint)) {
-  throw new Error('BUILD_RECEIPT_PNPM_ENTRYPOINT_MISSING');
-}
-for (const [executable, argumentsList] of [
-  [process.execPath, [pnpmEntrypoint, '-r', 'build']],
-  [process.execPath, [join(repositoryRoot, 'scripts', 'build-development-executable-generation.mjs')]],
-]) {
-  const result = spawnSync(executable, argumentsList, { cwd: repositoryRoot, env: process.env, stdio: 'inherit' });
-  if (result.error !== undefined) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
-
-if (typeof receiptPath === 'string') {
-  if (!isAbsolute(receiptPath)) throw new Error('BUILD_RECEIPT_PATH_NOT_ABSOLUTE');
-  const parent = realpathSync(dirname(receiptPath));
-  if (!lstatSync(parent).isDirectory()) throw new Error('BUILD_RECEIPT_PARENT_INVALID');
-  const temporary = join(parent, `.sapilume-build-receipt-${randomUUID()}`);
-  writeFileSync(
-    temporary,
-    `${JSON.stringify({
-      schema: 'SAPILUME_BUILD_RECEIPT_V1',
-      inputDigest,
-      outputs: outputReceipts(),
-    })}\n`,
-    { flag: 'wx', mode: 0o600 },
-  );
-  renameSync(temporary, receiptPath);
-}
+if (process.argv[1] !== undefined && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) run();

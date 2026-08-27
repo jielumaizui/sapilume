@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { describe, expect, it } from 'vitest';
+import { type AgentProvider, AgentProviderRegistry } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
+import { createSupportedAgentCatalog, SUPPORTED_AGENT_CATALOG } from './agent-catalog.js';
 import { AgentTypeIdSchema, agentTypeId } from './user-control-contract.js';
-import { SUPPORTED_AGENT_CATALOG, createSupportedAgentCatalog } from './agent-catalog.js';
-import { AgentProviderRegistry, type AgentProvider } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 
 const CURRENT_SUPPORTED_AGENT_TYPES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'] as const;
 
@@ -73,7 +73,7 @@ describe('open AgentTypeId and build-time catalog', () => {
       ]),
     ).toEqual([
       ['claude-code', 'Claude Code', [['tui', 'TUI', ['2.1.231']]]],
-      ['codex', 'Codex', [['tui', 'TUI', ['0.147.0']]]],
+      ['codex', 'Codex', [['tui', 'TUI', ['0.147.0', '0.146.0']]]],
       ['openclaw', 'OpenClaw', [['im-gateway', 'IM_GATEWAY', ['2026.7.1-2']]]],
       ['hermes', 'Hermes', [['tui', 'TUI', ['0.20.0']]]],
       ['opencode', 'OpenCode', [['tui', 'TUI', ['1.18.18']]]],
@@ -92,6 +92,15 @@ describe('open AgentTypeId and build-time catalog', () => {
         .filter((entry) => entry.platform.os === os && entry.platform.environment === environment);
 
     expect(evidence('codex', 'LINUX').every((entry) => entry.evidenceGrade === 'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED')).toBe(true);
+    expect(
+      evidence('codex', 'WINDOWS').every(
+        (entry) =>
+          entry.productVersionRange.minimumInclusive === '0.146.0' &&
+          entry.productVersionRange.maximumInclusive === '0.146.0' &&
+          !entry.limitations.includes('HISTORY_VERSION_PINNED') &&
+          entry.limitations.includes('WINDOWS_REAL_VALIDATION_PENDING'),
+      ),
+    ).toBe(true);
     expect(
       catalog
         .get('codex')!

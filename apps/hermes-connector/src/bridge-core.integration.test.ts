@@ -7,6 +7,7 @@ import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-li
 import { HERMES_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/src/platform/platform-adapter.js';
 import { freePort } from '../../core/src/test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
 import { startCore, type RunningCore } from '../../core/src/composition/root.js';
 import { handleHermesBridgeRequest } from './bridge.js';
 
@@ -19,44 +20,6 @@ afterEach(async () => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-const CODEX_NOT_DETECTED = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
-const CODEX_PLUGIN_ABSENT = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
-const CLAUDE_CODE_NOT_DETECTED = {
-  probeClaudeCode: () => Promise.resolve({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-};
-const CLAUDE_CODE_HOOK_ABSENT = {
-  probeClaudeCodeHooks: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-};
-const OPENCODE_NOT_DETECTED = {
-  probeOpenCode: () => Promise.resolve({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-};
-const OPENCODE_PLUGIN_ABSENT = {
-  probeOpenCodePlugin: () => Promise.resolve({ configured: false, definitionDigest: null, error: null }),
-};
 const HERMES_DETECTED = {
   probeHermes: () =>
     Promise.resolve({
@@ -90,12 +53,7 @@ describe('Hermes bridge with the real isolated Core', () => {
       port: await freePort(),
       autoOpen: false,
       platform: new FakePlatformAdapter(dataDir, credentials),
-      codexProbe: CODEX_NOT_DETECTED,
-      codexPluginProbe: CODEX_PLUGIN_ABSENT,
-      claudeCodeProbe: CLAUDE_CODE_NOT_DETECTED,
-      claudeCodeHookProbe: CLAUDE_CODE_HOOK_ABSENT,
-      openCodeProbe: OPENCODE_NOT_DETECTED,
-      openCodePluginProbe: OPENCODE_PLUGIN_ABSENT,
+      ...ISOLATED_AGENT_PROBES,
       hermesProbe: HERMES_DETECTED,
       hermesPluginProbe: HERMES_PLUGIN_CONFIGURED,
     });

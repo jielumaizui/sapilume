@@ -24,10 +24,12 @@ const PORTABLE_TEST_FILES = Object.freeze([
   'src/composition/portable-owner-registry.test.ts',
   'src/composition/portable-owner-records.test.ts',
   'src/composition/portable-archive-format.test.ts',
+  'src/composition/portable-archive-platform-policy.test.ts',
   'src/composition/portable-archive-semantic.test.ts',
   'src/composition/portable-archive-files.test.ts',
   'src/composition/fs-target-discipline.test.ts',
   'src/composition/portable-archive-export.test.ts',
+  'src/composition/portable-archive-recovery.test.ts',
   'src/adapters/loopback-http/portable-archive-routes.test.ts',
   // C changes the native shared export owner. These existing human-readable
   // archive paths are therefore part of its regression denominator.
@@ -37,11 +39,13 @@ const PORTABLE_TEST_FILES = Object.freeze([
   'src/composition/backup-progress.test.ts',
   'src/composition/backup-restore.test.ts',
   'src/composition/global-backup-contract.test.ts',
+  'src/adapters/sqlite/database-backup-process.test.ts',
   'src/adapters/sqlite/database-backup.test.ts',
   'src/composition/root-backup-restore.test.ts',
 ]);
 
 const TOOLCHAIN_TEST_FILES = Object.freeze([
+  'scripts/p2-portable-performance.test.mjs',
   'scripts/p2-portable-prewire.test.mjs',
   'scripts/run-locked-pnpm.test.mjs',
   'scripts/node-toolchain-contract.test.mjs',

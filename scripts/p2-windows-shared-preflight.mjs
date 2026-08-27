@@ -11,15 +11,43 @@ const BRIDGE_TESTS = [
   'src/windows-desktop.test.ts',
   'src/windows-core-service.test.ts',
   'src/windows-desktop.windows-ci.integration.test.ts',
+  'src/windows-office-sandbox.windows-ci.integration.test.ts',
 ];
 
 const CORE_SMOKE_TESTS = [
+  'src/adapters/agent-connector/cli-process-runner.test.ts',
+  'src/adapters/agent-connector/windows-process-tree.test.ts',
+  'src/adapters/sqlite/database-backup.test.ts',
+  'src/adapters/sqlite/database-backup-process.test.ts',
+  'src/adapters/sqlite/database-child-process-entry-lifecycle.test.ts',
+  'src/adapters/sqlite/database-child-process-supervisor.test.ts',
+  'src/adapters/sqlite/database-checkpoint-process.test.ts',
+  'src/adapters/sqlite/database-checkpoint-process-failure.test.ts',
+  'src/adapters/sqlite/database-checkpoint-publication.test.ts',
+  'src/adapters/sqlite/database-integrity.test.ts',
   'src/adapters/sqlite/global-schema-current.test.ts',
+  'src/adapters/sqlite/windows-sqlite-backup-target.test.ts',
+  'src/adapters/sqlite/windows-sqlite-database-initialization.test.ts',
+  'src/adapters/sqlite/windows-sqlite-physical-files.test.ts',
   'src/composition/artifact-materializer.test.ts',
+  'src/composition/artifact-security-platform-policy.test.ts',
+  'src/composition/windows-artifact-copy-security.test.ts',
+  'src/composition/windows-backup-snapshot-security.test.ts',
+  'src/composition/backup-restore.test.ts',
+  'src/composition/backup-restore-baseline-golden.test.ts',
+  'src/composition/database-platform-policy.test.ts',
   'src/composition/development-executable-contract.test.ts',
   'src/composition/fs-target-discipline.test.ts',
   'src/composition/installed-artifact-attestation.test.ts',
   'src/composition/lifecycle-operation-artifact.test.ts',
+  'src/composition/core-stack-lifecycle.test.ts',
+  'src/composition/offline-restore.test.ts',
+  'src/composition/online-backup-restore.test.ts',
+  'src/composition/root-backup-restore.test.ts',
+  'src/composition/runtime-platform-policy.test.ts',
+  'src/composition/windows-core-runtime-composition.test.ts',
+  'src/composition/windows-core-runtime-retirement.test.ts',
+  'src/composition/windows-database-switch.test.ts',
   'src/composition/portable-archive-format.test.ts',
   'src/composition/portable-archive-files.test.ts',
   'src/composition/installation-lifecycle-store.test.ts',
@@ -36,7 +64,16 @@ const CORE_SMOKE_TESTS = [
 // original per-test timeout, but do not contend with the other Core files.
 const CORE_SERIAL_TESTS = ['src/composition/stable-launcher-bundle.integration.test.ts'];
 
-const PLATFORM_CLI_TESTS = ['scripts/process-platform-contract.test.mjs', 'scripts/run-locked-pnpm.test.mjs', 'scripts/install-p2-windows-agent.test.mjs'];
+const PLATFORM_CLI_TESTS = [
+  'scripts/process-platform-contract.test.mjs',
+  'scripts/run-locked-pnpm.test.mjs',
+  'scripts/install-p2-windows-agent.test.mjs',
+  'scripts/p2-windows-ci-contract.test.mjs',
+  'scripts/p2-windows-agent-installation-evidence.test.mjs',
+  'scripts/p2-windows-ci-receipt.test.mjs',
+  'scripts/p2-windows-cell-process-finalizer.test.mjs',
+  'scripts/p2-windows-cell-process-owner.windows.test.mjs',
+];
 
 function fail(message) {
   throw new Error(`P2_WINDOWS_SHARED_PREFLIGHT_FAILED: ${message}`);

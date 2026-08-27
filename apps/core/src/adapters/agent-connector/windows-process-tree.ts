@@ -1,0 +1,108 @@
+import { execFile } from 'node:child_process';
+
+const WINDOWS_PID_MAX = 0xffff_ffff;
+const WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS = 5_000;
+const WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS = 1_000;
+
+export interface WindowsTaskkillProcess {
+  kill(signal?: NodeJS.Signals | number): boolean;
+  once(event: 'close', listener: () => void): WindowsTaskkillProcess;
+  off(event: 'close', listener: () => void): WindowsTaskkillProcess;
+}
+
+export interface WindowsProcessTreeTerminationOptions {
+  readonly deadlineMs?: number | undefined;
+  readonly launchTaskkill?: ((args: readonly string[], complete: (error: Error | null) => void) => WindowsTaskkillProcess) | undefined;
+}
+
+function processIsGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+function launchTaskkill(args: readonly string[], complete: (error: Error | null) => void): WindowsTaskkillProcess {
+  return execFile('taskkill.exe', [...args], { windowsHide: true }, (error) => complete(error)) as WindowsTaskkillProcess;
+}
+
+/** The one bounded Windows process-tree termination primitive. */
+export function terminateWindowsProcessTree(pid: number, force: boolean, options: WindowsProcessTreeTerminationOptions = {}): Promise<void> {
+  if (!Number.isInteger(pid) || pid < 2 || pid > WINDOWS_PID_MAX) {
+    return Promise.reject(new Error('WINDOWS_PROCESS_TREE_PID_INVALID'));
+  }
+  const deadlineMs = options.deadlineMs ?? WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS;
+  if (!Number.isSafeInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS) {
+    return Promise.reject(new Error('WINDOWS_PROCESS_TREE_DEADLINE_INVALID'));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let taskkill: WindowsTaskkillProcess | undefined;
+    let taskkillClosed = false;
+    let taskkillResult: Error | null | undefined;
+    let deadlineFailure: Error | null = null;
+    let helperCloseDeadline: NodeJS.Timeout | undefined;
+    const helperClosed = (): void => {
+      taskkillClosed = true;
+      settleCompletedHelper();
+    };
+    const cleanup = (): void => {
+      clearTimeout(deadline);
+      if (helperCloseDeadline !== undefined) clearTimeout(helperCloseDeadline);
+      taskkill?.off('close', helperClosed);
+    };
+    const finish = (error: Error | null, failureCode = 'WINDOWS_PROCESS_TREE_TERMINATION_FAILED', allowGone = true): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error === null) {
+        resolve();
+        return;
+      }
+      if (allowGone && processIsGone(pid)) {
+        resolve();
+        return;
+      }
+      reject(new Error(failureCode, { cause: error }));
+    };
+    const settleCompletedHelper = (): void => {
+      if (!taskkillClosed) return;
+      if (deadlineFailure !== null) {
+        finish(deadlineFailure, deadlineFailure.message);
+        return;
+      }
+      if (taskkillResult !== undefined) finish(taskkillResult);
+    };
+    const deadline = setTimeout(() => {
+      let killError: unknown;
+      try {
+        taskkill?.kill('SIGKILL');
+      } catch (error) {
+        killError = error;
+      }
+      deadlineFailure =
+        killError === undefined
+          ? new Error('WINDOWS_PROCESS_TREE_TERMINATION_DEADLINE')
+          : new Error('WINDOWS_PROCESS_TREE_TERMINATION_DEADLINE', { cause: killError });
+      if (taskkillClosed) {
+        settleCompletedHelper();
+        return;
+      }
+      helperCloseDeadline = setTimeout(() => {
+        const unreaped = new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED', { cause: deadlineFailure });
+        finish(unreaped, unreaped.message, false);
+      }, WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS);
+    }, deadlineMs);
+    try {
+      taskkill = (options.launchTaskkill ?? launchTaskkill)(['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], (error) => {
+        taskkillResult = error;
+        settleCompletedHelper();
+      });
+      taskkill.once('close', helperClosed);
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}

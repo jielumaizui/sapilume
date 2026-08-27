@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
-import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
 import { canonicalJson } from '../../support/canonical-json.js';
+import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
+import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
+import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
 
 /**
  * Reads the exact TOML sections Sapilume's installer asks Codex to write.
@@ -95,6 +96,7 @@ function definitionStatus(
   pluginDir: string,
   version: string,
   expected: CodexPluginExpectation | undefined,
+  platformPolicy: CodexPlatformPolicy,
 ): {
   valid: boolean;
   mcpServerConfigured: boolean;
@@ -126,7 +128,7 @@ function definitionStatus(
       hooks: [
         {
           type: 'command',
-          command: hookCommand,
+          ...platformPolicy.pluginHookCommand(hookCommand),
           timeout,
           ...(additionalContextLimit === undefined ? {} : { additionalContextLimit }),
         },
@@ -171,6 +173,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
   constructor(
     private readonly codexHome: string = process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
     private readonly expected?: CodexPluginExpectation,
+    private readonly platformPolicy: CodexPlatformPolicy = createCodexPlatformPolicy(),
   ) {}
 
   probeCodexPlugin(): Promise<CodexPluginStatus> {
@@ -212,7 +215,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
     const definition =
       cachedVersion === null
         ? { valid: false, mcpServerConfigured: false, digest: null, error: null }
-        : definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected);
+        : definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy);
 
     const pluginRegistered = pluginSection !== null;
     const cachePresent = cache.present;
