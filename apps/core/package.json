@@ -92,7 +92,7 @@
     "@sapilume/contracts": "workspace:*",
     "better-sqlite3": "13.0.3",
     "fast-xml-parser": "5.10.1",
-    "fastify": "^5.6.2",
+    "fastify": "^5.12.1",
     "jszip": "3.10.1",
     "linkedom": "0.18.13",
     "pdfjs-dist": "6.2.108",
