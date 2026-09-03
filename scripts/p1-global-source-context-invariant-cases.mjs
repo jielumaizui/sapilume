@@ -191,7 +191,11 @@ test('Office invariants follow the platform composition owner and preserve bound
     ].join('\n'),
     'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts': [
       "await writeFile(paths.inputPath, originalBytes, { flag: 'wx' });",
-      'Promise.all([rm(paths.inputPath, { force: true }), rm(paths.outputPath, { force: true }), rm(paths.locatorPath, { force: true })]);',
+      'Promise.all([',
+      '  rm(paths.inputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS),',
+      '  rm(paths.outputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS),',
+      '  rm(paths.locatorPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS),',
+      ']);',
       'const launch = windowsOfficeWorkerLaunch({',
       'launcherPath: this.options.sandbox.launcherPath,',
       'profileName: this.artifactOwner.active!.profileName,',
@@ -255,6 +259,14 @@ test('Office invariants follow the platform composition owner and preserve bound
   files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
     'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
   ].replace('readFile(paths.outputPath)', 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)');
+  files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
+  ].replace('rm(paths.inputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS)', 'rm(paths.inputPath, { force: true })');
+  assert.equal(office().boundedStaging, false);
+
+  files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
+  ].replace('rm(paths.inputPath, { force: true })', 'rm(paths.inputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS)');
   files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] += "\nif (process.platform === 'win32') throw new Error('second owner');";
   assert.equal(office().workerCapabilityStructure, false);
 

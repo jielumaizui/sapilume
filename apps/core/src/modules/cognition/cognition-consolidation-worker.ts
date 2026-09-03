@@ -23,51 +23,53 @@ export function scheduleConsolidationCuts(
   subjectKey: string,
   nowMs: number,
 ): readonly string[] {
-  return dependencies.repository.planConsolidationCuts({ episodeId, subjectKey }).map((plan) => {
-    const digestHex = createHash('sha256').update(JSON.stringify(plan), 'utf8').digest('hex');
-    const operationId = randomUUID();
-    const triggerId = randomUUID();
-    dependencies.repository.insertTrigger({
-      triggerId,
-      kind: 'AUTOMATIC_WINDOW',
-      sourceRevisionId: null,
-      observedDeletionGeneration: 0,
-      processorVersion: 'global-cognition-consolidation-v1',
-      priority: COGNITION_CONSOLIDATION_PRIORITY,
-      createdAtMs: nowMs,
-      requestIdFingerprint: digestHex,
-      subjectKey,
-    });
-    dependencies.repository.insertOperation({
-      operationId,
-      operationKind: 'CONSOLIDATION',
-      triggerId,
-      state: 'received',
-      inputDigest: `sha256:${digestHex}`,
-      permissionSnapshot: null,
-      interpretationRounds: 0,
-      retryCount: 0,
-      nextRunAtMs: nowMs,
-      waitingDeadlineMs: null,
-      lastErrorCode: null,
-      claimToken: null,
-      claimedAtMs: null,
-      leaseUntilMs: null,
-      resultRevisionId: null,
-      failureCode: null,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-      terminalAtMs: null,
-    });
-    dependencies.repository.insertConsolidationCut({
-      ...plan,
-      cutId: randomUUID(),
-      operationId,
-      cutDigest: `sha256:${digestHex}`,
-      createdAtMs: nowMs,
-    });
-    return operationId;
-  });
+  return dependencies.repository.transact(() =>
+    dependencies.repository.planConsolidationCuts({ episodeId, subjectKey }).map((plan) => {
+      const digestHex = createHash('sha256').update(JSON.stringify(plan), 'utf8').digest('hex');
+      const operationId = randomUUID();
+      const triggerId = randomUUID();
+      dependencies.repository.insertTrigger({
+        triggerId,
+        kind: 'AUTOMATIC_WINDOW',
+        sourceRevisionId: null,
+        observedDeletionGeneration: 0,
+        processorVersion: 'global-cognition-consolidation-v1',
+        priority: COGNITION_CONSOLIDATION_PRIORITY,
+        createdAtMs: nowMs,
+        requestIdFingerprint: digestHex,
+        subjectKey,
+      });
+      dependencies.repository.insertOperation({
+        operationId,
+        operationKind: 'CONSOLIDATION',
+        triggerId,
+        state: 'received',
+        inputDigest: `sha256:${digestHex}`,
+        permissionSnapshot: null,
+        interpretationRounds: 0,
+        retryCount: 0,
+        nextRunAtMs: nowMs,
+        waitingDeadlineMs: null,
+        lastErrorCode: null,
+        claimToken: null,
+        claimedAtMs: null,
+        leaseUntilMs: null,
+        resultRevisionId: null,
+        failureCode: null,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+        terminalAtMs: null,
+      });
+      dependencies.repository.insertConsolidationCut({
+        ...plan,
+        cutId: randomUUID(),
+        operationId,
+        cutDigest: `sha256:${digestHex}`,
+        createdAtMs: nowMs,
+      });
+      return operationId;
+    }),
+  );
 }
 
 /** Drives immutable consolidation cuts through the existing Cognition owner. */

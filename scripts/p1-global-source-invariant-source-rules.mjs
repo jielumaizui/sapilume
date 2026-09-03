@@ -33,6 +33,14 @@ export function analyzePerformanceAndOfficeRules(sources) {
       String.raw`rm\(paths\.locatorPath, \{ force: true \}\)\]\)`,
     ].join(''),
   );
+  const concurrentWindowsStagingCleanup = new RegExp(
+    [
+      String.raw`Promise\.all\(\[\s*`,
+      String.raw`rm\(paths\.inputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS\),\s*`,
+      String.raw`rm\(paths\.outputPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS\),\s*`,
+      String.raw`rm\(paths\.locatorPath, WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS\),?\s*\]\)`,
+    ].join(''),
+  );
   const baselineCascadeConfirmBudget = new RegExp(
     [
       String.raw`BASELINE_SOURCE_PERFORMANCE_BUDGETS[\s\S]{0,1600}cascadeConfirm:\s*\{\s*`,
@@ -202,7 +210,7 @@ export function analyzePerformanceAndOfficeRules(sources) {
         /lines\.length > OFFICE_LOCATOR_MAX_COUNT/.test(officePool) &&
         !/readUtf8RegularFileNoFollow|process\.platform/.test(officePool) &&
         /flag: 'wx'/.test(officeWindowsPool) &&
-        concurrentStagingCleanup.test(officeWindowsPool) &&
+        concurrentWindowsStagingCleanup.test(officeWindowsPool) &&
         /readUtf8RegularFileNoFollow\(paths\.outputPath, OFFICE_CANONICAL_MAX_BYTES\)/.test(officeWindowsPool) &&
         /readUtf8RegularFileNoFollow\(paths\.locatorPath, OFFICE_LOCATOR_MAX_BYTES\)/.test(officeWindowsPool) &&
         /OFFICE_LOCATOR_MAX_BYTES = 64 \* 1024 \* 1024/.test(officeProtocol) &&

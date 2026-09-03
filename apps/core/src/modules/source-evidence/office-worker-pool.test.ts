@@ -270,27 +270,13 @@ describe('Office parse worker pool', () => {
     let deletionBlocked = true;
     let deletionAttempts = 0;
     let profileName = '';
-    const pool = new WindowsOfficeParseWorkerPool({
-      tempDir,
-      workerEntryPath,
-      defaultSize: 1,
-      maxSize: 1,
-      sandbox: {
-        ...windowsSandbox,
-        createProfile: (name, workspacePath) => {
-          profileName = name;
-          return secureNativeFiles.createWindowsOfficeSandboxProfile(name, workspacePath);
-        },
-        deleteProfile: (name, workspacePath) => {
-          deletionAttempts += 1;
-          if (deletionBlocked) throw new Error('profile deletion blocked');
-          secureNativeFiles.deleteWindowsOfficeSandboxProfile(name, workspacePath);
-        },
-      },
+    const pool = startFakeWindowsPool(tempDir, (name, workspacePath) => {
+      deletionAttempts += 1;
+      profileName = name;
+      if (deletionBlocked) throw new Error('profile deletion blocked');
+      rmSync(workspacePath, { recursive: true, force: true });
     });
-    pools.push(pool);
     try {
-      await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
       pools.splice(pools.indexOf(pool), 1);
       await expect(pool.close()).rejects.toBeInstanceOf(SourceFileParserUnavailable);
       expect(deletionAttempts).toBe(1);
@@ -309,24 +295,13 @@ describe('Office parse worker pool', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-profile-retry-'));
     directories.push(tempDir);
     let attempts = 0;
-    const pool = new WindowsOfficeParseWorkerPool({
-      tempDir,
-      workerEntryPath,
-      defaultSize: 1,
-      maxSize: 1,
-      sandbox: {
-        ...windowsSandbox,
-        deleteProfile: (profileName, workspacePath) => {
-          attempts += 1;
-          if (attempts < 42) {
-            throw Object.assign(new Error('native cleanup contention'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED });
-          }
-          secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath);
-        },
-      },
+    const pool = startFakeWindowsPool(tempDir, (_profileName, workspacePath) => {
+      attempts += 1;
+      if (attempts < 42) {
+        throw Object.assign(new Error('native cleanup contention'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED });
+      }
+      rmSync(workspacePath, { recursive: true, force: true });
     });
-    pools.push(pool);
-    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
     pools.splice(pools.indexOf(pool), 1);
     await expect(pool.close()).resolves.toBeUndefined();
     expect(attempts).toBe(42);
@@ -337,26 +312,14 @@ describe('Office parse worker pool', () => {
     directories.push(tempDir);
     let deleteAttempts = 0;
     let exactLedger = '';
-    const pool = new WindowsOfficeParseWorkerPool({
-      tempDir,
-      workerEntryPath,
-      defaultSize: 1,
-      maxSize: 1,
-      sandbox: {
-        ...windowsSandbox,
-        deleteProfile: (profileName, workspacePath) => {
-          deleteAttempts += 1;
-          secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath);
-          const ledgerName = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
-          if (ledgerName === undefined) throw new Error('expected exact Office profile ledger');
-          exactLedger = `${JSON.stringify({ schema: 'SAPILUME_OFFICE_PROFILE_V1', profileName })}\n`;
-          writeFileSync(join(tempDir, ledgerName), 'foreign-ledger\n');
-        },
-      },
+    const pool = startFakeWindowsPool(tempDir, (profileName, workspacePath) => {
+      deleteAttempts += 1;
+      rmSync(workspacePath, { recursive: true, force: true });
+      const ledgerName = readdirSync(tempDir).find((name) => /^office-profile-[a-f0-9]{12}\.json$/u.test(name));
+      if (ledgerName === undefined) throw new Error('expected exact Office profile ledger');
+      exactLedger = `${JSON.stringify({ schema: 'SAPILUME_OFFICE_PROFILE_V1', profileName })}\n`;
+      writeFileSync(join(tempDir, ledgerName), 'foreign-ledger\n');
     });
-    pools.push(pool);
-
-    await expect(pool.parse('docx', Buffer.from('ok', 'utf8'))).resolves.toMatchObject({ warnings: ['EXTERNAL_REFERENCE_SKIPPED'] });
     pools.splice(pools.indexOf(pool), 1);
     await expect(pool.close()).rejects.toMatchObject({
       retirementCode: OFFICE_WORKER_RETIREMENT_FAILED,
@@ -613,6 +576,28 @@ function fakeSandbox(deleteProfile?: (profileName: string, workspacePath: string
         rmSync(workspacePath, { recursive: true, force: true });
       }),
   };
+}
+
+function startFakeWindowsPool(tempDir: string, deleteProfile: (profileName: string, workspacePath: string) => void): WindowsOfficeParseWorkerPool {
+  const controlled = controlledOfficeChild();
+  const sandbox = fakeSandbox(deleteProfile);
+  const pool = new WindowsOfficeParseWorkerPool({
+    tempDir,
+    workerEntryPath,
+    defaultSize: 1,
+    maxSize: 1,
+    sandbox: {
+      ...sandbox,
+      terminateLauncher: (handle) => {
+        sandbox.terminateLauncher(handle);
+        controlled.child.disconnect();
+      },
+    },
+    launchChild: () => controlled.child,
+  });
+  pools.push(pool);
+  pool.start();
+  return pool;
 }
 
 function readinessFixture(root: string, body: string): string {

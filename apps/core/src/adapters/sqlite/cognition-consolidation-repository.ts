@@ -27,7 +27,7 @@ interface CandidateHead {
   readonly revisionId: string;
   readonly cognitionId: string;
   readonly allowedInfluence: readonly string[];
-  readonly evidenceSpanRefs: readonly {
+  readonly evidenceSpanRefs: {
     evidenceSpanId: string;
     sourceRevisionId: string;
     sourceId: string;
@@ -40,6 +40,7 @@ export class CognitionConsolidationRepository {
 
   planCuts(episodeId: string, subjectKey: string): readonly CognitionConsolidationCutPlan[] {
     const heads = this.candidateHeads(episodeId, subjectKey);
+    const deniedAgents = this.deniedAgentsByCognition(heads.map((head) => head.cognitionId));
     const chunks: CandidateHead[][] = [];
     let chunk: CandidateHead[] = [];
     let spanIds = new Set<string>();
@@ -59,8 +60,7 @@ export class CognitionConsolidationRepository {
     const plans = chunks.flatMap((items) => {
       const influence = this.intersectInfluence(items);
       if (influence.length === 0) return [];
-      const cognitionIds = items.map((item) => item.cognitionId);
-      const deniedAgentIds = this.deniedAgentsForCognitions(cognitionIds);
+      const deniedAgentIds = [...new Set(items.flatMap((item) => deniedAgents.get(item.cognitionId) ?? []))].sort();
       if (deniedAgentIds.length > COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS) return [];
       return [
         {
@@ -169,59 +169,63 @@ export class CognitionConsolidationRepository {
   }
 
   private candidateHeads(episodeId: string, subjectKey: string): CandidateHead[] {
-    return this.db
-      .all<{
-        revision_id: string;
-        cognition_id: string;
-        allowed_influence_json: string;
-      }>(
-        `SELECT DISTINCT cognition.current_revision_id AS revision_id,
-              cognition.cognition_id, revision.allowed_influence_json
+    const rows = this.db.all<{
+      revision_id: string;
+      cognition_id: string;
+      allowed_influence_json: string;
+      evidence_span_id: string;
+      source_revision_id: string;
+      source_id: string;
+      evidence_ordinal: number;
+    }>(
+      `SELECT DISTINCT cognition.current_revision_id AS revision_id,
+              cognition.cognition_id, revision.allowed_influence_json,
+              link.evidence_span_id, link.source_revision_id, source.source_id,
+              link.ordinal AS evidence_ordinal
        FROM cg_coverage_segments AS segment
        JOIN cg_proposals AS proposal ON proposal.operation_id = segment.operation_id
        JOIN cg_cognitions AS cognition ON cognition.cognition_id = proposal.cognition_id
        JOIN cg_revisions AS revision
          ON revision.cognitive_revision_id = cognition.current_revision_id
+       JOIN cg_revision_evidence AS link
+         ON link.cognitive_revision_id = revision.cognitive_revision_id
+        AND link.link_role = 'BASIS'
+       JOIN se_source_revisions AS source
+         ON source.source_revision_id = link.source_revision_id
        WHERE segment.episode_id = ? AND segment.subject_key = ?
          AND proposal.disposition = 'COMMITTED'
          AND cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
-       ORDER BY cognition.current_revision_id`,
-        episodeId,
-        subjectKey,
-      )
-      .map((row) => {
+       ORDER BY cognition.current_revision_id, link.ordinal, link.evidence_span_id`,
+      episodeId,
+      subjectKey,
+    );
+    const heads = new Map<string, CandidateHead>();
+    for (const row of rows) {
+      const existing = heads.get(row.revision_id);
+      if (existing !== undefined) {
+        existing.evidenceSpanRefs.push({
+          evidenceSpanId: row.evidence_span_id,
+          sourceRevisionId: row.source_revision_id,
+          sourceId: row.source_id,
+        });
+      } else {
         const influence = z.array(AllowedInfluenceSchema).safeParse(JSON.parse(row.allowed_influence_json));
         if (!influence.success) throw new CognitionStateCorrupt();
-        return {
+        heads.set(row.revision_id, {
           revisionId: row.revision_id,
           cognitionId: row.cognition_id,
           allowedInfluence: influence.data,
-          evidenceSpanRefs: this.evidenceRefs(row.revision_id),
-        };
-      })
-      .filter((head) => head.evidenceSpanRefs.length > 0);
-  }
-
-  private evidenceRefs(revisionId: string): CandidateHead['evidenceSpanRefs'] {
-    return this.db
-      .all<{
-        evidence_span_id: string;
-        source_revision_id: string;
-        source_id: string;
-      }>(
-        `SELECT link.evidence_span_id, link.source_revision_id, source.source_id
-       FROM cg_revision_evidence AS link
-       JOIN se_source_revisions AS source
-         ON source.source_revision_id = link.source_revision_id
-       WHERE link.cognitive_revision_id = ? AND link.link_role = 'BASIS'
-       ORDER BY link.ordinal, link.evidence_span_id`,
-        revisionId,
-      )
-      .map((row) => ({
-        evidenceSpanId: row.evidence_span_id,
-        sourceRevisionId: row.source_revision_id,
-        sourceId: row.source_id,
-      }));
+          evidenceSpanRefs: [
+            {
+              evidenceSpanId: row.evidence_span_id,
+              sourceRevisionId: row.source_revision_id,
+              sourceId: row.source_id,
+            },
+          ],
+        });
+      }
+    }
+    return [...heads.values()];
   }
 
   private intersectInfluence(items: readonly CandidateHead[]): readonly ('RETRIEVAL' | 'EXPRESSION' | 'REASONING' | 'PLANNING' | 'EVOLUTION_INPUT')[] {
@@ -244,16 +248,21 @@ export class CognitionConsolidationRepository {
     return [...byId.values()];
   }
 
-  private deniedAgentsForCognitions(cognitionIds: readonly string[]): readonly string[] {
-    if (cognitionIds.length === 0) return [];
+  private deniedAgentsByCognition(cognitionIds: readonly string[]): ReadonlyMap<string, readonly string[]> {
+    if (cognitionIds.length === 0) return new Map();
     const placeholders = cognitionIds.map(() => '?').join(', ');
-    return this.db
-      .all<{ agent_registration_id: string }>(
-        `SELECT DISTINCT agent_registration_id FROM cg_delivery_exceptions
+    const rows = this.db.all<{ cognition_id: string; agent_registration_id: string }>(
+      `SELECT DISTINCT cognition_id, agent_registration_id FROM cg_delivery_exceptions
        WHERE cognition_id IN (${placeholders}) AND decision = 'DENY'
-       ORDER BY agent_registration_id`,
-        ...cognitionIds,
-      )
-      .map((row) => row.agent_registration_id);
+       ORDER BY cognition_id, agent_registration_id`,
+      ...cognitionIds,
+    );
+    const agents = new Map<string, string[]>();
+    for (const row of rows) {
+      const existing = agents.get(row.cognition_id);
+      if (existing === undefined) agents.set(row.cognition_id, [row.agent_registration_id]);
+      else existing.push(row.agent_registration_id);
+    }
+    return agents;
   }
 }

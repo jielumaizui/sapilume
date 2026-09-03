@@ -283,9 +283,11 @@ describe('human-readable export routes', () => {
 
   it('cancels an in-flight export and publishes nothing', async () => {
     const { core, readHeaders, commandHeaders, destinationRoot, seedCognition } = await fixture();
-    for (let index = 0; index < 3_000; index += 1) {
-      seedCognition(`cognition-${index}`, `cancel fixture statement ${index} ${'x'.repeat(128)}`);
-    }
+    core.stack.db.transaction(() => {
+      for (let index = 0; index < 3_000; index += 1) {
+        seedCognition(`cognition-${index}`, `cancel fixture statement ${index} ${'x'.repeat(128)}`);
+      }
+    });
     const preview = await postJson(core, commandHeaders, '/api/v1/exports/preview', {
       requestId: 'request-cancel',
       includeEvidence: false,

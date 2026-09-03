@@ -398,6 +398,21 @@ function operationState(database: SqliteDatabase, operationId: string) {
 }
 
 describe('P2-03B Cognition consolidation owner', () => {
+  it('atomically persists an episode schedule', async () => {
+    const harness = await setup();
+    harness.database.exec(`CREATE TRIGGER reject_consolidation_cut
+      BEFORE INSERT ON cg_consolidation_cuts
+      BEGIN
+        SELECT RAISE(ABORT, 'TEST_REJECT_CONSOLIDATION_CUT');
+      END`);
+
+    expect(harness.schedule).toThrow('TEST_REJECT_CONSOLIDATION_CUT');
+    expect(harness.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_operations WHERE operation_kind='CONSOLIDATION'`)?.count).toBe(0);
+    expect(
+      harness.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_triggers WHERE processor_version='global-cognition-consolidation-v1'`)?.count,
+    ).toBe(0);
+  });
+
   it('freezes a bounded cut and records a strict zero-candidate NO_CHANGE through the owner lane', async () => {
     const harness = await setup();
     const [operationId] = harness.schedule();
