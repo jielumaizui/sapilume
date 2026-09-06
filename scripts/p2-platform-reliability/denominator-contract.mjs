@@ -277,7 +277,7 @@ export function checkPlatformDenominatorContract(context) {
     "['test:p2-restore']",
     "['test:p2-package']",
     "['test:p2-diagnostics']",
-    "['check:p2-standing', '--', '--blueprint-root', blueprintRoot]",
+    "['check:p2-standing', '--blueprint-root', blueprintRoot]",
     "['check:p1-global-invariants']",
     "['check:p2-platform-reliability']",
   ]) {

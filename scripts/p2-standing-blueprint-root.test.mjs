@@ -36,6 +36,7 @@ test('requires one explicit absolute blueprint root and no implicit environment 
   assert.throws(() => requireBlueprintRootArgument(['--blueprint-root', 'relative']), /P2_STANDING_BLUEPRINT_ROOT_REQUIRED/u);
   assert.throws(() => parseStandingArguments(['--run-tests', '--run-tests', '--blueprint-root', resolve('x')]), /duplicate --run-tests/u);
   const root = resolve('explicit-blueprint');
+  assert.throws(() => parseStandingArguments(['--run-tests', '--', '--blueprint-root', root]), /P2_STANDING_BLUEPRINT_ROOT_REQUIRED/u);
   assert.deepEqual(parseStandingArguments(['--run-tests', '--blueprint-root', root]), { blueprintRoot: root, runTests: true });
 });
 
@@ -88,7 +89,7 @@ test('kills removal of the explicit blueprint root from the formal denominator',
         read(path) {
           const source = baseline.read(path);
           return path === 'scripts/p2-06-local-gate.mjs'
-            ? source.replace("  ['check:p2-standing', '--', '--blueprint-root', blueprintRoot],", "  ['check:p2-standing'],")
+            ? source.replace("  ['check:p2-standing', '--blueprint-root', blueprintRoot],", "  ['check:p2-standing'],")
             : source;
         },
       }),

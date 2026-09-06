@@ -56,7 +56,7 @@
 - `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
 - `pnpm build` / `pnpm typecheck`：递归构建四个 package（contracts → codex-connector/core → control-center）与 strict 类型检查。
 - `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
-- `pnpm check:p2-standing -- --blueprint-root <absolute-path>`：先核验显式蓝图 Git 根并输出 root identity receipt，再直接比较产品 Git HEAD、活动 migration、Connector 常量与蓝图 manifest，并校验产品/蓝图当前入口投影及历史时点失效标记；`0011` 或 `P2_01C_WORKTREE_PAUSED` 回归必须失败。
+- `pnpm check:p2-standing --blueprint-root <absolute-path>`：先核验显式蓝图 Git 根并输出 root identity receipt，再直接比较产品 Git HEAD、活动 migration、Connector 常量与蓝图 manifest，并校验产品/蓝图当前入口投影及历史时点失效标记；`0011` 或 `P2_01C_WORKTREE_PAUSED` 回归必须失败。
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
 - `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导、语言/地址/重启、Agents、global Sources/Workshop/Hive、文件组织/update/delete、Cognition/Context、备份、安全、a11y、layout/zoom），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。

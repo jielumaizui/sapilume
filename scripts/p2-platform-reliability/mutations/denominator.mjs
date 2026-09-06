@@ -169,7 +169,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'standing gate drops its explicit blueprint root',
       'scripts/p2-06-local-gate.mjs',
-      "  ['check:p2-standing', '--', '--blueprint-root', blueprintRoot],\n",
+      "  ['check:p2-standing', '--blueprint-root', blueprintRoot],\n",
       "  ['check:p2-standing'],\n",
     ],
   },
