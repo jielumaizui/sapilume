@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import ts from 'typescript';
 
 const moduleExtensions = new Set(['.cjs', '.css', '.html', '.js', '.json', '.mjs']);
 
@@ -69,7 +70,48 @@ function workspaceReference(specifier, packages) {
   return resolve(descriptor.root, target);
 }
 
-function referencedSpecifiers(path, bytes) {
+function javascriptReferencedSpecifiers(root, path, text) {
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  if (source.parseDiagnostics.length > 0) {
+    throw new Error(`BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID: ${repoRelative(root, path)}: TS${source.parseDiagnostics[0].code}`);
+  }
+  const references = [];
+  const literal = (node) => (ts.isStringLiteralLike(node) ? node.text : null);
+  const importMetaUrl = (node) =>
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'url' &&
+    ts.isMetaProperty(node.expression) &&
+    node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
+    node.expression.name.text === 'meta';
+  const visit = (node) => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
+      const specifier = literal(node.moduleSpecifier);
+      if (specifier !== null) references.push(specifier);
+    } else if (ts.isCallExpression(node)) {
+      const dynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length >= 1;
+      const requireCall = ts.isIdentifier(node.expression) && node.expression.text === 'require' && node.arguments.length === 1;
+      if (dynamicImport || requireCall) {
+        const specifier = literal(node.arguments[0]);
+        if (specifier !== null) references.push(specifier);
+      }
+    } else if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'URL' &&
+      node.arguments !== undefined &&
+      node.arguments.length >= 2 &&
+      importMetaUrl(node.arguments[1])
+    ) {
+      const specifier = literal(node.arguments[0]);
+      if (specifier !== null) references.push(specifier);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return references;
+}
+
+function referencedSpecifiers(root, path, bytes) {
   const text = bytes.toString('utf8');
   const extension = extname(path);
   const references = [];
@@ -79,11 +121,7 @@ function referencedSpecifiers(path, bytes) {
     }
   };
   if (extension === '.html') collect(/\b(?:href|src)\s*=\s*["']([^"']+)["']/gu);
-  if (['.js', '.mjs', '.cjs'].includes(extension)) {
-    collect(/\b(?:import|export)\s+(?:[^"']*?\sfrom\s*)?["']([^"']+)["']/gu);
-    collect(/\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/gu);
-    collect(/\bnew\s+URL\s*\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url\s*\)/gu);
-  }
+  if (['.js', '.mjs', '.cjs'].includes(extension)) return javascriptReferencedSpecifiers(root, path, text);
   if (extension === '.css') {
     collect(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?/gu);
     collect(/url\(\s*["']?([^"')]+)["']?\s*\)/gu);
@@ -122,7 +160,7 @@ function graphClosure(root, product, packages) {
     files.push(descriptor);
     if (!moduleExtensions.has(extname(path))) continue;
     const bytes = readFileSync(path);
-    for (const reference of referencedSpecifiers(path, bytes)) {
+    for (const reference of referencedSpecifiers(root, path, bytes)) {
       const dependency = resolveReference(root, path, reference, product.webRoot === undefined ? null : resolve(root, product.webRoot), packages);
       if (dependency !== null) pending.push(dependency);
     }

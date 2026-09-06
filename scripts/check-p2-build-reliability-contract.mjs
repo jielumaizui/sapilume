@@ -7,6 +7,7 @@ export function checkP2BuildReliabilityContract(root, fail) {
     if (!source.includes(text)) fail(detail);
   };
   const receipt = read('scripts/build-with-receipt.mjs');
+  const closure = read('scripts/build-output-closure.mjs');
   const receiptTest = read('scripts/build-with-receipt.test.mjs');
   const generation = read('scripts/build-development-executable-generation.mjs');
   const generationTest = read('scripts/build-development-executable-generation.test.mjs');
@@ -17,8 +18,16 @@ export function checkP2BuildReliabilityContract(root, fail) {
   requireText(receipt, 'relative(repositoryRoot, real)', 'build receipt containment is not platform-native');
   requireText(
     receipt,
-    "'apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'",
+    [
+      "  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),",
+      "  'apps/core/dist/development-executable/package.json',",
+    ].join('\n'),
     'build receipt can reuse a missing or drifted canonical Office worker',
+  );
+  requireText(
+    receipt,
+    ["      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),", '    ],'].join('\n'),
+    'build receipt graph omits the canonical Office worker',
   );
   requireText(
     receiptTest,
@@ -27,6 +36,29 @@ export function checkP2BuildReliabilityContract(root, fail) {
   );
   requireText(receiptTest, 'rmSync(protectedPath)', 'build receipt lacks missing-output reuse evidence');
   requireText(receiptTest, "writeFileSync(protectedPath, 'tampered\\n')", 'build receipt lacks drifted-output reuse evidence');
+  requireText(closure, "import ts from 'typescript';", 'build output closure lacks its syntax parser owner');
+  requireText(
+    closure,
+    'const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);',
+    'build output closure does not parse generated JavaScript syntax',
+  );
+  requireText(closure, 'ts.isImportDeclaration(node) || ts.isExportDeclaration(node)', 'build output closure omits static import or re-export dependencies');
+  requireText(closure, 'node.expression.kind === ts.SyntaxKind.ImportKeyword', 'build output closure omits literal dynamic imports');
+  requireText(closure, "node.expression.text === 'require'", 'build output closure omits literal CommonJS dependencies');
+  requireText(closure, "node.expression.text === 'URL'", 'build output closure omits import-meta URL assets');
+  requireText(closure, 'BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID', 'build output closure does not fail closed on invalid generated JavaScript');
+  if (closure.includes('collect(/\\b(?:import|export)')) fail('build output closure retains the comment-blind JavaScript regex owner');
+  requireText(
+    receiptTest,
+    "test('build output closure parses executable JavaScript syntax without treating comments or strings as dependencies'",
+    'build output closure lacks executable syntax and non-runtime text evidence',
+  );
+  requireText(receiptTest, "import{ui}from'./ui-dependency.js'", 'build receipt does not bind Vite-style minified static imports');
+  requireText(
+    receiptTest,
+    "test('build output closure rejects syntactically invalid JavaScript'",
+    'build output closure lacks invalid-generated-JavaScript evidence',
+  );
   requireText(packageSource, 'scripts/build-with-receipt.test.mjs', 'build receipt Office-worker adverse test is not gated');
   if (receipt.includes('startsWith(`${repositoryRoot}/`)')) fail('build receipt retains a POSIX-only separator check');
   if (generation.includes('metadata.nlink !== 1n')) fail('development executable rejects pnpm hard-linked source artifacts');

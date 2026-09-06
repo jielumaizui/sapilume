@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { outputClosureManifest } from './build-output-closure.mjs';
 import { canReuseReceipt, outputReceipts, requiredOutputs } from './build-with-receipt.mjs';
 
 test('build receipt refuses reuse when a required platform output is missing or changed', () => {
@@ -51,8 +52,8 @@ test('build receipt binds UI chunks, Core dependencies and the complete executab
     }
     const uiChunk = join(root, 'apps/control-center/dist/assets/ui.js');
     mkdirSync(dirname(uiChunk), { recursive: true });
-    writeFileSync(uiChunk, "import './ui-dependency.js';\n");
-    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'export const ui = true;\n');
+    writeFileSync(uiChunk, "import{ui}from'./ui-dependency.js';export{ui};\n");
+    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'export const ui=true;\n');
     writeFileSync(join(root, 'apps/control-center/dist/index.html'), '<script type="module" src="/assets/ui.js"></script>\n');
     writeFileSync(join(root, 'apps/core/dist/main.js'), "import './core-dependency.js';\n");
     writeFileSync(join(root, 'apps/core/dist/core-dependency.js'), 'export const core = true;\n');
@@ -66,11 +67,11 @@ test('build receipt binds UI chunks, Core dependencies and the complete executab
     };
     assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
 
-    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'tampered UI dependency\n');
+    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'export const ui=false;\n');
     assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
-    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'export const ui = true;\n');
+    writeFileSync(join(dirname(uiChunk), 'ui-dependency.js'), 'export const ui=true;\n');
 
-    writeFileSync(join(root, 'apps/core/dist/core-dependency.js'), 'tampered Core dependency\n');
+    writeFileSync(join(root, 'apps/core/dist/core-dependency.js'), 'export const core=false;\n');
     assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
     writeFileSync(join(root, 'apps/core/dist/core-dependency.js'), 'export const core = true;\n');
 
@@ -80,6 +81,65 @@ test('build receipt binds UI chunks, Core dependencies and the complete executab
 
     writeFileSync(unrelated, 'unrelated-v2\n');
     assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('build output closure parses executable JavaScript syntax without treating comments or strings as dependencies', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-build-js-closure-'));
+  try {
+    const entry = join(root, 'dist/main.mjs');
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(
+      entry,
+      [
+        "/** @type {import('./Expression.js').default} */",
+        'const generated = \'await import("./generated-only.js")\';',
+        "import{createRequire}from'node:module';",
+        "import{value}from'./dependency.js';",
+        "export{exported}from'./exported.js';",
+        "const require=createRequire(import.meta.url);require('./required.cjs');",
+        "const asset=new URL('./asset.json',import.meta.url);",
+        "await import('./dynamic.js');",
+        'export default [generated,value,asset];',
+      ].join('\n'),
+    );
+    for (const [name, content] of [
+      ['dependency.js', 'export const value=true;\n'],
+      ['exported.js', 'export const exported=true;\n'],
+      ['required.cjs', 'module.exports=true;\n'],
+      ['asset.json', '{"asset":true}\n'],
+      ['dynamic.js', 'export default true;\n'],
+    ]) {
+      writeFileSync(join(root, 'dist', name), content);
+    }
+
+    const [receipt] = outputClosureManifest(root, [{ product: 'syntax-aware-js', kind: 'GRAPH', entries: ['dist/main.mjs'] }]);
+    assert.deepEqual(
+      receipt.files.map(({ path }) => path),
+      ['dist/asset.json', 'dist/dependency.js', 'dist/dynamic.js', 'dist/exported.js', 'dist/main.mjs', 'dist/required.cjs'],
+    );
+    rmSync(join(root, 'dist/dynamic.js'));
+    assert.throws(
+      () => outputClosureManifest(root, [{ product: 'syntax-aware-js', kind: 'GRAPH', entries: ['dist/main.mjs'] }]),
+      /BUILD_RECEIPT_OUTPUT_DEPENDENCY_MISSING: dist\/main\.mjs -> \.\/dynamic\.js/u,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('build output closure rejects syntactically invalid JavaScript', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-build-invalid-js-'));
+  try {
+    const entry = join(root, 'dist/main.js');
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, 'import {\n');
+    assert.throws(
+      () => outputClosureManifest(root, [{ product: 'invalid-js', kind: 'GRAPH', entries: ['dist/main.js'] }]),
+      /BUILD_RECEIPT_OUTPUT_SYNTAX_INVALID: dist\/main\.js: TS\d+/u,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

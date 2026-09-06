@@ -7,6 +7,8 @@ import { isWindowsProcessStartupFailure, runWithWindowsProcessStartupRecovery } 
 import { PLATFORM_RELIABILITY_MUTATIONS } from './p2-platform-reliability/mutation-manifest.mjs';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
+const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts', 'tests']);
+const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);
 
 function replaceExactly(source, search, replacement, name) {
   const first = source.indexOf(search);
@@ -28,17 +30,13 @@ function check(root) {
 
 const scratch = mkdtempSync(join(tmpdir(), 'sapilume-platform-mutations-'));
 try {
-  cpSync(join(SOURCE_ROOT, '.github'), join(scratch, '.github'), { recursive: true });
-  cpSync(join(SOURCE_ROOT, 'scripts'), join(scratch, 'scripts'), { recursive: true });
-  for (const file of ['.gitattributes', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
-    cpSync(join(SOURCE_ROOT, file), join(scratch, file));
-  }
-  for (const directory of ['apps', 'packages']) {
+  for (const directory of SOURCE_DIRECTORIES) {
     cpSync(join(SOURCE_ROOT, directory), join(scratch, directory), {
       recursive: true,
       filter: (source) => !source.split(sep).some((segment) => ['node_modules', 'dist', 'coverage'].includes(segment)),
     });
   }
+  for (const file of SOURCE_ROOT_FILES) cpSync(join(SOURCE_ROOT, file), join(scratch, file));
   const baseline = check(scratch);
   if (baseline.error !== undefined) throw new Error(`isolated baseline launcher failed: ${baseline.error.message}`);
   if (isWindowsProcessStartupFailure(baseline)) {

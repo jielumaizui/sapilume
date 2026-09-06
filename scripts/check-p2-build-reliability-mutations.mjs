@@ -18,10 +18,31 @@ export const BUILD_RELIABILITY_MUTATIONS = [
     '',
   ],
   [
-    'canonical Office worker omitted from build receipt',
+    'canonical Office worker omitted from required build outputs',
     'scripts/build-with-receipt.mjs',
-    "'apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'",
-    "'apps/core/dist/modules/source-evidence/worker/office-worker-entry.missing.js'",
+    [
+      "  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),",
+      "  'apps/core/dist/development-executable/package.json',",
+    ].join('\n'),
+    "  'apps/core/dist/development-executable/package.json',",
+  ],
+  [
+    'canonical Office worker omitted from the Core output graph',
+    'scripts/build-with-receipt.mjs',
+    ["      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),", '    ],'].join('\n'),
+    '    ],',
+  ],
+  [
+    'build output closure regresses to a non-syntax JavaScript owner',
+    'scripts/build-output-closure.mjs',
+    'const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);',
+    'const source = { parseDiagnostics: [], statements: [] };',
+  ],
+  [
+    'build output closure omits minified static imports',
+    'scripts/build-output-closure.mjs',
+    'ts.isImportDeclaration(node) || ts.isExportDeclaration(node)',
+    'ts.isExportDeclaration(node)',
   ],
   [
     'canonical Office worker copy owner omitted from development executable',

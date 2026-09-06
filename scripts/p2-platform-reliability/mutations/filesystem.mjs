@@ -31,8 +31,8 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'native Windows reparse rejection omitted',
       'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
-      '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
-      'true',
+      '      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID"))\n    return nullptr;',
+      '      true)\n    return nullptr;',
     ],
   },
   {

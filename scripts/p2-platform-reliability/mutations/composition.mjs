@@ -143,10 +143,10 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 83,
     mutation: [
-      'lifecycle cleanup loses executable declarations',
+      'lifecycle cleanup accepts an unauthorized executable inventory',
       'apps/core/src/composition/lifecycle-owned-artifact-cleanup.ts',
-      'executablePaths: developmentExecutablePaths()',
-      'executablePaths: new Set()',
+      "  if (!Buffer.from(expectedInventory).equals(authorized)) throw invalid('executable deletion inventory is invalid');\n",
+      '',
     ],
   },
   {

@@ -11,6 +11,14 @@ export function checkPlatformDenominatorContract(context) {
     "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_CLI_TESTS)",
     'shared Windows preflight runs process-spawning CLI tests concurrently',
   );
+  const mutationRunner = read('scripts/check-p2-platform-reliability-mutations.mjs');
+  const mutationSourceDirectories = "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts', 'tests']);";
+  const mutationSourceRootFiles =
+    "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);";
+  requireText(mutationRunner, mutationSourceDirectories, 'platform mutation scratch omits a source directory');
+  requireText(mutationRunner, mutationSourceRootFiles, 'platform mutation scratch omits a root source file');
+  requireText(mutationRunner, 'for (const directory of SOURCE_DIRECTORIES)', 'platform mutation scratch bypasses its source-directory owner');
+  requireText(mutationRunner, 'for (const file of SOURCE_ROOT_FILES)', 'platform mutation scratch bypasses its root-file owner');
   for (const command of [
     "['build']",
     "['typecheck']",
@@ -193,6 +201,40 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(commandWorker, '  seedCognitionFixtures({\n    database: stack.db,', 'E2E export worker bypasses the canonical batched seeder');
   if (commandWorker.includes('INSERT INTO cg_triggers')) fail('E2E export worker restores a handwritten Cognition seeder');
+  for (const [path, text, detail] of [
+    [
+      'tests/e2e/owned-browser-profile.ts',
+      '() => operations.removeProfile?.(profile) ?? rmSync(profile, { recursive: true, force: true })',
+      'owned E2E browser profile loses exact removal',
+    ],
+    [
+      'tests/e2e/f1-model-profile.spec.ts',
+      '    const port = await listenOnLoopback(this.server);\n',
+      'model contract listener bypasses the error-aware loopback owner',
+    ],
+    [
+      'apps/core/src/adapters/sqlite/global-model-credential.test.ts',
+      '  databases.push(database);\n',
+      'SQLite fixture drops acquired database cleanup registration',
+    ],
+    [
+      'apps/core/src/composition/portable-archive-format.test.ts',
+      'const VECTOR_CHILD_DEADLINE_MS = 10_000;\n',
+      'portable vector child loses its bounded settlement deadline',
+    ],
+    [
+      'apps/core/src/test-support/portable-archive-export-test-support.ts',
+      '      writers.push(writer);\n',
+      'portable export fixture drops writer registration',
+    ],
+    [
+      'apps/core/src/composition/portable-archive-deferred-snapshot-cleanup.test.ts',
+      '  pendingSettlements.push({ resolve, settlement });\n',
+      'deferred snapshot fixture drops settlement registration',
+    ],
+  ]) {
+    requireText(read(path), text, detail);
+  }
   requireText(
     read('tests/e2e/process-lifecycle.spec.ts'),
     "test('a stuck cooperative Core stop reaches the force owner, releases its port and held file, and preserves the timeout'",

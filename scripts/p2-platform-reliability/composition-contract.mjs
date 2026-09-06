@@ -213,13 +213,44 @@ export function checkPlatformCompositionContract(context) {
     [packageUpgradeActivation, 'package upgrade activation'],
     [installedArtifactAttestation, 'installed artifact attestation'],
     [retainedUninstall, 'retained uninstall'],
-    [lifecycleArtifactCleanup, 'lifecycle artifact cleanup'],
   ]) {
     requireText(source, 'developmentExecutablePaths()', `${name} loses explicit executable declarations on Windows`);
   }
   requireText(stableRuntimeContractOwner, 'stableRuntimeExecutablePaths', 'stable runtime executable declaration has no shared owner');
-  for (const source of [developmentInstallArtifacts, lifecycleArtifactCleanup]) {
-    requireText(source, 'stableRuntimeExecutablePaths(', 'stable runtime inventory loses its executable declaration on Windows');
+  requireText(developmentInstallArtifacts, 'stableRuntimeExecutablePaths(', 'stable runtime inventory loses its executable declaration on Windows');
+  requireText(
+    lifecycleArtifactCleanup,
+    "inventoryFiles(expectedInventory, 'SAPILUME_EXECUTABLE_GENERATION_V1')",
+    'lifecycle executable cleanup does not consume its persisted inventory',
+  );
+  requireText(
+    lifecycleArtifactCleanup,
+    'developmentExecutableContract({',
+    'lifecycle executable cleanup does not validate its persisted inventory through the canonical contract',
+  );
+  requireText(
+    lifecycleArtifactCleanup,
+    "if (!Buffer.from(expectedInventory).equals(authorized)) throw invalid('executable deletion inventory is invalid');",
+    'lifecycle executable cleanup accepts an unauthorized persisted inventory',
+  );
+  requireText(
+    lifecycleArtifactCleanup,
+    "inventoryFiles(expectedInventory, 'SAPILUME_RUNTIME_INVENTORY_V1')",
+    'lifecycle stable runtime cleanup does not consume its persisted inventory',
+  );
+  requireText(
+    lifecycleArtifactCleanup,
+    'stableRuntimeContract({',
+    'lifecycle stable runtime cleanup does not validate its persisted inventory through the canonical contract',
+  );
+  requireText(
+    lifecycleArtifactCleanup,
+    "if (!Buffer.from(expectedInventory).equals(authorized)) throw invalid('stable runtime deletion inventory is invalid');",
+    'lifecycle stable runtime cleanup accepts an unauthorized persisted inventory',
+  );
+  requireCount(lifecycleArtifactCleanup, 'removeAuthorizedArtifactTree(', 3, 'lifecycle artifact cleanup bypasses authorized manifest-last deletion');
+  if (lifecycleArtifactCleanup.includes('developmentExecutablePaths()') || lifecycleArtifactCleanup.includes('stableRuntimeExecutablePaths(')) {
+    fail('lifecycle cleanup restores a cleanup-time path-walk inventory owner');
   }
   requireText(nodeToolchainTestHelper, "process.platform === 'win32' ? 'node.exe' : 'node'", 'foreign Node test helper is not executable on Windows');
   requireText(coreClient, "return posix.join(homeDir, 'Library'", 'Darwin default path depends on the host path grammar');

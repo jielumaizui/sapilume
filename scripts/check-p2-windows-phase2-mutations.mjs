@@ -52,7 +52,7 @@ export const WINDOWS_PHASE2_MUTATIONS = [
     "    if (input.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);\n",
     '',
   ],
-  ['gate runtime lets node-gyp pollute the verified pnpm tree', 'scripts/p2-gate-runtime.mjs', "        PYTHONDONTWRITEBYTECODE: '1',\n", ''],
+  ['gate runtime lets node-gyp pollute the verified pnpm tree', 'scripts/p2-gate-runtime.mjs', "    PYTHONDONTWRITEBYTECODE: '1',\n", ''],
   [
     'external CLI child inherits test-runner markers',
     'apps/core/src/adapters/agent-connector/cli-process-invocation.ts',

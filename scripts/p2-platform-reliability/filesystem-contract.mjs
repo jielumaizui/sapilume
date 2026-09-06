@@ -215,11 +215,16 @@ export function checkPlatformFilesystemContract(context) {
   }
   requireText(nativeWindowsSecurity, 'const int descriptor = uv_open_osfhandle(raw);', 'Windows native handle bypasses the Node libuv descriptor owner');
   if (/\b_open_osfhandle\s*\(/u.test(nativeWindowsSecurity)) fail('Windows native addon retains a private-CRT descriptor path');
-  requireText(
-    nativeWindowsBasic,
-    '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
-    'Windows no-follow owner does not reject reparse points',
-  );
+  for (const [start, end, name] of [
+    ['napi_value windows_lock_regular_file_no_follow(', 'napi_value windows_assert_directory(', 'locked-file no-follow owner'],
+    ['napi_value windows_open_regular_file_no_follow(', 'napi_value windows_append_bounded_file(', 'regular-file no-follow owner'],
+  ]) {
+    requireText(
+      sourceSection(nativeWindowsBasic, start, end, fail),
+      '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
+      `Windows ${name} does not reject reparse points`,
+    );
+  }
   const ownerOnlyRegularFileReopen = sourceSection(
     nativeWindowsOwner,
     'napi_value windows_open_owner_only_regular_file(',
