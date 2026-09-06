@@ -1,3 +1,4 @@
+import { basename, dirname, join } from 'node:path';
 import { config } from '../config.js';
 import { acquireProcessDirectoryLock, type ProcessDirectoryLock } from './process-directory-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
@@ -30,11 +31,15 @@ export class InstallerOperationLockInvalid extends Error {
   }
 }
 
+const installerOperationLockArbitrationPath = (canonicalDataDir: string): string =>
+  join(dirname(canonicalDataDir), `.${basename(canonicalDataDir)}.sapilume-installer-lock.arbitration`);
+
 export function acquireInstallerOperationLock(dataDir: string): ProcessDirectoryLock {
   return acquireProcessDirectoryLock(
     dataDir,
     {
       lockDirectoryName: '.sapilume-installer.lock',
+      arbitrationPath: installerOperationLockArbitrationPath,
       publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
       inProgress: (canonicalDataDir, ownerPid) => new InstallerOperationInProgress(canonicalDataDir, ownerPid),
       invalid: (path, detail, cause) => new InstallerOperationLockInvalid(path, detail, cause),

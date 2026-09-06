@@ -41,6 +41,7 @@ describe('Windows Codex app-server process lifecycle', () => {
 
   it('bounds the exit-code-without-close branch instead of awaiting close forever', async () => {
     vi.useFakeTimers();
+    vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockResolvedValue(undefined);
     const fixture = controlledChild({ exitCode: 0, closeOnKill: false });
     const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
     const assertion = expect(termination).rejects.toThrow('CODEX_APP_SERVER_CHILD_DID_NOT_CLOSE');
@@ -49,31 +50,41 @@ describe('Windows Codex app-server process lifecycle', () => {
     await assertion;
   });
 
-  it('uses the direct-child fallback after graceful taskkill fails and proves exact close', async () => {
+  it('closes the direct child but fails closed when the tree owner fails', async () => {
     vi.useFakeTimers();
-    const terminateTree = vi
-      .spyOn(windowsProcessTree, 'terminateWindowsProcessTree')
-      .mockRejectedValueOnce(new Error('synthetic graceful failure'))
-      .mockResolvedValueOnce();
-    const fixture = controlledChild();
-    const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
-
-    await vi.advanceTimersByTimeAsync(250);
-    await expect(termination).resolves.toBeUndefined();
-    expect(terminateTree).toHaveBeenNthCalledWith(1, 42_001, false, { deadlineMs: 1_000 });
-    expect(terminateTree).toHaveBeenNthCalledWith(2, 42_001, true);
-    expect(fixture.kill).toHaveBeenCalledWith('SIGKILL');
-  });
-
-  it('closes the direct child but fails closed when force taskkill cannot prove the tree', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockResolvedValueOnce().mockRejectedValueOnce(new Error('synthetic force failure'));
+    const terminateTree = vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockRejectedValue(new Error('synthetic tree failure'));
     const fixture = controlledChild();
     const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
     const assertion = expect(termination).rejects.toThrow('CODEX_APP_SERVER_PROCESS_TREE_TERMINATION_FAILED');
 
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(10);
     await assertion;
+    expect(terminateTree).toHaveBeenCalledOnce();
+    expect(terminateTree).toHaveBeenCalledWith(42_001, true);
+    expect(fixture.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('does not accept an already closed direct child when the tree owner cannot prove descendants', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockRejectedValue(new Error('synthetic tree failure'));
+    const fixture = controlledChild();
+    fixture.close();
+    const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
+    const assertion = expect(termination).rejects.toThrow('CODEX_APP_SERVER_PROCESS_TREE_TERMINATION_FAILED');
+
+    await vi.advanceTimersByTimeAsync(10);
+    await assertion;
+    expect(fixture.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('uses a direct-child fallback only after a successful tree owner does not deliver close', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockResolvedValue(undefined);
+    const fixture = controlledChild();
+    const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
+
+    await vi.advanceTimersByTimeAsync(5_100);
+    await expect(termination).resolves.toBeUndefined();
     expect(fixture.kill).toHaveBeenCalledWith('SIGKILL');
   });
 

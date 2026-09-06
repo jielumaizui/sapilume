@@ -1,3 +1,8 @@
+import { PortableArchiveFileIdentityInvalid } from '../../composition/portable-archive-file-identity.js';
+import { PortableArchiveFormatError } from '../../composition/portable-archive-format.js';
+import { PortableArchiveRestoreError } from '../../composition/portable-archive-restore.js';
+import { PortableArchiveSemanticError } from '../../composition/portable-archive-semantic.js';
+import { PortableRestoreTargetRejected } from '../../composition/portable-restore-empty-target.js';
 import {
   PortableRestoreAcceptedResponseSchema,
   PortableRestoreCancelledResponseSchema,
@@ -7,11 +12,6 @@ import {
   PortableRestorePreviewResponseSchema,
 } from './contracts/portable-restore.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { PortableArchiveRestoreError } from '../../composition/portable-archive-restore.js';
-import { PortableArchiveFileIdentityInvalid } from '../../composition/portable-archive-file-identity.js';
-import { PortableArchiveFormatError } from '../../composition/portable-archive-format.js';
-import { PortableArchiveSemanticError } from '../../composition/portable-archive-semantic.js';
-import { PortableRestoreTargetRejected } from '../../composition/portable-restore-empty-target.js';
 
 type PortableRestoreRouteContext = VerticalRouteContext<'portableRestore' | 'userControl', 'runMutationExclusive'>;
 
@@ -34,6 +34,48 @@ function previewRejectionCode(error: unknown): string {
     return 'PORTABLE_RESTORE_ARCHIVE_INVALID';
   }
   return 'PORTABLE_RESTORE_PREVIEW_REJECTED';
+}
+
+interface AcceptedResponseCompletion {
+  acceptHandoff(): void;
+  rejectHandoff(): void;
+}
+
+function observeAcceptedResponseCompletion(
+  reply: Parameters<PortableRestoreRouteContext['sendError']>[0],
+  finishAcceptedResponse: () => void,
+): AcceptedResponseCompletion {
+  let handoffAccepted = false;
+  let responseTerminal = false;
+  let completed = false;
+  const cleanup = (): void => {
+    reply.raw.removeListener('finish', observeTerminal);
+    reply.raw.removeListener('close', observeTerminal);
+  };
+  const complete = (): void => {
+    if (completed || !handoffAccepted || !responseTerminal) return;
+    completed = true;
+    cleanup();
+    finishAcceptedResponse();
+  };
+  const observeTerminal = (): void => {
+    responseTerminal = true;
+    complete();
+  };
+  reply.raw.once('finish', observeTerminal);
+  reply.raw.once('close', observeTerminal);
+  if (reply.raw.writableEnded || reply.raw.writableFinished || reply.raw.destroyed) observeTerminal();
+  return {
+    acceptHandoff: () => {
+      handoffAccepted = true;
+      complete();
+    },
+    rejectHandoff: () => {
+      if (handoffAccepted) return;
+      completed = true;
+      cleanup();
+    },
+  };
 }
 
 export function registerPortableRestoreRoutes(context: PortableRestoreRouteContext): void {
@@ -70,7 +112,7 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
           source: result.archive.producer,
           compatibility: {
             status: 'SUPPORTED',
-            targetDatabaseSchemaVersion: 31,
+            targetDatabaseSchemaVersion: 32,
             connectorVersion: 14,
             ownerSegmentVersion: 1,
           },
@@ -97,10 +139,12 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
     const parsed = PortableRestoreConfirmCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'PORTABLE_RESTORE_COMMAND_INVALID');
     if (options.portableRestore === null) return sendError(reply, 409, 'PORTABLE_RESTORE_LIFECYCLE_REQUIRED');
+    const coordinator = options.portableRestore;
+    const completion = observeAcceptedResponseCompletion(reply, () => coordinator.finishAcceptedResponse());
     let accepted: Awaited<ReturnType<typeof options.portableRestore.confirm>> | null = null;
     try {
       await runMutationExclusive(request.id, async () => {
-        accepted = await options.portableRestore!.confirm({
+        accepted = await coordinator.confirm({
           userId: currentUserId(),
           operationId: params.data.operationId,
           previewBindingDigest: parsed.data.previewBindingDigest,
@@ -109,18 +153,11 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
           nowMs: Date.now(),
         });
       });
+      completion.acceptHandoff();
       const response = PortableRestoreAcceptedResponseSchema.parse(accepted);
-      const coordinator = options.portableRestore;
-      let finished = false;
-      const finish = (): void => {
-        if (finished) return;
-        finished = true;
-        coordinator.finishAcceptedResponse();
-      };
-      reply.raw.once('finish', finish);
-      reply.raw.once('close', finish);
       return reply.code(202).send(response);
     } catch (error) {
+      completion.rejectHandoff();
       if (!isRestoreRejection(error)) throw error;
       return sendError(reply, 409, 'PORTABLE_RESTORE_CONFIRM_REJECTED');
     }

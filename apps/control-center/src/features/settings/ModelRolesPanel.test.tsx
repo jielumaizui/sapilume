@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 
+import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import { userControlClient } from '../../api/user-control-client';
 import { ModelRolesPanel } from './ModelRolesPanel';
+
+const WINDOWS_PLATFORM = { kind: 'windows', credentialStoreLabel: 'Credential Manager' } as const;
 
 const LLM_PROFILE: ModelProfileView = {
   profileId: 'llm-primary',
@@ -76,7 +78,7 @@ describe('ModelRolesPanel', () => {
       }),
     );
 
-    await act(async () => root.render(<ModelRolesPanel locale="en" />));
+    await act(async () => root.render(<ModelRolesPanel locale="en" platform={WINDOWS_PLATFORM} />));
     expect(container.textContent).toContain('Connecting to the local service…');
 
     await act(async () =>
@@ -94,13 +96,33 @@ describe('ModelRolesPanel', () => {
     expect(container.textContent).not.toContain('Connecting to the local service…');
   });
 
+  it.each([
+    { locale: 'en' as const, label: 'New credential (stored in Credential Manager only)' },
+    { locale: 'zh' as const, label: '新凭据（只写入 Credential Manager）' },
+  ])('uses the Windows credential owner for every model role in $locale', async ({ locale, label }) => {
+    vi.spyOn(userControlClient, 'modelProfilesOverview').mockResolvedValue({ llm: null, embedding: null, reranker: null });
+    await act(async () => root.render(<ModelRolesPanel locale={locale} platform={WINDOWS_PLATFORM} />));
+
+    const selectors = [...container.querySelectorAll<HTMLSelectElement>('[aria-label="Credential action"], [aria-label="凭据操作"]')];
+    expect(selectors).toHaveLength(3);
+    for (const selector of selectors) {
+      await act(async () => {
+        selector.value = 'set';
+        selector.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    expect(container.querySelectorAll(`[aria-label="${label}"]`)).toHaveLength(3);
+    expect(container.textContent).not.toMatch(/Keychain|钥匙串/u);
+  });
+
   it('renders a command error when the overview request fails', async () => {
     vi.spyOn(userControlClient, 'modelProfilesOverview').mockRejectedValue(new Error('overview unavailable'));
 
     await act(async () => {
-      root.render(<ModelRolesPanel locale="en" />);
+      root.render(<ModelRolesPanel locale="en" platform={WINDOWS_PLATFORM} />);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The change was not saved.');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The request failed.');
   });
 });

@@ -333,5 +333,4 @@ try {
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
 } finally {
   rmSync(stagingRoot, { recursive: true, force: true });
-  rmSync(previousRoot, { recursive: true, force: true });
 }

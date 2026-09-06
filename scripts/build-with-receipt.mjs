@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { outputClosureManifest } from './build-output-closure.mjs';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
@@ -18,6 +19,8 @@ export const requiredOutputs = [
   'apps/core/dist/modules/context/worker/context-worker-entry.js',
   ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
   'apps/core/dist/development-executable/package.json',
+  'apps/core/dist/development-executable/candidate/main.mjs',
+  'apps/core/dist/development-executable/core/main.mjs',
   'apps/hermes-connector/dist/main.js',
   'apps/openclaw-connector/dist/plugin.js',
   'apps/opencode-connector/dist/plugin.js',
@@ -25,6 +28,39 @@ export const requiredOutputs = [
   ...(process.platform === 'win32' ? ['packages/agent-connector-bridge/build/Release/windows_office_sandbox_launcher.exe'] : []),
   'packages/agent-connector-bridge/dist/core-client.js',
   'packages/contracts/dist/agent-connector-contract.js',
+];
+
+export const runtimeProducts = [
+  { product: 'claude-code-connector', kind: 'GRAPH', entries: ['apps/claude-code-connector/dist/main.js'] },
+  { product: 'cline-connector', kind: 'GRAPH', entries: ['apps/cline-connector/dist/plugin.js'] },
+  { product: 'codex-connector', kind: 'GRAPH', entries: ['apps/codex-connector/dist/main.js'] },
+  { product: 'control-center', kind: 'GRAPH', entries: ['apps/control-center/dist/index.html'], webRoot: 'apps/control-center/dist' },
+  {
+    product: 'core',
+    kind: 'GRAPH',
+    entries: [
+      'apps/core/dist/main.js',
+      ...(process.platform === 'win32'
+        ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js', 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js']
+        : []),
+      'apps/core/dist/modules/context/worker/context-worker-entry.js',
+      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
+    ],
+  },
+  { product: 'development-executable-generation', kind: 'TREE', root: 'apps/core/dist/development-executable' },
+  { product: 'hermes-connector', kind: 'GRAPH', entries: ['apps/hermes-connector/dist/main.js'] },
+  { product: 'openclaw-connector', kind: 'GRAPH', entries: ['apps/openclaw-connector/dist/plugin.js'] },
+  { product: 'opencode-connector', kind: 'GRAPH', entries: ['apps/opencode-connector/dist/plugin.js'] },
+  {
+    product: 'agent-connector-native',
+    kind: 'GRAPH',
+    entries: [
+      'packages/agent-connector-bridge/build/Release/secure_files.node',
+      ...(process.platform === 'win32' ? ['packages/agent-connector-bridge/build/Release/windows_office_sandbox_launcher.exe'] : []),
+    ],
+  },
+  { product: 'agent-connector-bridge', kind: 'GRAPH', entries: ['packages/agent-connector-bridge/dist/core-client.js'] },
+  { product: 'contracts', kind: 'GRAPH', entries: ['packages/contracts/dist/agent-connector-contract.js'] },
 ];
 
 function digestBytes(parts) {
@@ -62,18 +98,11 @@ function repositoryInputsDigest() {
 }
 
 export function outputReceipts(root = repositoryRoot) {
-  return requiredOutputs.map((relativePath) => {
-    const path = join(root, relativePath);
-    const metadata = lstatSync(path);
-    if (!metadata.isFile() || metadata.isSymbolicLink()) {
-      throw new Error(`BUILD_RECEIPT_OUTPUT_INVALID: ${relativePath}`);
-    }
-    return { path: relativePath, bytes: metadata.size, sha256: digestBytes([readFileSync(path)]) };
-  });
+  return outputClosureManifest(root, runtimeProducts);
 }
 
 export function sameOutputs(expected, root = repositoryRoot) {
-  if (!Array.isArray(expected) || expected.length !== requiredOutputs.length) return false;
+  if (!Array.isArray(expected) || expected.length !== runtimeProducts.length) return false;
   try {
     return JSON.stringify(outputReceipts(root)) === JSON.stringify(expected);
   } catch {
@@ -82,7 +111,7 @@ export function sameOutputs(expected, root = repositoryRoot) {
 }
 
 export function canReuseReceipt(receipt, inputDigest, root = repositoryRoot) {
-  return receipt?.schema === 'SAPILUME_BUILD_RECEIPT_V1' && receipt.inputDigest === inputDigest && sameOutputs(receipt.outputs, root);
+  return receipt?.schema === 'SAPILUME_BUILD_RECEIPT_V2' && receipt.inputDigest === inputDigest && sameOutputs(receipt.outputs, root);
 }
 
 function run() {
@@ -116,7 +145,7 @@ function run() {
     writeFileSync(
       temporary,
       `${JSON.stringify({
-        schema: 'SAPILUME_BUILD_RECEIPT_V1',
+        schema: 'SAPILUME_BUILD_RECEIPT_V2',
         inputDigest,
         outputs: outputReceipts(),
       })}\n`,

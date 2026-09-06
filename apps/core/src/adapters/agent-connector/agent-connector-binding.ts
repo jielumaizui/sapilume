@@ -1,21 +1,21 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_BINDING_CREDENTIAL_SERVICE,
-  agentConnectorCapabilityFingerprint,
+  AGENT_CONNECTOR_CONTRACT_VERSION,
   type AgentConnectorBootstrapRequest,
   type AgentConnectorBootstrapResponse,
   type AgentConnectorIdentity,
   type AgentConnectorSessionEndedRequest,
   type AgentConnectorSessionEndedResponse,
+  agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
-import type { SqliteDatabase } from '../sqlite/database.js';
-import type { UserControl } from '../../modules/user-control/user-control.js';
-import type { AgentTypeId, LocalAgentBinding } from '../../modules/user-control/user-control-contract.js';
-import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import type { AgentSessionRecord } from '../../gateway/local-agent-gateway/agent-session-store.js';
 import type { AgentSessionStore } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
+import type { UserControl } from '../../modules/user-control/user-control.js';
+import type { AgentTypeId, LocalAgentBinding } from '../../modules/user-control/user-control-contract.js';
+import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
+import type { SqliteDatabase } from '../sqlite/database.js';
 
 function sha256Hex(secret: string): string {
   return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
@@ -45,6 +45,8 @@ export class AgentConnectorBinding {
       readonly database: SqliteDatabase;
       /** Adapter-owned, content-free integration digest (for example Hook config). */
       readonly observedIntegrationDigest: () => string | null;
+      /** Native-plugin adapters bind the wire identity to their latest observation. */
+      readonly expectedInstallationId?: (() => string | null) | undefined;
       readonly purgeClosedTurnRuntimeState: (agentRegistrationId?: string) => void;
     },
   ) {}
@@ -81,6 +83,15 @@ export class AgentConnectorBinding {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       preference: connection.preference,
     } as const;
+    if (!this.matchesExpectedInstallation(request.connectorInstallationId)) {
+      return {
+        ...base,
+        outcome: 'REBIND_REQUIRED',
+        reasonCode: 'BINDING_CONFLICT',
+        bindingKeychainAccount: null,
+        sessionGeneration: null,
+      };
+    }
     if (connection.preference === 'disabled') {
       return {
         ...base,
@@ -152,6 +163,9 @@ export class AgentConnectorBinding {
 
   sessionEnded(request: AgentConnectorSessionEndedRequest): AgentConnectorSessionEndedResponse {
     this.assertIdentity(request);
+    if (!this.matchesExpectedInstallation(request.connectorInstallationId)) {
+      return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'REBIND_REQUIRED' };
+    }
     const connection = this.currentConnection();
     if (connection.preference === 'disabled') {
       return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'AGENT_DISABLED' };
@@ -176,6 +190,7 @@ export class AgentConnectorBinding {
     }
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType);
     if (connection === null || connection.preference === 'disabled') return false;
+    if (!this.matchesExpectedInstallation(identity.connectorInstallationId)) return false;
     const binding = this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
     if (binding?.agentInstallationId !== identity.connectorInstallationId) return false;
     return this.dependencies.sessions.findOpen(connection.agentRegistrationId)?.activeNativeSessionIds.includes(identity.nativeSessionId) ?? false;
@@ -184,6 +199,7 @@ export class AgentConnectorBinding {
   authenticateBinding(agentRegistrationId: string, connectorInstallationId: string, presentedSecret: string | undefined): LocalAgentBinding {
     const binding = this.dependencies.userControl.getActiveLocalAgentBinding(agentRegistrationId);
     if (
+      !this.matchesExpectedInstallation(connectorInstallationId) ||
       binding === null ||
       binding.agentInstallationId !== connectorInstallationId ||
       presentedSecret === undefined ||
@@ -276,6 +292,11 @@ export class AgentConnectorBinding {
     const connection = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType);
     if (connection === null) throw new LocalAgentGatewayNotSynced();
     return connection;
+  }
+
+  private matchesExpectedInstallation(connectorInstallationId: string): boolean {
+    const expected = this.dependencies.expectedInstallationId;
+    return expected === undefined || expected() === connectorInstallationId;
   }
 }
 

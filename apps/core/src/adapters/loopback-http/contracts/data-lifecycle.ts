@@ -92,6 +92,14 @@ export const DataUsesCommandResponseSchema = z
   })
   .strict();
 
+export const DataUseGrantHistoryResponseSchema = z
+  .object({
+    grants: z.array(DataUseGrantViewSchema).max(100),
+    nextCursor: z.string().min(1).max(1_024).nullable(),
+  })
+  .strict();
+export type DataUseGrantHistoryResponse = z.infer<typeof DataUseGrantHistoryResponseSchema>;
+
 export const AgentRunViewSchema = z
   .object({
     runId: z.string().min(1),

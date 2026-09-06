@@ -12,6 +12,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { BoundedRetryPolicy } from '../../support/durable-work/bounded-retry-policy.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { UserControl } from '../user-control/user-control.js';
 import { CODEX_AGENT_TYPE } from '../user-control/agent-catalog.js';
@@ -23,10 +24,14 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
   let database: SqliteDatabase;
   let sourceEvidence: SourceEvidence;
   let agentRegistrationId: string;
+  const directories: string[] = [];
+  const databases: SqliteDatabase[] = [];
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'sapilume-source-capture-work-'));
+    directories.push(directory);
     database = openDatabase(join(directory, 'test.db'), 5_000);
+    databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     const userControl = new UserControl(new SqliteUserControlRepository(database));
     agentRegistrationId = userControl.registerAgent(CODEX_AGENT_TYPE, 'enabled').agentRegistrationId;
@@ -37,8 +42,16 @@ describe('SourceConnectorCaptureWork (SourceEvidence CAPTURE owner)', () => {
   });
 
   afterEach(() => {
-    database.close();
-    rmSync(directory, { recursive: true, force: true });
+    runAllCleanups('Source connector capture fixture cleanup failed', [
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((ownedDatabase) => () => ownedDatabase.close()),
+      ...directories
+        .splice(0)
+        .reverse()
+        .map((ownedDirectory) => () => rmSync(ownedDirectory, { recursive: true, force: true })),
+    ]);
   });
 
   function accept(label: string) {

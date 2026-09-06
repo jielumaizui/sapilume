@@ -22,23 +22,48 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
   },
   {
     order: 108,
-    mutation: ['portable performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-portable-gate.mjs',", ''],
+    mutation: [
+      'portable performance child omitted',
+      'scripts/p2-performance-command-plan.mjs',
+      "gateFile: 'p2-portable-gate.mjs'",
+      "gateFile: 'p2-omitted-gate.mjs'",
+    ],
   },
   {
     order: 109,
-    mutation: ['lifecycle performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-lifecycle-gate.mjs',", ''],
+    mutation: [
+      'lifecycle performance child omitted',
+      'scripts/p2-performance-command-plan.mjs',
+      "gateFile: 'p2-lifecycle-gate.mjs'",
+      "gateFile: 'p2-omitted-gate.mjs'",
+    ],
   },
   {
     order: 110,
-    mutation: ['restore performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-restore-gate.mjs',", ''],
+    mutation: [
+      'restore performance child omitted',
+      'scripts/p2-performance-command-plan.mjs',
+      "gateFile: 'p2-restore-gate.mjs'",
+      "gateFile: 'p2-omitted-gate.mjs'",
+    ],
   },
   {
     order: 111,
-    mutation: ['package performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-package-gate.mjs',", ''],
+    mutation: [
+      'package performance child omitted',
+      'scripts/p2-performance-command-plan.mjs',
+      "gateFile: 'p2-package-gate.mjs'",
+      "gateFile: 'p2-omitted-gate.mjs'",
+    ],
   },
   {
     order: 112,
-    mutation: ['diagnostics performance child omitted', 'scripts/p2-platform-reliability-gate.mjs', "'p2-diagnostics-gate.mjs'", ''],
+    mutation: [
+      'diagnostics performance child omitted',
+      'scripts/p2-performance-command-plan.mjs',
+      "gateFile: 'p2-diagnostics-gate.mjs'",
+      "gateFile: 'p2-omitted-gate.mjs'",
+    ],
   },
   {
     order: 113,
@@ -61,5 +86,302 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 115,
     mutation: ['platform closure omitted', 'scripts/p2-06-local-gate.mjs', "['check:p2-platform-reliability'],", ''],
+  },
+  {
+    order: 154,
+    mutation: [
+      'package candidate permission envelope becomes Windows-skipped',
+      'apps/core/src/composition/package-candidate-permission-adverse.test.ts',
+      "  it('actually denies profile/service reads, root-external writes, spawn, worker, addon, links, inherited secrets and extra FDs', async () => {\n",
+      "  it.skipIf(process.platform === 'win32')(" +
+        "'actually denies profile/service reads, root-external writes, spawn, worker, addon, links, inherited secrets and extra FDs', async () => {\n",
+    ],
+  },
+  {
+    order: 155,
+    mutation: [
+      'package candidate permission assertion denominator omitted',
+      'apps/core/src/composition/package-candidate-permission-adverse.test.ts',
+      '    expect.assertions(7);\n',
+      '',
+    ],
+  },
+  {
+    order: 156,
+    mutation: [
+      'previous-build rollback restores a zero-assertion Windows return',
+      'apps/core/src/composition/e-build-v3-rollback.integration.test.ts',
+      '    expect.assertions(8);\n',
+      "    if (process.platform === 'win32') return;\n    expect.assertions(8);\n",
+    ],
+  },
+  {
+    order: 157,
+    mutation: [
+      'previous-build rollback assertion denominator omitted',
+      'apps/core/src/composition/e-build-v3-rollback.integration.test.ts',
+      '    expect.assertions(8);\n',
+      '',
+    ],
+  },
+  {
+    order: 158,
+    mutation: [
+      'POSIX publication permission case loses its Windows NOT_APPLICABLE declaration',
+      'apps/core/src/composition/fs-target-discipline.test.ts',
+      "  it.skipIf(process.platform === 'win32')('refuses an externally writable publication directory before it can reserve a target leaf', () => {\n",
+      "  it('refuses an externally writable publication directory before it can reserve a target leaf', () => {\n",
+    ],
+  },
+  {
+    order: 159,
+    mutation: ['Windows DACL replacement omitted from shared preflight', 'scripts/p2-windows-shared-preflight.mjs', "  'src/safe-files.test.ts',\n", ''],
+  },
+  {
+    order: 160,
+    mutation: [
+      'Windows DACL replacement assertion denominator omitted',
+      'packages/agent-connector-bridge/src/safe-files.test.ts',
+      '    expect.assertions(6);\n',
+      '',
+    ],
+  },
+  {
+    order: 161,
+    mutation: [
+      'shared preflight bypasses the Windows platform-test verifier',
+      'scripts/p2-windows-shared-preflight.mjs',
+      "const denominator = checkWindowsPlatformTestDenominator(REPOSITORY_ROOT, 'SHARED_PREFLIGHT', fail);\n",
+      '',
+    ],
+  },
+  {
+    order: 162,
+    mutation: [
+      'package gate bypasses the Windows platform-test verifier',
+      'scripts/p2-package-gate.mjs',
+      "    const denominator = checkWindowsPlatformTestDenominator(REPOSITORY_ROOT, 'PACKAGE', fail);\n",
+      '',
+    ],
+  },
+  {
+    order: 167,
+    mutation: [
+      'standing gate drops its explicit blueprint root',
+      'scripts/p2-06-local-gate.mjs',
+      "  ['check:p2-standing', '--', '--blueprint-root', blueprintRoot],\n",
+      "  ['check:p2-standing'],\n",
+    ],
+  },
+  {
+    order: 169,
+    mutation: [
+      'Windows gate process-tree test omitted from shared preflight',
+      'scripts/p2-windows-shared-preflight.mjs',
+      "  'scripts/p2-gate-runtime.windows.test.mjs',\n",
+      '',
+    ],
+  },
+  {
+    order: 170,
+    mutation: [
+      'H total gate restores the default Windows performance deadline',
+      'scripts/p2-06-local-gate.mjs',
+      "process.platform === 'win32' && command[0] === 'test:performance'",
+      'false',
+    ],
+  },
+  {
+    order: 171,
+    mutation: [
+      'backup-large aggregate deadline contracts below its legal leaf',
+      'scripts/p2-performance-command-plan.mjs',
+      "Object.freeze({ script: 'test:performance:p1-global:backup-large', deadlineMilliseconds: rawCommandDeadline(30 * MINUTE) })",
+      "Object.freeze({ script: 'test:performance:p1-global:backup-large', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE) })",
+    ],
+  },
+  {
+    order: 172,
+    mutation: [
+      'Windows performance-plan oracle omitted from shared preflight',
+      'scripts/p2-windows-shared-preflight.mjs',
+      "  'scripts/p2-performance-command-plan.test.mjs',\n",
+      '',
+    ],
+  },
+  {
+    order: 173,
+    mutation: [
+      'portable performance parent contracts below its serial subtree',
+      'scripts/p2-performance-command-plan.mjs',
+      "Object.freeze({ gateFile: 'p2-portable-gate.mjs', deadlineMilliseconds: ownedSequenceDeadline(...Array(4).fill(DEFAULT_COMMAND_DEADLINE_MS)) })",
+      "Object.freeze({ gateFile: 'p2-portable-gate.mjs', deadlineMilliseconds: ownedSequenceDeadline(...Array(1).fill(DEFAULT_COMMAND_DEADLINE_MS)) })",
+    ],
+  },
+  {
+    order: 174,
+    mutation: [
+      'E2E process message wait loses its deadline',
+      'tests/e2e/process-message.ts',
+      '  deadlineMilliseconds = PROCESS_MESSAGE_DEADLINE_MS,\n): Promise<ProcessMessage>',
+      '  deadlineMilliseconds = Number.POSITIVE_INFINITY,\n): Promise<ProcessMessage>',
+    ],
+  },
+  {
+    order: 175,
+    mutation: [
+      'Control Center fixture bypasses bounded Core shutdown',
+      'tests/e2e/control-center-fixture.ts',
+      '  await shutdownCoreProcess(child);\n',
+      '  await Promise.resolve(child);\n',
+    ],
+  },
+  {
+    order: 176,
+    mutation: [
+      'Control Center fixture loses primary and cleanup failure aggregation',
+      'tests/e2e/control-center-fixture.ts',
+      "await runE2EWithCleanup('Control Center fixture'",
+      "await runE2ECleanup('Control Center fixture'",
+    ],
+  },
+  {
+    order: 177,
+    mutation: [
+      'E2E stuck-cleanup oracle omitted',
+      'tests/e2e/process-lifecycle.spec.ts',
+      "test('a stuck cooperative Core stop reaches the force owner, releases its port and held file, and preserves the timeout'",
+      "test.skip('a stuck cooperative Core stop reaches the force owner, releases its port and held file, and preserves the timeout'",
+    ],
+  },
+  {
+    order: 178,
+    mutation: [
+      'closing E2E worker ignores force-owner termination',
+      'tests/e2e/command-worker.mjs',
+      '      if (!notifyParent) setImmediate(() => process.exit(exitCode));\n',
+      '',
+    ],
+  },
+  {
+    order: 179,
+    mutation: [
+      'E2E cleanup step loses its outer deadline',
+      'tests/e2e/process-message.ts',
+      '      await runCleanupStep(cleanup, index, stepDeadlineMilliseconds);\n',
+      '      await cleanup();\n',
+    ],
+  },
+  {
+    order: 180,
+    mutation: [
+      'Cognition fixture batch loses its outer transaction',
+      'apps/core/src/test-support/cognition-fixture.mjs',
+      '  database.transaction(() => {\n',
+      '  (() => {\n',
+    ],
+  },
+  {
+    order: 181,
+    mutation: ['E2E export worker bypasses the canonical batch seeder', 'tests/e2e/command-worker.mjs', '  seedCognitionFixtures({\n', '  void ({\n'],
+  },
+  {
+    order: 182,
+    mutation: [
+      'E2E export cancellation shrinks its cognition corpus',
+      'tests/e2e/f2-exports.spec.ts',
+      'await seedExport({ cognitions: 3_000, withEvidence: false, statementSize: 160 });',
+      'await seedExport({ cognitions: 3, withEvidence: false, statementSize: 160 });',
+    ],
+  },
+  {
+    order: 183,
+    mutation: [
+      'route export cancellation shrinks its cognition corpus',
+      'apps/core/src/adapters/loopback-http/export-routes.test.ts',
+      'Array.from({ length: 3_000 }',
+      'Array.from({ length: 3 }',
+    ],
+  },
+  {
+    order: 184,
+    mutation: [
+      'Cognition fixture transaction and facts oracle omitted',
+      'apps/core/src/test-support/cognition-fixture.test.ts',
+      "it('seeds the whole batch in exactly one transaction with canonical cognition facts'",
+      "it.skip('seeds the whole batch in exactly one transaction with canonical cognition facts'",
+    ],
+  },
+  {
+    order: 185,
+    mutation: [
+      'Cognition fixture oracle omitted from shared preflight',
+      'scripts/p2-windows-shared-preflight.mjs',
+      "  'src/test-support/cognition-fixture.test.ts',\n",
+      '',
+    ],
+  },
+  {
+    order: 186,
+    mutation: [
+      'E2E export worker restores handwritten trigger SQL',
+      'tests/e2e/command-worker.mjs',
+      '  seedCognitionFixtures({\n',
+      "  stack.db.run('INSERT INTO cg_triggers SELECT * FROM cg_triggers WHERE 0');\n  seedCognitionFixtures({\n",
+    ],
+  },
+  {
+    order: 187,
+    mutation: [
+      'owned E2E browser profile loses exact removal',
+      'tests/e2e/owned-browser-profile.ts',
+      '() => operations.removeProfile?.(profile) ?? rmSync(profile, { recursive: true, force: true })',
+      '() => undefined',
+    ],
+  },
+  {
+    order: 188,
+    mutation: [
+      'model contract listener bypasses the error-aware loopback owner',
+      'tests/e2e/f1-model-profile.spec.ts',
+      '    const port = await listenOnLoopback(this.server);\n',
+      '    const port = await freePort();\n',
+    ],
+  },
+  {
+    order: 189,
+    mutation: [
+      'SQLite fixture drops acquired database cleanup registration',
+      'apps/core/src/adapters/sqlite/global-model-credential.test.ts',
+      '  databases.push(database);\n',
+      '  void database;\n',
+    ],
+  },
+  {
+    order: 190,
+    mutation: [
+      'portable vector child loses its bounded settlement deadline',
+      'apps/core/src/composition/portable-archive-format.test.ts',
+      'const VECTOR_CHILD_DEADLINE_MS = 10_000;\n',
+      'const VECTOR_CHILD_DEADLINE_MS = 2_147_483_647;\n',
+    ],
+  },
+  {
+    order: 191,
+    mutation: [
+      'portable export fixture drops writer registration',
+      'apps/core/src/test-support/portable-archive-export-test-support.ts',
+      '      writers.push(writer);\n',
+      '      void writer;\n',
+    ],
+  },
+  {
+    order: 192,
+    mutation: [
+      'deferred snapshot fixture drops settlement registration',
+      'apps/core/src/composition/portable-archive-deferred-snapshot-cleanup.test.ts',
+      '  pendingSettlements.push({ resolve, settlement });\n',
+      '  void settlement;\n',
+    ],
   },
 ]);

@@ -1,9 +1,11 @@
 import {
-  AgentRunsResponseSchema,
   AgentRunStopResponseSchema,
-  DataUsesCommandResponseSchema,
   type AgentRunsResponse,
+  AgentRunsResponseSchema,
+  type DataUseGrantHistoryResponse,
+  DataUseGrantHistoryResponseSchema,
   type DataUseOverview,
+  DataUsesCommandResponseSchema,
 } from '@sapilume/core/control-center/data-lifecycle-contract';
 import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
@@ -77,6 +79,11 @@ export class DataLifecycleClient {
       'data-use',
       async () => DataUsesCommandResponseSchema.parse(await this.transport.command('/api/v1/data-use-grants/revoke', { permissionId })).dataUses,
     );
+  }
+
+  dataUseGrantHistory(cursor?: string, signal?: AbortSignal): Promise<DataUseGrantHistoryResponse> {
+    const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+    return this.transport.read(DataUseGrantHistoryResponseSchema, `/api/v1/data-use-grants/history${query}`, undefined, signal);
   }
 
   agentRuns(signal?: AbortSignal): Promise<AgentRunsResponse> {

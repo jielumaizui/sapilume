@@ -1,16 +1,95 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { inspectBlueprintRoot, parseStandingArguments } from './p2-standing-blueprint-root.mjs';
 import { canonicalStandingFromManifest, validateP2Standing } from './p2-standing-consistency-lib.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const blueprintRoot = process.env.SAPILUME_BLUEPRINT_ROOT ? resolve(process.env.SAPILUME_BLUEPRINT_ROOT) : resolve(repoRoot, '../Desktop/sapilume系统蓝图');
+const options = parseStandingArguments(process.argv.slice(2));
+const blueprintIdentity = inspectBlueprintRoot(options.blueprintRoot);
+process.stdout.write(`${JSON.stringify(blueprintIdentity)}\n`);
+if (options.runTests) {
+  const result = spawnSync(
+    process.execPath,
+    ['--test', resolve(repoRoot, 'scripts/check-p2-standing-consistency.test.mjs'), resolve(repoRoot, 'scripts/p2-standing-blueprint-root.test.mjs')],
+    {
+      cwd: repoRoot,
+      stdio: 'inherit',
+      windowsHide: true,
+    },
+  );
+  if (result.error !== undefined || result.status !== 0) {
+    throw new Error(`P2_STANDING_TESTS_FAILED: ${result.error?.message ?? `exit ${result.status ?? 'unknown'}`}`);
+  }
+}
+const blueprintRoot = blueprintIdentity.canonicalPath;
+const evidenceRoot = resolve(blueprintRoot, '04-P2执行证据');
 const readProduct = (path) => readFileSync(resolve(repoRoot, path), 'utf8');
 const readBlueprint = (path) => readFileSync(resolve(blueprintRoot, path), 'utf8');
 const restoreSchemaClassificationBytes = readProduct('scripts/p2-restore-schema-classification.v1.json');
+const packageDefinition = JSON.parse(readProduct('package.json'));
+
+function contained(root, candidate) {
+  const path = relative(root, candidate);
+  return path !== '' && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
+function sameIdentity(left, right) {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
+}
+
+function sameResolvedPath(left, right) {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+function readEvidence(path, maximumBytes) {
+  const candidate = resolve(blueprintRoot, ...path.split('/'));
+  if (!contained(evidenceRoot, candidate)) throw new Error('evidence path escapes the blueprint evidence root');
+  const real = realpathSync.native(candidate);
+  if (!contained(evidenceRoot, real) || !sameResolvedPath(candidate, real)) throw new Error('evidence path resolves through a link or reparse point');
+  const before = lstatSync(candidate, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(maximumBytes)) throw new Error('evidence is not a bounded nofollow regular file');
+  const descriptor = openSync(candidate, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fstatSync(descriptor, { bigint: true });
+    if (!opened.isFile() || !sameIdentity(before, opened)) throw new Error('evidence identity changed before read');
+    const bytes = Buffer.alloc(Number(opened.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(descriptor, bytes, offset, bytes.length - offset, offset);
+      if (count === 0) throw new Error('evidence ended before its declared size');
+      offset += count;
+    }
+    const afterHandle = fstatSync(descriptor, { bigint: true });
+    const afterPath = lstatSync(candidate, { bigint: true });
+    if (!sameIdentity(opened, afterHandle) || !sameIdentity(opened, afterPath)) throw new Error('evidence identity changed during read');
+    return bytes;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function gitText(root, args) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }).trim();
+}
+
+function isFirstParentAncestor(ancestor, descendant, strict) {
+  if (strict && ancestor === descendant) return false;
+  return gitText(repoRoot, ['rev-list', '--first-parent', descendant]).split(/\r?\n/u).includes(ancestor);
+}
+
+function productCommitsSinceTested(testedCommit, closureCommit) {
+  const commits = gitText(repoRoot, ['rev-list', '--reverse', '--first-parent', `${testedCommit}..${closureCommit}`]);
+  if (commits === '') return [];
+  return commits.split(/\r?\n/u).map((commit) => {
+    const parents = gitText(repoRoot, ['rev-list', '--parents', '-n', '1', commit]).split(/\s+/u).slice(1);
+    const paths = gitText(repoRoot, ['diff-tree', '--root', '--no-commit-id', '--name-only', '-r', commit]);
+    return { commit, parentCount: parents.length, paths: paths === '' ? [] : paths.split(/\r?\n/u) };
+  });
+}
 
 const connectorSource = readProduct('packages/contracts/src/agent-connector-contract.ts');
 const connectorMatch = connectorSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
@@ -25,6 +104,16 @@ const snapshot = {
     .map(Number)
     .sort((left, right) => left - right),
   connectorVersion: Number(connectorMatch[1]),
+  closure: {
+    expectedNodeVersion: readProduct('.node-version').trim(),
+    expectedPnpmVersion: packageDefinition.packageManager.replace(/^pnpm@/u, ''),
+    productExecutionRecord: readProduct('docs/p2-execution-record.md'),
+    productWorktreeClean: gitText(repoRoot, ['status', '--porcelain=v1']) === '',
+    blueprintWorktreeClean: gitText(blueprintRoot, ['status', '--porcelain=v1']) === '',
+    readEvidence,
+    isFirstParentAncestor,
+    productCommitsSinceTested,
+  },
   restoreSchemaClassification: {
     sha256: createHash('sha256').update(restoreSchemaClassificationBytes, 'utf8').digest('hex'),
     registry: JSON.parse(restoreSchemaClassificationBytes),
@@ -44,6 +133,7 @@ const snapshot = {
     blueprintAgents: readBlueprint('AGENTS.md'),
     currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
     currentArchitectureDecision: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
+    windowsSupportDecision: readBlueprint('00-入口与当前架构/2026-08-22-Sapilume-Windows-x64正式支持与ARM64兼容性预览裁决-v1.md'),
     domainLanguage: readBlueprint('CONTEXT.md'),
     currentDesign: readBlueprint('02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md'),
     fullV1ReliabilityDesign: readBlueprint('02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md'),
@@ -56,6 +146,12 @@ const snapshot = {
     roadmap: readBlueprint('01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md'),
     p2EvidenceIndex: readBlueprint('04-P2执行证据/P2-00/README.md'),
   },
+  closureReferenceDocuments: {
+    windowsSupportDecision: readBlueprint('00-入口与当前架构/2026-08-22-Sapilume-Windows-x64正式支持与ARM64兼容性预览裁决-v1.md'),
+    fullV1ReliabilityDesign: readBlueprint('02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md'),
+    fullV1ReliabilityPlan: readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md'),
+    sourceRegistry: readBlueprint('90-来源与完整性/来源清单.md'),
+  },
 };
 
 const errors = validateP2Standing(snapshot);
@@ -64,5 +160,5 @@ if (errors.length > 0) {
   console.error(JSON.stringify({ standing, errors }, null, 2));
   process.exitCode = 1;
 } else {
-  console.log(JSON.stringify({ standing, status: 'PASS' }, null, 2));
+  console.log(JSON.stringify({ standing, status: 'PASS', blueprintRoot: blueprintIdentity }, null, 2));
 }

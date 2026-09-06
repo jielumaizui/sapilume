@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
-import { openDatabase } from '../sqlite/database.js';
+import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
@@ -15,9 +15,29 @@ import type { ControlCenterServerOptions } from './server-dependencies.js';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
+const sqliteDatabases: SqliteDatabase[] = [];
+
+function trackedDatabase(path: string): SqliteDatabase {
+  const database = openDatabase(path, 5_000);
+  sqliteDatabases.push(database);
+  return database;
+}
+
+function closeTrackedDatabase(database: SqliteDatabase): void {
+  database.close();
+  const index = sqliteDatabases.indexOf(database);
+  if (index >= 0) sqliteDatabases.splice(index, 1);
+}
 
 afterEach(async () => {
   const cleanupFailures: unknown[] = [];
+  while (sqliteDatabases.length > 0) {
+    try {
+      sqliteDatabases.pop()?.close();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+  }
   while (runningCores.length > 0) {
     try {
       await runningCores.pop()?.close();
@@ -313,12 +333,41 @@ describe('Control Center loopback HTTP boundary', () => {
       error: { code: 'HIVE_MOC_CURSOR_INVALID' },
     });
 
-    const seedDatabase = openDatabase(join(fixture.dataDir, 'sapilume.db'), 5_000);
+    const mocDatabase = trackedDatabase(join(fixture.dataDir, 'sapilume.db'));
+    mocDatabase.run(
+      `INSERT INTO app_cognition_moc_nodes
+         (node_kind, node_id, display_name, state, direct_cognition_count, updated_at_ms)
+       VALUES ('TOPIC', 'cursor-topic', 'Cursor topic', 'CONFIRMED', 0, 1)`,
+    );
+    const mocPageSeq = mocDatabase.get<{ page_seq: number }>(
+      `SELECT page_seq FROM app_cognition_moc_nodes WHERE node_kind='TOPIC' AND node_id='cursor-topic'`,
+    )!.page_seq;
+    closeTrackedDatabase(mocDatabase);
+    for (const malformed of [null, [], 1, 'x', { version: 1 }]) {
+      const cursor = Buffer.from(JSON.stringify(malformed), 'utf8').toString('base64url');
+      for (const path of [`/api/v1/cognition-hive/moc?cursor=${cursor}`, `/api/v1/cognition-hive/moc/TOPIC/cursor-topic?membershipCursor=${cursor}`]) {
+        const response = await http({ port: core.port, path, headers: sessionHeaders });
+        expect(response.status, `${path}: ${response.body}`).toBe(400);
+        expect(JSON.parse(response.body)).toEqual({ error: { code: 'HIVE_MOC_CURSOR_INVALID' } });
+      }
+    }
+    const validNodeCursor = Buffer.from(JSON.stringify({ version: 1, highSeq: mocPageSeq, afterSeq: 0 }), 'utf8').toString('base64url');
+    const validRelatedCursor = Buffer.from(
+      JSON.stringify({ version: 1, highSeq: 0, afterSeq: 0, nodeKind: 'TOPIC', nodeId: 'cursor-topic', view: 'MEMBERSHIPS' }),
+      'utf8',
+    ).toString('base64url');
+    expect((await http({ port: core.port, path: `/api/v1/cognition-hive/moc?cursor=${validNodeCursor}`, headers: sessionHeaders })).status).toBe(200);
+    expect(
+      (await http({ port: core.port, path: `/api/v1/cognition-hive/moc/TOPIC/cursor-topic?membershipCursor=${validRelatedCursor}`, headers: sessionHeaders }))
+        .status,
+    ).toBe(200);
+
+    const seedDatabase = trackedDatabase(join(fixture.dataDir, 'sapilume.db'));
     const attention = new NeedsAttention(seedDatabase);
     for (let index = 0; index < 45; index += 1) {
       attention.open('BACKGROUND_WORK_FAILED', `http-page-${index}`, `issue ${index}`);
     }
-    seedDatabase.close();
+    closeTrackedDatabase(seedDatabase);
     const firstAttentionPage = await http({
       port: core.port,
       path: '/api/v1/needs-attention',

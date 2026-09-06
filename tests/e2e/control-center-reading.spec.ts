@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  canonicalUrl,
   agentCard,
+  type Browser,
+  canonicalUrl,
   expect,
   expectGardenHealthy,
   expectNoSeriousAccessibilityViolations,
@@ -13,7 +14,6 @@ import {
   startCoreInstance,
   stopCoreInstance,
   test,
-  type Browser,
 } from './control-center-fixture';
 
 const controlCenterManifest = JSON.parse(
@@ -205,7 +205,7 @@ test('a rejected language command does not create an optimistic local state', as
 
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   expect(await htmlLang(page)).toBe('en');
-  await expect(page.getByRole('region', { name: 'Interface language' }).getByRole('alert')).toContainText('The change was not saved');
+  await expect(page.getByRole('region', { name: 'Interface language' }).getByRole('alert')).toContainText('was not committed');
   await context.close();
 });
 

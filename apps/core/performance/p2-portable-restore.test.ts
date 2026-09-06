@@ -5,15 +5,16 @@ import { cpus, release, totalmem, type } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import type { CoreServiceController, CoreServiceDescriptor, CoreServiceKind } from '@sapilume/agent-connector-bridge/core-service';
 import { afterAll, describe, it } from 'vitest';
-import { openDatabase } from '../src/adapters/sqlite/database.js';
+import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
 import { attestStableCoreActivation } from '../src/composition/lifecycle-activation.js';
-import { windowsPortableArchiveCryptoPolicy } from '../src/composition/portable-archive-crypto-policy.js';
+import { createPortableArchiveCryptoPolicy } from '../src/composition/portable-archive-crypto-policy.js';
 import { verifyPortableDerivedState } from '../src/composition/portable-derived-rebuild.js';
 import { ensurePortableScratchRoot } from '../src/composition/portable-scratch-discipline.js';
 import { applyStableLauncherTransition, type StableLauncherTransition } from '../src/composition/stable-launcher-store.js';
-import { windowsReadModelPublication } from '../src/composition/windows-read-model-publication.js';
+import { createDefaultPlatformAdapter } from '../src/platform/default-platform.js';
+import { isInstallLifecyclePlatformAdapter } from '../src/platform/platform-adapter.js';
 import { portableTestArchive } from '../src/test-support/portable-archive-test-support.js';
 import { createPortableRestoreFixture } from '../src/test-support/portable-restore-fixture.js';
 
@@ -65,11 +66,12 @@ interface Sample {
   readonly totalMs: number;
 }
 
-class OwnedService implements CoreServiceController {
-  readonly serviceKind = 'macos-launch-agent' as const;
-  readonly serviceId = 'com.sapilume.restore-performance';
-
-  constructor(readonly definitionPath: string) {}
+class RecordingService implements CoreServiceController {
+  constructor(
+    readonly serviceKind: CoreServiceKind,
+    readonly serviceId: string,
+    readonly definitionPath: string,
+  ) {}
 
   renderDefinition(_descriptor: CoreServiceDescriptor): string {
     return SERVICE_DEFINITION;
@@ -153,6 +155,10 @@ function requireBudget(actual: number, budget: number, name: string): void {
 }
 
 describe('P2-06D portable restore performance', () => {
+  const hostPlatform = createDefaultPlatformAdapter();
+  if (!isInstallLifecyclePlatformAdapter(hostPlatform)) throw new Error('portable restore performance requires a production lifecycle host');
+  const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(hostPlatform.kind);
+  const cryptoPolicy = createPortableArchiveCryptoPolicy(process.platform);
   let archive: Buffer;
   let peakRssBytes = process.memoryUsage.rss();
   const monitor = setInterval(() => {
@@ -172,19 +178,23 @@ describe('P2-06D portable restore performance', () => {
       const archiveSha256 = createHash('sha256').update(archive).digest('hex');
       const run = async (ordinal: number): Promise<Sample> => {
         const fixture = createPortableRestoreFixture({
-          cryptoPolicy: windowsPortableArchiveCryptoPolicy,
-          readModelPublication: windowsReadModelPublication,
-          serviceRef: (installationRoot) => ({
-            serviceKind: 'macos-launch-agent',
-            serviceId: 'com.sapilume.restore-performance',
-            definitionPath: join(installationRoot, 'control', 'restore-performance.plist'),
-            definitionDigest: SERVICE_DEFINITION_DIGEST,
-          }),
+          cryptoPolicy,
+          databasePolicy: runtimePlatformPolicy.database,
+          readModelPublication: runtimePlatformPolicy.readModelPublication,
+          serviceRef: (installationRoot) => {
+            const owner = hostPlatform.createCoreLauncher(hostPlatform.resolveInstallLayout(process.env, installationRoot));
+            return {
+              serviceKind: owner.serviceKind,
+              serviceId: owner.serviceId,
+              definitionPath: owner.definitionPath,
+              definitionDigest: SERVICE_DEFINITION_DIGEST,
+            };
+          },
         });
         try {
           const serviceRef = fixture.lifecycleStore.read()?.coordinatorPayload.serviceRef;
           if (serviceRef === null || serviceRef === undefined) throw new Error('portable restore service owner is absent');
-          const service = new OwnedService(serviceRef.definitionPath);
+          const service = new RecordingService(serviceRef.serviceKind, serviceRef.serviceId, serviceRef.definitionPath);
           const serviceDescriptor: CoreServiceDescriptor = {
             programArguments: [],
             environment: {},
@@ -217,7 +227,7 @@ describe('P2-06D portable restore performance', () => {
           const targetPair = prepared?.launcherControl.launcherView?.targetPair;
           if (prepared?.coordinatorPayload.currentOperation?.kind !== 'PORTABLE_RESTORE_ACTIVATION' || targetPair === undefined)
             throw new Error('portable restore did not produce one lifecycle handoff');
-          const restored = openDatabase(join(targetPair.dataDir, 'sapilume.db'), 5_000);
+          const restored = runtimePlatformPolicy.database.openDatabase(join(targetPair.dataDir, 'sapilume.db'), 5_000);
           try {
             if (restored.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources')?.count !== CANONICAL_SOURCES) {
               throw new Error('portable restore performance corpus was not fully restored');

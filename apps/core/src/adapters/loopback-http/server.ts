@@ -1,31 +1,31 @@
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyMultipart from '@fastify/multipart';
 import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
-import { ControlCenterSessionSchema, WEB_SESSION_HEADER } from './contracts/system.js';
-import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
-import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
-import { registerContextRoutes } from './context-routes.js';
-import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
-import { registerDiscoveryRoutes } from './discovery-routes.js';
-import { registerHiveRoutes } from './hive-routes.js';
-import type { ControlCenterRouteContext } from './route-context.js';
-import { registerSourcesRoutes } from './sources-routes.js';
-import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
-import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
-import { registerExportRoutes } from './export-routes.js';
-import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
-import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
-import { registerSystemRoutes } from './system-routes.js';
-import { registerDiagnosticsRoutes } from './diagnostics-routes.js';
-import { registerUserControlRoutes } from './user-control-routes.js';
-import { registerWorkshopRoutes } from './workshop-routes.js';
-import { installApplicationAdmissionTransport } from './application-admission.js';
-import { dataUseOverviews } from './browser-view-mappers.js';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { config } from '../../config.js';
 import { FILE_MAX_SIZE_MIB_MAX } from '../../modules/source-evidence/source-evidence-contract.js';
+import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
+import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
+import { installApplicationAdmissionTransport } from './application-admission.js';
+import { dataUseOverviews } from './browser-view-mappers.js';
+import { registerContextRoutes } from './context-routes.js';
+import { ControlCenterSessionSchema, WEB_SESSION_HEADER } from './contracts/system.js';
+import { registerConversationHistoryRoutes } from './conversation-history-routes.js';
+import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
+import { registerDiagnosticsRoutes } from './diagnostics-routes.js';
+import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
+import { registerDiscoveryRoutes } from './discovery-routes.js';
+import { registerExportRoutes } from './export-routes.js';
+import { registerHiveRoutes } from './hive-routes.js';
+import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
+import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
+import type { ControlCenterRouteContext } from './route-context.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
+import { registerSourcesRoutes } from './sources-routes.js';
+import { registerSystemRoutes } from './system-routes.js';
+import { registerUserControlRoutes } from './user-control-routes.js';
+import { registerWorkshopRoutes } from './workshop-routes.js';
 
 export type { BackupRestoreRoutes, ControlCenterServerOptions } from './server-dependencies.js';
 
@@ -199,6 +199,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
       sessionId: session.sessionId,
       csrfToken: session.csrfToken,
       installationId: options.installationId,
+      platform: options.platform,
       userControl,
       dataUses: dataUseOverviews(options.dataLifecycle),
       agents: options.agentGateway.listSessionCatalog(),
@@ -224,6 +225,8 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     options: {
       connectorBootstrapCredential: options.connectorBootstrapCredential,
       connectorFor: (agentType) => options.agentGateway.connectorFor(agentType),
+      retireSessionObservation: (request) =>
+        request.agentType === options.codexAdapter.descriptor().agentType ? options.sessionEndWatcher.cancel(request) : Promise.resolve(),
     },
     requestSignal,
     sendError,
@@ -279,20 +282,17 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
     }
     const staticFile = resolveStaticFile(uiRoot, pathname);
     if (staticFile !== null) {
-      serveStaticFile(staticFile, reply, pathname.startsWith('/assets/'));
-      return;
+      return serveStaticFile(staticFile, reply, pathname.startsWith('/assets/'));
     }
 
     if (!isBrowserNavigation(request, pathname)) {
       sendError(reply, 404, 'NOT_FOUND');
       return;
     }
-    serveUiEntry(uiRoot, reply);
+    return serveUiEntry(uiRoot, reply);
   });
 
-  app.get('/', (_request, reply) => {
-    serveUiEntry(uiRoot, reply);
-  });
+  app.get('/', (_request, reply) => serveUiEntry(uiRoot, reply));
 
   return app;
 }

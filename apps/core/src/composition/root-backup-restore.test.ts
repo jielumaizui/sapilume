@@ -9,26 +9,36 @@ import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { freePort, urlHttp as http, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { openControlCenter } from './control-center-launcher.js';
-import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
 import { type CoreRuntimePlatformPolicy, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
 import { requireWindowsRunningCoreShutdown } from './windows-core-runtime-composition.js';
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
 
 afterEach(async () => {
-  while (running.length > 0) {
-    await running.pop()?.close();
+  const failures: unknown[] = [];
+  for (const core of running.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
   }
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
+  for (const directory of tempDirs.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
   }
+  if (failures.length > 0) throw new AggregateError(failures, 'online backup/restore fixture cleanup failed');
 });
 
 function makeDataDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sapilume-backup-e2e-'));
-  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(dir, true);
   tempDirs.push(dir);
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(dir, true);
   return dir;
 }
 
@@ -322,15 +332,17 @@ describe('online backup/restore through the loopback API', () => {
       const closeContext = previousStack.context.close.bind(previousStack.context);
       const contextFailure = new Error('CONTEXT_CLOSE_FAILED_BEFORE_SETTLEMENT');
       const close = vi.spyOn(previousStack.context, 'close').mockRejectedValueOnce(contextFailure).mockImplementation(closeContext);
-
-      const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
-      expect(restored.status, restored.body).toBe(500);
-      expect(JSON.parse(restored.body)).toMatchObject({ error: { code: 'RESTORE_SWITCH_FAILED' } });
-      expect(core.stack).toBe(previousStack);
-      await expect(shutdown.closed).resolves.toBeUndefined();
-      expect(close).toHaveBeenCalledTimes(2);
-      expect(previousStack.db.isOpen).toBe(false);
-      close.mockRestore();
+      try {
+        const restored = await http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+        expect(restored.status, restored.body).toBe(500);
+        expect(JSON.parse(restored.body)).toMatchObject({ error: { code: 'RESTORE_SWITCH_FAILED' } });
+        expect(core.stack).toBe(previousStack);
+        await expect(shutdown.closed).resolves.toBeUndefined();
+        expect(close).toHaveBeenCalledTimes(2);
+        expect(previousStack.db.isOpen).toBe(false);
+      } finally {
+        close.mockRestore();
+      }
     },
     10_000,
   );
@@ -440,20 +452,29 @@ describe('online backup/restore through the loopback API', () => {
     const backup = JSON.parse(created.body) as { path: string };
 
     blockProbe = true;
-    const reprobe = http('POST', `${session.base}/api/v1/agents/reprobe`, session.headers, '{}');
-    await probeStarted.promise;
-    const restore = http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
-    await exclusiveRequested.promise;
-    const queuedRead = http('GET', `${session.base}/api/v1/session`, session.headers);
+    let reprobe: ReturnType<typeof http> | undefined;
+    let restore: ReturnType<typeof http> | undefined;
+    let queuedRead: ReturnType<typeof http> | undefined;
+    try {
+      reprobe = http('POST', `${session.base}/api/v1/agents/reprobe`, session.headers, '{}');
+      void reprobe.catch(() => undefined);
+      await probeStarted.promise;
+      restore = http('POST', `${session.base}/api/v1/backup/restore`, session.headers, JSON.stringify({ path: backup.path }));
+      void restore.catch(() => undefined);
+      await exclusiveRequested.promise;
+      queuedRead = http('GET', `${session.base}/api/v1/session`, session.headers);
+      void queuedRead.catch(() => undefined);
 
-    const early = await Promise.race([
-      Promise.all([restore, queuedRead]).then(() => 'settled' as const),
-      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 50)),
-    ]);
-    expect(early).toBe('waiting');
-
-    blockProbe = false;
-    releaseProbe.resolve();
+      const early = await Promise.race([
+        Promise.all([restore, queuedRead]).then(() => 'settled' as const),
+        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 50)),
+      ]);
+      expect(early).toBe('waiting');
+    } finally {
+      blockProbe = false;
+      releaseProbe.resolve();
+      await Promise.allSettled([reprobe, restore, queuedRead].filter((pending) => pending !== undefined));
+    }
     expect((await reprobe).status).toBe(200);
     const restored = await restore;
     expect(restored.status, restored.body).toBe(200);

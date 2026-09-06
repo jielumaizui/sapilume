@@ -5,15 +5,15 @@ import {
   type ContextEvidencePackagerPort,
   type ContextEvidenceSpan,
   ContextIndexStale,
-  type PackagedContextCandidate,
   ContextSelectionUnavailable,
+  type PackagedContextCandidate,
   type RetrievalTrace,
 } from '../../modules/context/context-contract.js';
+import { sameContextEvidenceSpans } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswer } from '../../modules/context/evidence-answer-contract.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
-import { sameContextEvidenceSpans } from '../../modules/context/context-evidence-packager.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
-import type { GardenSummaryReadModel, GardenSummary } from './garden-summary-read-model.js';
+import type { GardenSummary, GardenSummaryReadModel } from './garden-summary-read-model.js';
 
 export interface GlobalSearchResult {
   readonly id: string;
@@ -55,6 +55,7 @@ interface WorkshopSearchRow extends SearchRow {
 }
 
 const SEARCH_TERM_LIMIT = 8;
+export const GLOBAL_SEARCH_RESULT_TEXT_LIMIT = 512;
 
 export interface GlobalRetrievalSelectorPort {
   search(input: {
@@ -247,8 +248,8 @@ export class GlobalDiscoveryReadModel {
 function toSearchResult(row: SearchRow): GlobalSearchResult {
   return {
     id: row.id,
-    title: row.title,
-    detail: row.detail,
+    title: row.title.slice(0, GLOBAL_SEARCH_RESULT_TEXT_LIMIT),
+    detail: row.detail.slice(0, GLOBAL_SEARCH_RESULT_TEXT_LIMIT),
     occurredAtMs: row.occurred_at_ms,
   };
 }

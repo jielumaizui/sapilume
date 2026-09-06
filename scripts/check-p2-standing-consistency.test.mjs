@@ -1,13 +1,275 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
+import { validateP206IClosurePredicateV3 } from './p2-standing-closure-predicate-v3.mjs';
 import {
-  SUPERSEDED_MARKER,
   canonicalStandingFromManifest,
-  validateRestoreSchemaClassification,
+  SUPERSEDED_MARKER,
   validateP2Standing,
+  validateRestoreSchemaClassification,
   validateWindowsValidationTopology,
 } from './p2-standing-consistency-lib.mjs';
+
+const REMOTE_WORKFLOWS = [
+  'p2-windows-shared-preflight',
+  'p2-claude-code-windows',
+  'p2-cline-windows',
+  'p2-codex-windows',
+  'p2-core-lifecycle-windows',
+  'p2-hermes-windows',
+  'p2-openclaw-windows',
+  'p2-opencode-windows',
+];
+
+function canonicalScj1(value) {
+  if (value === null || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalScj1).join(',')}]`;
+  return `{${Object.keys(value)
+    .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
+    .map((key) => `${JSON.stringify(key)}:${canonicalScj1(value[key])}`)
+    .join(',')}}`;
+}
+
+function digest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function putRaw(files, path, source) {
+  const bytes = Buffer.from(source);
+  files.set(path, bytes);
+  return { path, bytes: bytes.length, sha256: digest(bytes) };
+}
+
+function putScj1(files, path, body) {
+  const bytes = Buffer.from(canonicalScj1(body));
+  files.set(path, bytes);
+  return { path, digest: digest(bytes), bytes };
+}
+
+function closedReliabilityFixture(files, testedCommit) {
+  const runId = '123456';
+  const cells = REMOTE_WORKFLOWS.map((workflowId, index) => {
+    const artifactRef = putRaw(files, `04-P2执行证据/P2-06I/test/${workflowId}.artifact`, `${workflowId}-artifact`);
+    const jobId = String(7000 + index);
+    const receipt = {
+      schema: 'WINDOWS_REMOTE_CELL_RECEIPT_V1',
+      workflowId,
+      matrixArch: 'x64',
+      fullCommit: testedCommit,
+      runId,
+      runUrl: `https://github.com/example/sapilume/actions/runs/${runId}/job/${jobId}`,
+      jobId,
+      runnerImage: 'windows-2025',
+      runnerOs: 'Windows',
+      runnerArch: 'x64',
+      nodeVersion: '24.19.0',
+      pnpmVersion: '10.30.3',
+      startedAtMs: index === 0 ? 10 : 30 + index,
+      endedAtMs: index === 0 ? 20 : 40 + index,
+      result: 'PASSED',
+      artifactName: `${workflowId}-x64`,
+      artifactRef,
+      retentionDays: 7,
+    };
+    const receiptPath = `04-P2执行证据/P2-06I/test/${workflowId}.receipt.scj1.json`;
+    const stored = putScj1(files, receiptPath, receipt);
+    return {
+      workflowId,
+      receipt,
+      cell: {
+        status: 'PASSED',
+        fullCommit: testedCommit,
+        runId,
+        runUrl: receipt.runUrl,
+        jobId,
+        runnerImage: receipt.runnerImage,
+        artifactHash: artifactRef.sha256,
+        receiptPath,
+        receiptDigest: stored.digest,
+      },
+    };
+  });
+  const proofRef = putRaw(files, '04-P2执行证据/P2-06I/test/windows-11-proof.txt', 'physical-proof');
+  const coverage = Object.fromEntries(
+    ['lifecycle', 'portable', 'upgrade', 'diagnostics', 'ui'].map((key) => [key, { status: 'PASSED', evidenceRefs: [proofRef] }]),
+  );
+  coverage.cleanup = { status: 'PASSED', evidenceRefs: [proofRef], residuals: [] };
+  const physicalBody = {
+    schema: 'WINDOWS_PHYSICAL_CELL_EVIDENCE_V1',
+    cellId: 'windows_11_x64',
+    fullCommit: testedCommit,
+    machineId: 'fixture-machine-11',
+    osVersion: 'WINDOWS_11',
+    osBuild: '26100.4946',
+    arch: 'x64',
+    roots: {
+      installationRoot: 'C:\\SapilumeValidation\\run-123\\install',
+      tempRoot: 'C:\\SapilumeValidation\\run-123\\temp',
+      agentFixtureRoots: ['C:\\SapilumeValidation\\run-123\\agents'],
+    },
+    taskSchedulerPath: '\\SapilumeValidation\\run-123',
+    credentialPrefix: 'sapilume-validation-run-123',
+    startedAtMs: 100,
+    endedAtMs: 200,
+    result: 'PASSED',
+    coverage,
+  };
+  const physicalPath = '04-P2执行证据/P2-06I/test/windows-11.physical.scj1.json';
+  const physicalStored = putScj1(files, physicalPath, physicalBody);
+  const findingsBody = { schema: 'WINDOWS_FINDINGS_INDEX_V1', testedProductCommit: testedCommit, entries: [] };
+  const findingsPath = '04-P2执行证据/P2-06I/test/windows-findings.scj1.json';
+  const findingsStored = putScj1(files, findingsPath, findingsBody);
+  const emptyCounts = Object.fromEntries(
+    ['NEW', 'CONFIRMED', 'LOCAL_FIX_COMMITTED', 'GITHUB_REPUBLISHED', 'RETEST_FAILED', 'VERIFIED_FIXED', 'NOT_REPRODUCIBLE_WITH_EVIDENCE'].map((status) => [
+      status,
+      0,
+    ]),
+  );
+  return {
+    candidateProductCommit: testedCommit,
+    testedProductCommit: testedCommit,
+    closureProductCommit: 'b'.repeat(40),
+    local_slice_status: {
+      A: 'CLOSED',
+      B: 'LOCAL_VERIFIED',
+      C: 'LOCAL_VERIFIED',
+      D: 'LOCAL_VERIFIED',
+      E: 'LOCAL_VERIFIED',
+      F: 'LOCAL_VERIFIED',
+      G: 'LOCAL_VERIFIED',
+      H: 'LOCAL_VERIFIED',
+      I: 'LOCAL_VERIFIED',
+    },
+    restoreSchemaClassificationSha256: 'd'.repeat(64),
+    windows_remote_evidence: {
+      orchestratorWorkflowId: 'p2-windows-validation',
+      shared_preflight: { workflowId: REMOTE_WORKFLOWS[0], x64: cells[0].cell },
+      full_x64_suites: Object.fromEntries(cells.slice(1).map(({ workflowId, cell }) => [workflowId, { x64: cell }])),
+    },
+    windows_support_policy: {
+      x64: 'FORMAL_SUPPORT',
+      arm64: 'NOT_SUPPORTED',
+      arm64AgentSuiteCertification: 'NOT_APPLICABLE',
+      arm64PhysicalEvidence: 'NOT_APPLICABLE',
+      productCiSync: 'LOCAL_VERIFIED',
+    },
+    windows_physical_evidence: {
+      windows_10_x64: {
+        status: 'UNAVAILABLE',
+        fullCommit: null,
+        evidencePath: null,
+        evidenceDigest: null,
+        coverage: Object.fromEntries(['lifecycle', 'portable', 'upgrade', 'diagnostics', 'ui', 'cleanup'].map((key) => [key, 'NOT_RUN'])),
+      },
+      windows_11_x64: {
+        status: 'PASSED',
+        fullCommit: testedCommit,
+        evidencePath: physicalPath,
+        evidenceDigest: physicalStored.digest,
+        coverage: Object.fromEntries(['lifecycle', 'portable', 'upgrade', 'diagnostics', 'ui', 'cleanup'].map((key) => [key, 'PASSED'])),
+      },
+    },
+    windows_findings: { indexPath: findingsPath, indexDigest: findingsStored.digest, statusCounts: emptyCounts },
+    release_boundary: {
+      production_trust_signing: 'PENDING',
+      real_user_content: 'PENDING',
+      user_visual_signoff: 'PENDING',
+      current_user_cutover: 'NOT_STARTED',
+      release: 'NOT_STARTED',
+      release_publication: 'NOT_STARTED',
+    },
+  };
+}
+
+function closedSnapshot() {
+  const testedCommit = 'a'.repeat(40);
+  const closureCommit = 'b'.repeat(40);
+  const files = new Map();
+  const reliability = closedReliabilityFixture(files, testedCommit);
+  const status = {
+    phase: 'P2_06I_WINDOWS_VALIDATION_CLOSED_PROJECTED',
+    product_source: 'P2_06I_WINDOWS_VALIDATION_CLOSED_PROJECTED',
+    current_slice: 'P2_06I_WINDOWS_VALIDATION_CLOSED',
+    next_slice: 'NEXT_SLICE_NOT_STARTED',
+    migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0032_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
+    connector_contract: 'CONNECTOR_V14',
+    current_product_head: closureCommit.slice(0, 7),
+    p2_06_reliability: reliability,
+  };
+  const projected = `> 当前执行投影：\`${canonicalStandingFromManifest(status, { p206iClosed: true })}\``;
+  return {
+    manifest: { status },
+    productHead: closureCommit,
+    migrationIds: Array.from({ length: 32 }, (_, index) => index + 1),
+    connectorVersion: 14,
+    connectorRuntime: {
+      sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
+      genericRoutes: "'/internal/v2/connector/events'",
+      codexHook: '@sapilume/agent-connector-bridge/core-client client.event(',
+      claudeCodeHook: '@sapilume/agent-connector-bridge/core-client client.event(',
+    },
+    restoreSchemaClassification: {
+      sha256: 'd'.repeat(64),
+      registry: {
+        schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1',
+        schemaVersion: 32,
+        objects: [
+          { objectName: 'seed', category: 'SEED_FROM_CURRENT_BUILD' },
+          { objectName: 'bootstrap', category: 'TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE' },
+          { objectName: 'restore', category: 'RESTORE' },
+          { objectName: 'blocked', category: 'BLOCK_IF_NONEMPTY' },
+          { objectName: 'rebuild', category: 'REBUILD' },
+          { objectName: 'discard', category: 'DISCARD_AS_DEVICE_LOCAL' },
+        ],
+      },
+      design: [
+        '`SEED_FROM_CURRENT_BUILD` exact objects： `seed`',
+        '`TARGET_EPHEMERAL_BOOTSTRAP` exact object `bootstrap`',
+        '`RESTORE` exact objects： `restore`',
+        '`BLOCK_IF_NONEMPTY` exact objects `blocked`',
+        '`REBUILD` exact objects `rebuild`',
+        '`DISCARD_AS_DEVICE_LOCAL` exact objects `discard`',
+        '当前最终schema没有view',
+      ].join('\n'),
+    },
+    currentDocuments: { current: projected },
+    historicalDocuments: { oldDesign: SUPERSEDED_MARKER },
+    closure: {
+      expectedNodeVersion: '24.19.0',
+      expectedPnpmVersion: '10.30.3',
+      productExecutionRecord: `tested product commit ${testedCommit}`,
+      productWorktreeClean: true,
+      blueprintWorktreeClean: true,
+      readEvidence(path, maximumBytes) {
+        const bytes = files.get(path);
+        if (bytes === undefined || bytes.length > maximumBytes) throw new Error('missing or oversized fixture evidence');
+        return Buffer.from(bytes);
+      },
+      isFirstParentAncestor(ancestor, descendant, strict) {
+        if (ancestor === testedCommit && descendant === closureCommit) return true;
+        return !strict && ancestor === descendant;
+      },
+      productCommitsSinceTested() {
+        return [{ commit: closureCommit, parentCount: 1, paths: ['docs/p2-execution-record.md'] }];
+      },
+    },
+    fixtureEvidence: files,
+  };
+}
+
+function rewriteScj1(snapshot, path, mutate) {
+  const body = JSON.parse(snapshot.fixtureEvidence.get(path).toString('utf8'));
+  mutate(body);
+  return putScj1(snapshot.fixtureEvidence, path, body);
+}
+
+function remoteCell(snapshot, workflowId) {
+  const remote = snapshot.manifest.status.p2_06_reliability.windows_remote_evidence;
+  return workflowId === 'p2-windows-shared-preflight' ? remote.shared_preflight.x64 : remote.full_x64_suites[workflowId].x64;
+}
 
 function validSnapshot({ slice = 'P2_04D_IMPLEMENTED', migrationMax = 26, connector = 13 } = {}) {
   const migrationSuffix = String(migrationMax).padStart(4, '0');
@@ -112,7 +374,7 @@ test('binds each portable restore schema category to the exact design registry c
   const binding = {
     expectedSha256: digest,
     sha256: digest,
-    registry: { schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', schemaVersion: 31, objects },
+    registry: { schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', schemaVersion: 32, objects },
     design,
   };
   assert.deepEqual(validateRestoreSchemaClassification(binding), []);
@@ -245,6 +507,14 @@ test('accepts only the x64 preflight plus seven-x64 Windows validation denominat
       arm64PhysicalEvidence: 'NOT_APPLICABLE',
       productCiSync: 'PENDING',
     },
+    release_boundary: {
+      production_trust_signing: 'PENDING',
+      real_user_content: 'PENDING',
+      user_visual_signoff: 'PENDING',
+      current_user_cutover: 'NOT_STARTED',
+      release: 'NOT_STARTED',
+      release_publication: 'NOT_STARTED',
+    },
     windows_remote_evidence: {
       orchestratorWorkflowId: 'p2-windows-validation',
       shared_preflight: {
@@ -271,7 +541,7 @@ test('accepts only the x64 preflight plus seven-x64 Windows validation denominat
   assert.match(validateWindowsValidationTopology(reliability).join('\n'), /exactly the x64 cell/u);
   delete reliability.windows_remote_evidence.shared_preflight.arm64;
   reliability.windows_support_policy.arm64 = 'COMPATIBILITY_PREVIEW';
-  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /ARM64 support exclusion drifted/u);
+  assert.match(validateWindowsValidationTopology(reliability).join('\n'), /support boundary drifted/u);
 });
 
 test('rejects the retired contract specifier without rejecting the canonical v14 contract name', () => {
@@ -279,3 +549,172 @@ test('rejects the retired contract specifier without rejecting the canonical v14
   snapshot.connectorRuntime.codexHook = '@sapilume/contracts/connector-contract client.event(';
   assert.match(validateP2Standing(snapshot).join('\n'), /vNext runtime is incomplete/u);
 });
+
+test('rejects any closure reference document that restores the retired V2 projection', () => {
+  const snapshot = validSnapshot();
+  snapshot.closureReferenceDocuments = {
+    design: 'P2_06I_CLOSURE_PREDICATE_V3',
+    retiredProjection: 'P2_06I_CLOSURE_PREDICATE_V2',
+  };
+  assert.match(validateP2Standing(snapshot).join('\n'), /retiredProjection does not reference only P2_06I_CLOSURE_PREDICATE_V3/u);
+});
+
+test('projects P2-06I CLOSED only from one fully valid bounded V3 evidence set', () => {
+  const snapshot = closedSnapshot();
+  assert.deepEqual(validateP206IClosurePredicateV3(snapshot), []);
+  assert.deepEqual(validateP2Standing(snapshot), []);
+  assert.equal(
+    canonicalStandingFromManifest(snapshot.manifest.status, { p206iClosed: true }),
+    'P2_06I_WINDOWS_VALIDATION_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0032 / CONNECTOR_V14',
+  );
+});
+
+test('rejects a PASSED remote cell with an empty commit projection', () => {
+  const snapshot = closedSnapshot();
+  remoteCell(snapshot, 'p2-codex-windows').fullCommit = null;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /fullCommit projection drifted/u);
+});
+
+test('rejects a validly encoded remote receipt for the wrong product commit', () => {
+  const snapshot = closedSnapshot();
+  const cell = remoteCell(snapshot, 'p2-hermes-windows');
+  const stored = rewriteScj1(snapshot, cell.receiptPath, (receipt) => {
+    receipt.fullCommit = 'c'.repeat(40);
+  });
+  cell.fullCommit = 'c'.repeat(40);
+  cell.receiptDigest = stored.digest;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /does not bind testedProductCommit/u);
+});
+
+test('rejects otherwise valid remote receipts mixed across orchestrator runs', () => {
+  const snapshot = closedSnapshot();
+  const cell = remoteCell(snapshot, 'p2-openclaw-windows');
+  const stored = rewriteScj1(snapshot, cell.receiptPath, (receipt) => {
+    receipt.runId = '654321';
+    receipt.runUrl = `https://github.com/example/sapilume/actions/runs/${receipt.runId}/job/${receipt.jobId}`;
+  });
+  cell.runId = '654321';
+  cell.runUrl = `https://github.com/example/sapilume/actions/runs/${cell.runId}/job/${cell.jobId}`;
+  cell.receiptDigest = stored.digest;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /mixed across orchestrator runs/u);
+});
+
+test('rejects a receipt whose artifact ref digest does not match reopened bytes', () => {
+  const snapshot = closedSnapshot();
+  const cell = remoteCell(snapshot, 'p2-cline-windows');
+  const stored = rewriteScj1(snapshot, cell.receiptPath, (receipt) => {
+    receipt.artifactRef.sha256 = 'e'.repeat(64);
+  });
+  cell.artifactHash = 'e'.repeat(64);
+  cell.receiptDigest = stored.digest;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /artifactRef length or digest does not match exact bytes/u);
+});
+
+test('rejects physical evidence missing any of the six PASSED coverage branches', () => {
+  const snapshot = closedSnapshot();
+  const cell = snapshot.manifest.status.p2_06_reliability.windows_physical_evidence.windows_11_x64;
+  const stored = rewriteScj1(snapshot, cell.evidencePath, (evidence) => {
+    evidence.coverage.ui = { status: 'NOT_RUN', evidenceRefs: [] };
+  });
+  cell.coverage.ui = 'NOT_RUN';
+  cell.evidenceDigest = stored.digest;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /does not have six PASSED coverage branches/u);
+});
+
+test('rejects a findings index with a correctly projected open finding', () => {
+  const snapshot = closedSnapshot();
+  const reliability = snapshot.manifest.status.p2_06_reliability;
+  const receiptCell = remoteCell(snapshot, 'p2-codex-windows');
+  const receiptBytes = snapshot.fixtureEvidence.get(receiptCell.receiptPath);
+  const receipt = JSON.parse(receiptBytes.toString('utf8'));
+  const finding = {
+    findingId: 'WIN-P2-06I-001',
+    observedCommit: reliability.testedProductCommit,
+    environment: {
+      kind: 'REMOTE_CI',
+      workflowId: receipt.workflowId,
+      matrixArch: receipt.matrixArch,
+      runId: receipt.runId,
+      jobId: receipt.jobId,
+      runnerImage: receipt.runnerImage,
+      runnerOs: receipt.runnerOs,
+    },
+    steps: ['run the bounded remote cell'],
+    expected: 'the cell passes',
+    actual: 'an unresolved observation remains',
+    evidenceRefs: [{ path: receiptCell.receiptPath, bytes: receiptBytes.length, sha256: digest(receiptBytes) }],
+    suspectedOwner: 'scripts/p2-standing-consistency-lib.mjs',
+    severity: 'MAJOR',
+    status: 'NEW',
+    retestCommit: null,
+  };
+  const path = reliability.windows_findings.indexPath;
+  const stored = putScj1(snapshot.fixtureEvidence, path, {
+    schema: 'WINDOWS_FINDINGS_INDEX_V1',
+    testedProductCommit: reliability.testedProductCommit,
+    entries: [finding],
+  });
+  reliability.windows_findings.indexDigest = stored.digest;
+  reliability.windows_findings.statusCounts.NEW = 1;
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /still contain an open status/u);
+});
+
+test('rejects a closure commit range that changes production code', () => {
+  const snapshot = closedSnapshot();
+  snapshot.closure.productCommitsSinceTested = () => [{ commit: snapshot.productHead, parentCount: 1, paths: ['apps/core/src/main.ts'] }];
+  assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /changes a non-document path/u);
+});
+
+test('rejects closure while either repository worktree is dirty', () => {
+  const snapshot = closedSnapshot();
+  snapshot.closure.productWorktreeClean = false;
+  snapshot.closure.blueprintWorktreeClean = false;
+  const errors = validateP206IClosurePredicateV3(snapshot).join('\n');
+  assert.match(errors, /product worktree is dirty/u);
+  assert.match(errors, /blueprint worktree is dirty/u);
+});
+
+test('rejects release publication overreach while P2-06I is still in progress', () => {
+  const status = reliabilityStatus({
+    currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
+    nextSlice: 'NEXT_SLICE_NOT_STARTED',
+  });
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0032_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.p2_06_reliability.local_slice_status = {
+    A: 'CLOSED',
+    B: 'LOCAL_VERIFIED',
+    C: 'LOCAL_VERIFIED',
+    D: 'LOCAL_VERIFIED',
+    E: 'LOCAL_VERIFIED',
+    F: 'LOCAL_VERIFIED',
+    G: 'LOCAL_VERIFIED',
+    H: 'LOCAL_VERIFIED',
+    I: 'IN_PROGRESS',
+  };
+  const closed = closedSnapshot();
+  status.p2_06_reliability.windows_remote_evidence = closed.manifest.status.p2_06_reliability.windows_remote_evidence;
+  for (const { cell } of remoteManifestTestCells(status.p2_06_reliability.windows_remote_evidence)) {
+    Object.assign(cell, {
+      status: 'PENDING',
+      fullCommit: null,
+      runId: null,
+      runUrl: null,
+      jobId: null,
+      runnerImage: null,
+      artifactHash: null,
+      receiptPath: null,
+      receiptDigest: null,
+    });
+  }
+  status.p2_06_reliability.windows_support_policy = closed.manifest.status.p2_06_reliability.windows_support_policy;
+  status.p2_06_reliability.release_boundary = closed.manifest.status.p2_06_reliability.release_boundary;
+  status.p2_06_reliability.release_boundary.release_publication = 'COMPLETED';
+  const snapshot = reliabilitySnapshot(status);
+  snapshot.migrationIds = Array.from({ length: 32 }, (_, index) => index + 1);
+  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  assert.match(validateP2Standing(snapshot).join('\n'), /release boundary overreaches validation scope/u);
+});
+
+function remoteManifestTestCells(remote) {
+  return [remote.shared_preflight.x64, ...Object.values(remote.full_x64_suites).map((suite) => suite.x64)].map((cell) => ({ cell }));
+}

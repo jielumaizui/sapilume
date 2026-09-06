@@ -230,6 +230,183 @@ export function removeOwnedArtifactTree(
   removeTree(staging, parent);
 }
 
+export interface AuthorizedArtifactTreeDeletionProgress {
+  readonly nextOrdinal: number;
+  readonly checkpoint: (nextOrdinal: number) => void;
+}
+
+interface AuthorizedFileIdentity {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: number;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+  readonly executable: boolean;
+}
+
+function sameArtifactFile(left: ArtifactFileV1, right: ArtifactFileV1): boolean {
+  return left.path === right.path && left.bytes === right.bytes && left.sha256 === right.sha256 && left.modeClass === right.modeClass;
+}
+
+function authorizedDirectories(files: readonly ArtifactFileV1[]): ReadonlySet<string> {
+  const directories = new Set<string>();
+  for (const file of files) {
+    const components = parseArtifactPathV1(file.path, invalid).components;
+    for (let count = 1; count < components.length; count += 1) directories.add(components.slice(0, count).join('/'));
+  }
+  return directories;
+}
+
+function attestAuthorizedArtifactTreeSubset(input: {
+  readonly root: DirectoryIdentity;
+  readonly expectedFiles: readonly ArtifactFileV1[];
+  readonly firstRemainingOrdinal: number;
+}): {
+  readonly files: ReadonlyMap<string, AuthorizedFileIdentity>;
+  readonly directories: ReadonlyMap<string, DirectoryIdentity>;
+} {
+  const expectedByPath = new Map(input.expectedFiles.map((file, ordinal) => [file.path, { file, ordinal }]));
+  const allowedDirectories = authorizedDirectories(input.expectedFiles);
+  const files = new Map<string, AuthorizedFileIdentity>();
+  const directories = new Map<string, DirectoryIdentity>();
+  const visit = (directory: DirectoryIdentity, relativeComponents: readonly string[]): void => {
+    for (const name of secureNativeFiles.ownerOnlyDirectoryEntries(directory.path, 100_000)) {
+      const relativePath = [...relativeComponents, name].join('/');
+      parseArtifactPathV1(relativePath, invalid);
+      const path = join(directory.path, name);
+      const metadata = lstatSync(path, { bigint: true });
+      if (metadata.isSymbolicLink()) throw invalid('authorized artifact cleanup found a link or reparse point');
+      if (metadata.isDirectory()) {
+        const identity = ownerOnlyDirectoryIdentity(path, invalid);
+        directories.set(relativePath, identity);
+        visit(identity, [...relativeComponents, name]);
+        if (!allowedDirectories.has(relativePath) && secureNativeFiles.ownerOnlyDirectoryEntries(identity.path, 1).length > 0) {
+          throw invalid(`authorized artifact cleanup found an unowned non-empty directory: ${relativePath}`);
+        }
+        continue;
+      }
+      const expected = expectedByPath.get(relativePath);
+      if (expected === undefined || expected.ordinal < input.firstRemainingOrdinal) {
+        throw invalid(`authorized artifact cleanup found an unowned or completed file: ${relativePath}`);
+      }
+      if (!metadata.isFile() || metadata.nlink !== 1n || !Number.isSafeInteger(Number(metadata.size))) {
+        throw invalid('authorized artifact cleanup found an unsupported object');
+      }
+      const mode = Number(metadata.mode & 0o7777n);
+      const executable = process.platform === 'win32' ? expected.file.modeClass === 'EXECUTABLE_0755' : mode === 0o700;
+      if (process.platform !== 'win32' && mode !== 0o600 && mode !== 0o700) {
+        throw invalid('authorized artifact cleanup found a non-owner-only file');
+      }
+      const descriptor = openRegularFileNoFollowSync(path);
+      const hash = createHash('sha256');
+      try {
+        const opened = fstatSync(descriptor, { bigint: true });
+        if (
+          opened.dev !== metadata.dev ||
+          opened.ino !== metadata.ino ||
+          opened.size !== metadata.size ||
+          opened.mtimeNs !== metadata.mtimeNs ||
+          opened.ctimeNs !== metadata.ctimeNs
+        ) {
+          throw invalid(`authorized artifact identity changed while opening: ${relativePath}`);
+        }
+        const chunk = Buffer.allocUnsafe(1024 * 1024);
+        for (let position = 0; position < Number(metadata.size); ) {
+          const read = readSync(descriptor, chunk, 0, Math.min(chunk.length, Number(metadata.size) - position), position);
+          if (read <= 0) throw invalid(`authorized artifact hashing stalled: ${relativePath}`);
+          hash.update(chunk.subarray(0, read));
+          position += read;
+        }
+      } finally {
+        closeSync(descriptor);
+      }
+      const actual: ArtifactFileV1 = {
+        path: relativePath,
+        bytes: Number(metadata.size),
+        sha256: hash.digest('hex'),
+        modeClass: executable ? 'EXECUTABLE_0755' : 'REGULAR_0644',
+      };
+      if (!sameArtifactFile(actual, expected.file)) throw invalid(`authorized artifact file changed before cleanup: ${relativePath}`);
+      files.set(relativePath, {
+        dev: metadata.dev,
+        ino: metadata.ino,
+        size: Number(metadata.size),
+        mtimeNs: metadata.mtimeNs,
+        ctimeNs: metadata.ctimeNs,
+        executable,
+      });
+    }
+  };
+  visit(input.root, []);
+  return { files, directories };
+}
+
+/**
+ * Deletes only the still-authorized suffix of an immutable inventory. The
+ * checkpoint is persisted after every observed-missing or successfully
+ * removed file, so a crash at either side of unlink resumes finitely.
+ */
+export function removeAuthorizedArtifactTree(
+  root: DirectoryIdentity,
+  parent: DirectoryIdentity,
+  expectedFiles: readonly ArtifactFileV1[],
+  progress: AuthorizedArtifactTreeDeletionProgress,
+): void {
+  if (!Number.isSafeInteger(progress.nextOrdinal) || progress.nextOrdinal < 0 || progress.nextOrdinal > expectedFiles.length) {
+    throw invalid('authorized artifact deletion progress is invalid');
+  }
+  validateArtifactPathSetV1(
+    expectedFiles.map(({ path }) => path),
+    invalid,
+  );
+  const sorted = [...expectedFiles].sort((left, right) => {
+    const leftKey = parseArtifactPathV1(left.path, invalid).pathComparisonKey;
+    const rightKey = parseArtifactPathV1(right.path, invalid).pathComparisonKey;
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+  if (sorted.some((file, ordinal) => !sameArtifactFile(file, expectedFiles[ordinal]!))) {
+    throw invalid('authorized artifact inventory is not in canonical order');
+  }
+  if (secureNativeFiles.ownerOnlyLeafIsAbsent(root.path, BigInt(parent.dev), BigInt(parent.ino))) {
+    for (let ordinal = progress.nextOrdinal; ordinal < expectedFiles.length; ordinal += 1) progress.checkpoint(ordinal + 1);
+    return;
+  }
+  const currentRoot = ownerOnlyDirectoryIdentity(root.path, invalid);
+  if (currentRoot.dev !== root.dev || currentRoot.ino !== root.ino) throw invalid('authorized artifact root identity changed before cleanup');
+  const observed = attestAuthorizedArtifactTreeSubset({ root: currentRoot, expectedFiles, firstRemainingOrdinal: progress.nextOrdinal });
+  for (let ordinal = progress.nextOrdinal; ordinal < expectedFiles.length; ordinal += 1) {
+    const expected = expectedFiles[ordinal]!;
+    const identity = observed.files.get(expected.path);
+    if (identity !== undefined) {
+      secureNativeFiles.removeOwnerOnlyArtifactRegularFile(
+        join(currentRoot.path, ...parseArtifactPathV1(expected.path, invalid).components),
+        identity.dev,
+        identity.ino,
+        identity.size,
+        identity.mtimeNs,
+        identity.ctimeNs,
+        identity.executable,
+      );
+    }
+    progress.checkpoint(ordinal + 1);
+  }
+  const directoryPaths = [...observed.directories.keys()].sort((left, right) => right.split('/').length - left.split('/').length || (left < right ? 1 : -1));
+  for (const relativePath of directoryPaths) {
+    const identity = observed.directories.get(relativePath)!;
+    const components = parseArtifactPathV1(relativePath, invalid).components;
+    const parentRelative = components.slice(0, -1).join('/');
+    const expectedParent = parentRelative.length === 0 ? currentRoot : observed.directories.get(parentRelative)!;
+    secureNativeFiles.removeOwnerOnlyDirectory(
+      identity.path,
+      BigInt(identity.dev),
+      BigInt(identity.ino),
+      BigInt(expectedParent.dev),
+      BigInt(expectedParent.ino),
+    );
+  }
+  secureNativeFiles.removeOwnerOnlyDirectory(currentRoot.path, BigInt(currentRoot.dev), BigInt(currentRoot.ino), BigInt(parent.dev), BigInt(parent.ino));
+}
+
 function artifactCleanupRoot(input: {
   readonly staging: DirectoryIdentity;
   readonly published: DirectoryIdentity | null;

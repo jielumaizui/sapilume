@@ -31,6 +31,19 @@ export interface DirectoryBindingRecord {
   readonly updatedAtMs: number;
 }
 
+export const DIRECTORY_BINDING_PAGE_SIZE = 100;
+
+export interface DirectoryBindingCursor {
+  readonly stateRank: 0 | 1 | 2;
+  readonly createdAtMs: number;
+  readonly bindingId: string;
+}
+
+export interface DirectoryBindingPage {
+  readonly bindings: readonly DirectoryBindingRecord[];
+  readonly nextCursor: DirectoryBindingCursor | null;
+}
+
 export interface DirectoryEntryRecord {
   readonly bindingId: string;
   readonly relativePath: string;
@@ -44,6 +57,26 @@ export interface DirectoryEntryRecord {
   readonly lastOutcome: DirectoryReconciliationOutcome | null;
   readonly lastScanGeneration: number;
   readonly updatedAtMs: number;
+}
+
+export interface DirectoryEntryPageRecord extends DirectoryEntryRecord {
+  readonly rowId: string;
+}
+
+export interface DirectoryEntryCursor {
+  readonly scanGeneration: number;
+  readonly rowId: string;
+}
+
+export interface DirectoryEntryPage {
+  readonly cursorState: 'CURRENT' | 'STALE_RESTARTED';
+  readonly entries: readonly DirectoryEntryPageRecord[];
+  readonly nextCursor: DirectoryEntryCursor | null;
+}
+
+/** Scan-only projection: the entry plus an ACTIVE Source generation, if any. */
+export interface DirectoryReconcileEntry extends DirectoryEntryRecord {
+  readonly activeSourceGeneration: number | null;
 }
 
 export type DirectoryScanOperationState = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'COMPLETED_WITH_GAPS' | 'REVOKED' | 'FAILED';
@@ -127,6 +160,12 @@ export interface DirectoryFileReadPort {
   }): Promise<DirectoryFileReadResult>;
 }
 
+export type DirectoryRootReadResult = { readonly kind: 'DIRECTORY'; readonly dev: string; readonly ino: string } | { readonly kind: 'UNAVAILABLE' };
+
+export interface DirectoryRootReadPort {
+  read(rootPath: string): Promise<DirectoryRootReadResult>;
+}
+
 export interface DirectoryRetryPolicy {
   readonly maxAttempts: number;
   delayMs(attempt: number, operationId: string): number;
@@ -137,6 +176,7 @@ export interface DirectorySyncPorts {
   readonly eligibility: DirectorySyncEligibilityPort;
   readonly deletion: DirectorySourceDeletionPort;
   readonly fileRead: DirectoryFileReadPort;
+  readonly rootRead: DirectoryRootReadPort;
   readonly retryPolicy: DirectoryRetryPolicy;
   readonly claimLeaseMs: number;
 }

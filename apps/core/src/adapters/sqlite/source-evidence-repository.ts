@@ -8,6 +8,7 @@ import type {
   SourceRevisionRecord,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type {
+  SourceContentObjectMetadata,
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
@@ -164,6 +165,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     contentId: string | null;
     cwdHint: string | null;
     nativeTurnId: string | null;
+    portableOriginId?: string | null;
     permissionGeneration: number;
     deletionGenerationObserved: number;
     occurredAtMs: number | null;
@@ -175,9 +177,10 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       `INSERT INTO se_source_revisions (
          source_revision_id, source_id, parent_source_revision_id, revision_seq,
          revision_kind, completeness, origin, content_id, cwd_hint, native_turn_id,
+         portable_origin_id,
          permission_generation_observed, deletion_generation_observed,
          occurred_at_ms, captured_at_ms, committed_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       sourceRevisionId,
       input.sourceId,
       input.parentSourceRevisionId,
@@ -188,6 +191,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       input.contentId,
       input.cwdHint,
       input.nativeTurnId,
+      input.portableOriginId ?? null,
       input.permissionGeneration,
       input.deletionGenerationObserved,
       input.occurredAtMs,
@@ -222,6 +226,20 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
         contentId,
       ) ?? null
     );
+  }
+
+  readContentObjectMetadata(contentIds: readonly string[]): SourceContentObjectMetadata[] {
+    const ids = [...new Set(contentIds)];
+    if (ids.length === 0) return [];
+    return this.db
+      .all<{ content_id: string; sha256: string; byte_length: number }>(
+        `SELECT content_id, sha256, byte_length
+         FROM se_content_objects
+         WHERE content_id IN (${placeholders(ids.length)}) AND payload IS NOT NULL
+         ORDER BY content_id`,
+        ...ids,
+      )
+      .map((row) => ({ contentId: row.content_id, sha256: row.sha256, byteLength: row.byte_length }));
   }
 
   removeSourceContent(sourceId: string, removedAtMs: number): void {
@@ -353,14 +371,21 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return importReceiptFromRow(this.db.get<ImportRow>(IMPORT_RECEIPT_SELECT, importRequestId));
   }
 
-  findFileOriginId(sourceId: string): string | null {
-    return (
-      this.db.get<{ file_origin_id: string }>(
-        `SELECT file_origin_id FROM se_import_receipts
-       WHERE source_id = ? ORDER BY created_at_ms, import_request_id LIMIT 1`,
-        sourceId,
-      )?.file_origin_id ?? null
+  findFileUpdateProvenance(sourceId: string): {
+    fileOriginId: string;
+    revisionOrigin: 'LIVE' | 'PORTABLE_RESTORE';
+    portableOriginId: string | null;
+  } | null {
+    const row = this.db.get<{ stable_origin_key: Buffer; portable_origin_id: string | null }>(
+      `SELECT stable_origin_key, portable_origin_id
+       FROM se_sources WHERE source_id = ? AND source_kind = 'FILE'`,
+      sourceId,
     );
+    if (row === undefined || !Buffer.isBuffer(row.stable_origin_key) || row.stable_origin_key.length === 0) return null;
+    const fileOriginId = `source:${row.stable_origin_key.toString('base64url')}`;
+    return row.portable_origin_id === null
+      ? { fileOriginId, revisionOrigin: 'LIVE', portableOriginId: null }
+      : { fileOriginId, revisionOrigin: 'PORTABLE_RESTORE', portableOriginId: row.portable_origin_id };
   }
 
   insertImportReceipt(input: {

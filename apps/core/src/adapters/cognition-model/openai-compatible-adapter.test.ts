@@ -1,27 +1,27 @@
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:https';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  buildProfileSmokeRequest,
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
   COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET,
   CognitionModelCallAborted,
   CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-  buildProfileSmokeRequest,
   type CognitionModelRequest,
+  CognitionModelTransientFailure,
 } from '../../modules/cognition/cognition-model-port.js';
+import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
+import { loopbackHttpsCertificate, loopbackHttpsTransport } from '../../test-support/loopback-https.js';
 import {
   COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES,
   COGNITION_MODEL_MAX_RESPONSE_BYTES,
   COGNITION_MODEL_MAX_RESPONSE_CHOICES,
   OpenAiCompatibleCognitionModelAdapter,
 } from './openai-compatible-adapter.js';
-import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { loopbackHttpsCertificate, loopbackHttpsTransport } from '../../test-support/loopback-https.js';
 
 /**
  * The bounded OpenAI-compatible adapter against a loopback contract server
@@ -56,6 +56,8 @@ interface ScriptedResponse {
   chunks?: readonly Buffer[] | undefined;
   /** Delay between streamed chunks (slow-body and abort tests). */
   chunkDelayMs?: number | undefined;
+  /** How a streamed response terminates after its last scripted chunk. */
+  streamTerminal?: 'disconnect' | 'end' | 'stall' | undefined;
 }
 
 interface StreamedResponseObservation {
@@ -164,6 +166,11 @@ class ContractServer {
               if (response.destroyed || response.writableEnded) return;
               const chunk = scripted.chunks?.[chunkIndex];
               if (chunk === undefined) {
+                if (scripted.streamTerminal === 'disconnect') {
+                  response.socket?.destroy();
+                  return;
+                }
+                if (scripted.streamTerminal === 'stall') return;
                 observation.completed = true;
                 response.end();
                 return;
@@ -238,6 +245,40 @@ function callOptions(deadlineMs = Date.now() + 10_000): {
   signal: AbortSignal;
 } {
   return { deadlineMs, signal: new AbortController().signal };
+}
+
+const COMPRESSION_CASES = [
+  { encoding: 'gzip', compress: (body: Buffer): Buffer => gzipSync(body) },
+  { encoding: 'br', compress: (body: Buffer): Buffer => brotliCompressSync(body) },
+  { encoding: 'deflate', compress: (body: Buffer): Buffer => deflateSync(body) },
+] as const;
+
+async function within<T>(promise: Promise<T>, milliseconds = 1_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('test operation did not settle')), milliseconds);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function testTransportInit(signal: AbortSignal): {
+  method: string;
+  headers: Record<string, string>;
+  body: string;
+  signal: AbortSignal;
+  redirect: 'manual';
+} {
+  return {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+    signal,
+    redirect: 'manual',
+  };
 }
 
 describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => {
@@ -715,26 +756,104 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(server.streamedResponses[0]?.bytesWritten).toBeLessThan(4 * 1024 * 1024);
   });
 
-  it('applies the decoded-byte cap after content encoding decompression', async () => {
-    const compressed = gzipSync(Buffer.from(`{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`, 'utf8'));
-    expect(compressed.byteLength).toBeLessThan(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+  it.each(COMPRESSION_CASES)('propagates an interrupted partial $encoding body and closes the complete transport chain', async ({ encoding, compress }) => {
+    const compressed = compress(Buffer.from(JSON.stringify(chatCompletion(fixtureText('valid-batch.json'))), 'utf8'));
+    const partial = compressed.subarray(0, Math.max(1, Math.floor(compressed.byteLength / 2)));
+    server.respondWith([
+      {
+        status: 200,
+        body: '',
+        chunks: [partial],
+        streamTerminal: 'disconnect',
+        headers: { 'content-encoding': encoding },
+      },
+    ]);
+    const events: string[] = [];
+    const transport = loopbackHttpsTransport((event) => events.push(event));
+
+    const response = await within(transport(`${server.baseUrl}/v1/chat/completions`, testTransportInit(new AbortController().signal)));
+    await expect(within(response.text())).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
+    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+    expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+  });
+
+  it('propagates caller abort after response headers into the decoder and Web body exactly once', async () => {
+    const compressed = gzipSync(Buffer.from(JSON.stringify(chatCompletion(fixtureText('valid-batch.json'))), 'utf8'));
+    server.respondWith([
+      {
+        status: 200,
+        body: '',
+        chunks: [compressed.subarray(0, Math.max(1, Math.floor(compressed.byteLength / 2)))],
+        streamTerminal: 'stall',
+        headers: { 'content-encoding': 'gzip' },
+      },
+    ]);
+    const events: string[] = [];
+    const controller = new AbortController();
+    const response = await within(
+      loopbackHttpsTransport((event) => events.push(event))(`${server.baseUrl}/v1/chat/completions`, testTransportInit(controller.signal)),
+    );
+
+    const bodyResult = within(response.text());
+    controller.abort();
+    await expect(bodyResult).rejects.toThrow('sapilume-test-transport-abort');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
+    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+    expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+  });
+
+  it.each(COMPRESSION_CASES)('decodes a complete $encoding response and settles normally exactly once', async ({ encoding, compress }) => {
+    const expected = JSON.stringify(chatCompletion(fixtureText('valid-batch.json')));
+    const compressed = compress(Buffer.from(expected, 'utf8'));
     server.respondWith([
       {
         status: 200,
         body: compressed,
         headers: {
-          'content-encoding': 'gzip',
+          'content-encoding': encoding,
           'content-length': String(compressed.byteLength),
         },
       },
     ]);
+    const events: string[] = [];
+    const response = await within(
+      loopbackHttpsTransport((event) => events.push(event))(`${server.baseUrl}/v1/chat/completions`, testTransportInit(new AbortController().signal)),
+    );
+
+    await expect(within(response.text())).resolves.toBe(expected);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-closed']);
+    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+  });
+
+  it('applies the decoded-byte cap after every supported content encoding', async () => {
+    const decoded = Buffer.from(`{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`, 'utf8');
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
 
-    const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+    for (const { encoding, compress } of COMPRESSION_CASES) {
+      const compressed = compress(decoded);
+      expect(compressed.byteLength).toBeLessThan(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+      server.respondWith([
+        {
+          status: 200,
+          body: compressed,
+          headers: {
+            'content-encoding': encoding,
+            'content-length': String(compressed.byteLength),
+          },
+        },
+      ]);
 
-    expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
-    expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
-    expect(server.recorded).toHaveLength(1);
+      const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
+      expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
+    }
+    expect(server.recorded).toHaveLength(COMPRESSION_CASES.length);
   });
 
   it('accepts the exact eight-choice and 1 MiB content boundaries', async () => {

@@ -256,8 +256,8 @@ export class AgentRuntime {
       return frozen;
     }
 
-    const startedAt = Date.now();
-    const deadlineMs = performance.now() + this.effectiveTimeoutMs();
+    const startedAt = performance.now();
+    const deadlineMs = startedAt + this.effectiveTimeoutMs();
     const runId = randomUUID();
     const build = await this.buildWithBudget(input, runId, startedAt, deadlineMs);
     if ('timedOut' in build) return this.resolveTimeout(input.turnId, startedAt);
@@ -338,7 +338,7 @@ export class AgentRuntime {
         delivery: {
           outcome: prepared.items.length === 0 ? 'EMPTY' : 'PREPARED',
           contextPackIdentity: prepared.packIdentity,
-          durationMs: Date.now() - startedAt,
+          durationMs: Math.trunc(performance.now() - startedAt),
           content: prepared.renderedContent,
         },
       };
@@ -365,7 +365,7 @@ export class AgentRuntime {
       delivery: {
         outcome,
         contextPackIdentity: null,
-        durationMs: Date.now() - startedAt,
+        durationMs: Math.trunc(performance.now() - startedAt),
         content: null,
       },
     };
@@ -377,7 +377,7 @@ export class AgentRuntime {
       winner ?? {
         transient: true,
         outcome: 'TIMEOUT',
-        durationMs: Date.now() - startedAt,
+        durationMs: Math.trunc(performance.now() - startedAt),
       }
     );
   }

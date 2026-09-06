@@ -1,10 +1,10 @@
 import {
   ControlCenterErrorSchema,
+  type ControlCenterSession,
+  type ControlCenterSessionBootstrap,
   ControlCenterSessionBootstrapSchema,
   ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
-  type ControlCenterSession,
-  type ControlCenterSessionBootstrap,
 } from '@sapilume/core/control-center/system-contract';
 
 const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
@@ -32,6 +32,19 @@ export class ApiRequestTimeout extends Error {
   ) {
     super(`request timed out: ${path}`);
     this.name = 'ApiRequestTimeout';
+  }
+}
+
+/** The Core may have committed a command before its response became unreadable. */
+export class ApiCommandOutcomeUnknown extends Error {
+  readonly code = 'COMMAND_OUTCOME_UNKNOWN';
+
+  constructor(
+    readonly path: ApiPath,
+    readonly transportFailure: unknown,
+  ) {
+    super(`command outcome is unknown: ${path}`);
+    this.name = 'ApiCommandOutcomeUnknown';
   }
 }
 
@@ -66,13 +79,66 @@ export function classifySessionLoadFailure(error: unknown): SessionLoadFailure {
   return error instanceof TypeError ? 'core-unreachable' : 'request-failed';
 }
 
-async function responseJson(response: Response): Promise<unknown> {
-  return response.json();
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
 }
 
-async function commandFailure(response: Response): Promise<{ code: string; details: Record<string, unknown> | undefined }> {
-  const parsed = ControlCenterErrorSchema.safeParse(await response.json().catch(() => null));
+async function responseJson(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (response.body === null) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let json = '';
+  let completed = false;
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  const abort = () => {
+    const reason = abortReason(signal);
+    void reader.cancel(reason).catch(() => undefined);
+    rejectAbort(reason);
+  };
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
+  try {
+    for (;;) {
+      const chunk = await Promise.race([reader.read(), aborted]);
+      if (signal.aborted) throw abortReason(signal);
+      if (chunk.done) break;
+      json += decoder.decode(chunk.value, { stream: true });
+    }
+    completed = true;
+    return JSON.parse(json + decoder.decode());
+  } finally {
+    signal.removeEventListener('abort', abort);
+    if (!completed && !signal.aborted) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+async function commandFailure(response: Response, signal: AbortSignal): Promise<{ code: string; details: Record<string, unknown> | undefined }> {
+  const body = await responseJson(response, signal).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    return null;
+  });
+  const parsed = ControlCenterErrorSchema.safeParse(body);
   return parsed.success ? { code: parsed.data.error.code, details: parsed.data.error.details } : { code: 'COMMAND_FAILED', details: undefined };
+}
+
+async function apiJsonResponse(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.ok) {
+    const failure = await commandFailure(response, signal);
+    throw new ApiCommandError(failure.code, response.status, failure.details);
+  }
+  return responseJson(response, signal);
+}
+
+async function sessionJsonResponse(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.ok) {
+    const failure = await commandFailure(response, signal);
+    throw new SessionLoadError(failure.code, response.status);
+  }
+  return responseJson(response, signal);
 }
 
 export function queryOf(input: Record<string, string | number | undefined>): Record<string, string> {
@@ -113,7 +179,7 @@ export class BrowserSessionTransport {
   async loadSession(): Promise<ControlCenterSession> {
     const ticket = this.bootstrapTicket();
     const existingToken = ticket === null ? this.loadWebSessionToken() : null;
-    const response =
+    const body =
       ticket === null
         ? await this.fetchBounded(
             '/api/v1/session',
@@ -121,6 +187,7 @@ export class BrowserSessionTransport {
               headers: existingToken === null ? {} : { [WEB_SESSION_HEADER]: existingToken },
             },
             false,
+            sessionJsonResponse,
           )
         : await this.fetchBounded(
             '/api/v1/session/bootstrap',
@@ -130,18 +197,15 @@ export class BrowserSessionTransport {
               body: JSON.stringify({ ticket }),
             },
             true,
+            sessionJsonResponse,
+            {
+              responseReceived: () => {
+                // Headers prove Core consumed the one-time ticket even when
+                // its response body is later interrupted.
+                this.pendingBootstrapTicket = null;
+              },
+            },
           );
-    if (ticket !== null) {
-      // An HTTP response proves Core saw the one-time ticket. A rejected fetch
-      // leaves it pending so a user retry can resubmit it.
-      this.pendingBootstrapTicket = null;
-    }
-    if (!response.ok) {
-      const failure = await commandFailure(response);
-      throw new SessionLoadError(failure.code, response.status);
-    }
-
-    const body = await responseJson(response);
     const session =
       ticket === null
         ? ControlCenterSessionSchema.parse(body)
@@ -156,7 +220,7 @@ export class BrowserSessionTransport {
   }
 
   async command(path: ApiPath, body?: unknown, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST', signal?: AbortSignal): Promise<unknown> {
-    const response = await this.fetchBounded(
+    return this.fetchBounded(
       path,
       {
         method,
@@ -169,17 +233,14 @@ export class BrowserSessionTransport {
         ...(signal === undefined ? {} : { signal }),
       },
       true,
+      apiJsonResponse,
+      { commandOutcomeUnknown: true },
     );
-    if (!response.ok) {
-      const failure = await commandFailure(response);
-      throw new ApiCommandError(failure.code, response.status, failure.details);
-    }
-    return responseJson(response);
   }
 
   async commandForm(path: '/api/v1/sources/files', body: FormData): Promise<unknown> {
     // The browser sets the multipart boundary; only credentials are explicit.
-    const response = await this.fetchBounded(
+    return this.fetchBounded(
       path,
       {
         method: 'POST',
@@ -190,31 +251,24 @@ export class BrowserSessionTransport {
         body,
       },
       true,
+      apiJsonResponse,
+      { commandOutcomeUnknown: true },
     );
-    if (!response.ok) {
-      const failure = await commandFailure(response);
-      throw new ApiCommandError(failure.code, response.status, failure.details);
-    }
-    return responseJson(response);
   }
 
   async get(path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
     const parameters = query === undefined ? '' : new URLSearchParams(query).toString();
     const url = parameters.length === 0 ? path : `${path}?${parameters}`;
-    const response = await this.fetchBounded(
+    return this.fetchBounded(
       path,
       {
         headers: { [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '' },
         ...(signal === undefined ? {} : { signal }),
       },
       false,
-      url,
+      apiJsonResponse,
+      { url },
     );
-    if (!response.ok) {
-      const failure = await commandFailure(response);
-      throw new ApiCommandError(failure.code, response.status, failure.details);
-    }
-    return responseJson(response);
   }
 
   read<T>(schema: { parse(input: unknown): T }, path: ApiPath, query?: Record<string, string>, signal?: AbortSignal): Promise<T> {
@@ -244,7 +298,13 @@ export class BrowserSessionTransport {
     }
   }
 
-  private async fetchBounded(path: ApiPath, init: RequestInit, outcomeMayBeCommitted: boolean, url: string = path): Promise<Response> {
+  private async fetchBounded<T>(
+    path: ApiPath,
+    init: RequestInit,
+    outcomeMayBeCommitted: boolean,
+    consume: (response: Response, signal: AbortSignal) => Promise<T>,
+    options: { readonly url?: string; readonly responseReceived?: () => void; readonly commandOutcomeUnknown?: true } = {},
+  ): Promise<T> {
     const controller = new AbortController();
     let timedOut = false;
     const timeout = globalThis.setTimeout(
@@ -259,9 +319,14 @@ export class BrowserSessionTransport {
     if (upstream?.aborted) abort();
     else upstream?.addEventListener('abort', abort, { once: true });
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      const response = await fetch(options.url ?? path, { ...init, signal: controller.signal });
+      options.responseReceived?.();
+      return await consume(response, controller.signal);
     } catch (error) {
       if (timedOut) throw new ApiRequestTimeout(path, outcomeMayBeCommitted);
+      if (options.commandOutcomeUnknown === true && !upstream?.aborted && !(error instanceof ApiCommandError)) {
+        throw new ApiCommandOutcomeUnknown(path, error);
+      }
       throw error;
     } finally {
       globalThis.clearTimeout(timeout);

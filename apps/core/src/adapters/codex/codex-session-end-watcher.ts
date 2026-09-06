@@ -38,6 +38,7 @@ export class SessionEndWatcherClosed extends Error {
 
 interface SessionWatch {
   readonly request: CodexSessionEndWatchRequest;
+  settlement: Promise<boolean> | null;
 }
 
 function watchKey(request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>): string {
@@ -96,7 +97,7 @@ export class SessionEndWatcher {
       throw new SessionEndWatchCapacityExceeded();
     }
 
-    this.watches.set(key, { request });
+    this.watches.set(key, { request, settlement: null });
     this.ensureTimer();
     return {
       extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
@@ -106,8 +107,11 @@ export class SessionEndWatcher {
 
   /** A real SessionEnd owns closure and retires the supplemental host-exit watch. */
   async cancel(request: Pick<CodexSessionEndWatchRequest, 'connectorInstallationId' | 'nativeSessionId'>): Promise<void> {
-    this.watches.delete(watchKey(request));
+    const key = watchKey(request);
+    const watch = this.watches.get(key);
+    this.watches.delete(key);
     this.clearTimerWhenIdle();
+    if (watch?.settlement !== null && watch?.settlement !== undefined) await watch.settlement;
     if (this.watches.size === 0) await this.finishFailureEpisode();
   }
 
@@ -170,16 +174,18 @@ export class SessionEndWatcher {
     // A later Stop may have replaced this native session's host identity while
     // the old probe was in flight. Only the currently registered watch closes.
     if (this.watches.get(key) !== watch) return true;
-    try {
-      await this.endSession(watch.request);
-    } catch (error) {
-      await this.reportError(error);
-      return false;
-    }
-    if (this.watches.get(key) === watch) {
+    watch.settlement = this.endSession(watch.request).then(
+      () => true,
+      async (error: unknown) => {
+        await this.reportError(error);
+        return false;
+      },
+    );
+    const ended = await watch.settlement;
+    if (ended && this.watches.get(key) === watch) {
       this.watches.delete(key);
     }
-    return true;
+    return ended;
   }
 
   private endSession(request: CodexSessionEndWatchRequest): Promise<void> {

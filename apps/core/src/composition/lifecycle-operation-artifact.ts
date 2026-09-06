@@ -1,36 +1,46 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
+  type DirectoryIdentity,
   directoryIdentity,
   fsyncDirectory,
   ownerOnlyDirectoryIdentity,
-  publishOwnerOnlyDirectory,
   parseArtifactPathV1,
+  publishOwnerOnlyDirectory,
   rootIdentityV1,
   validateArtifactPathSetV1,
   verifyRootIdentityV1,
-  type DirectoryIdentity,
 } from './fs-target-discipline.js';
-import { removeOwnedArtifactTree } from './artifact-materializer.js';
-import { ensureLifecycleOperationArtifactParent } from './lifecycle-operation-artifact-parent.js';
 import {
-  PortableRestoreFactsV2Schema,
-  PackageUpgradeFactsV3Schema,
   type InstallationLifecyclePayload,
   type InstallationLifecyclePayloadV3,
+  PackageUpgradeFactsV3Schema,
+  PortableRestoreFactsV2Schema,
 } from './installation-lifecycle-contract.js';
 import {
-  LifecycleOperationArtifactInvalid,
   lifecycleOperationArtifactInvalid as invalid,
+  LifecycleOperationArtifactInvalid,
   type ReadLifecycleAction,
 } from './lifecycle-operation-artifact-contract.js';
+import { ensureLifecycleOperationArtifactParent } from './lifecycle-operation-artifact-parent.js';
+import {
+  exactKeys,
+  type ManifestEntry,
+  validateActionPlanContent,
+  validateActionPlansFromDisk,
+  validateCredentialObservation,
+  validateEntryRef,
+} from './lifecycle-operation-artifact-validation.js';
+
 export { LifecycleOperationArtifactInvalid, type ReadLifecycleAction } from './lifecycle-operation-artifact-contract.js';
+
 type Operation = NonNullable<
   InstallationLifecyclePayload['coordinatorPayload']['currentOperation'] | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
 >;
@@ -63,13 +73,6 @@ const ALLOWED_SCHEMAS = Object.freeze({
   PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
   PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
 });
-
-interface ManifestEntry {
-  readonly path: string;
-  readonly contentSchema: string;
-  readonly bytes: number;
-  readonly sha256: string;
-}
 
 const FACT_KEYS = Object.freeze({
   BASELINE_ADOPT: [
@@ -117,29 +120,6 @@ function factsSchema(kind: Operation['kind']): string {
   if (kind === 'PORTABLE_RESTORE_ACTIVATION') return 'PORTABLE_RESTORE_FACTS_V2';
   if (kind === 'PACKAGE_UPGRADE') return 'PACKAGE_UPGRADE_FACTS_V3';
   return `${kind}_FACTS_V1`;
-}
-
-function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  return actual.length === expected.length && [...expected].sort().every((key, index) => actual[index] === key);
-}
-
-function validateEntryRef(value: unknown, entries: readonly ManifestEntry[], expectedSchema: string): void {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('artifact entry ref is not an object');
-  const ref = value as Record<string, unknown>;
-  if (
-    !exactKeys(ref, ['path', 'contentSchema', 'bytes', 'sha256']) ||
-    ref['contentSchema'] !== expectedSchema ||
-    typeof ref['path'] !== 'string' ||
-    !Number.isSafeInteger(ref['bytes']) ||
-    typeof ref['sha256'] !== 'string'
-  ) {
-    throw invalid('artifact entry ref contract is invalid');
-  }
-  const matching = entries.filter(
-    (entry) => entry.path === ref['path'] && entry.contentSchema === ref['contentSchema'] && entry.bytes === ref['bytes'] && entry.sha256 === ref['sha256'],
-  );
-  if (matching.length !== 1) throw invalid('artifact entry ref does not resolve exactly once');
 }
 
 function validateFactsContent(
@@ -235,85 +215,6 @@ function parseFacts(root: string, entries: readonly ManifestEntry[], operationId
     throw invalid('facts bytes differ from the manifest');
   }
   return validateFactsContent(facts.content, entry.bytes, operationId, kind, entries);
-}
-
-function validateActionPlanContent(content: string, bytes: number, entries: readonly ManifestEntry[]): Set<string> {
-  const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes: bytes });
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('action plan is not an object');
-  const value = parsed as Record<string, unknown>;
-  if (
-    !exactKeys(value, ['schema', 'actions']) ||
-    value['schema'] !== 'LIFECYCLE_ACTION_PLAN_V1' ||
-    !Array.isArray(value['actions']) ||
-    value['actions'].length > 256
-  )
-    throw invalid('action plan envelope is invalid');
-  const claimed = new Set<string>();
-  value['actions'].forEach((raw, ordinal) => {
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('action plan item is not an object');
-    const action = raw as Record<string, unknown>;
-    if (
-      !exactKeys(action, ['ordinal', 'ownerKind', 'actionKind', 'objectRef']) ||
-      action['ordinal'] !== ordinal ||
-      !['SERVICE', 'IDENTITY', 'CREDENTIAL', 'EXTERNAL_EFFECT', 'EXTERNAL_ASSET', 'DATA', 'EXECUTABLE', 'MANAGED_OUTPUT'].includes(
-        String(action['ownerKind']),
-      ) ||
-      !['CREATE', 'REPLACE', 'DELETE', 'REGISTER', 'UNREGISTER'].includes(String(action['actionKind'])) ||
-      typeof action['objectRef'] !== 'string' ||
-      Buffer.byteLength(action['objectRef']) < 1 ||
-      Buffer.byteLength(action['objectRef']) > 8192
-    ) {
-      throw invalid('action plan item contract is invalid');
-    }
-    const stateNames =
-      action['actionKind'] === 'CREATE' || action['actionKind'] === 'REGISTER'
-        ? ['after']
-        : action['actionKind'] === 'REPLACE'
-          ? ['before', 'after']
-          : ['before'];
-    for (const stateName of stateNames) {
-      const path = `action-states/${String(ordinal).padStart(3, '0')}/${stateName}.bin`;
-      const expectedSchema = action['ownerKind'] === 'CREDENTIAL' ? 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1' : 'LIFECYCLE_ACTION_STATE_BYTES_V1';
-      if (entries.filter((entry) => entry.path === path && entry.contentSchema === expectedSchema).length !== 1) {
-        throw invalid('action state mapping is incomplete or ambiguous');
-      }
-      claimed.add(path);
-    }
-  });
-  return claimed;
-}
-
-function validateCredentialObservation(content: string, bytes: number): void {
-  const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes: bytes });
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('credential observation is not an object');
-  const value = parsed as Record<string, unknown>;
-  if (
-    !exactKeys(value, ['schema', 'service', 'account', 'presence']) ||
-    value['schema'] !== 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1' ||
-    typeof value['service'] !== 'string' ||
-    typeof value['account'] !== 'string' ||
-    !['ABSENT', 'PRESENT'].includes(String(value['presence']))
-  ) {
-    throw invalid('credential observation contract is invalid');
-  }
-}
-
-function validateActionPlansFromDisk(root: string, entries: readonly ManifestEntry[]): void {
-  const claimed = new Set<string>();
-  for (const entry of entries.filter(({ contentSchema }) => contentSchema === 'LIFECYCLE_ACTION_PLAN_V1')) {
-    const content = readUtf8RegularFileNoFollow(join(root, entry.path), entry.bytes);
-    if (content.identity.size !== entry.bytes || createHash('sha256').update(Buffer.from(content.content, 'utf8')).digest('hex') !== entry.sha256) {
-      throw invalid('action plan bytes differ from the manifest');
-    }
-    for (const path of validateActionPlanContent(content.content, entry.bytes, entries)) claimed.add(path);
-  }
-  for (const entry of entries.filter(({ contentSchema }) => contentSchema === 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1')) {
-    const content = readUtf8RegularFileNoFollow(join(root, entry.path), entry.bytes);
-    validateCredentialObservation(content.content, entry.bytes);
-  }
-  for (const entry of entries.filter(({ path }) => path.startsWith('action-states/'))) {
-    if (!claimed.has(entry.path)) throw invalid('artifact contains an unclaimed action state');
-  }
 }
 
 export interface LifecycleOperationArtifactEntry {
@@ -649,22 +550,40 @@ export function lifecycleOperationArtifactState(input: {
     return 'INTACT';
   } catch (error) {
     if (!(error instanceof LifecycleOperationArtifactInvalid)) throw error;
+    let manifest: ReturnType<typeof readUtf8RegularFileNoFollow>;
     try {
-      lstatSync(input.descriptor.manifestPath);
-      const factsPath = join(input.descriptor.root, 'facts.scj1');
-      try {
-        lstatSync(factsPath);
-      } catch (factsError) {
-        if ((factsError as NodeJS.ErrnoException).code === 'ENOENT') return 'CLEANING';
-        throw factsError;
-      }
-      throw error;
+      manifest = readUtf8RegularFileNoFollow(input.descriptor.manifestPath, MAX_MANIFEST_BYTES);
     } catch (manifestError) {
       if ((manifestError as NodeJS.ErrnoException).code !== 'ENOENT') throw manifestError;
       const root = ownerOnlyDirectoryIdentity(input.descriptor.root, invalid);
       if (secureNativeFiles.ownerOnlyDirectoryEntries(root.path, 1).length === 0) return 'CLEANING';
       throw error;
     }
+    if (
+      manifest.identity.size !== input.descriptor.manifestBytes ||
+      createHash('sha256').update(Buffer.from(manifest.content, 'utf8')).digest('hex') !== input.descriptor.manifestSha256
+    ) {
+      throw error;
+    }
+    verifyRootIdentityV1(input.descriptor.root, input.descriptor.rootIdentity, invalid);
+    const entries = parseManifest(manifest.content, input.operationId, input.kind);
+    const expected = new Map(entries.map((entry) => [parseArtifactPathV1(entry.path, invalid).pathComparisonKey, entry]));
+    const actual = walkArtifactFilesV1({
+      root: input.descriptor.root,
+      invalid,
+      maximumFiles: 1025,
+      maximumFileBytes: MAX_ENTRY_BYTES,
+      maximumTotalBytes: MAX_TOTAL_BYTES + MAX_MANIFEST_BYTES,
+    });
+    const manifestActual = actual.find(({ path }) => path === 'manifest.scj1');
+    if (manifestActual?.bytes !== input.descriptor.manifestBytes || manifestActual.sha256 !== input.descriptor.manifestSha256) throw error;
+    for (const file of actual) {
+      if (file.path === 'manifest.scj1') continue;
+      const entry = expected.get(parseArtifactPathV1(file.path, invalid).pathComparisonKey);
+      if (entry === undefined || entry.path !== file.path || entry.bytes !== file.bytes || entry.sha256 !== file.sha256) throw error;
+    }
+    if (actual.length < entries.length + 1) return 'CLEANING';
+    throw error;
   }
 }
 
@@ -697,7 +616,7 @@ export function readLifecycleActionPlan(input: {
   );
 }
 
-/** Deletes only a fully attested immutable artifact root, deepest objects first. */
+/** Deletes an intact artifact or an exact authorized subset, manifest last. */
 export function removeLifecycleOperationArtifact(input: {
   readonly descriptor: Artifact;
   readonly operationId: string;

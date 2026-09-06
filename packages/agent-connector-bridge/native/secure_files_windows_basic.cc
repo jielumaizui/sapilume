@@ -19,6 +19,7 @@ struct CachedAppendFile {
 
 std::mutex cached_append_mutex;
 CachedAppendFile cached_append;
+constexpr ULONG kStableBytesShareAccess = FILE_SHARE_READ | FILE_SHARE_DELETE;
 
 void discard_cached_append() { cached_append = CachedAppendFile{}; }
 
@@ -137,6 +138,39 @@ bool lock_windows_regular_file(napi_env env, HANDLE file, const std::string& pat
   return true;
 }
 
+napi_value windows_lock_regular_file_no_follow(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string expected_content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &expected_content))
+    return nullptr;
+  WindowsHandle parent;
+  std::wstring leaf;
+  if (!open_windows_parent(env, path, &parent, &leaf))
+    return nullptr;
+  WindowsHandle file;
+  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, nullptr,
+               kStableBytesShareAccess) ||
+      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID") ||
+      !lock_windows_regular_file(env, file.get(), path))
+    return nullptr;
+  std::string actual;
+  WindowsFileSnapshot snapshot{};
+  if (!read_windows_file(env, file.get(), path, static_cast<uint32_t>(expected_content.size()), &actual, &snapshot))
+    return nullptr;
+  if (actual != expected_content) {
+    throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
+    return nullptr;
+  }
+  napi_value result;
+  if (!windows_native_descriptor(env, &file, path, &result))
+    return nullptr;
+  return result;
+}
+
 namespace {
 
 bool append_bounded_windows_file(napi_env env, HANDLE file, const std::string& path, const std::string& content,
@@ -217,7 +251,8 @@ napi_value windows_read_file(napi_env env, napi_callback_info info) {
     return nullptr;
   WindowsHandle file;
   if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, nullptr,
+               kStableBytesShareAccess) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
     return nullptr;
   std::string content;
@@ -307,6 +342,76 @@ napi_value windows_append_bounded_file(napi_env env, napi_callback_info info) {
   return result;
 }
 
+namespace {
+
+std::wstring windows_replace_temporary_name(const std::wstring& leaf) { return L"." + leaf + L".sapilume-replace.tmp"; }
+
+bool discard_windows_replace_temporary(napi_env env, HANDLE file, const std::string& path) {
+  FILE_DISPOSITION_INFO discard{TRUE};
+  if (SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)))
+    return true;
+  const DWORD error = GetLastError();
+  bool pending = false;
+  napi_value ignored = nullptr;
+  if (napi_is_exception_pending(env, &pending) == napi_ok && pending)
+    napi_get_and_clear_last_exception(env, &ignored);
+  throw_windows_error(env, "CONNECTOR_PATH_TEMPORARY_CLEANUP_FAILED", path, error);
+  return false;
+}
+
+bool recover_windows_replace_temporary(napi_env env, HANDLE parent, const std::wstring& temporary,
+                                       const std::string& path) {
+  bool absent = false;
+  if (!windows_leaf_is_absent(env, parent, temporary, path, &absent))
+    return false;
+  if (absent)
+    return true;
+  WindowsHandle stale;
+  if (!nt_open(env, nt_create_file(), parent, temporary, FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | READ_CONTROL,
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID", &stale, nullptr,
+               0) ||
+      !reparse_free(env, stale.get(), path, "CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID"))
+    return false;
+  WindowsFileSnapshot snapshot{};
+  if (!windows_snapshot(env, stale.get(), path, &snapshot))
+    return false;
+  if (snapshot.links != 1) {
+    throw_error(env, "CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID",
+                "replacement temporary has an unexpected hard link: " + path);
+    return false;
+  }
+  std::vector<BYTE> user;
+  std::vector<BYTE> system;
+  std::vector<BYTE> administrators;
+  if (!windows_security_context_owns_path(env, stale.get(), path, &user, &system, &administrators,
+                                          "CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID",
+                                          "CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID") ||
+      !discard_windows_replace_temporary(env, stale.get(), path))
+    return false;
+  stale = WindowsHandle();
+  return true;
+}
+
+bool open_windows_replace_temporary(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,
+                                    ACCESS_MASK access, WindowsHandle* output) {
+  const std::wstring temporary = windows_replace_temporary_name(leaf);
+  if (!recover_windows_replace_temporary(env, parent, temporary, path))
+    return false;
+  WindowsHandle file;
+  if (!nt_open(env, nt_create_file(), parent, temporary, access, kFileCreate, kFileNonDirectoryFile, path,
+               "CONNECTOR_PATH_WRITE_FAILED", &file, nullptr, 0))
+    return false;
+  if (!reparse_free(env, file.get(), path, "CONNECTOR_PATH_WRITE_FAILED")) {
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return false;
+    return false;
+  }
+  *output = std::move(file);
+  return true;
+}
+
+} // namespace
+
 napi_value windows_replace_file_impl(napi_env env, napi_callback_info info, bool owner_only) {
   napi_value args[2];
   size_t count = 2;
@@ -319,38 +424,40 @@ napi_value windows_replace_file_impl(napi_env env, napi_callback_info info, bool
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
     return nullptr;
-  const std::wstring temporary = L"." + leaf + L".sapilume-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-                                 std::to_wstring(windows_temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) +
-                                 L".tmp";
   const ACCESS_MASK security_access = owner_only ? READ_CONTROL | WRITE_DAC : 0;
   WindowsHandle file;
-  if (!nt_open(env, nt_create_file(), parent.get(), temporary,
-               FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access, kFileCreate,
-               kFileNonDirectoryFile, path, "CONNECTOR_PATH_WRITE_FAILED", &file) ||
-      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_WRITE_FAILED"))
+  if (!open_windows_replace_temporary(env, parent.get(), leaf, path,
+                                      FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE | security_access,
+                                      &file))
     return nullptr;
-  if (!write_windows_file(env, file.get(), path, content) || !FlushFileBuffers(file.get())) {
-    FILE_DISPOSITION_INFO discard{TRUE};
-    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+  if (!write_windows_file(env, file.get(), path, content)) {
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  if (!FlushFileBuffers(file.get())) {
+    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return nullptr;
     return nullptr;
   }
   // The replacement is a stable Sapilume artifact. Seal the temporary file
   // before publication so no crash-visible destination ever inherits a weaker
   // dynamic-child DACL from its parent.
   if (owner_only && !seal_windows_owner_only_dacl(env, file.get(), path)) {
-    FILE_DISPOSITION_INFO discard{TRUE};
-    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return nullptr;
     return nullptr;
   }
   if (!windows_regular_or_missing_at(env, parent.get(), leaf, path)) {
-    FILE_DISPOSITION_INFO discard{TRUE};
-    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return nullptr;
     return nullptr;
   }
   if (!nt_set_relative_name(env, file.get(), parent.get(), leaf, true, kNtFileRenameInformation, path,
                             "CONNECTOR_PATH_WRITE_FAILED")) {
-    FILE_DISPOSITION_INFO discard{TRUE};
-    SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+    if (!discard_windows_replace_temporary(env, file.get(), path))
+      return nullptr;
     return nullptr;
   }
   napi_value result;
@@ -360,6 +467,75 @@ napi_value windows_replace_file_impl(napi_env env, napi_callback_info info, bool
 
 napi_value windows_replace_file(napi_env env, napi_callback_info info) {
   return windows_replace_file_impl(env, info, false);
+}
+
+napi_value windows_replace_file_if_exact(napi_env env, napi_callback_info info) {
+  napi_value args[3];
+  size_t count = 3;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string expected_content;
+  std::string content;
+  if (count != 3 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &expected_content) ||
+      !content_argument(env, args[2], &content))
+    return nullptr;
+  WindowsHandle parent;
+  std::wstring leaf;
+  if (!open_windows_parent(env, path, &parent, &leaf))
+    return nullptr;
+  WindowsHandle expected;
+  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_CHANGED", &expected, nullptr, FILE_SHARE_READ) ||
+      !reparse_free(env, expected.get(), path, "CONNECTOR_PATH_CHANGED"))
+    return nullptr;
+  std::string actual;
+  WindowsFileSnapshot expected_snapshot{};
+  if (!read_windows_file(env, expected.get(), path, static_cast<uint32_t>(expected_content.size()), &actual,
+                         &expected_snapshot))
+    return nullptr;
+  if (actual != expected_content) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+    return nullptr;
+  }
+  WindowsHandle replacement;
+  if (!open_windows_replace_temporary(env, parent.get(), leaf, path,
+                                      FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE, &replacement))
+    return nullptr;
+  if (!write_windows_file(env, replacement.get(), path, content)) {
+    if (!discard_windows_replace_temporary(env, replacement.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  if (!FlushFileBuffers(replacement.get())) {
+    throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+    if (!discard_windows_replace_temporary(env, replacement.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  WindowsFileSnapshot current{};
+  if (!windows_snapshot(env, expected.get(), path, &current)) {
+    if (!discard_windows_replace_temporary(env, replacement.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  if (current.dev != expected_snapshot.dev || current.ino != expected_snapshot.ino ||
+      current.size != expected_snapshot.size || current.mtime_ns != expected_snapshot.mtime_ns ||
+      current.change_ns != expected_snapshot.change_ns) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+    if (!discard_windows_replace_temporary(env, replacement.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  expected = WindowsHandle();
+  if (!nt_set_relative_name(env, replacement.get(), parent.get(), leaf, true, kNtFileRenameInformation, path,
+                            "CONNECTOR_PATH_CHANGED")) {
+    if (!discard_windows_replace_temporary(env, replacement.get(), path))
+      return nullptr;
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
 }
 
 napi_value windows_replace_owner_only_file(napi_env env, napi_callback_info info) {
@@ -382,7 +558,8 @@ napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_i
   ULONG_PTR creation_information = 0;
   if (!nt_open(env, nt_create_file(), parent.get(), leaf,
                FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpenIf,
-               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, &creation_information) ||
+               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, &creation_information,
+               kStableBytesShareAccess) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
     return nullptr;
   if (creation_information == kFileCreated) {
@@ -423,7 +600,8 @@ napi_value windows_remove_file_if_exact(napi_env env, napi_callback_info info) {
     return nullptr;
   WindowsHandle file;
   if (!nt_open(env, nt_create_file(), parent.get(), leaf, DELETE | FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, nullptr,
+               kStableBytesShareAccess) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
     return nullptr;
   std::string actual;

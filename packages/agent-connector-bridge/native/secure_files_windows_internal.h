@@ -112,7 +112,6 @@ struct WindowsDaclEntry {
 };
 
 bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
-extern std::atomic<uint64_t> windows_temporary_file_nonce;
 NtCreateFileFunction nt_create_file();
 NtSetInformationFileFunction nt_set_information_file();
 DWORD nt_status_to_windows_error(NTSTATUS status);

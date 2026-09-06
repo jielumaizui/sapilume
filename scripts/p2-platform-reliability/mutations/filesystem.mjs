@@ -339,4 +339,52 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
       'FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | final_extra_access |\n            (create ? FILE_ADD_SUBDIRECTORY : 0);',
     ],
   },
+  {
+    order: 163,
+    mutation: [
+      'Windows owner-only descriptor reopen ignores its requested hard-link policy',
+      'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+      [
+        '  if (!windows_snapshot(env, file.get(), path, &snapshot) ||',
+        '      !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))',
+        '    return nullptr;',
+        '  if (require_single_link && snapshot.links != 1) {',
+        '    throw_error(env, "CONNECTOR_PATH_OWNER_ONLY_INVALID", "regular file has an unexpected hard link: " + path);',
+        '    return nullptr;',
+        '  }',
+      ].join('\n'),
+      [
+        '  if (!windows_snapshot(env, file.get(), path, &snapshot) ||',
+        '      !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))',
+        '    return nullptr;',
+      ].join('\n'),
+    ],
+  },
+  {
+    order: 164,
+    mutation: [
+      'Windows atomic replacement skips exact sibling recovery',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      '  if (!recover_windows_replace_temporary(env, parent, temporary, path))\n    return false;',
+      '  if (false)\n    return false;',
+    ],
+  },
+  {
+    order: 165,
+    mutation: [
+      'Windows replacement sibling recovery accepts hard links',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      '  if (snapshot.links != 1) {',
+      '  if (snapshot.links == 0) {',
+    ],
+  },
+  {
+    order: 166,
+    mutation: [
+      'Windows replacement temporary cleanup result is ignored',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      '  if (SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)))\n    return true;',
+      '  SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard));\n  return true;',
+    ],
+  },
 ]);

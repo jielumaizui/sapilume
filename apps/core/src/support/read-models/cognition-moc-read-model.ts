@@ -67,18 +67,25 @@ function isSequence(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
+function cursorObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new CognitionMocCursorInvalid();
+  }
+  return value as Record<string, unknown>;
+}
+
 function decodeNodeCursor(value: string | null): NodeCursor | null {
   if (value === null) return null;
-  const cursor = parseCursor(value) as Partial<NodeCursor>;
+  const cursor = cursorObject(parseCursor(value));
   if (cursor.version !== 1 || !isSequence(cursor.highSeq) || !isSequence(cursor.afterSeq) || cursor.afterSeq > cursor.highSeq) {
     throw new CognitionMocCursorInvalid();
   }
-  return cursor as NodeCursor;
+  return { version: 1, highSeq: cursor.highSeq, afterSeq: cursor.afterSeq };
 }
 
 function decodeRelatedCursor(value: string | null, nodeKind: MocNodeKind, nodeId: string, view: MocRelatedView): RelatedCursor | null {
   if (value === null) return null;
-  const cursor = parseCursor(value) as Partial<RelatedCursor>;
+  const cursor = cursorObject(parseCursor(value));
   if (
     cursor.version !== 1 ||
     !isSequence(cursor.highSeq) ||
@@ -90,7 +97,7 @@ function decodeRelatedCursor(value: string | null, nodeKind: MocNodeKind, nodeId
   ) {
     throw new CognitionMocCursorInvalid();
   }
-  return cursor as RelatedCursor;
+  return { version: 1, highSeq: cursor.highSeq, afterSeq: cursor.afterSeq, nodeKind, nodeId, view };
 }
 
 function nodeFromRow(row: MocNodeRow): CognitionMocNode {

@@ -3,16 +3,18 @@
  * every key must carry both languages (parity is covered by a unit test).
  * Status and explanatory text stay here; domain reason codes remain owned by Core.
  */
-import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
-import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
-import { EXPORT_STRINGS } from './exports';
-import { PORTABLE_ARCHIVE_STRINGS } from './portable-archive';
-import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
+
 import { COGNITION_MOC_STRINGS } from './cognition-moc';
 import { COGNITION_QUALITY_STRINGS } from './cognition-quality';
-import { CONTEXT_EVIDENCE_STRINGS } from './context-evidence';
-import { EVIDENCE_ANSWER_STRINGS } from './evidence-answer';
 import { CONFIGURATION_STRINGS } from './configuration';
+import { CONTEXT_EVIDENCE_STRINGS } from './context-evidence';
+import { CONVERSATION_HISTORY_STRINGS } from './conversation-history';
+import { DIRECTORY_SYNC_STRINGS } from './directory-sync';
+import { EVIDENCE_ANSWER_STRINGS } from './evidence-answer';
+import { EXPORT_STRINGS } from './exports';
+import { MODEL_SETTINGS_STRINGS } from './model-settings';
+import { NEEDS_ATTENTION_STRINGS } from './needs-attention';
+import { PORTABLE_ARCHIVE_STRINGS } from './portable-archive';
 
 export const STRINGS = {
   ...DIRECTORY_SYNC_STRINGS,
@@ -25,7 +27,6 @@ export const STRINGS = {
   ...CONTEXT_EVIDENCE_STRINGS,
   ...EVIDENCE_ANSWER_STRINGS,
   appName: { zh: 'Sapilume 总控中心', en: 'Sapilume Control Center' },
-  appTagline: { zh: '认知，在本机安静生长', en: 'Cognition, growing quietly on your Mac' },
   navigationToday: { zh: '今日', en: 'Today' },
   navigationCognition: { zh: '认知空间', en: 'Cognition' },
   navigationRun: { zh: '运行与边界', en: 'Operations & boundaries' },
@@ -129,6 +130,7 @@ export const STRINGS = {
   workshopStateConflict: { zh: '需要重新确认冲突', en: 'Conflict needs review' },
   workshopStateFailed: { zh: '失败', en: 'Failed' },
   workshopStateDiscarded: { zh: '已因删除而丢弃', en: 'Discarded after deletion' },
+  workshopStateDiscardedByRestore: { zh: '已因恢复旧备份而丢弃', en: 'Discarded after restoring a backup' },
   hiveZoomOut: { zh: '缩小', en: 'Zoom out' },
   hiveZoomIn: { zh: '放大', en: 'Zoom in' },
   hiveFit: { zh: '适合视口', en: 'Fit to view' },
@@ -208,6 +210,10 @@ export const STRINGS = {
   },
   cognitionObservationRecheck: { zh: '重新检查状态', en: 'Recheck status' },
   cognitionActionSaved: { zh: '认知已更新。', en: 'The cognition was updated.' },
+  cognitionActionReconfirmationRequired: {
+    zh: '此命令来自先前的浏览器会话或已恢复的数据代际。请检查后重新确认。',
+    en: 'This command belongs to an earlier browser session or restored data generation. Review it before confirming again.',
+  },
   cognitionForgotten: {
     zh: '这条认知已撤回；原始来源和证据仍被保留。',
     en: 'This cognition was withdrawn; its original source and evidence remain.',
@@ -285,16 +291,23 @@ export const STRINGS = {
     zh: '无法打开当前控制中心会话。请刷新；若问题持续，请从 Sapilume 重新打开控制中心。',
     en: 'The current Control Center session could not be opened. Reload the page; if the problem continues, reopen the Control Center from Sapilume.',
   },
-  commandFailed: {
-    zh: '操作未保存，请重试。界面仍显示上一次已确认的状态。',
-    en: 'The change was not saved. Try again; the screen still shows the last confirmed state.',
+  requestFailed: {
+    zh: '请求失败。请重试；本次观察没有确认权威状态。',
+    en: 'The request failed. Try again; this observation did not confirm canonical state.',
   },
-  commandTimedOut: {
-    zh: '请求已超时，但命令可能已经提交。Sapilume 会按幂等回执恢复真实结果，请勿把当前观察失败理解为未保存。',
+  commandRejected: {
+    zh: '命令已被拒绝且未提交。请修正问题后重试；界面仍显示上一次已确认的状态。',
+    en: 'The command was rejected and was not committed. Fix the issue and try again; the screen still shows the last confirmed state.',
+  },
+  commandOutcomeUnknown: {
+    zh: '连接在结果确认前中断。命令结果未知；请先核对当前状态再决定是否重试。',
+    en: 'The connection ended before the result was confirmed. The command outcome is unknown; check the current state before retrying.',
+  },
+  commandOutcomeRecovering: {
+    zh: '连接在结果确认前中断，命令结果未知。Sapilume 将使用此命令的幂等回执继续核对真实结果。',
     en: [
-      'The request timed out, but the command may already be committed.',
-      'Sapilume will recover the real result from its idempotent receipt;',
-      'this observation failure does not mean it was not saved.',
+      'The connection ended before the result was confirmed, so the command outcome is unknown.',
+      'Sapilume will continue reconciling this command through its idempotent receipt.',
     ].join(' '),
   },
   queryTimedOut: {
@@ -347,15 +360,7 @@ export const STRINGS = {
   gardenDawnLine2: { zh: '正有序生长。', en: 'grows in measured order.' },
   gardenMoonLine1: { zh: '梦境渐退，心智', en: 'Dreams recede; the mind' },
   gardenMoonLine2: { zh: '正悄然成形。', en: 'quietly takes shape.' },
-  gardenWelcomeBody: {
-    zh: 'Sapilume 已在本机守候。先连接真实工作空间；认知能力会在下一阶段接入后从这里生长。',
-    en: 'Sapilume is ready on this Mac. Start with a real workspace; cognition will grow here once the next phase is connected.',
-  },
   cognitionFlowTitle: { zh: '认知生长流', en: 'Cognition growth' },
-  cognitionWaiting: {
-    zh: '尚未开始 · 等待认知能力接入',
-    en: 'Not started · Waiting for cognition capabilities',
-  },
   cognitionStageSource: { zh: '来源', en: 'Source' },
   cognitionStageUnderstand: { zh: '理解', en: 'Understand' },
   cognitionStageRefine: { zh: '提炼', en: 'Refine' },
@@ -364,6 +369,10 @@ export const STRINGS = {
   dataPrivacyDescription: {
     zh: '每种数据用途独立、默认关闭；备份加密且只在本机恢复。',
     en: 'Each data use is independent and off by default. Backups are encrypted and restore only on this Mac.',
+  },
+  dataPrivacyDescriptionPlatform: {
+    zh: '每种数据用途独立、默认关闭；备份加密且只在本机恢复。',
+    en: 'Each data use is independent and off by default. Backups are encrypted and restore only on this computer.',
   },
   dataUsesSectionTitle: { zh: '数据用途', en: 'Data uses' },
   dataUseDefaultDeny: { zh: '默认全部拒绝', en: 'All denied by default' },
@@ -431,6 +440,12 @@ export const STRINGS = {
   dataUseGrantDestination: { zh: '远程目的地指纹', en: 'Remote destination fingerprint' },
   dataUseGrantBinding: { zh: '目录绑定', en: 'Binding' },
   dataUseGrantUpdated: { zh: '最近更新', en: 'Updated' },
+  dataUseGrantHistoryTitle: { zh: '撤销历史', en: 'Revocation history' },
+  dataUseGrantHistoryShow: { zh: '查看撤销历史', en: 'Show revocation history' },
+  dataUseGrantHistoryLoading: { zh: '正在读取…', en: 'Loading…' },
+  dataUseGrantHistoryEmpty: { zh: '尚无撤销记录。', en: 'No revoked grants.' },
+  dataUseGrantHistoryPrevious: { zh: '上一页', en: 'Previous page' },
+  dataUseGrantHistoryNext: { zh: '下一页', en: 'Next page' },
   dataUseHint: {
     zh: '每种数据用途相互独立且默认关闭。撤权会阻止之后的新使用；已接受的在途工作可以排空。Agent 接入、数据用途撤权、停止任务和删除数据是四个不同动作。',
     en: [
@@ -511,9 +526,15 @@ export const STRINGS = {
   dialogClose: { zh: '关闭对话框', en: 'Close dialog' },
   fileImportTitle: { zh: '手动导入文件', en: 'Import a file' },
   fileImportDescription: {
-    zh: '选择一个 UTF-8 文本文件导入为来源；只去除 BOM，其他内容原样保存。单文件上限见系统设置。',
-    en: 'Import one UTF-8 text file as a source. Only the BOM is stripped; everything else is preserved. The size limit lives in Settings.',
+    zh: '支持的格式与规范正文处理：{formatSemantics}。解析器不会获取外部引用；单文件上限见系统设置。',
+    en: 'Supported formats and canonical text handling: {formatSemantics}. Parsers never fetch external references. The per-file size limit is in Settings.',
   },
+  fileImportSemanticsText: { zh: 'UTF-8 文本，只去除 BOM，其他字节原样保存', en: 'UTF-8 text; only the BOM is stripped and all other bytes are preserved' },
+  fileImportSemanticsPdf: { zh: '按页提取文本层', en: 'text-layer extraction by page' },
+  fileImportSemanticsDocx: { zh: '按段落提取正文', en: 'body-text extraction by paragraph' },
+  fileImportSemanticsXlsx: { zh: '按工作表与单元格提取值', en: 'value extraction by sheet and cell' },
+  fileImportSemanticsPptx: { zh: '按幻灯片与形状提取文字', en: 'text extraction by slide and shape' },
+  fileImportSemanticsHtml: { zh: '按元素提取可见正文', en: 'visible-text extraction by element' },
   fileImportFileLabel: { zh: '文件', en: 'File' },
   fileImportOnlyLabel: { zh: '仅导入', en: 'Import only' },
   fileImportAction: { zh: '仅导入这个文件', en: 'Import this file' },
@@ -561,6 +582,14 @@ export const STRINGS = {
       'Restore keeps current authorization and deletion barriers and discards unfinished archived work.',
     ].join(' '),
   },
+  backupHintPlatform: {
+    zh: '备份分块加密，密钥只保存在当前用户的 {credentialStore} 中，归档不含密钥且不能脱离该凭据存储跨机器恢复。恢复会保留当前授权与删除屏障，并丢弃备份内未完成任务。',
+    en: [
+      "Backups are chunk-encrypted and depend on this user's {credentialStore};",
+      'the archive contains no key and is not a portable cross-machine export.',
+      'Restore keeps current authorization and deletion barriers and discards unfinished archived work.',
+    ].join(' '),
+  },
   backupCreate: { zh: '创建备份', en: 'Create backup' },
   backupCreated: { zh: '备份已创建：', en: 'Backup created: ' },
   backupActivityLogWarning: {
@@ -584,11 +613,23 @@ export const STRINGS = {
     zh: '本机没有备份密钥，无法恢复。',
     en: 'No backup key exists on this Mac, so restore is impossible.',
   },
+  backupFailedKeyMissingPlatform: {
+    zh: '本机的 {credentialStore} 中没有备份密钥，无法恢复。',
+    en: "No backup key exists in this computer's {credentialStore}, so restore is impossible.",
+  },
   backupFailedKeyInvalid: {
     zh: '本机钥匙串中的备份密钥已损坏。可在“钥匙串访问”中删除 com.sapilume.backup 项以重置（既有备份将无法再恢复）。',
     en: [
       'The backup key in this Mac’s Keychain is corrupt.',
       'Delete the com.sapilume.backup item in Keychain Access to reset it',
+      '(existing backups stay unrestorable).',
+    ].join(' '),
+  },
+  backupFailedKeyInvalidPlatform: {
+    zh: '本机 {credentialStore} 中的备份密钥已损坏。请在 {credentialStore} 中删除 com.sapilume.backup 项以重置（既有备份将无法再恢复）。',
+    en: [
+      "The backup key in this computer's {credentialStore} is corrupt.",
+      'Delete the com.sapilume.backup item in {credentialStore} to reset it',
       '(existing backups stay unrestorable).',
     ].join(' '),
   },
@@ -639,9 +680,17 @@ export const STRINGS = {
     zh: '跟随系统，或为这个浏览器固定晨光/月光。',
     en: 'Follow macOS, or pin Dawn or Moon for this browser.',
   },
+  settingsThemeDescriptionPlatform: {
+    zh: '跟随系统，或为这个浏览器固定晨光/月光。',
+    en: 'Follow the operating system, or pin Dawn or Moon for this browser.',
+  },
   settingsMotionDescription: {
     zh: '跟随系统，或为这个浏览器明确选择完整/减少动效。',
     en: 'Follow macOS, or explicitly choose full or reduced motion for this browser.',
+  },
+  settingsMotionDescriptionPlatform: {
+    zh: '跟随系统，或为这个浏览器明确选择完整/减少动效。',
+    en: 'Follow the operating system, or explicitly choose full or reduced motion for this browser.',
   },
   settingsTextScaleDescription: {
     zh: '放大界面文字与控件，不改变存储内容。',
@@ -699,84 +748,7 @@ export const STRINGS = {
   diagnosticsJobsTitle: { zh: '后台工作', en: 'Background work' },
   recentActivityTitle: { zh: '最近活动', en: 'Recent activity' },
   recentActivityEmpty: { zh: '尚无支持活动记录。', en: 'No support activity has been recorded yet.' },
-  settingsModelEyebrow: { zh: '模型与处理', en: 'Model & processing' },
-  settingsModelTitle: { zh: 'LLM 候选配置', en: 'LLM candidate' },
-  settingsModelDescription: {
-    zh: '配置一个 OpenAI-compatible 端点作为认知模型：只接受 HTTPS 远程地址（本机 http 不被接受），目标策略在保存时冻结。保存候选后先用合成输入验证，再激活。',
-    en: [
-      'Configure one OpenAI-compatible endpoint as the cognition model.',
-      'Only HTTPS remote addresses are accepted (loopback http is refused); the destination policy is frozen at save time.',
-      'Save the candidate, verify it with synthetic input, then activate.',
-    ].join(' '),
-  },
-  settingsEmbeddingTitle: { zh: 'Embedding 索引', en: 'Embedding index' },
-  settingsEmbeddingDescription: {
-    zh: '配置一个 OpenAI-compatible Embedding 端点，为本地认知索引生成向量。只接受 HTTPS 远程地址，保存后先用合成文本验证，再激活并单独授权真实内容与显式重建。',
-    en: [
-      'Configure an OpenAI-compatible Embedding endpoint for the local cognition index.',
-      'Only HTTPS remote addresses are accepted; verify with synthetic text, then activate,',
-      'grant real-content processing separately, and rebuild explicitly.',
-    ].join(' '),
-  },
-  settingsRerankerTitle: { zh: 'Reranker 重排', en: 'Reranker ordering' },
-  settingsRerankerDescription: {
-    zh: '配置一个 OpenAI-compatible Reranker，只对已通过本地权限与删除校验的有界候选重排。远端只看到请求级匿名别名、查询和候选正文；失败时保留本地排序，不切换 provider。',
-    en: [
-      'Configure an OpenAI-compatible Reranker that reorders only a bounded candidate set already cleared by local permission and deletion checks.',
-      'The endpoint sees request-local aliases, the query, and candidate text only; failures preserve local ordering and never switch provider.',
-    ].join(' '),
-  },
-  settingsModelEndpointLabel: { zh: '端点 URL', en: 'Endpoint URL' },
-  settingsModelEndpointHint: {
-    zh: '完整的 /v1/chat/completions 地址；不带查询、片段或用户信息。',
-    en: 'Full /v1/chat/completions URL; no query, fragment or user info.',
-  },
-  settingsEmbeddingEndpointHint: {
-    zh: '完整的 /v1/embeddings 地址；不带查询、片段或用户信息。',
-    en: 'Full /v1/embeddings URL; no query, fragment or user info.',
-  },
-  settingsRerankerEndpointHint: {
-    zh: '完整的 /v1/rerank 地址；不带查询、片段或用户信息。',
-    en: 'Full /v1/rerank URL; no query, fragment or user info.',
-  },
-  settingsRerankerCandidateLimitLabel: { zh: '候选上限', en: 'Candidate limit' },
-  settingsRerankerGrantRequired: {
-    zh: '远程候选重排尚未授权；未授权时保留本地检索顺序：',
-    en: 'Remote candidate reranking is not authorized; local retrieval order remains active:',
-  },
-  settingsRerankerGrantAction: { zh: '授权远程重排', en: 'Grant remote reranking' },
-  settingsEmbeddingDimensionLabel: { zh: '向量维度', en: 'Vector dimension' },
-  settingsEmbeddingVectorLabel: { zh: '本地向量：', en: 'Local vectors: ' },
-  settingsEmbeddingVectorFailure: { zh: '最近重建失败：{code}', en: 'Last rebuild failed: {code}' },
-  settingsEmbeddingRebuild: { zh: '重建向量', en: 'Rebuild vectors' },
-  settingsEmbeddingRebuildStarted: { zh: '向量重建已开始。', en: 'Vector rebuild started.' },
-  settingsEmbeddingRebuildCompleted: { zh: '向量重建已完成。', en: 'Vector rebuild completed.' },
-  settingsEmbeddingIndexGrantRequired: {
-    zh: '索引语句的远程向量生成尚未授权：',
-    en: 'Remote vector generation for indexed statements is not authorized:',
-  },
-  settingsEmbeddingIndexGrantAction: { zh: '授权索引处理', en: 'Grant index processing' },
-  settingsEmbeddingQueryGrantRequired: {
-    zh: '搜索词与 Context 任务的远程向量生成尚未授权；未授权时只使用本地词法检索：',
-    en: 'Remote vector generation for search and Context queries is not authorized; local lexical retrieval remains active:',
-  },
-  settingsEmbeddingQueryGrantAction: { zh: '授权查询处理', en: 'Grant query processing' },
-  settingsModelIdLabel: { zh: '模型 ID', en: 'Model ID' },
-  settingsModelCredentialLabel: { zh: '凭据', en: 'Credential' },
-  settingsModelCredentialSet: {
-    zh: '已设置（指纹 {fingerprint}）',
-    en: 'Set (fingerprint {fingerprint})',
-  },
-  settingsModelCredentialUnset: { zh: '未设置', en: 'Not set' },
-  settingsModelCredentialActionLabel: { zh: '凭据操作', en: 'Credential action' },
-  settingsModelCredentialKeep: { zh: '保持不变', en: 'Keep current' },
-  settingsModelCredentialSetAction: { zh: '设置新凭据', en: 'Set new credential' },
-  settingsModelCredentialClear: { zh: '清除凭据', en: 'Clear credential' },
-  settingsModelCredentialSecretLabel: { zh: '新凭据（只写入钥匙串）', en: 'New credential (stored in Keychain only)' },
-  settingsModelInputBudgetLabel: { zh: '输入预算（tokens）', en: 'Input budget (tokens)' },
-  settingsModelOutputBudgetLabel: { zh: '输出预算（tokens）', en: 'Output budget (tokens)' },
-  settingsModelTimeoutLabel: { zh: '单次超时（ms）', en: 'Timeout per call (ms)' },
-  settingsModelSave: { zh: '保存候选', en: 'Save candidate' },
+  ...MODEL_SETTINGS_STRINGS,
   ...CONFIGURATION_STRINGS,
 } as const;
 

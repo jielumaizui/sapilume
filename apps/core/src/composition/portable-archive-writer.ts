@@ -1,46 +1,47 @@
 import { createHash } from 'node:crypto';
-
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { PORTABLE_ARCHIVE_MAX_BYTES, PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../modules/data-lifecycle/portable-archive-limits.js';
-import { PORTABLE_RECORD_TYPES } from './portable-owner-records.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
-  writePortableArchiveFrames,
   type PortableArchiveCryptoPolicy,
   type PortableArchiveFrame,
   type PortableArchiveFrameContext,
   type PortableArchivePhysicalFrame,
   type PortableArchiveWriteReceipt,
+  writePortableArchiveFrames,
 } from './portable-archive-format.js';
 import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import {
+  assertRecordOrder,
+  comparePortableArchiveInventoryEntries,
+  decodeOwnerRecord,
   FRAME_MAX_BYTES,
+  INVENTORY_CHUNK_SCHEMA,
+  invalid,
   MAX_CONTENT_BYTES,
   MAX_INVENTORY_BYTES,
   MAX_INVENTORY_CHUNKS,
+  numberValue,
   OWNER_IDS,
+  ownerId,
+  ownerRecordLogicalId,
   PORTABLE_INVENTORY_ENTRY_MAX_BYTES,
-  PortableArchiveRelationships,
-  INVENTORY_CHUNK_SCHEMA,
   type PortableArchiveInventoryEntry,
   type PortableArchiveLogicalItem,
   type PortableArchiveOwnerSegment,
   type PortableArchiveRelationshipIndex,
+  PortableArchiveRelationships,
   type PortableArchiveWritePlan,
   type RecordOrder,
-  assertRecordOrder,
-  comparePortableArchiveInventoryEntries,
-  decodeOwnerRecord,
-  invalid,
-  ownerId,
-  ownerRecordLogicalId,
-  numberValue,
   sha256,
   validNonnegative,
   validSha256,
   validText,
 } from './portable-archive-semantic.js';
+import { PORTABLE_RECORD_TYPES } from './portable-owner-records.js';
 
-const MIN_PAYLOAD_FRAME_BYTES = FRAME_MAX_BYTES - 62 - 512;
+const FRAGMENT_PREFIX_FIXED_BYTES = 62;
+const MAX_LOGICAL_ID_BYTES = 512;
+const MIN_PAYLOAD_FRAME_BYTES = FRAME_MAX_BYTES - FRAGMENT_PREFIX_FIXED_BYTES - MAX_LOGICAL_ID_BYTES;
 
 function asItems(input: AsyncIterable<PortableArchiveLogicalItem> | Iterable<PortableArchiveLogicalItem>): AsyncIterable<PortableArchiveLogicalItem> {
   return Symbol.asyncIterator in input
@@ -79,10 +80,10 @@ function fragmentPrefix(input: {
     input.totalLength > MAX_CONTENT_BYTES ||
     input.fullDigest.length !== 32 ||
     !validNonnegative(input.fragmentOffset) ||
-    input.fragment.length > FRAME_MAX_BYTES - 62 - id.length
+    input.fragment.length > FRAME_MAX_BYTES - FRAGMENT_PREFIX_FIXED_BYTES - id.length
   )
     invalid();
-  const bytes = Buffer.allocUnsafe(62 + id.length + input.fragment.length);
+  const bytes = Buffer.allocUnsafe(FRAGMENT_PREFIX_FIXED_BYTES + id.length + input.fragment.length);
   bytes.writeUInt16BE(id.length, 0);
   id.copy(bytes, 2);
   bytes.writeUInt32BE(input.partIndex, 2 + id.length);
@@ -91,7 +92,7 @@ function fragmentPrefix(input: {
   input.fullDigest.copy(bytes, 18 + id.length);
   bytes.writeBigUInt64BE(BigInt(input.fragmentOffset), 50 + id.length);
   bytes.writeUInt32BE(input.fragment.length, 58 + id.length);
-  input.fragment.copy(bytes, 62 + id.length);
+  input.fragment.copy(bytes, FRAGMENT_PREFIX_FIXED_BYTES + id.length);
   return bytes;
 }
 
@@ -166,9 +167,23 @@ export interface OwnerProgress {
   readonly digest: ReturnType<typeof createHash>;
 }
 function fragmentCount(totalBytes: number, logicalIdBytes: number): number {
-  const capacity = FRAME_MAX_BYTES - 62 - logicalIdBytes;
+  const capacity = FRAME_MAX_BYTES - FRAGMENT_PREFIX_FIXED_BYTES - logicalIdBytes;
   if (!validNonnegative(totalBytes) || !Number.isSafeInteger(logicalIdBytes) || logicalIdBytes < 1 || capacity < 1) invalid();
   return Math.max(1, Math.ceil(totalBytes / capacity));
+}
+
+export function portableArchiveFragmentPrefixBytes(frameCount: number, logicalIdBytes: number): number {
+  if (
+    !Number.isSafeInteger(frameCount) ||
+    frameCount < 0 ||
+    !Number.isSafeInteger(logicalIdBytes) ||
+    logicalIdBytes < 1 ||
+    logicalIdBytes > MAX_LOGICAL_ID_BYTES
+  )
+    invalid();
+  const bytes = frameCount * (FRAGMENT_PREFIX_FIXED_BYTES + logicalIdBytes);
+  if (!Number.isSafeInteger(bytes)) invalid();
+  return bytes;
 }
 
 export function portableArchiveWorstCaseBytes(input: { readonly logicalItems: number; readonly logicalBytes: number }): number {
@@ -177,7 +192,8 @@ export function portableArchiveWorstCaseBytes(input: { readonly logicalItems: nu
   const inventoryBytes = Math.min(MAX_INVENTORY_BYTES, input.logicalItems * PORTABLE_INVENTORY_ENTRY_MAX_BYTES + MAX_INVENTORY_CHUNKS * 64);
   const inventoryFrames = input.logicalItems === 0 ? 1 : MAX_INVENTORY_CHUNKS;
   const frameCount = 4 + payloadFrames + inventoryFrames + 2;
-  const bytes = 12 + 16 * 1024 + 4 * FRAME_MAX_BYTES + input.logicalBytes + inventoryBytes + 2 * FRAME_MAX_BYTES + frameCount * 56;
+  const payloadPrefixBytes = portableArchiveFragmentPrefixBytes(payloadFrames, MAX_LOGICAL_ID_BYTES);
+  const bytes = 12 + 16 * 1024 + 4 * FRAME_MAX_BYTES + input.logicalBytes + payloadPrefixBytes + inventoryBytes + 2 * FRAME_MAX_BYTES + frameCount * 56;
   if (
     !Number.isSafeInteger(payloadFrames) ||
     !Number.isSafeInteger(frameCount) ||
@@ -200,6 +216,7 @@ async function preflightWritePlan(input: {
   readonly plan: PortableArchiveWritePlan;
   readonly owners: readonly { readonly segment: PortableArchiveOwnerSegment; readonly plaintext: Buffer }[];
   readonly relationshipIndex: PortableArchiveRelationshipIndex;
+  readonly maximumBytes: number;
 }): Promise<void> {
   let logicalItems = 0;
   let contentItems = 0;
@@ -207,6 +224,7 @@ async function preflightWritePlan(input: {
   let contentBytes = 0;
   let ownerFrames = 0;
   let contentFrames = 0;
+  let payloadPrefixBytes = 0;
   let enteredContent = false;
   let lastContentId: string | null = null;
   let restoreEpochCount = 0;
@@ -254,7 +272,10 @@ async function preflightWritePlan(input: {
       state.contentRefCount += decoded.contentRefs.length;
       state.logicalBytes += record.bytes.length;
       ownerRecordBytes += record.bytes.length;
-      ownerFrames += fragmentCount(record.bytes.length, 43);
+      const logicalIdBytes = Buffer.byteLength(ownerRecordLogicalId(record), 'utf8');
+      const frames = fragmentCount(record.bytes.length, logicalIdBytes);
+      ownerFrames += frames;
+      payloadPrefixBytes += portableArchiveFragmentPrefixBytes(frames, logicalIdBytes);
     } else {
       enteredContent = true;
       if (
@@ -267,7 +288,10 @@ async function preflightWritePlan(input: {
         invalid();
       contentItems += 1;
       contentBytes += item.byteLength;
-      contentFrames += fragmentCount(item.byteLength, Buffer.byteLength(item.contentId, 'utf8'));
+      const logicalIdBytes = Buffer.byteLength(item.contentId, 'utf8');
+      const frames = fragmentCount(item.byteLength, logicalIdBytes);
+      contentFrames += frames;
+      payloadPrefixBytes += portableArchiveFragmentPrefixBytes(frames, logicalIdBytes);
       lastContentId = item.contentId;
       relationships.assertContent(item.contentId, item.sha256, item.byteLength);
       relationships.markContentSeen(item.contentId);
@@ -283,7 +307,8 @@ async function preflightWritePlan(input: {
       !Number.isSafeInteger(ownerRecordBytes) ||
       !Number.isSafeInteger(contentBytes) ||
       !Number.isSafeInteger(ownerFrames) ||
-      !Number.isSafeInteger(contentFrames)
+      !Number.isSafeInteger(contentFrames) ||
+      !Number.isSafeInteger(payloadPrefixBytes)
     )
       invalid();
   }
@@ -316,14 +341,15 @@ async function preflightWritePlan(input: {
   const inventoryFrames = logicalItems === 0 ? 1 : MAX_INVENTORY_CHUNKS;
   const frameCount = input.owners.length + ownerFrames + contentFrames + inventoryFrames + 2;
   const metadataBytes = input.owners.reduce((total, owner) => total + owner.plaintext.length, 0);
-  const archiveBytes = 12 + 16 * 1024 + metadataBytes + ownerRecordBytes + contentBytes + inventoryBytes + 2 * FRAME_MAX_BYTES + frameCount * 56;
+  const archiveBytes =
+    12 + 16 * 1024 + metadataBytes + ownerRecordBytes + contentBytes + payloadPrefixBytes + inventoryBytes + 2 * FRAME_MAX_BYTES + frameCount * 56;
   if (
     logicalItems > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS ||
     frameCount > 1_048_576 ||
     !Number.isSafeInteger(frameCount) ||
     !Number.isSafeInteger(metadataBytes) ||
     !Number.isSafeInteger(archiveBytes) ||
-    archiveBytes > PORTABLE_ARCHIVE_MAX_BYTES
+    archiveBytes > input.maximumBytes
   )
     invalid();
 }
@@ -344,8 +370,12 @@ export async function writePortableArchive(input: {
   readonly signal?: AbortSignal | undefined;
   readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
   readonly platformPolicy: PortableArchivePlatformPolicy;
+  /** Optional stricter caller budget; it can never widen the frozen format maximum. */
+  readonly maximumBytes?: number | undefined;
 }): Promise<PortableArchiveWriteReceipt> {
   const platformPolicy = input.platformPolicy;
+  const maximumBytes = input.maximumBytes ?? PORTABLE_ARCHIVE_MAX_BYTES;
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > PORTABLE_ARCHIVE_MAX_BYTES) invalid();
   let emittedRoot: Buffer | null = null;
   let afterFrame: ((frame: PortableArchivePhysicalFrame) => Promise<void>) | null = null;
   const receipt = await writePortableArchiveFrames({
@@ -394,7 +424,7 @@ export async function writePortableArchive(input: {
         if (plaintext.length > FRAME_MAX_BYTES) invalid();
         return { segment, plaintext, digest: sha256(plaintext) };
       });
-      await preflightWritePlan({ plan, owners, relationshipIndex: input.relationships });
+      await preflightWritePlan({ plan, owners, relationshipIndex: input.relationships, maximumBytes });
       const archiveId = context.publicHeader.archiveId;
       const publicHeaderDigest = context.publicHeaderDigest;
       const progress = owners.map(
@@ -478,7 +508,7 @@ export async function writePortableArchive(input: {
             recordOrder[ordinal] = assertRecordOrder(recordOrder[ordinal]!, decoded.recordType, decoded.primaryKeyScj1);
             const logicalId = ownerRecordLogicalId(record);
             const fullDigest = Buffer.from(sha256(record.bytes), 'hex');
-            const capacity = FRAME_MAX_BYTES - 62 - Buffer.byteLength(logicalId, 'utf8');
+            const capacity = FRAME_MAX_BYTES - FRAGMENT_PREFIX_FIXED_BYTES - Buffer.byteLength(logicalId, 'utf8');
             const partCount = Math.max(1, Math.ceil(record.bytes.length / capacity));
             const firstGlobalSequence = nextGlobalSequence;
             for (let partIndex = 0, offset = 0; partIndex < partCount; partIndex += 1) {
@@ -538,7 +568,7 @@ export async function writePortableArchive(input: {
           )
             invalid();
           const fullDigest = Buffer.from(item.sha256, 'hex');
-          const capacity = FRAME_MAX_BYTES - 62 - Buffer.byteLength(item.contentId, 'utf8');
+          const capacity = FRAME_MAX_BYTES - FRAGMENT_PREFIX_FIXED_BYTES - Buffer.byteLength(item.contentId, 'utf8');
           const partCount = Math.max(1, Math.ceil(item.byteLength / capacity));
           const firstGlobalSequence = nextGlobalSequence;
           const hasher = createHash('sha256');

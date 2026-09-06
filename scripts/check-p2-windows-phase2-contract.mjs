@@ -117,8 +117,22 @@ export function checkP2WindowsPhase2Contract(root, fail) {
   const ciReceipt = read('scripts/p2-windows-ci-receipt.mjs');
   const agentEvidence = read('scripts/p2-windows-agent-installation-evidence.mjs');
   const ciContract = read('scripts/p2-windows-ci-contract.mjs');
+  const ciSuite = read('scripts/p2-windows-ci-suite.mjs');
   requireText(ciReceipt, "input.suite === 'core-lifecycle'", 'core lifecycle receipt does not require the browser inventory');
-  requireText(ciReceipt, "schema: 'P2_WINDOWS_CI_RECEIPT_V7'", 'Windows CI receipt does not project its browser, Agent, and process-owner contracts');
+  requireText(
+    ciReceipt,
+    "schema: 'P2_WINDOWS_CI_RECEIPT_V8'",
+    'Windows CI receipt does not project its browser, Agent, process-owner, and test-filter contracts',
+  );
+  requireText(ciReceipt, 'verifyWindowsCiSuiteTestFilterReceipt(', 'Windows receipt does not reverify the dispatched test-filter denominator');
+  requireText(ciReceipt, 'testFilterFileCount: testFilters?.fileCount ?? null', 'Windows receipt omits the resolved test-filter count');
+  requireText(ciReceipt, 'testFilterFilesSha256: testFilters?.inventorySha256 ?? null', 'Windows receipt omits the test-filter inventory digest');
+  requireText(ciContract, 'resolveWindowsCiSuiteTestFiles(', 'Windows suite contract does not resolve each explicit test filter');
+  requireText(ciContract, 'if (requireTracked && files.length > 0)', 'Windows suite dispatch no longer requires Git-tracked test filters');
+  requireText(ciSuite, 'writeWindowsCiSuiteTestFilterReceipt(', 'Windows suite dispatch does not persist its resolved test-filter denominator');
+  if (ciSuite.indexOf('writeWindowsCiSuiteTestFilterReceipt(') > ciSuite.indexOf('createP2GateRuntime({')) {
+    fail('Windows suite writes its test-filter denominator after command dispatch begins');
+  }
   requireText(ciReceipt, 'windowsRunnerArchitecture(input.runner) !== process.arch', 'Windows receipt does not bind runner label to the tested architecture');
   requireText(ciReceipt, 'nodeHeadersArtifactSha256: NODE_HEADERS_ARTIFACT.sha256', 'Windows receipt omits the verified headers artifact');
   requireText(ciReceipt, 'nodeImportLibraryArtifactSha256: nodeImportLibraryArtifact.sha256', 'Windows receipt omits the verified node.lib artifact');

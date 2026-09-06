@@ -1,14 +1,15 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorAcceptance } from '@sapilume/contracts/agent-connector-contract';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES,
   createSapilumeClinePlugin,
+  defaultClinePluginBridgeEnvironment,
   handleClineSessionShutdown,
   handleClineSessionShutdownPayload,
   readClineInstallationId,
@@ -31,6 +32,8 @@ describe('Sapilume Cline native plugin bridge', () => {
   let port: number;
   let captureEligible: boolean;
   let contextEligible: boolean;
+  let eventOutcomes: AgentConnectorAcceptance['outcome'][];
+  let rejectBootstrapIdentity: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-cline-plugin-'));
     dataDir = join(root, 'data');
@@ -41,6 +44,8 @@ describe('Sapilume Cline native plugin bridge', () => {
     calls = [];
     captureEligible = false;
     contextEligible = false;
+    eventOutcomes = [];
+    rejectBootstrapIdentity = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200).end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
@@ -54,14 +59,25 @@ describe('Sapilume Cline native plugin bridge', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
         if (request.url === '/internal/v2/connector/bootstrap') {
           response.end(
-            JSON.stringify({
-              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'CONNECTED',
-              reasonCode: null,
-              bindingKeychainAccount: 'binding-account',
-              sessionGeneration: 1,
-              preference: 'enabled',
-            }),
+            JSON.stringify(
+              rejectBootstrapIdentity
+                ? {
+                    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                    outcome: 'REBIND_REQUIRED',
+                    reasonCode: 'BINDING_CONFLICT',
+                    bindingKeychainAccount: null,
+                    sessionGeneration: null,
+                    preference: 'enabled',
+                  }
+                : {
+                    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                    outcome: 'CONNECTED',
+                    reasonCode: null,
+                    bindingKeychainAccount: 'binding-account',
+                    sessionGeneration: 1,
+                    preference: 'enabled',
+                  },
+            ),
           );
           return;
         }
@@ -94,11 +110,12 @@ describe('Sapilume Cline native plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
+          const outcome = eventOutcomes.shift() ?? 'ACCEPTED';
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'ACCEPTED',
-              inboxId: 'inbox-1',
+              outcome,
+              inboxId: outcome === 'ACCEPTED' ? 'inbox-1' : null,
               stopCycle: null,
             }),
           );
@@ -144,6 +161,35 @@ describe('Sapilume Cline native plugin bridge', () => {
   function user(content: readonly { readonly type: string; readonly text?: string }[] = [{ type: 'text', text: 'private Cline prompt' }]) {
     return { id: 'user-1', role: 'user' as const, content, createdAt: 1_000 };
   }
+  function diagnostics(): Record<string, unknown>[] {
+    return readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  it('resolves the runtime identity only from explicit CLINE_HOME', () => {
+    const clineHome = join(root, 'profile-a');
+    const decoyHome = join(root, 'profile-b');
+    const expectedPath = join(clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME);
+    const decoyPath = join(decoyHome, '.cline', 'plugins', CLINE_INSTALLATION_ID_FILENAME);
+    mkdirSync(join(clineHome, 'plugins'), { recursive: true });
+    mkdirSync(join(decoyHome, '.cline', 'plugins'), { recursive: true });
+    writeFileSync(expectedPath, `${INSTALLATION_ID}\n`);
+    writeFileSync(decoyPath, 'foreign-profile-b\n');
+
+    const environment = defaultClinePluginBridgeEnvironment({
+      ...process.env,
+      CLINE_HOME: clineHome,
+      HOME: decoyHome,
+      USERPROFILE: decoyHome,
+      SAPILUME_DATA_DIR: dataDir,
+    });
+
+    expect(environment.installationIdPath).toBe(expectedPath);
+    expect(readClineInstallationId(environment.installationIdPath)).toBe(INSTALLATION_ID);
+    expect(readFileSync(decoyPath, 'utf8')).toBe('foreign-profile-b\n');
+  });
 
   it('preflights before reading user text, captures with Cline identity, and injects Core Context only into the provider request', async () => {
     captureEligible = true;
@@ -190,6 +236,57 @@ describe('Sapilume Cline native plugin bridge', () => {
     ]);
   });
 
+  it('records exact content-free gaps for rejected user and assistant events but not successful outcomes', async () => {
+    captureEligible = true;
+    eventOutcomes = ['STALE_AGENT_SESSION', 'CAPTURE_BACKPRESSURE', 'NO_CHANGE_IDEMPOTENT', 'ACCEPTED'];
+    const message = user();
+    const assistantMessage = {
+      id: 'assistant-1',
+      role: 'assistant' as const,
+      content: [{ type: 'text', text: 'private Cline assistant answer' }],
+      createdAt: 2_000,
+    };
+
+    const rejected = plugin();
+    rejected.setup(undefined, { session: { sessionId: 'session-1' } });
+    await rejected.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
+    await rejected.hooks.afterModel({ snapshot: { messages: [message] }, assistantMessage, finishReason: 'stop' });
+    const successful = plugin();
+    successful.setup(undefined, { session: { sessionId: 'session-2' } });
+    await successful.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
+    await successful.hooks.afterModel({ snapshot: { messages: [message] }, assistantMessage, finishReason: 'stop' });
+
+    const markers = diagnostics();
+    expect(markers).toEqual([
+      expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'STALE_AGENT_SESSION' }),
+      expect.objectContaining({ eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'CAPTURE_BACKPRESSURE' }),
+    ]);
+    expect(JSON.stringify(markers)).not.toMatch(/private Cline prompt|private Cline assistant answer|session-1|user-1|assistant-1/u);
+  });
+
+  it('rejects a drifted runtime identity before content access and records one content-free binding gap', async () => {
+    rejectBootstrapIdentity = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-drift' } });
+    let contentReads = 0;
+    const message = {
+      id: 'user-drift',
+      role: 'user' as const,
+      get content() {
+        contentReads += 1;
+        return [{ type: 'text', text: 'private drifted Cline prompt' }] as const;
+      },
+      createdAt: 1_000,
+    };
+
+    await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
+
+    expect(contentReads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'BINDING_CONFLICT' })]);
+    expect(JSON.stringify(diagnostics())).not.toMatch(/private drifted Cline prompt|session-drift|user-drift/u);
+  });
+
   it('does not read denied user text or continue provider-only Context after revocation', async () => {
     const extension = plugin();
     extension.setup(undefined, { session: { sessionId: 'session-1' } });
@@ -231,15 +328,17 @@ describe('Sapilume Cline native plugin bridge', () => {
       },
       finishReason: 'stop',
     });
-    await handleClineSessionShutdown(
-      { sessionContext: { rootSessionId: 'session-1' }, reason: 'native shutdown' },
-      {
-        dataDir,
-        installationIdPath,
-        credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
-        bridgeRequestId: () => 'shutdown-request',
-      },
-    );
+    await expect(
+      handleClineSessionShutdown(
+        { sessionContext: { rootSessionId: 'session-1' }, reason: 'native shutdown' },
+        {
+          dataDir,
+          installationIdPath,
+          credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? BINDING_SECRET : BOOTSTRAP_CREDENTIAL),
+          bridgeRequestId: () => 'shutdown-request',
+        },
+      ),
+    ).resolves.toBe('SESSION_ENDED');
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events').map((call) => call.body)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -252,17 +351,39 @@ describe('Sapilume Cline native plugin bridge', () => {
     expect(calls.at(-1)?.path).toBe('/internal/v2/connector/session-ended');
   });
 
-  it('does not parse or send an oversized SessionShutdown payload', async () => {
-    await handleClineSessionShutdownPayload('x'.repeat(CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES + 1), {
-      dataDir,
-      installationIdPath,
-      credentialReader: () => Promise.resolve(BOOTSTRAP_CREDENTIAL),
-      bridgeRequestId: () => 'oversized-shutdown',
-    });
-    expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toEqual([]);
+  it.each([
+    ['null', null],
+    ['array', []],
+    ['string', 'x'],
+    ['number', 1],
+    ['missing rootSessionId', { sessionContext: {} }],
+    ['invalid rootSessionId', { sessionContext: { rootSessionId: '-private-session' } }],
+  ] as const)('records one typed content-free gap for invalid SessionShutdown shape: %s', async (_label, input) => {
+    await expect(handleClineSessionShutdown(input, { dataDir, installationIdPath, bridgeRequestId: () => 'invalid-shutdown' })).resolves.toBe('GAP_RECORDED');
+    expect(calls).toEqual([]);
+    const markers = diagnostics();
+    expect(markers).toEqual([
+      expect.objectContaining({ agentType: 'cline', source: 'cline-native-plugin', eventKind: 'SESSION_ENDED', errorCode: 'CLINE_SESSION_SHUTDOWN_INVALID' }),
+    ]);
+    expect(markers[0]).not.toHaveProperty('payload');
+    expect(markers[0]).not.toHaveProperty('nativeSessionId');
+    expect(JSON.stringify(markers)).not.toContain('private-session');
   });
 
-  it('fails closed for unavailable native identity, missing visible text, and malformed shutdown input', async () => {
+  it('does not parse or send an oversized SessionShutdown payload', async () => {
+    await expect(
+      handleClineSessionShutdownPayload('x'.repeat(CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES + 1), {
+        dataDir,
+        installationIdPath,
+        credentialReader: () => Promise.resolve(BOOTSTRAP_CREDENTIAL),
+        bridgeRequestId: () => 'oversized-shutdown',
+      }),
+    ).resolves.toBe('GAP_RECORDED');
+    expect(calls).toEqual([]);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'SESSION_ENDED', errorCode: 'CLINE_SESSION_SHUTDOWN_PAYLOAD_TOO_LARGE' })]);
+  });
+
+  it('fails closed for unavailable native identity and missing visible text', async () => {
     const extension = plugin();
     const request = { messages: [user()] };
     await expect(extension.hooks.beforeModel({ snapshot: { messages: [user()] }, request })).resolves.toBeUndefined();
@@ -276,13 +397,19 @@ describe('Sapilume Cline native plugin bridge', () => {
     writeFileSync(installationIdPath, 'not-an-installation-id\n');
     await expect(extension.hooks.beforeModel({ snapshot: { messages: [user()] }, request })).resolves.toBeUndefined();
     expect(() => readClineInstallationId(installationIdPath)).toThrow('Cline plugin installation identity is invalid');
-    await handleClineSessionShutdown(null, { dataDir, installationIdPath, bridgeRequestId: () => 'invalid-shutdown' });
-    await handleClineSessionShutdownPayload('{', {
-      dataDir,
-      installationIdPath,
-      bridgeRequestId: () => 'invalid-json',
-    });
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toEqual([]);
+  });
+
+  it('records one typed gap and a failure outcome for malformed SessionShutdown JSON', async () => {
+    await expect(
+      handleClineSessionShutdownPayload('{', {
+        dataDir,
+        installationIdPath,
+        bridgeRequestId: () => 'invalid-json',
+      }),
+    ).resolves.toBe('GAP_RECORDED');
+    expect(calls).toEqual([]);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'SESSION_ENDED', errorCode: 'CLINE_SESSION_SHUTDOWN_INVALID' })]);
   });
 
   it('requires a snapshot-native user turn and discards non-terminal or opaque assistant output', async () => {

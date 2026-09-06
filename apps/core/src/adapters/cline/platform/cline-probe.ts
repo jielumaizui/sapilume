@@ -1,7 +1,7 @@
-import { processCliVersionRunner, type CliVersionRunner } from '../../agent-connector/cli-version-runner.js';
-import type { ClineInstallationProbe as ClineInstallationProbePort, ClineProbeResult } from '../cline-observation.js';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
+import { type CliVersionRunner, processCliVersionRunner } from '../../agent-connector/cli-version-runner.js';
 import { probeClineInstallationId } from '../cline-installation-identity.js';
-import { defaultClinePluginDir } from '../cline-paths.js';
+import type { ClineInstallationProbe as ClineInstallationProbePort, ClineProbeResult } from '../cline-observation.js';
 
 const VERSION_PATTERN = /(\d+\.\d+\.\d+)/u;
 export type ClineVersionRunner = CliVersionRunner;

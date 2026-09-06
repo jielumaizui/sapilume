@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
-import type { Locale } from '@sapilume/core/user-control-contract';
 import type { ExportOperationStatusView, ExportPreviewView } from '@sapilume/core/control-center/exports-contract';
-import { ApiCommandError } from '../../api/transport';
-import { exportsClient } from '../../api/exports-client';
+import type { Locale } from '@sapilume/core/user-control-contract';
+import { useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
+import { exportsClient } from '../../api/exports-client';
+import { ApiCommandError } from '../../api/transport';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
+import { observeDurableOperation } from '../durable-operation-observation';
 import styles from './export.module.css';
 
 type ExportFailureKey =
@@ -40,6 +41,8 @@ const FAILURE_KEYS: Partial<Record<string, ExportFailureKey>> = {
   EXPORT_INTERRUPTED: 'exportFailedInterrupted',
 };
 
+type ExportObservation = { readonly kind: 'POLLING' } | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' };
+
 function exportFailureText(error: unknown, locale: Locale): string {
   if (error instanceof ApiCommandError) {
     const key = FAILURE_KEYS[error.code];
@@ -67,48 +70,84 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<ExportOperationStatusView | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const [observationError, setObservationError] = useState<unknown>(null);
+  const [observation, setObservation] = useState<ExportObservation>({ kind: 'POLLING' });
+  const [observationCycle, setObservationCycle] = useState(0);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running) return undefined;
+    void observationCycle;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = async (): Promise<void> => {
-      try {
-        const next = (await exportsClient.exportStatus(controller.signal)).status;
+    let mounted = true;
+    setObservation({ kind: 'POLLING' });
+    void observeDurableOperation({
+      signal: controller.signal,
+      readReceipt: async (signal) => {
+        const next = (await exportsClient.exportStatus(signal)).status;
+        if (mounted && !signal.aborted) {
+          setStatus(next);
+          setObservationError(null);
+        }
+        return { outcome: next.state === 'RUNNING' ? ('PROCESSING' as const) : ('FINAL' as const), status: next };
+      },
+      onTransientError: (error) => {
+        if (mounted) setObservationError(error);
+      },
+    }).then((result) => {
+      if (!mounted) return;
+      if (result.kind === 'FINAL') {
+        const next = result.receipt.status;
         setStatus(next);
+        setObservationError(null);
+        setRunning(false);
         if (next.state === 'IDLE') {
-          // A Core restart forgets the in-flight run; surface an honest
-          // terminal state with a retry path instead of polling forever.
-          setRunning(false);
+          // A Core restart or an uncommitted uncertain command leaves no
+          // durable operation to observe. A fresh preview is then required.
           setFailure(new ApiCommandError('EXPORT_INTERRUPTED', 0, undefined));
-          return;
         }
-        if (next.state !== 'RUNNING') {
-          setRunning(false);
-          return;
-        }
-      } catch {
-        // A transient poll failure is retried; the command path reports errors.
+      } else if (result.kind === 'PAUSED') {
+        setObservation(result);
+      } else if (result.kind === 'REJECTED') {
+        setFailure(result.error);
+        setRunning(false);
       }
-      if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
-    };
-    void poll();
+    });
     return () => {
+      mounted = false;
       controller.abort();
-      if (timer !== null) clearTimeout(timer);
     };
-  }, [running]);
+  }, [observationCycle, running]);
+
+  const checkStatus = () => {
+    setFailure(null);
+    setObservationError(null);
+    setObservation({ kind: 'POLLING' });
+    setObservationCycle((value) => value + 1);
+  };
 
   const resetForNewAttempt = () => {
     setPreview(null);
     setStatus(null);
     setFailure(null);
+    setObservationError(null);
+    setObservation({ kind: 'POLLING' });
+    setRequestId(crypto.randomUUID());
+  };
+
+  const selectContent = (nextIncludeEvidence: boolean) => {
+    if (nextIncludeEvidence === includeEvidence) return;
+    setIncludeEvidence(nextIncludeEvidence);
+    setPreview(null);
+    setStatus(null);
+    setFailure(null);
+    setObservationError(null);
     setRequestId(crypto.randomUUID());
   };
 
   const runPreview = async () => {
     setPreviewing(true);
     setFailure(null);
+    setObservationError(null);
     setStatus(null);
     try {
       const response = await exportsClient.previewExport({ requestId, includeEvidence });
@@ -124,6 +163,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   const runStart = async () => {
     if (preview === null) return;
     setFailure(null);
+    setObservationError(null);
     setStatus(null);
     try {
       const response = await exportsClient.startExport({
@@ -131,9 +171,15 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         ...(destinationPath.trim().length === 0 ? {} : { destinationPath: destinationPath.trim() }),
       });
       setStatus(response.status);
-      setRunning(true);
+      setRunning(response.status.state === 'RUNNING');
     } catch (error) {
-      setFailure(error);
+      if (error instanceof ApiCommandError) {
+        setFailure(error);
+      } else {
+        setObservationError(error);
+        setObservation({ kind: 'POLLING' });
+        setRunning(true);
+      }
     }
   };
 
@@ -141,10 +187,17 @@ export function ExportPanel({ locale }: { locale: Locale }) {
     try {
       const response = await exportsClient.cancelExport();
       setStatus(response.status);
+      setObservationError(null);
       setRunning(response.status.state === 'RUNNING');
     } catch (error) {
-      setFailure(error);
-      setRunning(false);
+      if (error instanceof ApiCommandError && error.code === 'EXPORT_NOT_RUNNING') {
+        setFailure(error);
+        setRunning(false);
+      } else {
+        setObservationError(error);
+        setObservation({ kind: 'POLLING' });
+        setRunning(true);
+      }
     }
   };
 
@@ -163,27 +216,11 @@ export function ExportPanel({ locale }: { locale: Locale }) {
       <fieldset className={styles.contentChoice} disabled={running || previewing}>
         <legend>{t('exportContentLabel', locale)}</legend>
         <label>
-          <input
-            type="radio"
-            name="export-content"
-            checked={!includeEvidence}
-            onChange={() => {
-              setIncludeEvidence(false);
-              setPreview(null);
-            }}
-          />
+          <input type="radio" name="export-content" checked={!includeEvidence} onChange={() => selectContent(false)} />
           <span>{t('exportContentCognitionsOnly', locale)}</span>
         </label>
         <label>
-          <input
-            type="radio"
-            name="export-content"
-            checked={includeEvidence}
-            onChange={() => {
-              setIncludeEvidence(true);
-              setPreview(null);
-            }}
-          />
+          <input type="radio" name="export-content" checked={includeEvidence} onChange={() => selectContent(true)} />
           <span>{t('exportContentWithEvidence', locale)}</span>
         </label>
         {includeEvidence ? <p className={styles.evidenceWarning}>{t('exportEvidenceWarning', locale)}</p> : null}
@@ -232,13 +269,24 @@ export function ExportPanel({ locale }: { locale: Locale }) {
 
       {running ? (
         <div className={styles.progress} role="status" aria-live="polite" data-testid="export-progress">
-          <span>{t('exportWorking', locale)}</span>
-          <progress />
+          <span>{observation.kind === 'PAUSED' ? t('exportObservationPaused', locale) : t('exportWorking', locale)}</span>
+          {observation.kind === 'POLLING' ? <progress /> : null}
+          {observation.kind === 'PAUSED' ? (
+            <button type="button" onClick={checkStatus}>
+              {t('exportCheckStatus', locale)}
+            </button>
+          ) : null}
           <button type="button" onClick={() => void runCancel()}>
             {t('exportCancel', locale)}
           </button>
         </div>
       ) : null}
+
+      {observationError === null ? null : (
+        <p role="alert" data-testid="export-observation-error">
+          {commandErrorText(observationError, locale)} {t('exportObservationContinues', locale)}
+        </p>
+      )}
 
       {status?.state === 'COMPLETED' ? (
         <div className={styles.result} data-testid="export-result">

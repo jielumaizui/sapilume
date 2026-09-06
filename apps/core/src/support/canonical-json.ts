@@ -214,7 +214,8 @@ class Scj1Parser {
     } else {
       while (/[0-9]/u.test(this.source[this.offset] ?? '')) this.offset += 1;
     }
-    if ('.eE+-'.includes(this.source[this.offset] ?? '')) {
+    const suffix = this.source[this.offset];
+    if (suffix !== undefined && '.eE+-'.includes(suffix)) {
       throw this.invalid('SCJ1 number is not a nonnegative safe integer');
     }
     const value = Number(this.source.slice(start, this.offset));

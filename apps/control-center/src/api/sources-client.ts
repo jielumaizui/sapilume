@@ -1,29 +1,39 @@
 import {
   SourceDeleteCommandSchema,
+  type SourceDeleteOperationResponse,
   SourceDeleteOperationResponseSchema,
   SourceDeletePreviewCommandSchema,
+  type SourceDeletePreviewItemsResponse,
   SourceDeletePreviewItemsResponseSchema,
+  type SourceDeletePreviewResponse,
   SourceDeletePreviewResponseSchema,
+  type SourceDeleteResponse,
   SourceDeleteResponseSchema,
+  type SourceDetailResponse,
   SourceDetailResponseSchema,
+  type SourceFileImportResponse,
   SourceFileImportResponseSchema,
+  type SourceFolder,
+  type SourceFolderDeleteResponse,
   SourceFolderDeleteResponseSchema,
   SourceFolderSchema,
-  SourceFoldersResponseSchema,
-  SourceOrganizationResponseSchema,
-  SourceLibraryResponseSchema,
-  type SourceDeleteOperationResponse,
-  type SourceDeletePreviewResponse,
-  type SourceDeletePreviewItemsResponse,
-  type SourceDeleteResponse,
-  type SourceDetailResponse,
-  type SourceFileImportResponse,
-  type SourceFolder,
   type SourceFoldersResponse,
-  type SourceOrganizationResponse,
+  SourceFoldersResponseSchema,
   type SourceLibraryResponse,
+  SourceLibraryResponseSchema,
+  type SourceOrganizationResponse,
+  SourceOrganizationResponseSchema,
 } from '@sapilume/core/control-center/sources-contract';
-import { ApiCommandError, type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+import { ApiCommandError, type ApiPath, type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+
+export const SOURCE_DELETE_STATUS_ROUTE = {
+  prefix: '/api/v1/sources/',
+  suffix: '/delete-status',
+} as const;
+
+export function sourceDeleteStatusPath(sourceId: string): ApiPath {
+  return `${SOURCE_DELETE_STATUS_ROUTE.prefix}${encodeURIComponent(sourceId)}${SOURCE_DELETE_STATUS_ROUTE.suffix}`;
+}
 
 export class SourcesClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -81,16 +91,16 @@ export class SourcesClient {
     );
   }
 
-  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): Promise<void> {
-    return this.transport.enqueueCommand(`source-folder:${input.folderId}`, async () => {
+  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): Promise<SourceFolderDeleteResponse> {
+    return this.transport.enqueueCommand(`source-folder:${input.folderId}`, async () =>
       SourceFolderDeleteResponseSchema.parse(
         await this.transport.command(
           `/api/v1/source-folders/${encodeURIComponent(input.folderId)}`,
           { expectedFolderRevision: input.expectedFolderRevision },
           'DELETE',
         ),
-      );
-    });
+      ),
+    );
   }
 
   organizeSource(input: {
@@ -118,12 +128,10 @@ export class SourcesClient {
   }
 
   sourceDeleteStatus(sourceId: string, signal?: AbortSignal): Promise<SourceDeleteOperationResponse | null> {
-    return this.transport
-      .read(SourceDeleteOperationResponseSchema, `/api/v1/sources/${encodeURIComponent(sourceId)}/delete-status`, undefined, signal)
-      .catch((error: unknown) => {
-        if (error instanceof ApiCommandError && error.status === 404) return null;
-        throw error;
-      });
+    return this.transport.read(SourceDeleteOperationResponseSchema, sourceDeleteStatusPath(sourceId), undefined, signal).catch((error: unknown) => {
+      if (error instanceof ApiCommandError && error.status === 404) return null;
+      throw error;
+    });
   }
 
   sourceDeletePreview(

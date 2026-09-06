@@ -1,24 +1,24 @@
 import { scheduler } from 'node:timers/promises';
 import {
-  IngestFileCommandSchema,
   type FileImportReceipt,
   type IngestFileCommand,
+  IngestFileCommandSchema,
   type PreparedFileIngestion,
   type SourceFileImportCommit,
 } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { SourceParserRegistry, type OfficeParsePort } from './source-parsers.js';
 import {
+  paragraphBoundaries,
   SourceEvidenceSequenceInvalid,
   SourceEvidenceStateCorrupt,
   SourceFileImportConflict,
   SourceFileImportDeleted,
   SourceFileParserUnavailable,
   SourceFileRevisionConflict,
-  paragraphBoundaries,
   sourceDigest,
   stableOriginKey,
 } from './source-evidence-values.js';
+import { type OfficeParsePort, SourceParserRegistry } from './source-parsers.js';
 
 const SPAN_PREPARATION_TIMER_TURN_BATCH_SIZE = 128;
 
@@ -91,8 +91,12 @@ export class SourceFileCommitService {
       let parentSourceRevisionId: string | null;
       let revisionSeq: number;
       let fileOriginId: string;
+      let revisionOrigin: 'LIVE' | 'PORTABLE_RESTORE';
+      let portableOriginId: string | null;
       if (target === null) {
         fileOriginId = input.fileOriginId!;
+        revisionOrigin = 'LIVE';
+        portableOriginId = null;
         const origin = stableOriginKey('FILE', [fileOriginId]);
         if (
           this.repository.findSourceByStableOrigin({
@@ -128,8 +132,9 @@ export class SourceFileCommitService {
         )
           throw new SourceFileRevisionConflict();
         source = existingSource;
-        fileOriginId = this.repository.findFileOriginId(source.sourceId) ?? '';
-        if (fileOriginId.length === 0) throw new SourceEvidenceStateCorrupt();
+        const provenance = this.repository.findFileUpdateProvenance(source.sourceId);
+        if (provenance === null) throw new SourceEvidenceStateCorrupt();
+        ({ fileOriginId, revisionOrigin, portableOriginId } = provenance);
         parentSourceRevisionId = latest.sourceRevisionId;
         revisionSeq = latest.revisionSeq + 1;
       }
@@ -141,7 +146,8 @@ export class SourceFileCommitService {
         revisionSeq,
         revisionKind: 'FILE_IMPORTED',
         completeness: 'COMPLETE',
-        origin: 'LIVE',
+        origin: revisionOrigin,
+        portableOriginId,
         contentId,
         cwdHint: null,
         nativeTurnId: null,

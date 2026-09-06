@@ -1,8 +1,8 @@
+import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { createConnection, createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { residentBytes } from './process-memory.js';
 
@@ -299,6 +299,38 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
     await bindMs.catch(() => undefined);
     await terminateFailedStartup(child);
     throw error;
+  }
+}
+
+export interface HiveStartupPollingClock {
+  now(): number;
+  wait(delayMs: number): Promise<void>;
+}
+
+const liveHiveStartupPollingClock: HiveStartupPollingClock = {
+  now: () => performance.now(),
+  wait: (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)),
+};
+
+export async function waitForHiveCurrentWithinBudget(
+  core: Pick<IsolatedCore, 'origin' | 'sessionToken' | 'startedAtMs'>,
+  budgetMs: number,
+  clock: HiveStartupPollingClock = liveHiveStartupPollingClock,
+): Promise<void> {
+  for (;;) {
+    const response = await fetch(`${core.origin}/api/v1/cognitions?limit=1`, {
+      headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken },
+    });
+    if (response.status !== 200) throw new Error(`Quality/Hive readiness request failed (${response.status})`);
+    const body = (await response.json()) as { readModel?: { readiness?: string } };
+    const readiness = body.readModel?.readiness;
+    const elapsedMs = clock.now() - core.startedAtMs;
+    if (readiness === 'FAILED') throw new Error('Quality/Hive readiness reported FAILED');
+    if (elapsedMs > budgetMs) {
+      throw new Error(`quality evaluation starved the Hive reading surface after ${elapsedMs}ms`);
+    }
+    if (readiness === 'CURRENT') return;
+    await clock.wait(20);
   }
 }
 

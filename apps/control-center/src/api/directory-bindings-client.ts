@@ -1,16 +1,16 @@
 import {
-  DirectoryBindingDetailResponseSchema,
-  DirectoryBindingMutationResponseSchema,
-  DirectoryBindingPreviewResponseSchema,
-  DirectoryBindingsResponseSchema,
-  DirectoryScanResponseSchema,
-  RetireDirectoryBindingResponseSchema,
   type DirectoryBindingDetailResponse,
+  DirectoryBindingDetailResponseSchema,
   type DirectoryBindingMutationResponse,
+  DirectoryBindingMutationResponseSchema,
   type DirectoryBindingPreviewResponse,
+  DirectoryBindingPreviewResponseSchema,
   type DirectoryBindingsResponse,
+  DirectoryBindingsResponseSchema,
   type DirectoryScanResponse,
+  DirectoryScanResponseSchema,
   type RetireDirectoryBindingResponse,
+  RetireDirectoryBindingResponseSchema,
 } from '@sapilume/core/control-center/directory-bindings-contract';
 import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
@@ -35,8 +35,22 @@ export class DirectoryBindingsClient {
     );
   }
 
-  directoryBindings(signal?: AbortSignal): Promise<DirectoryBindingsResponse> {
-    return this.transport.read(DirectoryBindingsResponseSchema, '/api/v1/directory-bindings', undefined, signal);
+  directoryBindings(input: { cursor?: string | undefined } = {}, signal?: AbortSignal): Promise<DirectoryBindingsResponse> {
+    return this.transport.read(DirectoryBindingsResponseSchema, '/api/v1/directory-bindings', queryOf(input), signal);
+  }
+
+  async activeDirectoryBindings(signal?: AbortSignal): Promise<readonly DirectoryBindingsResponse['bindings'][number][]> {
+    const bindings: DirectoryBindingsResponse['bindings'] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await this.directoryBindings(cursor === undefined ? {} : { cursor }, signal);
+      bindings.push(...page.bindings.filter((binding) => binding.state === 'ACTIVE'));
+      if (page.nextCursor === null || page.bindings.some((binding) => binding.state !== 'ACTIVE')) return bindings;
+      if (page.bindings.length === 0 || seenCursors.has(page.nextCursor)) throw new Error('DIRECTORY_BINDING_CURSOR_NO_PROGRESS');
+      seenCursors.add(page.nextCursor);
+      cursor = page.nextCursor;
+    }
   }
 
   directoryBinding(

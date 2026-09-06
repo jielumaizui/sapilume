@@ -3,18 +3,19 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiCommandError } from '../../api/transport';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel';
 
 const mocks = vi.hoisted(() => ({
   conversationHistoryStreams: vi.fn(),
   conversationHistoryStream: vi.fn(),
   discoverSessions: vi.fn(),
+  discoverRanges: vi.fn(),
 }));
 
 vi.mock('../../api/conversation-history-client', () => ({
   conversationHistoryClient: {
     ...mocks,
-    discoverRanges: vi.fn(),
     requestHistoryImport: vi.fn(),
     createHistoryImportPreview: vi.fn(),
     confirmHistoryImportPreview: vi.fn(),
@@ -168,6 +169,138 @@ describe('ConversationHistoryPanel refresh ownership', () => {
       await vi.waitFor(() => expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(2));
     });
     expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith('stream-1', { limit: 100 }, expect.any(AbortSignal));
+    expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
+  });
+
+  it('preserves a selected session beyond page 1 across command refreshes by reading it exactly', async () => {
+    const firstPage = Array.from({ length: 50 }, (_, index) => ({
+      ...stream,
+      historyStreamId: `stream-${index}`,
+      nativeSessionId: `session-${index}`,
+      createdAtMs: 100 - index,
+    }));
+    const pageTwoStream = {
+      ...stream,
+      historyStreamId: 'stream-50',
+      nativeSessionId: 'session-50',
+      createdAtMs: 50,
+    };
+    mocks.conversationHistoryStreams
+      .mockResolvedValueOnce({ streams: firstPage, nextCursor: 'page-2' })
+      .mockResolvedValueOnce({ streams: [pageTwoStream], nextCursor: null })
+      .mockResolvedValueOnce({ streams: firstPage, nextCursor: 'page-2' });
+    mocks.conversationHistoryStream.mockImplementation(async (streamId: string) => ({
+      stream: streamId === pageTwoStream.historyStreamId ? pageTwoStream : firstPage[0]!,
+      ranges: [],
+      nextCursor: null,
+      totalRanges: 0,
+    }));
+    mocks.discoverRanges.mockResolvedValue({ stream: pageTwoStream, discoveredRangeCount: 0 });
+
+    await act(async () => {
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="history-streams-load-more"]')).not.toBeNull());
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="history-streams-load-more"]')!.click());
+
+    const sessionSelect = [...container.querySelectorAll('select')].find((candidate) => candidate.value === 'stream-0');
+    if (sessionSelect === undefined) throw new Error('missing native session selector');
+    await act(async () => {
+      sessionSelect.value = pageTwoStream.historyStreamId;
+      sessionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(container.textContent).toContain('session-50'));
+    });
+
+    const discoverRanges = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Read next page');
+    if (discoverRanges === undefined) throw new Error('missing range discovery command');
+    await act(async () => discoverRanges.click());
+    await act(async () => {
+      await vi.waitFor(() => expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(3));
+    });
+
+    expect(sessionSelect.value).toBe(pageTwoStream.historyStreamId);
+    expect(sessionSelect.querySelectorAll('option')).toHaveLength(51);
+    expect(container.textContent).toContain('session-50');
+    expect(container.querySelector('[data-testid="history-streams-load-more"]')).toBeNull();
+    expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith(pageTwoStream.historyStreamId, { limit: 100 }, expect.any(AbortSignal));
+  });
+
+  it('falls back from the selected session only when the exact read reports not found', async () => {
+    const replacement = { ...stream, historyStreamId: 'stream-replacement', nativeSessionId: 'replacement-session' };
+    mocks.conversationHistoryStreams
+      .mockResolvedValueOnce({ streams: [stream], nextCursor: null })
+      .mockResolvedValueOnce({ streams: [replacement], nextCursor: null });
+    mocks.conversationHistoryStream
+      .mockResolvedValueOnce({ stream, ranges: [], nextCursor: null, totalRanges: 0 })
+      .mockRejectedValueOnce(new ApiCommandError('CONVERSATION_HISTORY_STREAM_UNKNOWN', 404, undefined))
+      .mockResolvedValueOnce({ stream: replacement, ranges: [], nextCursor: null, totalRanges: 0 });
+    mocks.discoverRanges.mockResolvedValue({ stream, discoveredRangeCount: 0 });
+
+    await act(async () => {
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(container.textContent).toContain('new-session'));
+    });
+    const discoverRanges = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Read next page');
+    if (discoverRanges === undefined) throw new Error('missing range discovery command');
+    await act(async () => discoverRanges.click());
+    await act(async () => {
+      await vi.waitFor(() => expect(container.textContent).toContain('replacement-session'));
+    });
+
+    const sessionSelect = [...container.querySelectorAll('select')].find((candidate) => candidate.value === replacement.historyStreamId);
+    expect(sessionSelect).not.toBeUndefined();
+    expect(sessionSelect?.querySelector('option[value="stream-new"]')).toBeNull();
+  });
+
+  it('loads every required range page for End while keeping the rendered window bounded', async () => {
+    const range = (index: number) => ({
+      historyRangeId: `range-${index}`,
+      nativeRangeKey: `turn:${index}`,
+      rangeSeq: index,
+      fidelity: 'ORIGINAL_COMPLETE' as const,
+      missingReason: null,
+      compressionSource: null,
+      estimatedLossNote: null,
+      plannedEventCount: 1,
+      importedEventCount: 0,
+      importState: 'PENDING' as const,
+      importOperationId: null,
+    });
+    mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+    mocks.conversationHistoryStream.mockImplementation(async (_streamId: string, options: { cursor?: string; limit: number }) => {
+      const start = options.cursor === undefined ? 0 : Number(options.cursor);
+      const end = Math.min(5_000, start + 100);
+      return {
+        stream,
+        ranges: Array.from({ length: end - start }, (_, offset) => range(start + offset)),
+        nextCursor: end === 5_000 ? null : String(end),
+        totalRanges: 5_000,
+      };
+    });
+
+    await act(async () => {
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(container.querySelector('[data-testid="history-range-turn:0"]')).not.toBeNull());
+    });
+    const first = container.querySelector<HTMLElement>('[data-testid="history-range-turn:0"]')!;
+    first.focus();
+    await act(async () => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    await act(async () => vi.waitFor(() => expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(50)));
+    await act(async () => Promise.resolve());
+    expect(container.querySelector<HTMLElement>('[role="list"]')?.firstElementChild?.getAttribute('style')).toContain('720000px');
+    expect(container.querySelector('[data-virtual-index="4999"]')).not.toBeNull();
+    await act(async () => new Promise<void>((resolve) => globalThis.requestAnimationFrame(() => resolve())));
+
+    expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith('stream-new', { cursor: '4900', limit: 100 }, expect.any(AbortSignal));
+    expect(document.activeElement?.getAttribute('data-virtual-index')).toBe('4999');
     expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
   });
 });

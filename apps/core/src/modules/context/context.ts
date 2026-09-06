@@ -1,22 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import type {
   ContextDependencies,
   ContextExplanationSummary,
   ContextPackExplanation,
   ContextPackItem,
   ContextPackSnapshot,
+  ContextPort,
   ContextReasonCode,
   ContextRequest,
-  ContextPort,
   PreparedContextPack,
 } from './context-contract.js';
-import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
-import { extractRetrievalTerms } from './hybrid-retrieval-selector.js';
+import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import { sameContextEvidenceSpans } from './context-evidence-packager.js';
-
-const MAX_QUERY_CHARS = 1200;
+import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
+import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
 
 export class Context implements ContextPort {
   readonly participantName = 'CONTEXT_PACKS';
@@ -25,7 +23,7 @@ export class Context implements ContextPort {
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
-    const query = request.taskText.slice(0, MAX_QUERY_CHARS);
+    const query = request.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
     const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
     const asOfMs = this.dependencies.nowMs();
     this.assertBeforeDeadline(request.deadlineMs);
@@ -192,12 +190,12 @@ export class Context implements ContextPort {
     if (frozen === null || input.cognitionId === undefined) return frozen;
     const decided = frozen.decisions.find((decision) => decision.cognitionId === input.cognitionId);
     if (decided !== undefined) {
-      return { ...frozen, status: 'FROZEN', decisions: [decided] };
+      return { ...frozen, status: 'FROZEN', selectedDecision: decided };
     }
     // Absence is itself frozen truth: this Cognition was not evaluated for
     // this Pack. Current Cognition state must never be used to invent a past
     // scope, lifecycle, deletion or relevance decision.
-    return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', decisions: [] };
+    return { ...frozen, status: 'HISTORICAL_DECISION_UNAVAILABLE', selectedDecision: null };
   }
 
   latestPackForCognition(cognitionId: string): string | null {

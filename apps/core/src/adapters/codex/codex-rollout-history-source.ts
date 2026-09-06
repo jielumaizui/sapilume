@@ -1,10 +1,10 @@
 import { type Stats } from 'node:fs';
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { type NoFollowFileHandle, openRegularFileNoFollow } from '../../platform/open-regular-file-no-follow.js';
 import type { CodexHistorySession, CodexHistorySnapshot, CodexHistoryTurn } from './codex-conversation-history-reader.js';
-import { CodexRolloutUnavailable, type CodexRolloutSource } from './codex-native-history-source.js';
-import { openRegularFileNoFollow, type NoFollowFileHandle } from '../../platform/open-regular-file-no-follow.js';
+import { type CodexRolloutSource, CodexRolloutUnavailable } from './codex-native-history-source.js';
 
 const ROLLOUT_MAX_ENTRIES = 10_000;
 const ROLLOUT_MAX_BYTES = 64 * 1024 * 1024;
@@ -69,33 +69,35 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
     if (before.isSymbolicLink() || !before.isDirectory() || !sameFile(before, directory.identity)) {
       throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
     }
-    const entries = (await readdir(directory.path, { withFileTypes: true })).sort((left, right) => left.name.localeCompare(right.name, 'en'));
-    const after = await lstat(directory.path);
-    if (!after.isDirectory() || !sameFile(before, after)) {
-      throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
-    }
-    for (const entry of entries) {
-      checkBoundary(input);
-      visitedEntries += 1;
-      if (visitedEntries > ROLLOUT_MAX_ENTRIES) throw new Error('CODEX_ROLLOUT_ENTRY_LIMIT');
-      const path = join(directory.path, entry.name);
-      if (entry.isSymbolicLink()) continue;
-      const stat = await lstat(path);
-      if (stat.isSymbolicLink()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
-      if (entry.isDirectory()) {
-        if (!stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
-        pending.push({ path, archived: directory.archived, identity: stat });
-      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-        if (!stat.isFile()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
-        files.push({
-          path,
-          archived: directory.archived,
-          updatedAtMs: stat.mtimeMs,
-          identity: stat,
-        });
-      } else if (entry.isDirectory() !== stat.isDirectory() || entry.isFile() !== stat.isFile()) {
-        throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
+    const entries = await opendir(directory.path);
+    try {
+      for (;;) {
+        checkBoundary(input);
+        const entry = await entries.read();
+        if (entry === null) break;
+        visitedEntries += 1;
+        if (visitedEntries > ROLLOUT_MAX_ENTRIES) throw new Error('CODEX_ROLLOUT_ENTRY_LIMIT');
+        const path = join(directory.path, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        const stat = await lstat(path);
+        if (stat.isSymbolicLink()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
+        if (entry.isDirectory()) {
+          if (!stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
+          pending.push({ path, archived: directory.archived, identity: stat });
+        } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+          if (!stat.isFile()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
+          files.push({
+            path,
+            archived: directory.archived,
+            updatedAtMs: stat.mtimeMs,
+            identity: stat,
+          });
+        } else if (entry.isDirectory() !== stat.isDirectory() || entry.isFile() !== stat.isFile()) {
+          throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
+        }
       }
+    } finally {
+      await entries.close();
     }
     const settled = await lstat(directory.path);
     if (!settled.isDirectory() || !sameFile(before, settled)) {

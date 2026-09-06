@@ -91,6 +91,7 @@ describe('verified SAPKG01 candidate', () => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
     runMigrations(database, defaultMigrationsDir);
+    database.run('UPDATE sl_schema_metadata SET restore_epoch = 5 WHERE metadata_id = 1');
     database.run(
       `INSERT INTO app_installations
       (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
@@ -124,7 +125,7 @@ describe('verified SAPKG01 candidate', () => {
       arch: process.arch,
       schemaFamily: built.manifest.databaseSchema.family,
       schemaVersion: built.manifest.databaseSchema.output,
-      restoreEpoch: 0,
+      restoreEpoch: 5,
     });
     const isolatedTempRoot = join(installation, 'candidate-temp');
     mkdirSync(isolatedTempRoot, { mode: 0o700 });
@@ -158,7 +159,16 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 31, toSchema: 31 }, uiSmoke: null });
-    expect(attested).toMatchObject({ phase: 'ATTEST', migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 32, toSchema: 32 }, uiSmoke: null });
+    expect(migrated.restoreEpoch).toBe(5);
+    expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
+    await expect(
+      runPackageCandidateAttestation({
+        ...common,
+        pair: { ...pair, restoreEpoch: 4 },
+        phase: 'ATTEST',
+        challenge: randomBytes(32).toString('base64url'),
+      }),
+    ).rejects.toThrow('CANDIDATE_ATTESTATION_DATABASE_SCHEMA_IDENTITY');
   }, 30_000);
 });

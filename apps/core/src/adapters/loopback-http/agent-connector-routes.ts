@@ -1,5 +1,4 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AgentConnectorAcceptanceSchema,
@@ -11,17 +10,20 @@ import {
   AgentConnectorEventEnvelopeSchema,
   AgentConnectorPreflightRequestSchema,
   AgentConnectorPreflightResponseSchema,
+  type AgentConnectorSessionEndedRequest,
   AgentConnectorSessionEndedRequestSchema,
   AgentConnectorSessionEndedResponseSchema,
   AgentConnectorStatusRequestSchema,
   AgentConnectorStatusResponseSchema,
 } from '@sapilume/contracts/agent-connector-contract';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import { AgentBindingInvalid, LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 
 interface AgentConnectorRouteOptions {
   readonly connectorBootstrapCredential: string;
   readonly connectorFor: (agentType: string) => AgentConnectorPort | null;
+  readonly retireSessionObservation: (request: AgentConnectorSessionEndedRequest) => Promise<void>;
 }
 
 interface AgentConnectorRouteContext {
@@ -103,7 +105,9 @@ export function registerAgentConnectorRoutes({ app, options, requestSignal, send
     const connector = connectorFor(parsed.data.agentType, reply);
     if (connector === null) return;
     try {
-      return AgentConnectorSessionEndedResponseSchema.parse(connector.sessionEnded(parsed.data));
+      const result = connector.sessionEnded(parsed.data);
+      await options.retireSessionObservation(parsed.data);
+      return AgentConnectorSessionEndedResponseSchema.parse(result);
     } catch (error) {
       return handleError(error, reply);
     }

@@ -3,16 +3,25 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
+import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
-import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import type { ContextDependencies, ContextRequest } from './context-contract.js';
-import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
+import { CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { type CognitionModelProfile, freezeModelDestination } from '../user-control/user-control-contract.js';
 import { Context, ContextCommitRejected, ContextStateCorrupt } from './context.js';
+import type { ContextCandidateSelection, ContextDependencies, ContextRequest } from './context-contract.js';
+import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
+import { RerankerStage } from './reranker-stage.js';
+import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -152,13 +161,16 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputB
   let nowMs = 1_700_000_000_000;
   let monotonicNowMs = 0;
   let selectorSignal: AbortSignal | undefined;
+  let selectorTerms: readonly string[] | undefined;
+  let reranker: Pick<RerankerStage, 'rerank'> | null = null;
   const context = new Context({
     repository: new SqliteContextRepository(database),
     selector: {
       select: async (input) => {
         selectorSignal = input.signal;
+        selectorTerms = input.terms;
         if (appliedWatermark !== ownerWatermark) throw new ContextIndexStale();
-        return {
+        const selection = {
           cognitionWatermark: appliedWatermark,
           contextWatermark: 0,
           candidateRefs,
@@ -186,7 +198,16 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputB
             rerankState: candidateRefs.length === 0 ? 'NOT_USED_NO_CANDIDATES' : 'DISABLED_PROFILE',
             rerankReceipt: null,
           },
-        };
+        } satisfies ContextCandidateSelection;
+        return reranker === null
+          ? selection
+          : reranker.rerank({
+              selection,
+              queryText: input.queryText,
+              deadlineMs: input.deadlineMs,
+              signal: input.signal,
+              recheckEligibility: async () => true,
+            });
       },
       close: async () => undefined,
     },
@@ -311,6 +332,10 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputB
       monotonicNowMs = value;
     },
     selectorSignal: () => selectorSignal,
+    selectorTerms: () => selectorTerms,
+    setReranker: (value: Pick<RerankerStage, 'rerank'>) => {
+      reranker = value;
+    },
   };
 }
 
@@ -320,6 +345,84 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
+  it('normalizes long task and cwd tokens to the shared worker term contract', async () => {
+    const prepared = harness();
+    const taskText = 'abcdefghijklmnopqrstuvwxyz'.repeat(47).slice(0, 1_200);
+    const currentCwd = `C:\\${'directory_'.repeat(160)}\\file-name`;
+
+    await prepared.context.prepare(request({ taskText, currentCwd }));
+
+    const terms = prepared.selectorTerms();
+    expect(terms).toEqual(extractRetrievalTerms(`${taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS)} ${currentCwd.slice(0, 512)}`));
+    expect(terms?.every((term) => term.length <= RETRIEVAL_TERM_MAX_CHARS)).toBe(true);
+  });
+
+  it('persists and reads a local fallback after a real Reranker transient failure without an adoption receipt', async () => {
+    const prepared = harness();
+    const candidate = revision('rerank-transient');
+    prepared.setRevisions([candidate]);
+    const destination = freezeModelDestination('https://models.example.test/v1/rerank')!;
+    const profile: CognitionModelProfile = {
+      profileId: 'reranker-test',
+      role: 'RERANKER',
+      adapterKind: 'OPENAI_COMPATIBLE',
+      endpointUrl: 'https://models.example.test/v1/rerank',
+      modelId: 'reranker-model-test',
+      destination,
+      credentialRef: null,
+      credentialFingerprint: null,
+      limits: { kind: 'RERANKER', candidateLimit: 20, timeoutMs: 1_000 },
+      capabilityFingerprint: `sha256:${'d'.repeat(64)}`,
+      state: 'active',
+      generation: 1,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    };
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(prepared.database, new ReadModelStore(prepared.database)));
+    dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: 'user-1',
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: 'RERANKER',
+        modelPurpose: 'RERANK',
+        destinationFingerprint: modelDestinationFingerprint(destination),
+      }),
+    });
+    let remoteCalls = 0;
+    prepared.setReranker(
+      new RerankerStage({
+        cognition: { readCurrent: (revisionIds) => (revisionIds.includes(candidate.revisionId) ? [candidate] : []) },
+        dataLifecycle,
+        profiles: () => [profile],
+        userId: () => 'user-1',
+        credentials: new InMemorySecureCredentialStore(),
+        credentialService: 'context-reranker-test',
+        adapterFactory: () => ({
+          rerank: async () => {
+            remoteCalls += 1;
+            throw new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'synthetic transient failure');
+          },
+        }),
+        deadlineNowMs: () => 0,
+        wallNowMs: () => 100,
+      }),
+    );
+
+    const pack = await prepared.context.prepare(request({ deadlineMs: 1_000 }));
+    expect(pack.retrievalTrace).toMatchObject({ rerankCandidateCount: 1, rerankState: 'DISABLED_FAILURE', rerankReceipt: null });
+    expect(remoteCalls).toBe(1);
+    prepared.context.commit(pack, () => undefined);
+
+    expect(new SqliteContextRepository(prepared.database).readExplanation(pack.packId)?.retrievalTrace).toMatchObject({
+      rerankCandidateCount: 1,
+      rerankState: 'DISABLED_FAILURE',
+      rerankReceipt: null,
+    });
+  });
+
   it('keeps one request cancellation identity through selection and Evidence Answer', async () => {
     const signal = new AbortController().signal;
     let answerSignal: AbortSignal | undefined;
@@ -476,13 +579,16 @@ describe('global Context owner', () => {
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('blue deployment policy');
 
     setRevisions([]);
-    expect(context.explain({ packId: prepared.packId, cognitionId: 'cognition-expired' })).toMatchObject({
+    const expiredExplanation = context.explain({ packId: prepared.packId, cognitionId: 'cognition-expired' });
+    expect(expiredExplanation).toMatchObject({
       status: 'FROZEN',
-      decisions: [{ outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] }],
+      selectedDecision: { outcome: 'EXCLUDED', reasonCodes: ['EXCLUDED_TEMPORALLY_EXPIRED'] },
     });
+    expect(expiredExplanation?.decisions).toHaveLength(3);
     expect(context.explain({ packId: prepared.packId, cognitionId: 'never-evaluated' })).toMatchObject({
       status: 'HISTORICAL_DECISION_UNAVAILABLE',
-      decisions: [],
+      selectedDecision: null,
+      decisions: expect.arrayContaining([expect.objectContaining({ cognitionId: 'cognition-expired' })]),
     });
   });
 

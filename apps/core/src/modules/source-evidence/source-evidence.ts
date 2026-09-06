@@ -1,20 +1,25 @@
 import { scheduler } from 'node:timers/promises';
-import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
+import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
+import { conversationStreamWindow } from './conversation-stream-window.js';
+import { SourceConnectorCapture } from './source-connector-capture.js';
+import { SourceConversationHistory } from './source-conversation-history.js';
+import { SourceDirectorySync } from './source-directory-bindings.js';
 import {
+  type ConversationStreamWindow,
+  type DeletionBarrierPort,
+  EVIDENCE_READ_MAX_SPANS,
+  type EvidenceBundle,
+  type EvidenceReadRequest,
   EvidenceReadRequestSchema,
+  type EvidenceSpanJoin,
+  type EvidenceSpanView,
+  EXPORT_SPAN_READ_MAX_REFS,
+  type ExportEvidenceSpan,
+  type ExportEvidenceSpanPage,
   FILE_MAX_SIZE_MIB_DEFAULT,
   FILE_MAX_SIZE_MIB_KEY,
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
-  EXPORT_SPAN_READ_MAX_REFS,
-  type ConversationStreamWindow,
-  type DeletionBarrierPort,
-  type EvidenceBundle,
-  type EvidenceReadRequest,
-  type EvidenceSpanJoin,
-  type EvidenceSpanView,
-  type ExportEvidenceSpan,
-  type ExportEvidenceSpanPage,
   type FileDistillationWindow,
   type FileImportReceipt,
   type IngestFileCommand,
@@ -26,29 +31,24 @@ import {
   type SourceRecord,
   type SourceRevisionRecord,
 } from './source-evidence-contract.js';
-import { SourceSpanNativeLocatorSchema, type SourceSpanNativeLocator } from './source-span-locators.js';
-import type { SourceSpanCursor } from './source-evidence-persistence-contract.js';
-import type { ExactQuoteResolution, SourceEvidenceRepository, SourceRepresentationRecord } from './source-evidence-persistence-contract.js';
-import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
-import { SourceConnectorCapture } from './source-connector-capture.js';
-import { SourceConversationHistory } from './source-conversation-history.js';
-import { conversationStreamWindow } from './conversation-stream-window.js';
-import { SourceDirectorySync } from './source-directory-bindings.js';
-import { SourceFileCommitService } from './source-file-commit-service.js';
-import type { OfficeParsePort } from './source-parsers.js';
+import type { ExactQuoteResolution, SourceEvidenceRepository, SourceRepresentationRecord, SourceSpanCursor } from './source-evidence-persistence-contract.js';
 import {
   ConfigurationStoreMissing,
+  sourceDigest as digest,
   ExactQuoteIndexUnavailable,
   ExactQuoteTooShort,
+  paragraphBoundaries,
   SourceEvidenceReadInvalid,
   SourceEvidenceStateCorrupt,
   SourceFileImportConflict,
   SourceFolderConflict,
   SourceOrganizationConflict,
-  paragraphBoundaries,
-  sourceDigest as digest,
   unicodeScalarLength,
 } from './source-evidence-values.js';
+import { SourceFileCommitService } from './source-file-commit-service.js';
+import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
+import type { OfficeParsePort } from './source-parsers.js';
+import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
 
 const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;
 
@@ -98,14 +98,19 @@ export class SourceEvidence {
 
   fileMaxSizeMiB(): FileMaxSizeMiBView {
     const saved = this.requireConfigurationStore().readValue(FILE_MAX_SIZE_MIB_KEY);
-    if (saved === null) {
-      return { savedValue: null, effectiveValue: FILE_MAX_SIZE_MIB_DEFAULT, revision: 0, updatedAtMs: null };
+    if (saved === null || saved.valueJson === null) {
+      return {
+        savedValue: null,
+        effectiveValue: FILE_MAX_SIZE_MIB_DEFAULT,
+        revision: saved?.revision ?? 0,
+        updatedAtMs: saved?.updatedAtMs ?? null,
+      };
     }
     const value: unknown = JSON.parse(saved.valueJson);
-    if (value !== null && !Number.isInteger(value)) throw new SourceEvidenceStateCorrupt();
+    if (!Number.isInteger(value)) throw new SourceEvidenceStateCorrupt();
     return {
-      savedValue: value as number | null,
-      effectiveValue: (value as number | null) ?? FILE_MAX_SIZE_MIB_DEFAULT,
+      savedValue: value as number,
+      effectiveValue: value as number,
       revision: saved.revision,
       updatedAtMs: saved.updatedAtMs,
     };
@@ -145,8 +150,8 @@ export class SourceEvidence {
     });
   }
 
-  fileMaxSizeRevisionHistory() {
-    return this.requireConfigurationStore().listRevisions(FILE_MAX_SIZE_MIB_KEY);
+  fileMaxSizeRevisionHistory(input: ConfigurationHistoryPageRequest) {
+    return this.requireConfigurationStore().listRevisions(FILE_MAX_SIZE_MIB_KEY, input);
   }
 
   resetFileMaxSizeMiB(expectedRevision: number): number {
@@ -217,18 +222,17 @@ export class SourceEvidence {
     });
   }
 
-  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): void {
-    this.repository.transact(() => {
+  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number }): readonly SourceFolderRecord[] {
+    return this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
       if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
-      if (
-        !this.repository.deleteSourceFolder({
-          ...input,
-          parentFolderId: current.parentFolderId,
-          updatedAtMs: Date.now(),
-        })
-      )
-        throw new SourceFolderConflict();
+      const reparentedFolders = this.repository.deleteSourceFolder({
+        ...input,
+        parentFolderId: current.parentFolderId,
+        updatedAtMs: Date.now(),
+      });
+      if (reparentedFolders === null) throw new SourceFolderConflict();
+      return reparentedFolders;
     });
   }
 
@@ -338,7 +342,16 @@ export class SourceEvidence {
     const request = EvidenceReadRequestSchema.parse(rawRequest);
     let joins: EvidenceSpanJoin[];
     if (request.mode === 'EXACT_SPANS') {
-      joins = this.repository.findSpanJoinsByIds(request.evidenceSpanIds);
+      return this.repository.transact(() => {
+        const requestedIds = [...new Set(request.evidenceSpanIds)];
+        const joinedById = new Map<string, EvidenceSpanJoin>();
+        for (let offset = 0; offset < requestedIds.length; offset += EVIDENCE_READ_MAX_SPANS) {
+          for (const join of this.repository.findSpanJoinsByIds(requestedIds.slice(offset, offset + EVIDENCE_READ_MAX_SPANS))) {
+            joinedById.set(join.evidenceSpanId, join);
+          }
+        }
+        return { spans: this.views(requestedIds.flatMap((evidenceSpanId) => joinedById.get(evidenceSpanId) ?? [])) };
+      });
     } else if (request.mode === 'AROUND_REVISION') {
       const anchor = this.repository.findRevisionById(request.sourceRevisionId);
       if (anchor === null) return { spans: [] };
@@ -377,6 +390,8 @@ export class SourceEvidence {
   readFileDistillationWindow(sourceRevisionId: string): FileDistillationWindow | null {
     const revision = this.repository.findRevisionById(sourceRevisionId);
     if (revision?.revisionKind !== 'FILE_IMPORTED' || revision.contentId === null) return null;
+    const source = this.repository.findSourceById(revision.sourceId);
+    if (source?.lifecycleState !== 'ACTIVE' || this.deletionBarriers.deletionBarrierFor('source', revision.sourceId) !== null) return null;
     const content = this.repository.readContentObject(revision.contentId);
     if (content === null) return null;
     return {
@@ -385,23 +400,6 @@ export class SourceEvidence {
       canonicalByteLength: content.payload.byteLength,
       spans: this.views(this.repository.findSpanJoinsByRevisionIds([sourceRevisionId])),
     };
-  }
-
-  /**
-   * The one export span eligibility judgment: revision pairing is the
-   * caller's check; here an exportable span belongs to an ACTIVE Source
-   * whose content object is still present and sits behind no deletion
-   * barrier. exportEvidenceSpans and measureExportEvidenceSpans both decide
-   * through this predicate — the two reads are the same truth at two
-   * depths, and any drift between them would make a frozen preview count
-   * unverifiable.
-   */
-  private exportSpanEligible(join: EvidenceSpanJoin): boolean {
-    return (
-      join.lifecycleState === 'ACTIVE' &&
-      this.repository.readContentObject(join.contentId) !== null &&
-      this.deletionBarriers.deletionBarrierFor('source', join.sourceId) === null
-    );
   }
 
   /**
@@ -414,18 +412,14 @@ export class SourceEvidence {
     if (input.refs.length > EXPORT_SPAN_READ_MAX_REFS || input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)) {
       throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
     }
-    const joins = new Map(this.repository.findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId)).map((join) => [join.evidenceSpanId, join] as const));
+    const selection = this.selectExportEvidenceSpans(input.refs);
     const spans: ExportEvidenceSpan[] = [];
-    let omittedCount = 0;
-    for (const ref of input.refs) {
-      const join = joins.get(ref.evidenceSpanId);
-      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId || !this.exportSpanEligible(join)) {
-        omittedCount += 1;
-        continue;
-      }
-      const view = this.view(join);
+    const contents = new Map<string, { sha256: string; payload: Buffer } | null>();
+    for (const join of selection.joins) {
+      if (!contents.has(join.contentId)) contents.set(join.contentId, this.repository.readContentObject(join.contentId));
+      const view = this.view(join, contents.get(join.contentId) ?? null);
       if (!view.eligibleForCognition) throw new SourceEvidenceStateCorrupt();
-      const locatorJson = this.repository.findSpanNativeLocator(ref.evidenceSpanId);
+      const locatorJson = this.repository.findSpanNativeLocator(join.evidenceSpanId);
       let nativeLocator: SourceSpanNativeLocator | null = null;
       if (locatorJson !== null) {
         const parsed = SourceSpanNativeLocatorSchema.safeParse(JSON.parse(locatorJson));
@@ -447,7 +441,7 @@ export class SourceEvidence {
         nativeLocator,
       });
     }
-    return { spans, omittedCount };
+    return { spans, omittedCount: selection.omittedCount };
   }
 
   /** The preview-time counterpart of exportEvidenceSpans: exact counts and a quote-byte floor without reading any payload. */
@@ -459,26 +453,49 @@ export class SourceEvidence {
     if (input.refs.length > EXPORT_SPAN_READ_MAX_REFS || input.refs.some((ref) => ref.evidenceSpanId.length === 0 || ref.sourceRevisionId.length === 0)) {
       throw new SourceEvidenceReadInvalid(`export span reads are bounded at ${EXPORT_SPAN_READ_MAX_REFS} refs`);
     }
-    const joins = new Map(this.repository.findSpanJoinsByIds(input.refs.map((ref) => ref.evidenceSpanId)).map((join) => [join.evidenceSpanId, join] as const));
-    let spanCount = 0;
+    const selection = this.selectExportEvidenceSpans(input.refs);
     let quoteBytes = 0;
+    for (const join of selection.joins) {
+      quoteBytes += join.endUtf8Byte - join.startUtf8Byte;
+    }
+    return { spanCount: selection.joins.length, quoteBytes, omittedCount: selection.omittedCount };
+  }
+
+  private selectExportEvidenceSpans(refs: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[]): {
+    readonly joins: readonly EvidenceSpanJoin[];
+    readonly omittedCount: number;
+  } {
+    const joinsById = new Map(this.repository.findSpanJoinsByIds(refs.map((ref) => ref.evidenceSpanId)).map((join) => [join.evidenceSpanId, join] as const));
+    const candidates = refs.map((ref) => {
+      const join = joinsById.get(ref.evidenceSpanId);
+      return join?.sourceRevisionId === ref.sourceRevisionId ? join : null;
+    });
+    const contentIds = [...new Set(candidates.flatMap((join) => (join === null ? [] : [join.contentId])))];
+    const existingContentIds = new Set(this.repository.readContentObjectMetadata(contentIds).map((content) => content.contentId));
+    const barriers = new Map<string, ReturnType<DeletionBarrierPort['deletionBarrierFor']>>();
+    const selected: EvidenceSpanJoin[] = [];
     let omittedCount = 0;
-    for (const ref of input.refs) {
-      const join = joins.get(ref.evidenceSpanId);
-      if (join === undefined || join.sourceRevisionId !== ref.sourceRevisionId || !this.exportSpanEligible(join)) {
+    for (const join of candidates) {
+      if (join === null || join.lifecycleState !== 'ACTIVE' || !existingContentIds.has(join.contentId)) {
         omittedCount += 1;
         continue;
       }
-      spanCount += 1;
-      quoteBytes += join.endUtf8Byte - join.startUtf8Byte;
+      if (!barriers.has(join.sourceId)) barriers.set(join.sourceId, this.deletionBarriers.deletionBarrierFor('source', join.sourceId));
+      if (barriers.get(join.sourceId) !== null) {
+        omittedCount += 1;
+        continue;
+      }
+      selected.push(join);
     }
-    return { spanCount, quoteBytes, omittedCount };
+    return { joins: selected, omittedCount };
   }
 
   ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[] {
     return this.repository.transact(() => {
       const revision = this.repository.findRevisionById(sourceRevisionId);
       const evidence = revision === null ? null : this.repository.findEvidenceByRevision(sourceRevisionId);
+      const source = revision === null ? null : this.repository.findSourceById(revision.sourceId);
+      if (source?.lifecycleState !== 'ACTIVE' || this.deletionBarriers.deletionBarrierFor('source', source.sourceId) !== null) return [];
       const content = revision?.contentId === null || revision?.contentId === undefined ? null : this.repository.readContentObject(revision.contentId);
       if (revision === null || evidence === null || content === null) return [];
       const existing = new Map<string, import('./source-evidence-contract.js').EvidenceSpanRecord>(
@@ -674,10 +691,10 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    const readable = join.lifecycleState === 'ACTIVE' && content !== null;
-    const eligible = readable && barrier === null;
+    const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;
+    const eligible = readable;
     let quote = '';
-    if (content !== null) {
+    if (readable) {
       const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);
       if (digest(bytes) !== join.quoteSha256) throw new SourceEvidenceStateCorrupt();
       quote = bytes.toString('utf8');

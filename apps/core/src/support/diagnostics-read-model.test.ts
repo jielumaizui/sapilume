@@ -1,16 +1,26 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase, type SqliteValue } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { defaultMigrationsDir, repoRootDir } from '../composition/paths.js';
-import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { boundedChildProcessUnconfirmedPids } from '../composition/bounded-child-process.js';
+import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
+import { defaultMigrationsDir, repoRootDir } from '../composition/paths.js';
+import { SupportBundleService } from '../composition/support-bundle.js';
 import { ActivityLog } from './activity-log.js';
-import { CoreVersionUnavailable, DiagnosticsReadModel, readInstalledCoreVersion } from './diagnostics-read-model.js';
+import {
+  CoreVersionUnavailable,
+  DIAGNOSTIC_FULL_RUN_MAXIMUM_CALLERS,
+  DIAGNOSTIC_OPERATION_COUNTS_SQL,
+  DiagnosticsFullRunBusy,
+  DiagnosticsFullRunCancelled,
+  DiagnosticsReadModel,
+  readInstalledCoreVersion,
+} from './diagnostics-read-model.js';
 
 const tempDirs: string[] = [];
 
@@ -32,6 +42,60 @@ function databaseHarness(): SqliteDatabase {
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
   runMigrations(database, defaultMigrationsDir);
   return database;
+}
+
+function installedHarness(childEntrypoint: string) {
+  const created = mkdtempSync(join(tmpdir(), 'sapilume-diagnostics-admission-'));
+  tempDirs.push(created);
+  const dataRoot = realpathSync.native(created);
+  const temporaryRoot = join(dataRoot, 'diagnostic-temp');
+  mkdirSync(temporaryRoot);
+  const database = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+  runMigrations(database, defaultMigrationsDir);
+  const activePairBindingId = randomBytes(32).toString('hex');
+  const installationId = randomUUID();
+  const installations = new SqliteInstallationRepository(database);
+  installations.create(43123, installationId, 1);
+  installations.bindActivePair({
+    installationId,
+    controlCenterPort: 43123,
+    dataGenerationId: randomUUID(),
+    activePairBindingId,
+  });
+  let cutReads = 0;
+  const diagnostics = new DiagnosticsReadModel(database, new ActivityLog(database), undefined, {
+    nodePath: process.execPath,
+    childEntrypoint,
+    executableRoot: repoRootDir,
+    temporaryRoot,
+    readCut: () => {
+      cutReads += 1;
+      return {
+        storeRevision: 4,
+        activePairRevision: 2,
+        activePairBindingId,
+        dataRoot,
+        dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
+        lifecycle: {
+          storeVersion: 3,
+          operationalHealth: 'HEALTHY',
+          applicationBarrierClosed: false,
+          currentOperationKind: null,
+          activePackageIdentityPresent: true,
+          trustHighwaterPresent: true,
+        },
+      };
+    },
+  });
+  return { database, dataRoot, temporaryRoot, diagnostics, cutReads: () => cutReads };
+}
+
+async function waitForRunDirectory(temporaryRoot: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (readdirSync(temporaryRoot).length === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('TEST_DIAGNOSTIC_RUN_DID_NOT_START');
 }
 
 describe('installed core version diagnostics', () => {
@@ -94,6 +158,17 @@ describe('global diagnostics owner summaries', () => {
            created_at_ms, updated_at_ms, terminal_at_ms)
         VALUES ('operation-pending', 'trigger-pending', 'received', 'digest-a', NULL, 1, 1, 1, NULL),
                ('operation-failed', 'trigger-failed', 'failed', 'digest-b', 'MODEL_FAILED', 1, 1, 2, 2);
+        INSERT INTO cg_triggers
+          (trigger_id, kind, observed_deletion_generation, processor_version, priority, created_at_ms)
+        VALUES ('trigger-completed-history', 'AUTOMATIC_WINDOW', 0, 'global-test', 1, 1);
+        WITH RECURSIVE sequence(value) AS (
+          VALUES(1) UNION ALL SELECT value + 1 FROM sequence WHERE value < 10000
+        )
+        INSERT INTO cg_operations
+          (operation_id, trigger_id, state, input_digest, created_at_ms, updated_at_ms, terminal_at_ms)
+        SELECT printf('completed-history-%05d', value), 'trigger-completed-history', 'completed',
+               'completed-digest', value, value, value
+        FROM sequence;
       `);
 
       const diagnostics = new DiagnosticsReadModel(database, new ActivityLog(database));
@@ -102,6 +177,8 @@ describe('global diagnostics owner summaries', () => {
         failedJobs: 1,
         cognition: { pendingOperations: 1, failedOperations: 1, technical: { semanticRelations: 0 } },
       });
+      const summaryPlan = database.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${DIAGNOSTIC_OPERATION_COUNTS_SQL}`).map(({ detail }) => detail);
+      expect(summaryPlan.join('\n')).toContain('USING COVERING INDEX cg_operations_diagnostics_summary');
       await expect(diagnostics.fullRecheck()).resolves.toMatchObject({
         status: 'WARN',
         checks: [
@@ -193,6 +270,55 @@ describe('global diagnostics owner summaries', () => {
       });
     } finally {
       database.close();
+    }
+  });
+
+  it('shares one installed run across recheck, support preview and a second window until every caller cancels', async () => {
+    const harness = installedHarness(join(repoRootDir, 'apps', 'core', 'src', 'test-support', 'diagnostic-sqlite-hang-child.mjs'));
+    const controllers = [new AbortController(), new AbortController(), new AbortController()] as const;
+    const support = new SupportBundleService(harness.diagnostics, harness.dataRoot);
+    const firstCall = harness.diagnostics.fullRecheck(controllers[0].signal);
+    const first = expect(firstCall).rejects.toThrow(DiagnosticsFullRunCancelled);
+    const preview = expect(support.preview(controllers[1].signal)).rejects.toThrow(DiagnosticsFullRunCancelled);
+    let secondSettled = false;
+    const secondCall = harness.diagnostics.fullRecheck(controllers[2].signal).finally(() => {
+      secondSettled = true;
+    });
+    const second = expect(secondCall).rejects.toThrow(DiagnosticsFullRunCancelled);
+    try {
+      await waitForRunDirectory(harness.temporaryRoot);
+      expect(harness.cutReads()).toBe(1);
+      expect(readdirSync(harness.temporaryRoot)).toHaveLength(1);
+      controllers[0].abort();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(secondSettled).toBe(false);
+      controllers[1].abort();
+      controllers[2].abort();
+      await Promise.all([first, preview, second]);
+      expect(harness.cutReads()).toBe(2);
+      expect(readdirSync(harness.temporaryRoot)).toEqual([]);
+      expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
+    } finally {
+      for (const controller of controllers) controller.abort();
+      await Promise.allSettled([first, preview, second]);
+      harness.database.close();
+    }
+  });
+
+  it('admits only a bounded number of callers to one full run', async () => {
+    const harness = installedHarness(join(repoRootDir, 'apps', 'core', 'src', 'test-support', 'diagnostic-sqlite-hang-child.mjs'));
+    const controllers = Array.from({ length: DIAGNOSTIC_FULL_RUN_MAXIMUM_CALLERS }, () => new AbortController());
+    const calls = controllers.map((controller) => harness.diagnostics.fullRecheck(controller.signal));
+    try {
+      await waitForRunDirectory(harness.temporaryRoot);
+      await expect(harness.diagnostics.fullRecheck(new AbortController().signal)).rejects.toThrow(DiagnosticsFullRunBusy);
+      expect(harness.cutReads()).toBe(1);
+    } finally {
+      for (const controller of controllers) controller.abort();
+      await Promise.allSettled(calls);
+      expect(readdirSync(harness.temporaryRoot)).toEqual([]);
+      expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
+      harness.database.close();
     }
   });
 });

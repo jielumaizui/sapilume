@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react';
-import type { GardenSummaryResponse } from '@sapilume/core/control-center/discovery-contract';
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
+import type { GardenSummaryResponse } from '@sapilume/core/control-center/discovery-contract';
+import { useEffect, useState } from 'react';
+import { commandErrorText } from '../../api/command-error';
+import { discoveryClient } from '../../api/discovery-client';
+import { globalReadState } from '../../display-cache/global-read-state';
+import { useReadModelConvergence } from '../../display-cache/use-read-model-convergence';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
 import { deriveSystemHealth, SYSTEM_HEALTH_LABELS, SYSTEM_HEALTH_TONES } from '../../session/system-health';
-import { discoveryClient } from '../../api/discovery-client';
-import { commandErrorText } from '../../api/command-error';
-import { globalReadState } from '../../display-cache/global-read-state';
-import { useReadModelConvergenceRevision } from '../../display-cache/use-read-model-convergence';
 import { GardenEcosystem, GardenHero, GardenLowerPanels } from './GardenExperienceSections';
-import { gardenGrowthDetails, gardenNodes, type GardenGrowthKey } from './garden-growth';
 import styles from './garden.module.css';
+import { type GardenGrowthKey, gardenGrowthDetails, gardenNodes } from './garden-growth';
 
 export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   const { session } = useSession();
@@ -26,16 +26,32 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
   });
   const [summary, setSummary] = useState<GardenSummaryResponse | null>(null);
   const [summaryError, setSummaryError] = useState<unknown | null>(null);
-  const convergenceRevision = useReadModelConvergenceRevision(summary?.readModel.readiness ?? null);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, 'garden-summary');
   const locale = session?.userControl.locale ?? 'en';
 
   useEffect(() => {
-    void convergenceRevision;
+    void convergence.revision;
+    if (!convergence.visible) {
+      setSummaryBusy(false);
+      return undefined;
+    }
     const controller = new AbortController();
+    let active = true;
+    setSummaryBusy(true);
     setSummaryError(null);
-    void discoveryClient.gardenSummary(controller.signal).then(setSummary, (failure) => !controller.signal.aborted && setSummaryError(failure));
-    return () => controller.abort();
-  }, [convergenceRevision]);
+    void discoveryClient
+      .gardenSummary(controller.signal)
+      .then(
+        (next) => active && setSummary(next),
+        (failure) => active && !controller.signal.aborted && setSummaryError(failure),
+      )
+      .finally(() => active && setSummaryBusy(false));
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [convergence.revision, convergence.visible]);
   useEffect(() => {
     try {
       window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0');

@@ -2,18 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import { CognitionModelTransientFailure, type CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
+import { type CognitionModelCallOptions, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { freezeModelDestination, type CognitionModelProfile } from '../user-control/user-control-contract.js';
+import { type CognitionModelProfile, freezeModelDestination } from '../user-control/user-control-contract.js';
 import type { PreRerankCandidateSelection } from './context-contract.js';
 import { RerankerStage } from './reranker-stage.js';
 
@@ -218,7 +218,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     expect(result.retrievalTrace).toMatchObject({
       rerankCandidateCount: 2,
       rerankState: 'DISABLED_STALE',
-      rerankReceipt: { permissionId: grant.permissionId },
+      rerankReceipt: null,
     });
   });
 
@@ -270,7 +270,88 @@ describe('RerankerStage exact-purpose InputCut', () => {
     expect(rerank).not.toHaveBeenCalled();
   });
 
-  it('records a content-free failed-call receipt and preserves local order', async () => {
+  it('sends zero candidate bytes when the exact grant is revoked during the asynchronous pre-egress recheck', async () => {
+    const grant = grantRerank();
+    let releaseRecheck!: () => void;
+    let reportRecheckStarted!: () => void;
+    const recheckStarted = new Promise<void>((resolve) => {
+      reportRecheckStarted = resolve;
+    });
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    recheckEligibility.mockImplementationOnce(async () => {
+      reportRecheckStarted();
+      await recheckGate;
+      return true;
+    });
+
+    const pending = rerankSelection();
+    await recheckStarted;
+    dataLifecycle.revokeGrant(grant.permissionId);
+    releaseRecheck();
+    const result = await pending;
+
+    expect(result.candidateRefs).toEqual(selection().candidateRefs);
+    expect(result.retrievalTrace).toMatchObject({ rerankCandidateCount: 0, rerankState: 'DISABLED_STALE', rerankReceipt: null });
+    expect(rerank).not.toHaveBeenCalled();
+  });
+
+  it('sends zero candidate bytes when the profile generation changes during the asynchronous pre-egress recheck', async () => {
+    grantRerank();
+    let releaseRecheck!: () => void;
+    let reportRecheckStarted!: () => void;
+    const recheckStarted = new Promise<void>((resolve) => {
+      reportRecheckStarted = resolve;
+    });
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    recheckEligibility.mockImplementationOnce(async () => {
+      reportRecheckStarted();
+      await recheckGate;
+      return true;
+    });
+
+    const pending = rerankSelection();
+    await recheckStarted;
+    profile = { ...profile, generation: profile.generation + 1 };
+    releaseRecheck();
+    const result = await pending;
+
+    expect(result.candidateRefs).toEqual(selection().candidateRefs);
+    expect(result.retrievalTrace).toMatchObject({ rerankCandidateCount: 0, rerankState: 'DISABLED_STALE', rerankReceipt: null });
+    expect(rerank).not.toHaveBeenCalled();
+  });
+
+  it('sends zero candidate bytes when the exact candidate cut changes during the asynchronous pre-egress recheck', async () => {
+    grantRerank();
+    let releaseRecheck!: () => void;
+    let reportRecheckStarted!: () => void;
+    const recheckStarted = new Promise<void>((resolve) => {
+      reportRecheckStarted = resolve;
+    });
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    recheckEligibility.mockImplementationOnce(async () => {
+      reportRecheckStarted();
+      await recheckGate;
+      return true;
+    });
+
+    const pending = rerankSelection();
+    await recheckStarted;
+    currentCandidates = [candidates[1]!];
+    releaseRecheck();
+    const result = await pending;
+
+    expect(result.candidateRefs).toEqual(selection().candidateRefs);
+    expect(result.retrievalTrace).toMatchObject({ rerankCandidateCount: 0, rerankState: 'DISABLED_STALE', rerankReceipt: null });
+    expect(rerank).not.toHaveBeenCalled();
+  });
+
+  it('records an attempted candidate count without an adoption receipt when the remote call fails', async () => {
     grantRerank();
     rerank.mockRejectedValueOnce(new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'synthetic network failure'));
     const result = await rerankSelection();
@@ -278,7 +359,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     expect(result.retrievalTrace).toMatchObject({
       rerankCandidateCount: 2,
       rerankState: 'DISABLED_FAILURE',
-      rerankReceipt: { candidateDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      rerankReceipt: null,
     });
   });
 

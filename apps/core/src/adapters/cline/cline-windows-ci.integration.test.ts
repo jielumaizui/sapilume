@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultClineBridgePluginPath } from '../../composition/paths.js';
 import { windowsAgentCellCommand } from '../../test-support/windows-agent-cell.js';
@@ -24,12 +25,12 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('Cline Windows remote-
 
   it('probes the official npm shim and owns one isolated plugin and shutdown hook', async () => {
     const clineHome = join(root, 'cline-home');
-    const pluginDir = join(clineHome, 'plugins');
+    const environment = { ...process.env, CLINE_HOME: clineHome };
+    const pluginDir = defaultClinePluginDir(environment);
     const dataDir = join(root, 'sapilume-data');
     const initial = await new ClineInstallationProbe(60_000, {
       executable: cellCommand!.executable,
-      pluginDir,
-      environment: { ...process.env, CLINE_HOME: clineHome },
+      environment,
     }).probeCline();
     expect(initial.cli).toEqual({ version: '3.0.55', error: null });
     expect(initial.installationId).toBeNull();
@@ -43,7 +44,7 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('Cline Windows remote-
     const installer = new ClinePluginInstaller(pluginDir, expectation);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
-    await expect(new FileClinePluginProbe(pluginDir, expectation).probeClinePlugin()).resolves.toMatchObject({
+    await expect(new FileClinePluginProbe(undefined, expectation, undefined, environment).probeClinePlugin()).resolves.toMatchObject({
       configured: true,
       definitionDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/u),
       error: null,

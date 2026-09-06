@@ -330,6 +330,26 @@ describe('installation lifecycle repair', () => {
     expect(serviceCrash.coordinatorPayload.currentOperation?.kind).toBe('REPAIR');
     if (serviceCrash.coordinatorPayload.currentOperation?.kind !== 'REPAIR') throw new Error('test repair operation absent');
     expect(serviceCrash.coordinatorPayload.currentOperation.phasePayload.phase).toBe('APPLYING');
+    if (serviceCrash.coordinatorPayload.currentOperation.phasePayload.operationArtifact === null) throw new Error('test repair artifact absent');
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      store.compareAndSwap(serviceCrash.launcherControl.storeRevision, baton, (value) => {
+        const operation = value.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'REPAIR') throw new Error('test repair operation changed');
+        return {
+          ...value,
+          launcherControl: { ...value.launcherControl, storeRevision: value.launcherControl.storeRevision + 1 },
+          coordinatorPayload: {
+            ...value.coordinatorPayload,
+            currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase: 'FINALIZING' as const } },
+          },
+        };
+      });
+    } finally {
+      baton.release();
+    }
+    rmSync(join(serviceCrash.coordinatorPayload.currentOperation.phasePayload.operationArtifact.root, 'action-plan.scj1'));
     await productionRepairSurface(new InstallationLifecycleStore(layout.lifecycleStorePath), coordinator).repair();
     expect(new InstallationLifecycleStore(layout.lifecycleStorePath).read()!.coordinatorPayload.currentOperation).toBeNull();
   });

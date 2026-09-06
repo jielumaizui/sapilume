@@ -1,4 +1,4 @@
-import { close, closeSync, fstat, fstatSync, lstatSync, read, type BigIntStats, type Stats } from 'node:fs';
+import { close, fstat, lstatSync, read, type BigIntStats, type Stats } from 'node:fs';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 
 function observedIdentity(path: string, requireSingleLink: boolean): BigIntStats {
@@ -55,18 +55,4 @@ export function openRegularFileNoFollow(path: string, requireSingleLink = true):
         close(descriptor, (error) => (error === null ? resolve() : reject(error)));
       }),
   };
-}
-
-export function assertNoFollowDescriptorIdentity(descriptor: number, expected: BigIntStats): void {
-  const opened = fstatSync(descriptor, { bigint: true });
-  if (
-    opened.dev !== expected.dev ||
-    opened.ino !== expected.ino ||
-    opened.size !== expected.size ||
-    opened.mtimeNs !== expected.mtimeNs ||
-    opened.ctimeNs !== expected.ctimeNs
-  ) {
-    closeSync(descriptor);
-    throw new Error('NO_FOLLOW_REGULAR_FILE_CHANGED');
-  }
 }

@@ -14,6 +14,7 @@ export interface ModelProfileDraft {
 }
 
 export interface ModelProfileEditor {
+  readonly role: ModelRole;
   readonly profile: ModelProfileView | null;
   readonly draft: ModelProfileDraft;
   readonly dirty: boolean;
@@ -34,6 +35,7 @@ const EMPTY_DRAFT: ModelProfileDraft = {
 /** Atomically derives every editable, non-secret fact from one server profile. */
 export function modelProfileEditor(profile: ModelProfileView | null, role: ModelRole = 'LLM'): ModelProfileEditor {
   return {
+    role,
     profile,
     dirty: false,
     draft:
@@ -60,7 +62,37 @@ export function modelProfileEditor(profile: ModelProfileView | null, role: Model
  * overwriting a newer server profile.
  */
 export function refreshModelProfileEditor(editor: ModelProfileEditor, profile: ModelProfileView | null, role: ModelRole = 'LLM'): ModelProfileEditor {
-  return editor.dirty ? editor : modelProfileEditor(profile, role);
+  return editor.role === role && editor.dirty ? editor : modelProfileEditor(profile, role);
+}
+
+function sameProfileVersion(left: ModelProfileView | null, right: ModelProfileView | null): boolean {
+  return left === null
+    ? right === null
+    : right !== null && left.role === right.role && left.profileId === right.profileId && left.generation === right.generation;
+}
+
+/**
+ * Adopts one command result only while the editor still belongs to the exact
+ * submitted profile version. Edits made after submission keep their draft,
+ * while the returned profile advances the next command's CAS generation.
+ */
+export function adoptModelProfileResult(
+  editor: ModelProfileEditor,
+  submitted: ModelProfileEditor,
+  profile: ModelProfileView,
+  role: ModelRole,
+): ModelProfileEditor {
+  if (
+    editor.role !== role ||
+    submitted.role !== role ||
+    profile.role !== role ||
+    !sameProfileVersion(editor.profile, submitted.profile) ||
+    (submitted.profile !== null && (profile.profileId !== submitted.profile.profileId || profile.generation < submitted.profile.generation))
+  ) {
+    return editor;
+  }
+  if (editor === submitted || !editor.dirty) return modelProfileEditor(profile, role);
+  return { ...editor, profile };
 }
 
 export function editModelProfileDraft<K extends keyof ModelProfileDraft>(editor: ModelProfileEditor, key: K, value: ModelProfileDraft[K]): ModelProfileEditor {

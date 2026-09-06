@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import { ControlCenterSessionSchema } from './contracts/system.js';
+import { describe, expect, it } from 'vitest';
 import { SUPPORTED_AGENT_CATALOG } from '../../modules/user-control/agent-catalog.js';
+import { ControlCenterSessionSchema } from './contracts/system.js';
 
 describe('Control Center runtime contract', () => {
   it('composes the UserControl state schema without redeclaring a projection', () => {
@@ -9,6 +9,7 @@ describe('Control Center runtime contract', () => {
       sessionId: 'session-1',
       csrfToken: 'csrf-1',
       installationId: 'installation-1',
+      platform: { kind: 'windows', credentialStoreLabel: 'Credential Manager' },
       userControl: {
         userId: 'user-1',
         locale: 'en',
@@ -132,6 +133,8 @@ describe('Control Center runtime contract', () => {
     });
 
     expect(result.success, result.success ? undefined : result.error.message).toBe(true);
+    if (!result.success) throw result.error;
+    expect(result.data.platform).toEqual({ kind: 'windows', credentialStoreLabel: 'Credential Manager' });
   });
 
   it('rejects a malformed session instead of trusting a TypeScript assertion', () => {

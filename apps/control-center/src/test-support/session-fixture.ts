@@ -16,6 +16,7 @@ export function sessionFixture(): ControlCenterSession {
     sessionId: 'session-1',
     csrfToken: 'csrf-1',
     installationId: 'installation-1',
+    platform: { kind: 'windows', credentialStoreLabel: 'Credential Manager' },
     userControl: { userId: 'user-1', locale: 'en', onboardingStep: 'done' },
     dataUses: [
       { useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] },

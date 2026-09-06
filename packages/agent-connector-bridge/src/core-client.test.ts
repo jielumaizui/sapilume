@@ -3,13 +3,13 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentConnectorCoreClient,
   CoreClientError,
-  defaultCredentialReader,
   defaultConnectorDataDir,
+  defaultCredentialReader,
   readConnectorRuntimeDescriptor,
   readWindowsCredentialManagerCredential,
   withDesktopCoreAvailability,
@@ -106,6 +106,52 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
 
     expect(activateExisting).toHaveBeenCalledTimes(1);
     expect(operationCalls).toBe(2);
+  });
+
+  it.each([
+    ['credential', 'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING'],
+    ['403 business', 'TEST_CORE_REJECTED'],
+    ['schema', 'CORE_RESPONSE_INVALID'],
+  ])('calls the business operation once after a fresh runtime and preserves a stable %s error', async (_kind, code) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
+    directories.push(dataDir);
+    const activateExisting = vi.fn(async () => {
+      writeFileSync(
+        join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+        JSON.stringify({
+          schemaVersion: 2,
+          runtimeId: 'fresh-runtime',
+          installationId: 'test-installation',
+          bootstrapCredentialAccount: 'test-account',
+          pid: process.pid,
+          parentPid: process.ppid,
+          port: 23_117,
+          canonicalUrl: 'http://sapilume.test:23117/',
+          startedAtMs: 0,
+        }),
+      );
+      return true;
+    });
+    const stableFailure = new CoreClientError(code, `${_kind} failure`);
+    let availabilityCalls = 0;
+    let businessCalls = 0;
+
+    await expect(
+      withWindowsCoreStart(
+        { dataDir },
+        async () => {
+          availabilityCalls += 1;
+          if (availabilityCalls === 1) throw new CoreClientError('CORE_RUNTIME_DESCRIPTOR_MISSING', 'Core is not running');
+          businessCalls += 1;
+          throw stableFailure;
+        },
+        { activateExisting },
+      ),
+    ).rejects.toBe(stableFailure);
+
+    expect(activateExisting).toHaveBeenCalledTimes(1);
+    expect(availabilityCalls).toBe(2);
+    expect(businessCalls).toBe(1);
   });
 
   it('does not retry through another owner when the Windows task is absent', async () => {

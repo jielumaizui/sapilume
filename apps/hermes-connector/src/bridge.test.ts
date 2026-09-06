@@ -1,19 +1,31 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH } from '@sapilume/contracts/agent-connector-contract';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
+} from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import { afterEach, describe, expect, it } from 'vitest';
 import { handleHermesBridgeRequest } from './bridge.js';
 
 const roots: string[] = [];
+const servers: Server[] = [];
 function root(): string {
   const value = mkdtempSync(join(tmpdir(), 'sapilume-hermes-bridge-'));
   roots.push(value);
   return value;
 }
-afterEach(() => {
+afterEach(async () => {
+  while (servers.length > 0) {
+    const server = servers.pop()!;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -76,5 +88,177 @@ describe('Hermes bridge request boundary', () => {
     const diagnostic = readFileSync(join(dataDir, PLATFORM_DIAGNOSTICS_FILENAME), 'utf8');
     expect(diagnostic).toContain('HERMES_PENDING_TURN_CAPACITY_REACHED');
     expect(diagnostic).not.toContain('installation_id_path');
+  });
+
+  it('returns a deterministic failure when an explicit gap marker cannot be persisted', async () => {
+    const dataDir = root();
+    const result = await handleHermesBridgeRequest(
+      {
+        action: 'gap',
+        data_dir: dataDir,
+        installation_id_path: join(dataDir, HERMES_INSTALLATION_ID_FILENAME),
+        native_session_id: 'native-session-1',
+        error_code: 'HERMES_PENDING_TURN_CAPACITY_REACHED',
+      },
+      { bridgeRequestId: () => 'unused', gapWriter: () => false },
+    );
+
+    expect(result).toEqual({ ok: false, error_code: 'HERMES_GAP_MARKER_PERSIST_FAILED' });
+    expect(JSON.stringify(result)).not.toMatch(/native-session-1|installation_id_path/u);
+  });
+
+  it('fails a rejected event when its fallback gap marker cannot be persisted', async () => {
+    const dataDir = root();
+    mkdirSync(dataDir, { recursive: true });
+    const installationIdPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
+    writeFileSync(installationIdPath, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
+    const paths: string[] = [];
+    const server = createServer((request, response) => {
+      paths.push(request.url ?? '');
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (request.url === '/health/live') {
+          response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        } else if (request.url === '/internal/v2/connector/bootstrap') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'CONNECTED',
+              reasonCode: null,
+              bindingKeychainAccount: 'binding-account',
+              sessionGeneration: 1,
+              preference: 'enabled',
+            }),
+          );
+        } else if (request.url === '/internal/v2/connector/preflight') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'ELIGIBLE',
+              captureEligible: true,
+              contextEligible: false,
+              captureGeneration: 1,
+              contextGeneration: null,
+              deletionGeneration: 0,
+              userAction: null,
+            }),
+          );
+        } else {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'CAPTURE_BACKPRESSURE',
+              inboxId: null,
+              stopCycle: null,
+            }),
+          );
+        }
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    writeFileSync(
+      join(dataDir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
+
+    const result = await handleHermesBridgeRequest(
+      {
+        action: 'user-turn',
+        data_dir: dataDir,
+        installation_id_path: installationIdPath,
+        native_session_id: 'native-session-1',
+        native_turn_id: 'native-turn-1',
+        payload: 'private Hermes prompt',
+      },
+      {
+        credentialReader: (service) =>
+          Promise.resolve(service === AGENT_BINDING_CREDENTIAL_SERVICE ? 'binding-secret-long-enough' : 'bootstrap-credential-long-enough'),
+        bridgeRequestId: () => 'bridge-request-1',
+        gapWriter: () => false,
+      },
+    );
+
+    expect(result).toEqual({ ok: false, error_code: 'HERMES_GAP_MARKER_PERSIST_FAILED' });
+    expect(paths.filter((path) => path === '/internal/v2/connector/events')).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toMatch(/native-session-1|native-turn-1|private Hermes prompt/u);
+  });
+
+  it('rejects a drifted runtime identity before content ingress and records one content-free binding gap', async () => {
+    const dataDir = root();
+    const installationIdPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
+    writeFileSync(installationIdPath, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
+    const paths: string[] = [];
+    const server = createServer((request, response) => {
+      paths.push(request.url ?? '');
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          request.url === '/health/live'
+            ? JSON.stringify({ status: 'ok', runtimeId: 'runtime-identity-drift' })
+            : JSON.stringify({
+                contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                outcome: 'REBIND_REQUIRED',
+                reasonCode: 'BINDING_CONFLICT',
+                bindingKeychainAccount: null,
+                sessionGeneration: null,
+                preference: 'enabled',
+              }),
+        );
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    writeFileSync(
+      join(dataDir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-identity-drift',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
+    const markers: unknown[] = [];
+
+    const result = await handleHermesBridgeRequest(
+      {
+        action: 'user-turn',
+        data_dir: dataDir,
+        installation_id_path: installationIdPath,
+        native_session_id: 'native-session-drift',
+        native_turn_id: 'native-turn-drift',
+        payload: 'private drifted Hermes prompt',
+      },
+      {
+        credentialReader: () => Promise.resolve('bootstrap-credential-long-enough'),
+        bridgeRequestId: () => 'unused',
+        gapWriter: (_path, marker) => {
+          markers.push(marker);
+          return true;
+        },
+      },
+    );
+
+    expect(result).toEqual({ ok: false, error_code: 'BINDING_CONFLICT' });
+    expect(paths).toEqual(['/health/live', '/internal/v2/connector/bootstrap']);
+    expect(markers).toEqual([expect.objectContaining({ eventKind: 'user-turn', errorCode: 'BINDING_CONFLICT' })]);
+    expect(JSON.stringify({ result, markers })).not.toMatch(/private drifted Hermes prompt|native-session-drift|native-turn-drift/u);
   });
 });

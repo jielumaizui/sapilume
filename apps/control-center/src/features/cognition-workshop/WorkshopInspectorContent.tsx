@@ -23,6 +23,7 @@ const STATE_LABELS = {
   conflict: 'workshopStateConflict',
   failed: 'workshopStateFailed',
   discarded_deleted_generation: 'workshopStateDiscarded',
+  discarded_by_restore: 'workshopStateDiscardedByRestore',
 } as const;
 
 export function WorkshopInspectorContent({ operationId }: { operationId: string }) {

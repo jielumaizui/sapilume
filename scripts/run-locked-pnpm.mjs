@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_VERSION } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
@@ -144,8 +144,7 @@ function prepareHeaders(nodeExecutable, archive, nodeImportLibrary, destination)
  * node-gyp cleans its output before discovering missing headers, so allowing
  * that path turns a deliberately failed gate into a destructive test.
  */
-function mayBuildNativeAddons(pnpmArgs) {
-  let command = null;
+function pnpmCommand(pnpmArgs) {
   for (let index = 0; index < pnpmArgs.length; index += 1) {
     const argument = pnpmArgs[index];
     if (argument === '--') break;
@@ -154,10 +153,45 @@ function mayBuildNativeAddons(pnpmArgs) {
       continue;
     }
     if (argument.startsWith('-')) continue;
-    command = argument;
-    break;
+    return { command: argument, index };
   }
-  return command !== null && /^(?:add|install|build|rebuild|test|test:[a-z0-9:-]+|run|run-script)$/u.test(command);
+  return null;
+}
+
+const NATIVE_EXECUTABLES = new Set(['cmake-js', 'node-gyp', 'node-gyp-build', 'node-pre-gyp', 'prebuild', 'prebuildify']);
+
+function normalizedExecutableName(path) {
+  return basename(path)
+    .toLocaleLowerCase('en-US')
+    .replace(/\.(?:cmd|exe)$/u, '');
+}
+
+function explicitlyReadOnlyExec(target, args) {
+  if (NATIVE_EXECUTABLES.has(target)) return false;
+  if (args.length === 1 && ['--help', '--version'].includes(args[0])) return true;
+  if (target === 'vitest') return args[0] === 'run' || args[0] === 'list';
+  if (target === 'tsc') return args.includes('--noEmit');
+  if (target === 'biome') return ['check', 'format', 'lint'].includes(args[0]) && !args.some((argument) => ['--fix', '--write'].includes(argument));
+  return (
+    target === 'node' &&
+    args.length === 2 &&
+    args[0] === '-p' &&
+    ['process.env.PYTHONDONTWRITEBYTECODE', 'process.env.npm_config_build_from_source'].includes(args[1])
+  );
+}
+
+function mayBuildNativeAddons(pnpmArgs) {
+  const invocation = pnpmCommand(pnpmArgs);
+  if (invocation === null) return false;
+  if (/^(?:add|install|build|rebuild|test|test:[a-z0-9:-]+|run|run-script)$/u.test(invocation.command)) return true;
+  if (invocation.command !== 'exec') return false;
+  let targetIndex = invocation.index + 1;
+  if (pnpmArgs[targetIndex] === '--') targetIndex += 1;
+  const targetArgument = pnpmArgs[targetIndex];
+  if (targetArgument === undefined || targetArgument.startsWith('-')) return true;
+  const target = normalizedExecutableName(targetArgument);
+  const targetArgs = pnpmArgs.slice(targetIndex + 1);
+  return !explicitlyReadOnlyExec(target, targetArgs);
 }
 
 function main() {

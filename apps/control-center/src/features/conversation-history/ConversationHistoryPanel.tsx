@@ -9,7 +9,7 @@ import { conversationHistoryClient } from '../../api/conversation-history-client
 import { ApiCommandError } from '../../api/transport';
 import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
-import { VirtualWindow } from '../../components/VirtualWindow';
+import { VirtualWindow, type VirtualLoadToIndexResult } from '../../components/VirtualWindow';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { observeDurableOperation } from '../durable-operation-observation';
@@ -35,6 +35,23 @@ interface StreamState {
   readonly totalRanges: number;
 }
 
+function mergeStreamPages(
+  currentPage: readonly ConversationHistoryStreamView[],
+  retainedPages: readonly ConversationHistoryStreamView[],
+  exactStream: ConversationHistoryStreamView | null,
+  removedStreamId: string | null,
+): readonly ConversationHistoryStreamView[] {
+  const merged = new Map<string, ConversationHistoryStreamView>();
+  for (const stream of currentPage) merged.set(stream.historyStreamId, stream);
+  for (const stream of retainedPages) {
+    if (stream.historyStreamId !== removedStreamId && !merged.has(stream.historyStreamId)) {
+      merged.set(stream.historyStreamId, stream);
+    }
+  }
+  if (exactStream !== null) merged.set(exactStream.historyStreamId, exactStream);
+  return [...merged.values()];
+}
+
 export function ConversationHistoryPanel(input: { readonly agents: readonly HistoryAgentOption[]; readonly locale: 'zh' | 'en' }) {
   const { agents, locale } = input;
   const [agentRegistrationId, setAgentRegistrationId] = useState(agents[0]?.agentRegistrationId ?? '');
@@ -49,6 +66,9 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
   const refreshEpoch = useRef(0);
   const refreshController = useRef<AbortController | null>(null);
   const operationController = useRef<AbortController | null>(null);
+  const streamsRef = useRef<readonly ConversationHistoryStreamView[] | null>(null);
+  const streamNextCursorRef = useRef<string | null>(null);
+  const selectedStreamIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!agents.some((agent) => agent.agentRegistrationId === agentRegistrationId)) {
@@ -64,20 +84,44 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
       const epoch = ++refreshEpoch.current;
       setError(null);
       if (agentRegistrationId === '') {
+        streamsRef.current = [];
+        streamNextCursorRef.current = null;
+        selectedStreamIdRef.current = null;
         setStreams([]);
+        setStreamNextCursor(null);
         setSelectedStreamId(null);
         setSelectedStream(null);
         return;
       }
       try {
+        const retainedStreams = streamsRef.current;
+        const retainedNextCursor = streamNextCursorRef.current;
         const listed = await conversationHistoryClient.conversationHistoryStreams({ agentRegistrationId, limit: 50 }, controller.signal);
-        const selected = listed.streams.find(({ historyStreamId }) => historyStreamId === preferredStreamId) ?? listed.streams[0] ?? null;
-        const detail =
-          selected === null ? null : await conversationHistoryClient.conversationHistoryStream(selected.historyStreamId, { limit: 100 }, controller.signal);
+        let removedStreamId: string | null = null;
+        let detail = null;
+        if (preferredStreamId !== null) {
+          try {
+            detail = await conversationHistoryClient.conversationHistoryStream(preferredStreamId, { limit: 100 }, controller.signal);
+          } catch (failure) {
+            if (failure instanceof ApiCommandError && failure.status === 404) removedStreamId = preferredStreamId;
+            else throw failure;
+          }
+        }
+        if (detail === null) {
+          const fallback = listed.streams[0] ?? null;
+          detail =
+            fallback === null ? null : await conversationHistoryClient.conversationHistoryStream(fallback.historyStreamId, { limit: 100 }, controller.signal);
+        }
         if (epoch === refreshEpoch.current && !controller.signal.aborted) {
-          setStreams(listed.streams);
-          setStreamNextCursor(listed.nextCursor);
-          setSelectedStreamId(selected?.historyStreamId ?? null);
+          const mergedStreams = mergeStreamPages(listed.streams, retainedStreams ?? [], detail?.stream ?? null, removedStreamId);
+          const nextCursor = retainedStreams === null ? listed.nextCursor : retainedNextCursor;
+          const nextSelectedStreamId = detail?.stream.historyStreamId ?? null;
+          streamsRef.current = mergedStreams;
+          streamNextCursorRef.current = nextCursor;
+          selectedStreamIdRef.current = nextSelectedStreamId;
+          setStreams(mergedStreams);
+          setStreamNextCursor(nextCursor);
+          setSelectedStreamId(nextSelectedStreamId);
           setSelectedStream(
             detail === null
               ? null
@@ -97,7 +141,12 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
   );
 
   useEffect(() => {
+    streamsRef.current = null;
+    streamNextCursorRef.current = null;
+    selectedStreamIdRef.current = null;
     setStreams(null);
+    setStreamNextCursor(null);
+    setSelectedStreamId(null);
     setSelectedStream(null);
     void refresh(null);
     return () => refreshController.current?.abort();
@@ -109,7 +158,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     setError(null);
     try {
       await command();
-      await refresh(selectedStreamId);
+      await refresh(selectedStreamIdRef.current);
     } catch (failure) {
       setError(failure);
     } finally {
@@ -121,7 +170,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     setOperation(watched);
     operationController.current?.abort();
     if (historyOperationIsTerminal(watched.state)) {
-      void refresh(selectedStreamId);
+      void refresh(selectedStreamIdRef.current);
       return;
     }
     const controller = new AbortController();
@@ -139,7 +188,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     }).then((result) => {
       if (result.kind !== 'FINAL') return;
       setOperation(result.receipt.operation);
-      void refresh(selectedStreamId);
+      void refresh(selectedStreamIdRef.current);
     });
   };
 
@@ -168,6 +217,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     const controller = new AbortController();
     refreshController.current = controller;
     const epoch = ++refreshEpoch.current;
+    selectedStreamIdRef.current = historyStreamId;
     setSelectedStreamId(historyStreamId);
     setSelectedStream(null);
     setError(null);
@@ -185,29 +235,35 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     }
   };
 
-  const loadMore = async (state: StreamState): Promise<boolean> => {
-    if (state.nextCursor === null) return false;
+  const loadMore = async (state: StreamState, targetIndex: number): Promise<VirtualLoadToIndexResult> => {
+    if (targetIndex < state.ranges.length) return { outcome: 'REACHED' };
+    if (state.nextCursor === null) return { outcome: 'END', lastIndex: state.ranges.length === 0 ? null : state.ranges.length - 1 };
     refreshController.current?.abort();
     const controller = new AbortController();
     refreshController.current = controller;
     const epoch = refreshEpoch.current;
     setBusy(true);
+    let ranges = [...state.ranges];
+    let cursor: string | null = state.nextCursor;
+    const seenCursors = new Set<string>();
     try {
-      const page = await conversationHistoryClient.conversationHistoryStream(
-        state.stream.historyStreamId,
-        { cursor: state.nextCursor, limit: 100 },
-        controller.signal,
-      );
-      if (epoch !== refreshEpoch.current || controller.signal.aborted) return false;
-      setSelectedStream((current) =>
-        current?.stream.historyStreamId === state.stream.historyStreamId
-          ? { ...current, ranges: [...current.ranges, ...page.ranges], nextCursor: page.nextCursor }
-          : current,
-      );
-      return page.ranges.length > 0;
+      while (targetIndex >= ranges.length && cursor !== null) {
+        if (seenCursors.has(cursor)) throw new Error('HISTORY_RANGE_CURSOR_LOOP');
+        seenCursors.add(cursor);
+        const page = await conversationHistoryClient.conversationHistoryStream(state.stream.historyStreamId, { cursor, limit: 100 }, controller.signal);
+        if (epoch !== refreshEpoch.current || controller.signal.aborted) return { outcome: 'CANCELLED' };
+        ranges = [...ranges, ...page.ranges];
+        cursor = page.nextCursor;
+        setSelectedStream((current) =>
+          current?.stream.historyStreamId === state.stream.historyStreamId
+            ? { ...current, stream: page.stream, ranges, nextCursor: cursor, totalRanges: page.totalRanges }
+            : current,
+        );
+      }
+      return targetIndex < ranges.length ? { outcome: 'REACHED' } : { outcome: 'END', lastIndex: ranges.length === 0 ? null : ranges.length - 1 };
     } catch (failure) {
       if (epoch === refreshEpoch.current) setError(failure);
-      return false;
+      throw failure;
     } finally {
       if (epoch === refreshEpoch.current) setBusy(false);
     }
@@ -226,7 +282,11 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
         controller.signal,
       );
       if (epoch !== refreshEpoch.current || controller.signal.aborted) return;
-      setStreams((current) => (current === null ? listed.streams : [...current, ...listed.streams]));
+      const mergedStreams = mergeStreamPages([], streamsRef.current ?? [], null, null);
+      const appendedStreams = mergeStreamPages(mergedStreams, listed.streams, null, null);
+      streamsRef.current = appendedStreams;
+      streamNextCursorRef.current = listed.nextCursor;
+      setStreams(appendedStreams);
       setStreamNextCursor(listed.nextCursor);
     } catch (failure) {
       if (epoch === refreshEpoch.current && !controller.signal.aborted) setError(failure);
@@ -317,7 +377,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
               totalCount={selectedStream.totalRanges}
               ariaLabel={locale === 'zh' ? '历史范围' : 'History ranges'}
               itemKey={(range) => range.historyRangeId}
-              loadToIndex={() => loadMore(selectedStream)}
+              loadToIndex={(targetIndex) => loadMore(selectedStream, targetIndex)}
               renderRow={(range, _index, focus) => (
                 <div {...focus} data-testid={`history-range-${range.nativeRangeKey}`} style={{ height: '100%', overflow: 'hidden' }}>
                   <strong>{t(historyFidelityLabelKey(range.fidelity), locale)}</strong>

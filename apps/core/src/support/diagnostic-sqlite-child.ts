@@ -136,7 +136,7 @@ export function executeDiagnosticSqliteCheck(requestValue: unknown): DiagnosticS
         facts: { resultRows: rows.length, issueCount: issues },
       });
     } else if (request.checkId === 'FOREIGN_KEY_CHECK') {
-      const rows = db.all<Record<string, unknown>>('PRAGMA foreign_key_check');
+      const rows = db.foreignKeyViolationRows(request.maxRows);
       if (rows.length > request.maxRows) throw new Error('DIAGNOSTIC_ROW_LIMIT_EXCEEDED');
       if (rows.length !== 0) {
         status = 'FAIL';

@@ -86,12 +86,14 @@ export function checkPlatformFilesystemContract(context) {
   );
   for (const declaration of [
     'DWORD nt_status_to_windows_error(NTSTATUS status);',
-    'extern std::atomic<uint64_t> windows_temporary_file_nonce;',
     'bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);',
     'bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,',
     'bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,',
   ]) {
     requireText(nativeWindowsInternal, declaration, `Windows cross-translation-unit declaration is absent: ${declaration}`);
+  }
+  if (`${nativeWindowsSecurity}\n${nativeWindowsInternal}\n${nativeWindowsBasic}`.includes('windows_temporary_file_nonce')) {
+    fail('obsolete unpredictable Windows replacement nonce owner remains');
   }
   requireText(nativeWindowsInternal, 'std::vector<BYTE>* administrators);', 'Windows current-user owner declaration is stale');
   for (const abi of [
@@ -134,6 +136,36 @@ export function checkPlatformFilesystemContract(context) {
   }
   requireText(nativeWindowsOwner, 'kNtFileLinkInformation', 'hard-link publication bypasses the NT relative-name owner');
   requireText(nativeWindowsBasic, 'kNtFileRenameInformation', 'atomic replace bypasses the NT relative-name owner');
+  const windowsReplacementOwner = sourceSection(
+    nativeWindowsBasic,
+    'std::wstring windows_replace_temporary_name(',
+    'napi_value windows_create_file_if_missing_or_exact(',
+    fail,
+  );
+  requireText(windowsReplacementOwner, 'L".sapilume-replace.tmp"', 'Windows replacement temporary is not a predictable exact sibling');
+  requireText(
+    windowsReplacementOwner,
+    'if (!recover_windows_replace_temporary(env, parent, temporary, path))',
+    'Windows replacement does not recover its exact sibling temporary before create',
+  );
+  requireText(windowsReplacementOwner, 'if (snapshot.links != 1) {', 'Windows replacement temporary recovery ignores hard-link identity');
+  requireText(
+    windowsReplacementOwner,
+    '!windows_security_context_owns_path(env, stale.get(), path, &user, &system, &administrators,',
+    'Windows replacement temporary recovery ignores its security-context owner',
+  );
+  requireText(
+    windowsReplacementOwner,
+    'if (SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)))',
+    'Windows replacement temporary cleanup result is ignored',
+  );
+  requireCount(
+    windowsReplacementOwner,
+    'open_windows_replace_temporary(env, parent.get(), leaf, path,',
+    2,
+    'Windows replace entrypoint recovery denominator drifted',
+  );
+  requireCount(windowsReplacementOwner, 'SetFileInformationByHandle(', 1, 'Windows replace entrypoints retain private unchecked cleanup paths');
   if ((nativeBinding.match(/"_WIN32_WINNT=0x0A00"/gu) ?? []).length !== 2 || (nativeBinding.match(/"WINVER=0x0A00"/gu) ?? []).length !== 2) {
     fail('both Windows native targets must bind the supported Win10 SDK contract');
   }
@@ -187,6 +219,17 @@ export function checkPlatformFilesystemContract(context) {
     nativeWindowsBasic,
     '!reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID")',
     'Windows no-follow owner does not reject reparse points',
+  );
+  const ownerOnlyRegularFileReopen = sourceSection(
+    nativeWindowsOwner,
+    'napi_value windows_open_owner_only_regular_file(',
+    'napi_value windows_remove_owner_only_regular_file(',
+    fail,
+  );
+  requireText(
+    ownerOnlyRegularFileReopen,
+    'if (require_single_link && snapshot.links != 1) {',
+    'Windows owner-only descriptor reopen ignores its requested hard-link policy',
   );
   requireText(noFollowOwner, 'secureNativeFiles.openRegularFileNoFollow(', 'Core no-follow owner bypasses the native descriptor');
   requireText(nativeTypes, 'readonly changeNs: bigint;', 'native regular-file identity omits change time');

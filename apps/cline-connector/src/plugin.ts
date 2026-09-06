@@ -1,24 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
+import {
+  AgentConnectorCoreClient,
+  CoreClientError,
+  type CredentialReader,
+  defaultConnectorDataDir,
+  defaultCredentialReader,
+  requireConnectorInstallationIdentity,
+  withDesktopCoreAvailability,
+} from '@sapilume/agent-connector-bridge/core-client';
+import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
   AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
-  agentConnectorCapabilityFingerprint,
   type AgentConnectorPreflightResponse,
+  agentConnectorAcceptanceIsSuccessful,
+  agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
 import { CLINE_INSTALLATION_ID_FILENAME, CLINE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/cline-connector-extension-contract';
-import {
-  AgentConnectorCoreClient,
-  CoreClientError,
-  defaultConnectorDataDir,
-  defaultCredentialReader,
-  withDesktopCoreAvailability,
-  type CredentialReader,
-} from '@sapilume/agent-connector-bridge/core-client';
-import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
 const CLINE_CONNECTOR_IDENTITY = {
   agentType: 'cline',
@@ -27,6 +29,7 @@ const CLINE_CONNECTOR_IDENTITY = {
 } as const;
 const MAX_TRACKED_TURNS = 64;
 export const CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES = 64 * 1024;
+export type ClineSessionShutdownOutcome = 'SESSION_ENDED' | 'GAP_RECORDED';
 
 export interface ClinePluginBridgeEnvironment {
   readonly dataDir: string;
@@ -84,11 +87,10 @@ interface TrackedTurn {
   readonly payload: string;
 }
 
-export function defaultClinePluginBridgeEnvironment(): ClinePluginBridgeEnvironment {
-  const home = process.env['HOME'] ?? homedir();
+export function defaultClinePluginBridgeEnvironment(environment: NodeJS.ProcessEnv = process.env): ClinePluginBridgeEnvironment {
   return {
-    dataDir: process.env['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
-    installationIdPath: join(home, '.cline', 'plugins', CLINE_INSTALLATION_ID_FILENAME),
+    dataDir: environment['SAPILUME_DATA_DIR'] ?? defaultConnectorDataDir(),
+    installationIdPath: join(defaultClinePluginDir(environment), CLINE_INSTALLATION_ID_FILENAME),
     bridgeRequestId: randomUUID,
   };
 }
@@ -157,6 +159,7 @@ class ClinePluginBridge {
         nativeSessionId,
         lifecycleSource: 'STARTUP',
       });
+      requireConnectorInstallationIdentity(handshake);
       if (handshake.outcome !== 'CONNECTED') return null;
       const bindingSecret = await secret(handshake, this.environment);
       const decision = await client.preflight(
@@ -189,8 +192,8 @@ class ClinePluginBridge {
           prepared.bindingSecret,
         )
       ).contextText;
-    if (prepared.decision.captureEligible)
-      await prepared.client.event(
+    if (prepared.decision.captureEligible) {
+      const acceptance = await prepared.client.event(
         {
           schemaVersion: 2,
           ...CLINE_CONNECTOR_IDENTITY,
@@ -210,6 +213,10 @@ class ClinePluginBridge {
         },
         prepared.bindingSecret,
       );
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+        gap(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+      }
+    }
     return contextText;
   }
   async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string, occurredAtMs: number): Promise<void> {
@@ -225,7 +232,7 @@ class ClinePluginBridge {
       prepared.bindingSecret,
     );
     if (!decision.captureEligible) return;
-    await prepared.client.event(
+    const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
         ...CLINE_CONNECTOR_IDENTITY,
@@ -245,6 +252,9 @@ class ClinePluginBridge {
       },
       prepared.bindingSecret,
     );
+    if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+      gap(this.environment, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome, acceptance.outcome);
+    }
   }
   recordGap(eventKind: string, error: unknown, defaultCode: string): void {
     gap(this.environment, eventKind, error, defaultCode);
@@ -369,14 +379,17 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
 }
 
 /** The companion public SessionShutdown hook imports this to close the same Core-native session. */
-export async function handleClineSessionShutdown(input: unknown, environment: ClinePluginBridgeEnvironment): Promise<void> {
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return;
+export async function handleClineSessionShutdown(input: unknown, environment: ClinePluginBridgeEnvironment): Promise<ClineSessionShutdownOutcome> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload is not an object'), 'CLINE_SESSION_SHUTDOWN_INVALID');
+    return 'GAP_RECORDED';
+  }
   const record = input as { sessionContext?: { rootSessionId?: unknown }; taskId?: unknown; reason?: unknown };
   const sessionId = record.sessionContext?.rootSessionId;
   const nativeSessionId = typeof sessionId === 'string' && validIdentifier(sessionId) ? sessionId : null;
   if (nativeSessionId === null) {
     gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload has no root session id'), 'CLINE_SESSION_SHUTDOWN_INVALID');
-    return;
+    return 'GAP_RECORDED';
   }
   const reason = typeof record.reason === 'string' && record.reason.length > 0 ? record.reason.slice(0, 256) : 'cline_session_shutdown';
   try {
@@ -388,21 +401,24 @@ export async function handleClineSessionShutdown(input: unknown, environment: Cl
       });
       await client.sessionEnded({ ...CLINE_CONNECTOR_IDENTITY, connectorInstallationId, nativeSessionId, reason });
     });
+    return 'SESSION_ENDED';
   } catch (error) {
     gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_END_FAILED');
+    return 'GAP_RECORDED';
   }
 }
 
 /** Parses a documented hook payload only after applying the same bounded-input rule as the generated hook. */
-export async function handleClineSessionShutdownPayload(raw: string, environment: ClinePluginBridgeEnvironment): Promise<void> {
+export async function handleClineSessionShutdownPayload(raw: string, environment: ClinePluginBridgeEnvironment): Promise<ClineSessionShutdownOutcome> {
   if (Buffer.byteLength(raw, 'utf8') > CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES) {
     gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload exceeds the bridge limit'), 'CLINE_SESSION_SHUTDOWN_PAYLOAD_TOO_LARGE');
-    return;
+    return 'GAP_RECORDED';
   }
   try {
-    await handleClineSessionShutdown(JSON.parse(raw) as unknown, environment);
+    return await handleClineSessionShutdown(JSON.parse(raw) as unknown, environment);
   } catch (error) {
     gap(environment, 'SESSION_ENDED', error, 'CLINE_SESSION_SHUTDOWN_INVALID');
+    return 'GAP_RECORDED';
   }
 }
 

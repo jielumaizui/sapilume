@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
+import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, p1r09Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
 test('history origin wiring requires the exact native and portable origin set', () => {
@@ -30,7 +30,7 @@ test('a Source wiring mutation fails only the Source domain and the aggregate ga
   const mutant = analyzeRepository(mutantFiles);
 
   assert.deepEqual(mutant.performance.contextContract, baseline.performance.contextContract);
-  assert.deepEqual(mutant.performance.p1r07, baseline.performance.p1r07);
+  assert.deepEqual(mutant.performance.p1r07Contract, baseline.performance.p1r07Contract);
   assert.deepEqual(
     Object.entries(mutant.performance.sourceContract)
       .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(baseline.performance.sourceContract[key]))
@@ -564,4 +564,117 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
   const unavailableWrapper = fixture();
   unavailableWrapper['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] += '\n<ModelRoleUnavailableCard />';
   assert.equal(reranker(unavailableWrapper).webAndNoFallback, false);
+});
+
+function satisfyContractShape(value) {
+  if (Array.isArray(value)) return value.map(satisfyContractShape);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, satisfyContractShape(child)]));
+  }
+  return true;
+}
+
+function completedModelFixture() {
+  return {
+    'db/global-migrations/0024_remote_reranker.sql': [
+      "model_role TEXT NOT NULL CHECK (model_role IN ('LLM', 'EMBEDDING', 'RERANKER'));",
+      'rerank_state TEXT NOT NULL;',
+      "SELECT 'UNAVAILABLE_HISTORICAL';",
+      'UPDATE sl_schema_metadata SET schema_version = 24;',
+    ].join('\n'),
+    'apps/core/src/modules/context/reranker-stage.ts': [
+      'exactEligibleDataUseGrant(eligibility);',
+      'this.recheck(input.recheckEligibility);',
+      'this.recheck(input.recheckEligibility);',
+      'canonicalJson({ candidateDigest });',
+    ].join('\n'),
+    'apps/core/src/modules/context/worker/context-worker-protocol.ts': "kind: z.literal('RECHECK');",
+    'apps/core/src/modules/context/worker/context-worker-selection.ts': [
+      'recheckContextCandidateSelection();',
+      'owner.watermark !== request.cognitionWatermark;',
+      'owner.context_watermark !== request.contextWatermark;',
+      'exactCandidateRefsEligible();',
+    ].join('\n'),
+    'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'recheckEligibility: () => worker.recheck();',
+    'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts': [
+      'postOpenAiCompatibleJson();',
+      'MODEL_IDENTITY_DRIFT;',
+      'returnedAliases.some((alias) => !aliases.has(alias));',
+      'right.relevance_score - left.relevance_score;',
+    ].join('\n'),
+    'apps/core/src/modules/context/retrieval-rerank-receipt.ts': 'canonicalJson({ receipt });',
+    'apps/core/src/adapters/loopback-http/user-control-routes.ts': "segment: 'reranker';",
+    'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="RERANKER" />',
+    'apps/control-center/src/i18n/messages.ts': 'settingsRerankerGrantRequired',
+    'apps/control-center/src/app/retrieval-degradation.ts': 'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
+    'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts': [
+      'FROM uc_credential_cleanup_operations',
+      'modelProfileCredentialService(row.model_role)',
+      "owner_kind IN ('MODEL_PROFILE', 'AGENT_BINDING')",
+    ].join('\n'),
+  };
+}
+
+function modelContractFailures(files, maximumMigrationVersion = 32) {
+  const analysis = analyzeRepository(p1r09Fixture());
+  analysis.migrations.active = Array.from({ length: maximumMigrationVersion }, (_, index) => ({
+    family: 'global-migrations',
+    path: `db/global-migrations/${String(index + 1).padStart(4, '0')}_fixture.sql`,
+    version: index + 1,
+  }));
+
+  const analyzedContract = analyzeSourceContract(files, () => true);
+  for (const key of [
+    'scopeV2Contract',
+    'representationContract',
+    'officeWorker',
+    'directoryContract',
+    'historyContract',
+    'exportContract',
+    'modelRoleContract',
+    'modelDataUseContract',
+    'embeddingVectorContract',
+    'hybridRetrievalContract',
+    'rerankerContract',
+  ]) {
+    analysis.performance.sourceContract[key] = satisfyContractShape(analysis.performance.sourceContract[key]);
+  }
+  analysis.performance.sourceContract.embeddingVectorContract.terminalCredentialOwnership =
+    analyzedContract.embeddingVectorContract.terminalCredentialOwnership;
+  analysis.performance.sourceContract.rerankerContract = analyzedContract.rerankerContract;
+  return validateAnalysis(analysis);
+}
+
+test('aggregate validator consumes every reranker and terminal credential ownership bit at its migration phase', () => {
+  assert.deepEqual(modelContractFailures(completedModelFixture()), []);
+
+  const noRerankerMigration = completedModelFixture();
+  noRerankerMigration['db/global-migrations/0024_remote_reranker.sql'] = noRerankerMigration['db/global-migrations/0024_remote_reranker.sql'].replace(
+    'schema_version = 24',
+    'schema_version = 23',
+  );
+  assert.deepEqual(modelContractFailures(noRerankerMigration), ['reranker: 0024 migration contract regressed']);
+  assert.deepEqual(modelContractFailures(noRerankerMigration, 23), []);
+
+  const noSecondFence = completedModelFixture();
+  noSecondFence['apps/core/src/modules/context/reranker-stage.ts'] = noSecondFence['apps/core/src/modules/context/reranker-stage.ts'].replace(
+    'this.recheck(input.recheckEligibility);\n',
+    '',
+  );
+  assert.deepEqual(modelContractFailures(noSecondFence), ['reranker: exact grant or final eligibility fence regressed']);
+
+  const noCanonicalReceipt = completedModelFixture();
+  noCanonicalReceipt['apps/core/src/modules/context/retrieval-rerank-receipt.ts'] = 'JSON.stringify({ receipt });';
+  assert.deepEqual(modelContractFailures(noCanonicalReceipt), ['reranker: opaque remote response or canonical receipt contract regressed']);
+
+  const fallbackWrapper = completedModelFixture();
+  fallbackWrapper['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] += '\n<ModelRoleUnavailableCard />';
+  assert.deepEqual(modelContractFailures(fallbackWrapper), ['reranker: Web composition or no-fallback contract regressed']);
+
+  const noTerminalCredentialQuery = completedModelFixture();
+  noTerminalCredentialQuery['apps/core/src/adapters/sqlite/retained-uninstall-repository.ts'] = noTerminalCredentialQuery[
+    'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts'
+  ].replace('FROM uc_credential_cleanup_operations', 'FROM omitted_cleanup_owner');
+  assert.deepEqual(modelContractFailures(noTerminalCredentialQuery), ['installation: retained uninstall terminal credential cleanup ownership regressed']);
+  assert.deepEqual(modelContractFailures(noTerminalCredentialQuery, 29), []);
 });

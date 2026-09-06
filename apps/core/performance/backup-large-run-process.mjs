@@ -1,16 +1,17 @@
 import { rmSync, statSync } from 'node:fs';
-import { openDatabase, productionDatabasePlatformPolicy } from '../dist/composition/database-platform-policy.js';
 import { restorableDatabaseLogicalIssue } from '../dist/adapters/sqlite/backup-restore-support.js';
 import { runMigrations } from '../dist/adapters/sqlite/migrations.js';
-import { config } from '../dist/config.js';
-import { FakePlatformAdapter } from '../dist/platform/platform-adapter.js';
 import { BackupProgressTracker } from '../dist/composition/backup-progress.js';
 import { createBackup, reconcileStagedRestore, sealStagedDatabase, stageRestoredDatabase } from '../dist/composition/backup-restore.js';
 import { coreRuntimePlatformPolicyFor } from '../dist/composition/core-runtime-platform-policy.js';
+import { openDatabase, productionDatabasePlatformPolicy } from '../dist/composition/database-platform-policy.js';
 import { defaultMigrationsDir } from '../dist/composition/paths.js';
 import { startCore } from '../dist/composition/root.js';
+import { config } from '../dist/config.js';
+import { FakePlatformAdapter } from '../dist/platform/platform-adapter.js';
 import { cleanupAndRethrow, runAllCleanups } from '../dist/support/resource-cleanup.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { observeResponsiveOperation } from './backup-responsive-observation.mjs';
 
 const [dataDir, databasePath, archivePath, installationId, portText] = process.argv.slice(2);
 const controlCenterPort = Number(portText);
@@ -23,46 +24,6 @@ if (
   controlCenterPort < 1
 ) {
   throw new Error('backup performance process requires exact paths, installation identity and port');
-}
-
-async function observe(tracker, operation, run) {
-  const peakRssStart = process.resourceUsage().maxRSS * 1024;
-  let workerRssPeak = 0;
-  const started = performance.now();
-  const maxProgressIntervalByPhase = {};
-  const lagSamples = [];
-  const progressTimes = [];
-  let expectedTick = started + 10;
-  tracker.begin(operation);
-  progressTimes.push(performance.now());
-  const timer = setInterval(() => {
-    const now = performance.now();
-    lagSamples.push(Math.max(0, now - expectedTick));
-    expectedTick = now + 10;
-    const state = tracker.status();
-    const phase = state.state === 'RUNNING' ? state.phase : state.state;
-    const interval = now - progressTimes.at(-1);
-    maxProgressIntervalByPhase[phase] = Math.max(maxProgressIntervalByPhase[phase] ?? 0, interval);
-    progressTimes.push(now);
-    void tracker.status();
-  }, 10);
-  try {
-    await run((residentBytes) => {
-      workerRssPeak = Math.max(workerRssPeak, residentBytes);
-    });
-  } finally {
-    clearInterval(timer);
-    tracker.end();
-  }
-  const ended = performance.now();
-  return {
-    elapsedMs: ended - started,
-    rssDeltaBytes: Math.max(0, process.resourceUsage().maxRSS * 1024 - peakRssStart) + workerRssPeak,
-    maxProgressIntervalByPhase,
-    lagSamples,
-    progressFirstMs: progressTimes[0] - started,
-    progressIntervalsMs: progressTimes.slice(1).map((time, index) => time - progressTimes[index]),
-  };
 }
 
 const notDetectedProbe = {
@@ -113,7 +74,7 @@ let result;
 let primaryFailure;
 let failed = false;
 try {
-  const backup = await observe(tracker, 'CREATE', (observeWorker) =>
+  const backup = await observeResponsiveOperation(tracker, 'CREATE', (observeWorker) =>
     createBackup(
       dependencies,
       database,
@@ -123,7 +84,7 @@ try {
     ),
   );
   const archiveBytes = statSync(archivePath).size;
-  const restore = await observe(tracker, 'RESTORE', async () => {
+  const restore = await observeResponsiveOperation(tracker, 'RESTORE', async () => {
     const staged = await stageRestoredDatabase(dependencies, archivePath, (progress) => tracker.update(progress));
     stagingPath = staged.stagingPath;
     reconcileStagedRestore({ staged, currentDb: database, installationId, controlCenterPort });

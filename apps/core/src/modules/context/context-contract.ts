@@ -1,5 +1,5 @@
-import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
+import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 
@@ -8,7 +8,6 @@ export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
 export const CONTEXT_PACK_RECEIPT_RETENTION_DAYS_DEFAULT = 30;
-export const CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX = 100;
 
 export const CONTEXT_HARD_TIMEOUT_MS_KEY = 'context.hard_timeout_ms';
 export const CONTEXT_OUTPUT_BUDGET_CHARS_KEY = 'context.output_budget_chars';
@@ -305,6 +304,9 @@ export interface ContextPackExplanation {
   readonly truncated: boolean;
   readonly retrievalTrace: RetrievalTrace;
   readonly evidenceAnswer: EvidenceAnswer | { readonly kind: 'UNAVAILABLE_HISTORICAL' };
+  /** Optional single-cognition projection; decisions remains the complete
+   * frozen pack evidence set required to validate pack-level answers. */
+  readonly selectedDecision: ContextExplanationDecision | null;
   readonly decisions: readonly ContextExplanationDecision[];
 }
 

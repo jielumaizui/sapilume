@@ -21,6 +21,7 @@ import {
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
 import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
 import { lifecycleArtifactEntry, lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
 import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
@@ -92,6 +93,16 @@ export class InstallationLifecycleRetainedUninstall {
       let operation = this.operation(current);
       if (operation.phasePayload.operationArtifact === null) current = this.bindArtifact(current, baton, expectedDefinition);
       operation = this.operation(current);
+      if (operation.phasePayload.phase === 'FINALIZING') {
+        removeLifecycleOperationArtifact({
+          descriptor: operation.phasePayload.operationArtifact!,
+          operationId: operation.operationId,
+          kind: 'UNINSTALL',
+          operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+        });
+        this.finalize(current, baton, operation);
+        return;
+      }
       const frozen = this.readFrozenSource(current, operation);
       const pair = frozen.installationState.activePair;
 
@@ -129,7 +140,17 @@ export class InstallationLifecycleRetainedUninstall {
         await this.dependencies.externalEffects.remove(frozen.externalEffects, {
           installationId: current.launcherControl.installationId,
         });
-        if (frozen.externalAssets !== null) removeExternalAssets(frozen.externalAssets, this.layout);
+        if (frozen.externalAssets !== null) {
+          current = runArtifactDeletionWithProgress({
+            store: this.store,
+            current,
+            baton,
+            kind: 'UNINSTALL',
+            objectRef: frozen.externalAssets.root,
+            inventorySha256: frozen.externalAssets.inventoryDigest,
+            remove: (progress) => removeExternalAssets(frozen.externalAssets!, this.layout, progress),
+          });
+        }
         current = this.advance(current, baton, 'EFFECTS_CLEANED', (value) => ({
           ...value,
           coordinatorPayload: {
@@ -169,7 +190,15 @@ export class InstallationLifecycleRetainedUninstall {
         });
         const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
         if (executable.length !== 1 || executable[0]!.before === null) throw invalid('executable deletion denominator is invalid');
-        removeLifecycleExecutable(pair, executable[0]!.before, this.layout);
+        current = runArtifactDeletionWithProgress({
+          store: this.store,
+          current,
+          baton,
+          kind: 'UNINSTALL',
+          objectRef: pair.executableRoot,
+          inventoryBytes: executable[0]!.before,
+          remove: (progress) => removeLifecycleExecutable(pair, executable[0]!.before!, this.layout, progress),
+        });
         const retainedAction = actions.find(
           ({ ownerKind, actionKind, objectRef }) => ownerKind === 'DATA' && actionKind === 'REPLACE' && objectRef === join(pair.dataDir, 'sapilume.db'),
         );

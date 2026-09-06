@@ -1,11 +1,10 @@
-import type { CognitionTargetSpanRef, CurrentCognitionRevision } from './cognition-contract.js';
 import type {
-  CognitionContextEvidenceRef,
   CognitionContextEvidencePort,
+  CognitionContextEvidenceRef,
   CognitionContextHeadRecord,
   CognitionContextRepository,
 } from './cognition-context-read-port.js';
-import { readExactEvidenceSpans } from '../source-evidence/read-exact-evidence-spans.js';
+import type { CognitionTargetSpanRef, CurrentCognitionRevision } from './cognition-contract.js';
 
 /** Current-head judgment plus dynamic BASIS readability; no suspension/cache truth. */
 export class CognitionContextReadFacade {
@@ -33,7 +32,11 @@ export class CognitionContextReadFacade {
 
   private resolveRefs(spanIds: readonly string[]): ReadonlyMap<string, CognitionTargetSpanRef> {
     if (spanIds.length === 0) return new Map();
-    const spans = readExactEvidenceSpans(this.dependencies.sourceEvidence, 'CONTEXT_ELIGIBILITY', [...new Set(spanIds)]);
+    const spans = this.dependencies.sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      purpose: 'CONTEXT_ELIGIBILITY',
+      evidenceSpanIds: [...new Set(spanIds)],
+    }).spans;
     return new Map(
       spans
         .filter((span) => span.eligibleForContext)

@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
+  assertNonSymlinkDirectory,
+  createUtf8RegularFileIfMissingOrExact,
+  ensureNonSymlinkDirectory,
+  readUtf8RegularFileNoFollow,
+  removeUtf8RegularFileIfExact,
+  replaceUtf8RegularFileIfExact,
+  replaceUtf8RegularFileNoFollow,
+} from '@sapilume/agent-connector-bridge/safe-files';
+import {
   CLAUDE_CODE_HOOK_EVENTS,
+  type ClaudeCodeHookExpectation,
   claudeCodeExpectedHook,
   claudeCodeHookDefinitionDigest,
   isClaudeCodeSapilumeHookEntry,
   withoutClaudeCodeSapilumeHookCommand,
-  type ClaudeCodeHookExpectation,
 } from './claude-code-hook-definition.js';
-import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-installation-identity.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
-import {
-  assertNonSymlinkDirectory,
-  ensureNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
-  removeUtf8RegularFileIfExact,
-  replaceUtf8RegularFileNoFollow,
-} from '@sapilume/agent-connector-bridge/safe-files';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-installation-identity.js';
 
 const SETTINGS_FILENAME = 'settings.json';
 
@@ -26,6 +28,13 @@ export class ClaudeCodeHookInstallFailed extends Error {
   constructor(detail: string) {
     super(`Sapilume Claude Code Hook installation failed: ${detail}`);
   }
+}
+
+export type ClaudeCodeHookOwnership = 'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT';
+
+export interface ClaudeCodeSettingsFiles {
+  read(path: string, maxBytes: number): string | null;
+  replace(path: string, expectedContent: string | null, content: string): void;
 }
 
 function readOptionalRegularFile(path: string, maxBytes: number): string | null {
@@ -50,10 +59,18 @@ function parseSettings(content: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-function readSettings(path: string): Record<string, unknown> {
-  const content = readOptionalRegularFile(path, 4 * 1024 * 1024);
-  return content === null ? {} : parseSettings(content);
-}
+const nativeClaudeCodeSettingsFiles: ClaudeCodeSettingsFiles = {
+  read: readOptionalRegularFile,
+  replace(path, expectedContent, content) {
+    if (expectedContent === null) {
+      if (!createUtf8RegularFileIfMissingOrExact(path, content)) {
+        throw new ClaudeCodeHookInstallFailed('Claude Code settings changed before conditional publication');
+      }
+      return;
+    }
+    replaceUtf8RegularFileIfExact(path, expectedContent, content);
+  },
+};
 
 function updatedSettings(
   current: Record<string, unknown>,
@@ -118,6 +135,7 @@ export class ClaudeCodeHookInstaller {
   constructor(
     private readonly claudeDir: string,
     private readonly expectation: ClaudeCodeHookExpectation,
+    private readonly settingsFiles: ClaudeCodeSettingsFiles = nativeClaudeCodeSettingsFiles,
   ) {}
 
   hookDefinition(): Readonly<{ path: string; definitionDigest: string }> {
@@ -140,8 +158,9 @@ export class ClaudeCodeHookInstaller {
   async applyHooks(): Promise<void> {
     ensureNonSymlinkDirectory(this.claudeDir);
     const settingsPath = this.hookDefinition().path;
-    const next = updatedSettings(readSettings(settingsPath), this.expectation, true);
-    replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(next.settings, null, 2)}\n`);
+    const content = this.settingsFiles.read(settingsPath, 4 * 1024 * 1024);
+    const next = updatedSettings(content === null ? {} : parseSettings(content), this.expectation, true);
+    this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next.settings, null, 2)}\n`);
     const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
     if (!observed.configured || observed.definitionDigest !== this.hookDefinition().definitionDigest || observed.error !== null) {
       throw new ClaudeCodeHookInstallFailed(observed.error ?? 'the written Hook entries could not be verified');
@@ -158,10 +177,12 @@ export class ClaudeCodeHookInstaller {
     replaceUtf8RegularFileNoFollow(definition.path, definition.content);
   }
 
-  async queryHooks(): Promise<boolean> {
+  async queryHooks(): Promise<ClaudeCodeHookOwnership> {
     const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
     if (observed.error !== null) throw new ClaudeCodeHookInstallFailed(observed.error);
-    return observed.configured && observed.definitionDigest === this.hookDefinition().definitionDigest;
+    const ownership = observed.ownership ?? (observed.configured ? 'EXACT' : 'ABSENT');
+    if (ownership === 'EXACT' && observed.definitionDigest !== this.hookDefinition().definitionDigest) return 'PARTIAL_CONFLICT';
+    return ownership;
   }
 
   queryInstallationIdentity(installationId: string): boolean {
@@ -176,10 +197,10 @@ export class ClaudeCodeHookInstaller {
   removeHooks(): void {
     if (!hasClaudeDirectory(this.claudeDir)) return;
     const settingsPath = this.hookDefinition().path;
-    const content = readOptionalRegularFile(settingsPath, 4 * 1024 * 1024);
+    const content = this.settingsFiles.read(settingsPath, 4 * 1024 * 1024);
     if (content === null) return;
     const next = updatedSettings(parseSettings(content), this.expectation, false);
-    if (next.changed) replaceUtf8RegularFileNoFollow(settingsPath, `${JSON.stringify(next.settings, null, 2)}\n`);
+    if (next.changed) this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next.settings, null, 2)}\n`);
   }
 
   removeInstallationIdentity(installationId: string): void {

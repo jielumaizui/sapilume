@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openClawTurnsFromJsonl } from './openclaw-conversation-history-reader.js';
 
 function line(value: unknown): string {
   return JSON.stringify(value);
+}
+
+function liveControl(): { readonly signal: AbortSignal; readonly deadlineAtMs: number } {
+  return { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER };
 }
 
 describe('OpenClaw public JSONL history reader', () => {
@@ -37,8 +41,25 @@ describe('OpenClaw public JSONL history reader', () => {
         type: 'message',
         message: { role: 'assistant', content: 'unlinked' },
       }),
+      line({
+        id: 'marker-duplicate',
+        parentId: 'assistant-a',
+        type: 'custom',
+        customType: 'openclaw:bootstrap-context:full',
+        data: { runId: 'run-a', sessionId: 'transcript-a' },
+      }),
+      line({ id: 'cycle-a', parentId: 'cycle-b', type: 'event' }),
+      line({ id: 'cycle-b', parentId: 'cycle-a', type: 'event' }),
+      line({ id: 'cycle-assistant', parentId: 'cycle-a', type: 'message', message: { role: 'assistant', content: 'private cycle' } }),
+      line({
+        id: 'marker-cycle',
+        parentId: 'cycle-assistant',
+        type: 'custom',
+        customType: 'openclaw:bootstrap-context:full',
+        data: { runId: 'run-cycle', sessionId: 'transcript-a' },
+      }),
     ].join('\n');
-    expect(openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw)).toEqual([
+    expect(openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw, liveControl())).toEqual([
       expect.objectContaining({ turnId: 'run-a:user', nativeTurnId: 'run-a', role: 'USER', text: 'same text' }),
       expect.objectContaining({
         turnId: 'run-a:assistant',
@@ -80,6 +101,83 @@ describe('OpenClaw public JSONL history reader', () => {
         data: { runId: 'no-lineage', sessionId: 'transcript-a' },
       }),
     ].join('\n');
-    expect(openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw)).toEqual([]);
+    expect(openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw, liveControl())).toEqual([]);
+  });
+
+  it('memoizes a near-limit shared parent chain and preserves marker order', { timeout: 10_000 }, () => {
+    const records: unknown[] = [{ id: 'user', type: 'message', message: { role: 'user', content: 'shared user' } }];
+    let parentId = 'user';
+    for (let ordinal = 0; ordinal < 39_899; ordinal += 1) {
+      const id = `chain-${ordinal}`;
+      records.push({ id, parentId, type: 'event' });
+      parentId = id;
+    }
+    records.push({ id: 'assistant', parentId, type: 'message', message: { role: 'assistant', content: 'shared assistant' } });
+    for (let ordinal = 0; ordinal < 90; ordinal += 1) {
+      records.push({
+        id: `marker-${ordinal}`,
+        parentId: 'assistant',
+        type: 'custom',
+        customType: 'openclaw:bootstrap-context:full',
+        data: { runId: `run-${ordinal}`, sessionId: 'transcript-a' },
+      });
+    }
+
+    const turns = openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', records.map(line).join('\n'), liveControl());
+
+    expect(records).toHaveLength(39_991);
+    expect(turns).toHaveLength(180);
+    expect(turns[0]).toMatchObject({ turnId: 'run-0:user', text: 'shared user' });
+    expect(turns.at(-1)).toMatchObject({ turnId: 'run-89:assistant', text: 'shared assistant' });
+  });
+
+  it('checks cancellation during bounded record batches', () => {
+    const controller = new AbortController();
+    let clockReads = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+      clockReads += 1;
+      if (clockReads === 1) controller.abort();
+      return 0;
+    });
+    const raw = Array.from({ length: 300 }, (_value, ordinal) => line({ id: `record-${ordinal}`, type: 'event' })).join('\n');
+    try {
+      expect(() => openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw, { signal: controller.signal, deadlineAtMs: 1 })).toThrow(
+        'OPENCLAW_HISTORY_CANCELLED',
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('checks the deadline at an unresolved parent-chain step', () => {
+    const controller = new AbortController();
+    let clockReads = 0;
+    let expireAfterReturn = false;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+      clockReads += 1;
+      if (clockReads === 3) {
+        expireAfterReturn = true;
+        return 0;
+      }
+      return expireAfterReturn ? 2 : 0;
+    });
+    const raw = [
+      line({ id: 'user', type: 'message', message: { role: 'user', content: 'user' } }),
+      line({ id: 'assistant', parentId: 'user', type: 'message', message: { role: 'assistant', content: 'assistant' } }),
+      line({
+        id: 'marker',
+        parentId: 'assistant',
+        type: 'custom',
+        customType: 'openclaw:bootstrap-context:full',
+        data: { runId: 'run', sessionId: 'transcript-a' },
+      }),
+    ].join('\n');
+    try {
+      expect(() => openClawTurnsFromJsonl('agent:main:channel', 'transcript-a', raw, { signal: controller.signal, deadlineAtMs: 1 })).toThrow(
+        'OPENCLAW_HISTORY_DEADLINE',
+      );
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

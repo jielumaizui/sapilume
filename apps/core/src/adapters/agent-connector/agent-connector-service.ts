@@ -12,15 +12,15 @@ import type {
   AgentConnectorSessionEndedResponse,
   AgentConnectorStatusResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import type { SqliteDatabase } from '../sqlite/database.js';
+import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
+import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
-import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
-import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
+import type { SqliteDatabase } from '../sqlite/database.js';
 import { AgentConnectorBinding } from './agent-connector-binding.js';
 import { AgentConnectorContextExchange } from './agent-connector-context-exchange.js';
 import { AgentConnectorIngress } from './agent-connector-ingress.js';
@@ -57,6 +57,7 @@ export class AgentConnectorService implements AgentConnectorPort {
       };
       readonly database: SqliteDatabase;
       readonly integrationDigest: () => string | null;
+      readonly expectedInstallationId?: (() => string | null) | undefined;
       readonly purgeClosedTurnRuntimeState: (agentRegistrationId?: string) => void;
       readonly status: () => AgentConnectorStatusResponse;
     },
@@ -71,6 +72,7 @@ export class AgentConnectorService implements AgentConnectorPort {
       observeHistorySession: dependencies.observeHistorySession,
       database: dependencies.database,
       observedIntegrationDigest: dependencies.integrationDigest,
+      expectedInstallationId: dependencies.expectedInstallationId,
       purgeClosedTurnRuntimeState: dependencies.purgeClosedTurnRuntimeState,
     });
     this.ingress = new AgentConnectorIngress({

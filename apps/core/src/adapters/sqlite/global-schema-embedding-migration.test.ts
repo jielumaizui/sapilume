@@ -66,7 +66,7 @@ describe('migration 0016 Embedding ownership transition', () => {
       embeddingScope,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
     expect(database.get(`SELECT limits_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-llm'`)).toEqual({
       limits_json: '{"kind":"LLM","inputBudgetTokens":4096,"outputBudgetTokens":1024,"timeoutMs":30000}',
     });

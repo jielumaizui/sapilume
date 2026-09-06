@@ -6,6 +6,11 @@ export interface VirtualItemFocusProps {
   readonly 'data-virtual-index': number;
 }
 
+export type VirtualLoadToIndexResult =
+  | { readonly outcome: 'REACHED' }
+  | { readonly outcome: 'END'; readonly lastIndex: number | null }
+  | { readonly outcome: 'CANCELLED' };
+
 export function virtualNavigationIndex(key: string, current: number, itemCount: number, pageSize: number): number | null {
   if (itemCount === 0) return null;
   const last = itemCount - 1;
@@ -47,11 +52,13 @@ export function VirtualWindow<T>({
   renderRow: (item: T, index: number, focus: VirtualItemFocusProps) => ReactNode;
   ariaLabel?: string;
   totalCount?: number;
-  loadToIndex?: (index: number) => Promise<boolean>;
+  loadToIndex?: (index: number) => Promise<VirtualLoadToIndexResult>;
 }) {
   const [scrollTop, setScrollTop] = useState(0);
   const [focusedIndex, setFocusedIndex] = useState(0);
-  const [pending, setPending] = useState<{ index: number; focus: boolean } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
+  const loadPending = useRef(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const focusRequested = useRef(false);
   const id = useId();
@@ -69,13 +76,37 @@ export function VirtualWindow<T>({
       if (viewport === null) return;
       const top = index * rowHeight;
       const bottom = top + rowHeight;
-      if (top < viewport.scrollTop) viewport.scrollTop = top;
+      let nextScrollTop = viewport.scrollTop;
+      if (top < viewport.scrollTop) nextScrollTop = top;
       else if (bottom > viewport.scrollTop + viewportHeight) {
-        viewport.scrollTop = bottom - viewportHeight;
+        nextScrollTop = bottom - viewportHeight;
+      }
+      if (nextScrollTop !== viewport.scrollTop) {
+        viewport.scrollTop = nextScrollTop;
+        setScrollTop(nextScrollTop);
       }
     },
     [rowHeight, viewportHeight],
   );
+  const requestLoad = (index: number, focus: boolean): void => {
+    if (loadToIndex === undefined || loadPending.current) return;
+    loadPending.current = true;
+    setLoading(true);
+    if (focus) setPendingFocusIndex(index);
+    void loadToIndex(index)
+      .then((result) => {
+        if (!focus) return;
+        if (result.outcome === 'END') setPendingFocusIndex(result.lastIndex);
+        else if (result.outcome === 'CANCELLED') setPendingFocusIndex(null);
+      })
+      .catch(() => {
+        if (focus) setPendingFocusIndex(null);
+      })
+      .finally(() => {
+        loadPending.current = false;
+        setLoading(false);
+      });
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const next = virtualNavigationIndex(event.key, focusedIndex, totalCount, Math.max(1, Math.floor(viewportHeight / rowHeight)));
     if (next === null) return;
@@ -84,11 +115,7 @@ export function VirtualWindow<T>({
       focusIndex(next);
       return;
     }
-    if (loadToIndex === undefined || pending !== null) return;
-    setPending({ index: next, focus: true });
-    void loadToIndex(next).then((loaded) => {
-      if (!loaded) setPending(null);
-    });
+    requestLoad(next, true);
   };
   useEffect(() => {
     if (items.length === 0) return;
@@ -108,26 +135,23 @@ export function VirtualWindow<T>({
     });
   }, [focusedIndex, items.length, window.end, window.start]);
   useEffect(() => {
-    if (pending === null || pending.index >= items.length) return;
-    if (pending.focus) focusIndex(pending.index);
-    setPending(null);
-  }, [focusIndex, items.length, pending]);
+    if (pendingFocusIndex === null || pendingFocusIndex >= items.length) return;
+    focusIndex(pendingFocusIndex);
+    setPendingFocusIndex(null);
+  }, [focusIndex, items.length, pendingFocusIndex]);
   return (
     <div
       ref={viewportRef}
       role="list"
       aria-label={ariaLabel}
-      aria-busy={pending !== null}
+      aria-busy={loading}
       style={{ overflow: 'auto', maxHeight: viewportHeight }}
       onScroll={(event) => {
         const nextScrollTop = event.currentTarget.scrollTop;
         setScrollTop(nextScrollTop);
         const nearLoadedEnd = nextScrollTop + viewportHeight >= Math.max(0, items.length * rowHeight - overscan * rowHeight);
-        if (!nearLoadedEnd || items.length >= totalCount || loadToIndex === undefined || pending !== null) return;
-        setPending({ index: items.length, focus: false });
-        void loadToIndex(items.length).then((loaded) => {
-          if (!loaded) setPending(null);
-        });
+        if (!nearLoadedEnd || items.length >= totalCount) return;
+        requestLoad(items.length, false);
       }}
       onKeyDown={onKeyDown}
     >

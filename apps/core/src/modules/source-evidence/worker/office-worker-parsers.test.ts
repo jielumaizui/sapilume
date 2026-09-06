@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildDocx, buildPdf, buildPdfWithoutTextLayer, buildPptx, buildXlsx, withExternalRelationship } from '../../../test-support/office-import-fixture.js';
-import { OfficeParseInvalid, OfficeParseNoTextLayer, parseOfficeBlocks } from './office-worker-parsers.js';
+import { OFFICE_ZIP_MAX_DECOMPRESSED_BYTES } from './office-worker-protocol.js';
+import {
+  extractPdfLoadingTask,
+  OfficeParseInvalid,
+  OfficeParseNoTextLayer,
+  OfficeZipEntryChunkAccumulator,
+  parseOfficeBlocks,
+  type OfficePdfLoadingTask,
+} from './office-worker-parsers.js';
 
 describe('office worker parsers', () => {
   it('extracts one canonical block per non-empty DOCX paragraph with paragraph locators', async () => {
@@ -54,6 +62,8 @@ describe('office worker parsers', () => {
     const bytes = Buffer.from(
       '<!doctype html><html><head><title>Skipped title</title><style>p{color:red}</style></head>' +
         '<body><h1>Heading</h1><div><p>First <b>bold</b> block</p><p>Second block</p></div>' +
+        '<p>Hello<script>fetch("https://nested.evil.example")</script><span>ok<template>hidden template</template></span>' +
+        '<style>hidden style</style><noscript>hidden fallback</noscript></p>' +
         '<script>fetch("https://evil.example")</script>loose inline</body></html>',
       'utf8',
     );
@@ -62,6 +72,7 @@ describe('office worker parsers', () => {
       { text: 'Heading', locator: { format: 'html', elementPath: 'html/body/h1[1]' } },
       { text: 'First bold block', locator: { format: 'html', elementPath: 'html/body/div[1]/p[1]' } },
       { text: 'Second block', locator: { format: 'html', elementPath: 'html/body/div[1]/p[2]' } },
+      { text: 'Hellook', locator: { format: 'html', elementPath: 'html/body/p[1]' } },
       { text: 'loose inline', locator: { format: 'html', elementPath: 'html/body' } },
     ]);
   });
@@ -92,6 +103,63 @@ describe('office worker parsers', () => {
 
   it('rejects a PDF without a text layer as UNSUPPORTED instead of importing emptiness', async () => {
     await expect(parseOfficeBlocks('pdf', buildPdfWithoutTextLayer())).rejects.toBeInstanceOf(OfficeParseNoTextLayer);
+  });
+
+  it('settles the PDF loading task exactly once on load, page, cleanup and success paths', async () => {
+    const page = { getTextContent: async () => ({ items: [{ str: 'body', hasEOL: true, transform: [1, 0, 0, 1, 0, 1] }] }) };
+
+    const loadDestroy = vi.fn(async () => {});
+    await expect(extractPdfLoadingTask({ promise: Promise.reject(new Error('PDF_LOAD_FAILED')), destroy: loadDestroy })).rejects.toBeInstanceOf(
+      OfficeParseInvalid,
+    );
+    expect(loadDestroy).toHaveBeenCalledTimes(1);
+
+    const pageFailure = new Error('PDF_PAGE_2_FAILED');
+    const pageDestroy = vi.fn(async () => {});
+    const pageTask: OfficePdfLoadingTask = {
+      promise: Promise.resolve({
+        numPages: 2,
+        getPage: async (pageNumber) => {
+          if (pageNumber === 2) throw pageFailure;
+          return page;
+        },
+      }),
+      destroy: pageDestroy,
+    };
+    await expect(extractPdfLoadingTask(pageTask)).rejects.toBe(pageFailure);
+    expect(pageDestroy).toHaveBeenCalledTimes(1);
+
+    const cleanupFailure = new Error('PDF_DESTROY_FAILED');
+    const dualTask: OfficePdfLoadingTask = {
+      promise: Promise.resolve({ numPages: 1, getPage: async () => Promise.reject(pageFailure) }),
+      destroy: vi.fn(async () => Promise.reject(cleanupFailure)),
+    };
+    let dualFailure: unknown;
+    try {
+      await extractPdfLoadingTask(dualTask);
+    } catch (error) {
+      dualFailure = error;
+    }
+    expect(dualFailure).toBeInstanceOf(AggregateError);
+    expect((dualFailure as AggregateError).errors).toEqual([pageFailure, cleanupFailure]);
+    expect(dualTask.destroy).toHaveBeenCalledTimes(1);
+
+    const cleanupOnlyTask: OfficePdfLoadingTask = {
+      promise: Promise.resolve({ numPages: 1, getPage: async () => page }),
+      destroy: vi.fn(async () => Promise.reject(cleanupFailure)),
+    };
+    await expect(extractPdfLoadingTask(cleanupOnlyTask)).rejects.toBe(cleanupFailure);
+    expect(cleanupOnlyTask.destroy).toHaveBeenCalledTimes(1);
+
+    const successTask: OfficePdfLoadingTask = {
+      promise: Promise.resolve({ numPages: 1, getPage: async () => page }),
+      destroy: vi.fn(async () => {}),
+    };
+    await expect(extractPdfLoadingTask(successTask)).resolves.toEqual({
+      blocks: [{ text: 'body', locator: { format: 'pdf', page: 1 } }],
+      warnings: [],
+    });
+    expect(successTask.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('rejects bytes that are not a readable OOXML zip', async () => {
@@ -148,6 +216,22 @@ describe('office worker parsers', () => {
     // Fails closed as a typed INVALID (jszip refuses the mismatch first; the
     // parser's own declared-vs-actual check is the second line of defense).
     await expect(parseOfficeBlocks('docx', forged)).rejects.toBeInstanceOf(OfficeParseInvalid);
+  });
+
+  it('enforces the real ZIP budget before retaining an over-limit chunk across entries', () => {
+    const exact = new OfficeZipEntryChunkAccumulator(OFFICE_ZIP_MAX_DECOMPRESSED_BYTES - 1);
+    exact.push(Uint8Array.of(0x61));
+    expect(exact.finish('exact.xml', 1)).toMatchObject({
+      bytes: Buffer.from('a'),
+      totalBytes: OFFICE_ZIP_MAX_DECOMPRESSED_BYTES,
+    });
+
+    const previousEntry = new OfficeZipEntryChunkAccumulator(OFFICE_ZIP_MAX_DECOMPRESSED_BYTES - 2);
+    previousEntry.push(Uint8Array.of(0x61));
+    const first = previousEntry.finish('first.xml', 1);
+    const nextEntry = new OfficeZipEntryChunkAccumulator(first.totalBytes);
+    expect(() => nextEntry.push(Uint8Array.of(0x62, 0x63))).toThrow('real decompressed size budget');
+    expect(nextEntry.finish('second.xml', 0)).toEqual({ bytes: Buffer.alloc(0), totalBytes: first.totalBytes });
   });
 
   it('never fetches external OOXML relationships and records one warning', async () => {

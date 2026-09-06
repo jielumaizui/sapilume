@@ -1,19 +1,19 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { DirectoryBindingPreviewResponse, DirectoryBindingView, DirectoryEntryView } from '@sapilume/core/control-center/directory-bindings-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { ApiCommandError } from '../../api/transport';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
+import { ApiCommandError } from '../../api/transport';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
-import { VirtualWindow } from '../../components/VirtualWindow';
+import { type VirtualItemFocusProps, type VirtualLoadToIndexResult, VirtualWindow } from '../../components/VirtualWindow';
+import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
-import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { observeDurableOperation } from '../durable-operation-observation';
-import { SCAN_OBSERVATION_ENTRY_LIMIT, scanReceiptIsTerminal, shouldCloseRetireDialog, shouldReloadEntries } from './directory-sync-model';
 import styles from './directory-sync.module.css';
+import { SCAN_OBSERVATION_ENTRY_LIMIT, scanReceiptIsTerminal, shouldCloseRetireDialog, shouldReloadEntries } from './directory-sync-model';
 
 const OUTCOME_LABEL = {
   UNCHANGED: 'directoryOutcomeUnchanged',
@@ -24,6 +24,16 @@ const OUTCOME_LABEL = {
   TERMINAL_UNSUPPORTED: 'directoryOutcomeUnsupported',
   BLOCKING_GAP: 'directoryOutcomeGap',
 } as const;
+
+export function DirectoryEntryRow({ entry, locale, focus }: { entry: DirectoryEntryView; locale: Locale; focus: VirtualItemFocusProps }) {
+  const outcome = entry.lastOutcome === null ? t('directoryOutcomePending', locale) : t(OUTCOME_LABEL[entry.lastOutcome], locale);
+  return (
+    <div {...focus} className={styles.entryRow} title={entry.relativePath} aria-label={`${entry.relativePath} · ${outcome}`}>
+      <span className={styles.entryPath}>{entry.relativePath}</span>
+      <span className={styles.entryOutcome}>{outcome}</span>
+    </div>
+  );
+}
 
 function bindingTone(binding: DirectoryBindingView): 'healthy' | 'attention' | 'neutral' {
   if (binding.state === 'ACTIVE') {
@@ -113,6 +123,7 @@ export function RetireConfirmDialog({
 export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   const { refresh, replaceDataUses, session } = useSession();
   const [bindings, setBindings] = useState<readonly DirectoryBindingView[] | null>(null);
+  const [bindingsCursor, setBindingsCursor] = useState<string | null>(null);
   const [listError, setListError] = useState<unknown | null>(null);
   const [path, setPath] = useState('');
   const [preview, setPreview] = useState<DirectoryBindingPreviewResponse | null>(null);
@@ -137,13 +148,30 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
 
   const loadBindings = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await directoryBindingsClient.directoryBindings(signal);
+      const response = await directoryBindingsClient.directoryBindings({}, signal);
       setBindings(response.bindings);
+      setBindingsCursor(response.nextCursor);
       setListError(null);
     } catch (failure) {
       if (!signal?.aborted) setListError(failure);
     }
   }, []);
+
+  const loadMoreBindings = async () => {
+    if (bindingsCursor === null) return;
+    const cursor = bindingsCursor;
+    setBusy('bindings-more');
+    try {
+      const response = await directoryBindingsClient.directoryBindings({ cursor });
+      setBindings((current) => [...(current ?? []), ...response.bindings]);
+      setBindingsCursor(response.nextCursor);
+      setListError(null);
+    } catch (failure) {
+      setListError(failure);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -280,7 +308,7 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   const loadEntries = async (bindingId: string, cursor: string | null) => {
     try {
       const detail = await directoryBindingsClient.directoryBinding(bindingId, cursor === null ? {} : { cursor });
-      setEntries((current) => (cursor === null ? detail.entries : [...current, ...detail.entries]));
+      setEntries((current) => (cursor === null || detail.cursorState === 'STALE_RESTARTED' ? detail.entries : [...current, ...detail.entries]));
       setEntriesCursor(detail.nextCursor);
       setEntriesTotal(detail.totalEntries);
       setEntriesError(null);
@@ -306,22 +334,30 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     await loadEntries(bindingId, null);
   };
 
-  const loadEntriesToIndex = async (targetIndex: number): Promise<boolean> => {
-    if (expandedId === null) return false;
+  const loadEntriesToIndex = async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
+    if (expandedId === null) return { outcome: 'CANCELLED' };
+    const bindingId = expandedId;
     let cursor = entriesCursor;
     let current = entries;
     const seen = new Set<string>();
-    while (targetIndex >= current.length && cursor !== null) {
-      if (seen.has(cursor)) return false;
-      seen.add(cursor);
-      const detail = await directoryBindingsClient.directoryBinding(expandedId, { cursor });
-      current = [...current, ...detail.entries];
-      cursor = detail.nextCursor;
+    try {
+      while (targetIndex >= current.length && cursor !== null) {
+        if (seen.has(cursor)) throw new Error('DIRECTORY_ENTRY_CURSOR_LOOP');
+        seen.add(cursor);
+        const detail = await directoryBindingsClient.directoryBinding(bindingId, { cursor });
+        if (expandedIdRef.current !== bindingId) return { outcome: 'CANCELLED' };
+        current = detail.cursorState === 'STALE_RESTARTED' ? detail.entries : [...current, ...detail.entries];
+        if (detail.cursorState === 'STALE_RESTARTED') seen.clear();
+        cursor = detail.nextCursor;
+      }
+      setEntries(current);
+      setEntriesCursor(cursor);
+      if (current.length > 0) setEntriesTotal((total) => Math.max(total, current.length));
+      return targetIndex < current.length ? { outcome: 'REACHED' } : { outcome: 'END', lastIndex: current.length === 0 ? null : current.length - 1 };
+    } catch (failure) {
+      if (expandedIdRef.current === bindingId) setEntriesError(failure);
+      throw failure;
     }
-    setEntries(current);
-    setEntriesCursor(cursor);
-    if (current.length > 0) setEntriesTotal((total) => Math.max(total, current.length));
-    return targetIndex < current.length;
   };
 
   return (
@@ -377,68 +413,68 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
       {bindings === null ? null : bindings.length === 0 ? (
         <p className={styles.muted}>{t('directoryEmpty', locale)}</p>
       ) : (
-        <ul className={styles.bindingList}>
-          {bindings.map((binding) => (
-            <li key={binding.bindingId} data-testid="directory-binding-row">
-              <div className={styles.bindingHead}>
-                <strong>{binding.rootPath}</strong>
-                <StatusBadge tone={bindingTone(binding)}>{bindingStateLabel(binding, locale)}</StatusBadge>
-              </div>
-              <p className={styles.muted} data-testid="directory-scan-summary">
-                {scanSummary(binding, locale)}
-              </p>
-              <div className={styles.bindingActions}>
-                <button type="button" disabled={busy !== null || binding.state !== 'ACTIVE'} onClick={() => void runScan(binding.bindingId)}>
-                  {busy === `scan:${binding.bindingId}` ? t('directoryScanRequesting', locale) : t('directoryScanNow', locale)}
-                </button>
-                <button type="button" disabled={busy !== null} onClick={() => void toggleEntries(binding.bindingId)}>
-                  {expandedId === binding.bindingId ? t('directoryHideEntries', locale) : t('directoryShowEntries', locale)}
-                </button>
-                {binding.state !== 'RETIRED' ? (
-                  <button type="button" disabled={busy !== null} onClick={() => void runRetirePreview(binding.bindingId)}>
-                    {t('directoryRetire', locale)}
-                  </button>
-                ) : null}
-              </div>
-              {retireTarget?.bindingId === binding.bindingId ? (
-                <RetireConfirmDialog
-                  locale={locale}
-                  titleId={retireDialogTitleId}
-                  drainSourceCount={retireTarget.drainSourceCount}
-                  busy={busy !== null}
-                  onConfirm={() => void runRetireConfirm()}
-                  onCancel={() => setRetireTarget(null)}
-                />
-              ) : null}
-              {expandedId === binding.bindingId ? (
-                <div className={styles.entries}>
-                  {entriesError !== null ? <p role="alert">{commandErrorText(entriesError, locale)}</p> : null}
-                  {entries.length === 0 && entriesCursor === null ? (
-                    <p className={styles.muted}>{t('directoryEntriesEmpty', locale)}</p>
-                  ) : (
-                    <VirtualWindow
-                      items={entries}
-                      rowHeight={44}
-                      viewportHeight={320}
-                      ariaLabel={t('directoryEntriesLabel', locale)}
-                      totalCount={entriesTotal}
-                      loadToIndex={loadEntriesToIndex}
-                      itemKey={(entry) => entry.relativePath}
-                      renderRow={(entry, _index, focus) => (
-                        <div {...focus} className={styles.entryRow}>
-                          <span className={styles.entryPath}>{entry.relativePath}</span>
-                          <span className={styles.entryOutcome}>
-                            {entry.lastOutcome === null ? t('directoryOutcomePending', locale) : t(OUTCOME_LABEL[entry.lastOutcome], locale)}
-                          </span>
-                        </div>
-                      )}
-                    />
-                  )}
+        <>
+          <ul className={styles.bindingList}>
+            {bindings.map((binding) => (
+              <li key={binding.bindingId} data-testid="directory-binding-row">
+                <div className={styles.bindingHead}>
+                  <strong>{binding.rootPath}</strong>
+                  <StatusBadge tone={bindingTone(binding)}>{bindingStateLabel(binding, locale)}</StatusBadge>
                 </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+                <p className={styles.muted} data-testid="directory-scan-summary">
+                  {scanSummary(binding, locale)}
+                </p>
+                <div className={styles.bindingActions}>
+                  <button type="button" disabled={busy !== null || binding.state !== 'ACTIVE'} onClick={() => void runScan(binding.bindingId)}>
+                    {busy === `scan:${binding.bindingId}` ? t('directoryScanRequesting', locale) : t('directoryScanNow', locale)}
+                  </button>
+                  <button type="button" disabled={busy !== null} onClick={() => void toggleEntries(binding.bindingId)}>
+                    {expandedId === binding.bindingId ? t('directoryHideEntries', locale) : t('directoryShowEntries', locale)}
+                  </button>
+                  {binding.state !== 'RETIRED' ? (
+                    <button type="button" disabled={busy !== null} onClick={() => void runRetirePreview(binding.bindingId)}>
+                      {t('directoryRetire', locale)}
+                    </button>
+                  ) : null}
+                </div>
+                {retireTarget?.bindingId === binding.bindingId ? (
+                  <RetireConfirmDialog
+                    locale={locale}
+                    titleId={retireDialogTitleId}
+                    drainSourceCount={retireTarget.drainSourceCount}
+                    busy={busy !== null}
+                    onConfirm={() => void runRetireConfirm()}
+                    onCancel={() => setRetireTarget(null)}
+                  />
+                ) : null}
+                {expandedId === binding.bindingId ? (
+                  <div className={styles.entries}>
+                    {entriesError !== null ? <p role="alert">{commandErrorText(entriesError, locale)}</p> : null}
+                    {entries.length === 0 && entriesCursor === null ? (
+                      <p className={styles.muted}>{t('directoryEntriesEmpty', locale)}</p>
+                    ) : (
+                      <VirtualWindow
+                        items={entries}
+                        rowHeight={44}
+                        viewportHeight={320}
+                        ariaLabel={t('directoryEntriesLabel', locale)}
+                        totalCount={entriesTotal}
+                        loadToIndex={loadEntriesToIndex}
+                        itemKey={(entry) => entry.relativePath}
+                        renderRow={(entry, _index, focus) => <DirectoryEntryRow entry={entry} locale={locale} focus={focus} />}
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {bindingsCursor === null ? null : (
+            <button type="button" disabled={busy !== null} onClick={() => void loadMoreBindings()}>
+              {busy === 'bindings-more' ? t('directoryBindingsLoadingMore', locale) : t('directoryBindingsLoadMore', locale)}
+            </button>
+          )}
+        </>
       )}
     </section>
   );

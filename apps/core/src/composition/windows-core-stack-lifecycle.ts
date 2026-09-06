@@ -117,6 +117,7 @@ async function drainWindowsDatabaseCheckpoint(
 export function createWindowsCoreStackLifecycle(input: {
   readonly durableWorkRunner: DurableWorkRunner;
   readonly portableArchive: PortableArchiveExportCoordinator;
+  readonly humanReadableExport: { stop(): Promise<void> };
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
   readonly database: WindowsSqliteCheckpointPort;
@@ -124,6 +125,7 @@ export function createWindowsCoreStackLifecycle(input: {
   const writers: RetirableOwner[] = [
     { settled: false, retire: () => input.durableWorkRunner.stop() },
     { settled: false, retire: () => input.portableArchive.stop() },
+    { settled: false, retire: () => input.humanReadableExport.stop() },
   ];
   const children: ChildOwner[] = [
     { kind: 'CONTEXT', processesSettled: false, artifactsClean: false, retire: () => input.context.close() },

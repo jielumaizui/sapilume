@@ -12,7 +12,7 @@ import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
-import { SourceIngestion, type ImportManualFileCommand } from './source-ingestion.js';
+import { type ImportManualFileCommand, SourceIngestion } from './source-ingestion.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -206,6 +206,10 @@ describe('global SourceIngestion composition', () => {
       },
       {
         input: command({ importRequestId: 'name-bytes', fileName: `${'界'.repeat(170)}.md` }),
+        code: 'SOURCE_FILE_IMPORT_INVALID',
+      },
+      {
+        input: command({ importRequestId: 'name-characters', fileName: `${'a'.repeat(510)}.md` }),
         code: 'SOURCE_FILE_IMPORT_INVALID',
       },
     ];

@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { WindowsCredentialManager } from '@sapilume/agent-connector-bridge/windows-desktop';
 import { WindowsCoreService } from '@sapilume/agent-connector-bridge/windows-core-service';
+import { WindowsCredentialManager } from '@sapilume/agent-connector-bridge/windows-desktop';
+import { describe, expect, it, vi } from 'vitest';
 import { createDefaultPlatformAdapter } from './default-platform.js';
-import { WindowsPlatformAdapter } from './windows-platform.js';
+import { WindowsPlatformAdapter, WindowsSecureCredentialStore } from './windows-platform.js';
 
 describe('Windows platform adapter', () => {
   it('is selected as the default Windows platform owner', () => {
@@ -13,6 +13,10 @@ describe('Windows platform adapter', () => {
     const credentialTargets: string[] = [];
     const credentials = new WindowsCredentialManager(
       {
+        inspectWindowsCredential: (target) => {
+          credentialTargets.push(`inspect:${target}`);
+          return true;
+        },
         readWindowsCredential: (target) => {
           credentialTargets.push(`read:${target}`);
           return 'secret';
@@ -54,8 +58,39 @@ describe('Windows platform adapter', () => {
     expect(platform.createCoreLauncher(layout)).toBeInstanceOf(WindowsCoreService);
 
     await platform.credentials.create('service', 'account', 'secret');
+    await expect(platform.credentials.inspect('service', 'account')).resolves.toEqual({ presence: 'PRESENT', accessPolicy: 'CURRENT' });
     await expect(platform.credentials.read('service', 'account')).resolves.toBe('secret');
     await platform.credentials.delete('service', 'account');
-    expect(credentialTargets).toEqual(['create:Sapilume/service/account', 'read:Sapilume/service/account', 'delete:Sapilume/service/account']);
+    expect(credentialTargets).toEqual([
+      'create:Sapilume/service/account',
+      'inspect:Sapilume/service/account',
+      'read:Sapilume/service/account',
+      'delete:Sapilume/service/account',
+    ]);
+  });
+
+  it('inspects present and absent credential metadata without calling the secret reader', async () => {
+    const sentinel = 'must-never-cross-the-lifecycle-inspection-seam';
+    const readWindowsCredential = vi.fn(() => sentinel);
+    const credentials = new WindowsSecureCredentialStore(
+      new WindowsCredentialManager(
+        {
+          readWindowsCredential,
+          inspectWindowsCredential: (target) => target.endsWith('/present'),
+          createWindowsCredential: () => undefined,
+          deleteWindowsCredential: () => undefined,
+        },
+        'win32',
+      ),
+    );
+
+    const observations = await Promise.all([credentials.inspect('service', 'absent'), credentials.inspect('service', 'present')]);
+
+    expect(observations).toEqual([
+      { presence: 'ABSENT', accessPolicy: 'CURRENT' },
+      { presence: 'PRESENT', accessPolicy: 'CURRENT' },
+    ]);
+    expect(readWindowsCredential).not.toHaveBeenCalled();
+    expect(JSON.stringify(observations)).not.toContain(sentinel);
   });
 });

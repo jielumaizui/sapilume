@@ -766,7 +766,7 @@ napi_value windows_delete_office_sandbox_profile(napi_env env, napi_callback_inf
   const HRESULT deleted = DeleteAppContainerProfile(wide.c_str());
   if (!office_profile_delete_succeeded(deleted)) {
     FreeSid(sid);
-    throw_error(env, kOfficeSandboxUnavailable,
+    throw_error(env, kOfficeSandboxCleanupFailed,
                 "AppContainer profile deletion failed (HRESULT " + std::to_string(static_cast<long>(deleted)) + ")");
     return nullptr;
   }

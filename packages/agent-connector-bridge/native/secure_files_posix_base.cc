@@ -142,6 +142,38 @@ bool lock_regular_file(napi_env env, int fd, const std::string& path) {
   return true;
 }
 
+napi_value lock_regular_file_no_follow(napi_env env, napi_callback_info info) {
+  napi_value args[2];
+  size_t count = 2;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string expected_content;
+  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &expected_content))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
+    return nullptr;
+  }
+  if (!lock_regular_file(env, file.get(), path))
+    return nullptr;
+  std::string actual;
+  FileSnapshot snapshot{};
+  if (!read_open_file(env, file.get(), path, static_cast<uint32_t>(expected_content.size()), &actual, &snapshot))
+    return nullptr;
+  if (actual != expected_content) {
+    throw_error(env, "CONNECTOR_PATH_CONTENT_MISMATCH", "CONNECTOR_PATH_CONTENT_MISMATCH: " + path);
+    return nullptr;
+  }
+  napi_value result;
+  napi_create_int32(env, file.release(), &result);
+  return result;
+}
+
 napi_value assert_directory(napi_env env, napi_callback_info info) {
   napi_value args[1];
   size_t count = 1;
@@ -355,6 +387,72 @@ napi_value replace_file(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   if (!regular_or_missing_at(env, parent.get(), leaf, path)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (renameat(parent.get(), temporary.c_str(), parent.get(), leaf.c_str()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+napi_value replace_file_if_exact(napi_env env, napi_callback_info info) {
+  napi_value args[3];
+  size_t count = 3;
+  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+  std::string path;
+  std::string expected_content;
+  std::string content;
+  if (count != 3 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &expected_content) ||
+      !content_argument(env, args[2], &content))
+    return nullptr;
+  FileDescriptor parent;
+  std::string leaf;
+  if (!open_parent(env, path, &parent, &leaf))
+    return nullptr;
+  FileDescriptor expected(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (expected.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_CHANGED", path);
+    return nullptr;
+  }
+  if (!lock_regular_file(env, expected.get(), path))
+    return nullptr;
+  std::string actual;
+  FileSnapshot expected_snapshot{};
+  if (!read_open_file(env, expected.get(), path, static_cast<uint32_t>(expected_content.size()), &actual,
+                      &expected_snapshot))
+    return nullptr;
+  if (actual != expected_content) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
+    return nullptr;
+  }
+  const std::string temporary = "." + leaf + ".sapilume-" + std::to_string(getpid()) + "-" +
+                                std::to_string(temporary_file_nonce.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
+  FileDescriptor file(
+      openat(parent.get(), temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+  if (file.get() < 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    return nullptr;
+  }
+  if (!append_open_file(env, file.get(), path, content)) {
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  if (fsync(file.get()) != 0) {
+    throw_errno(env, "CONNECTOR_PATH_WRITE_FAILED", path);
+    remove_temporary_file(parent.get(), temporary);
+    return nullptr;
+  }
+  struct stat current{};
+  if (fstatat(parent.get(), leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+      static_cast<uint64_t>(current.st_dev) != expected_snapshot.dev ||
+      static_cast<uint64_t>(current.st_ino) != expected_snapshot.ino ||
+      static_cast<uint64_t>(current.st_size) != expected_snapshot.size) {
+    throw_error(env, "CONNECTOR_PATH_CHANGED", "CONNECTOR_PATH_CHANGED: " + path);
     remove_temporary_file(parent.get(), temporary);
     return nullptr;
   }

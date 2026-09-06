@@ -69,9 +69,9 @@ export function writeSapkgTestPackage(input: {
   const migrationPlan = input.manifest?.migrationPlan ?? {
     schema: 'SAPKG_MIGRATION_PLAN_V1' as const,
     family: 'sapilume-global-v1',
-    inputMin: 31,
-    inputMax: 31,
-    output: 31,
+    inputMin: 32,
+    inputMax: 32,
+    output: 32,
     steps: [],
   };
   const inputFiles = [
@@ -102,7 +102,7 @@ export function writeSapkgTestPackage(input: {
     policyEpoch: 1,
     lifecycleStoreSchema: { min: 2, max: 3 },
     stableLauncherContract: { min: 1, max: 1 },
-    databaseSchema: { family: 'sapilume-global-v1', inputMin: 31, inputMax: 31, output: 31 },
+    databaseSchema: { family: 'sapilume-global-v1', inputMin: 32, inputMax: 32, output: 32 },
     migrationPlan,
     contentLayoutVersion: 1,
     connectorVersion: 14,

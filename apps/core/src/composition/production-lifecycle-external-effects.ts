@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
 import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
@@ -10,14 +11,15 @@ import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin
 import { HermesPluginInstaller } from '../adapters/hermes/hermes-plugin-installer.js';
 import type { OpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
 import { defaultOpenClawPluginRoot } from '../adapters/openclaw/openclaw-paths.js';
-import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { createOpenClawPlatformComposition } from '../adapters/openclaw/openclaw-platform-composition.js';
+import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { InstallLayout } from './install-layout.js';
 import {
   type LifecycleExternalEffect,
+  type LifecycleExternalEffectCleanupState,
   type LifecycleExternalEffectContext,
   type LifecycleExternalEffectNativeOwner,
   LifecycleExternalEffectRegistry,
@@ -29,7 +31,7 @@ const digest = (value: unknown): string => `sha256:${createHash('sha256').update
 interface EffectDefinition {
   readonly effect: LifecycleExternalEffect;
   readonly apply: () => void | Promise<void>;
-  readonly query: () => boolean | Promise<boolean>;
+  readonly query: () => boolean | LifecycleExternalEffectCleanupState | Promise<boolean | LifecycleExternalEffectCleanupState>;
   readonly remove: () => void | Promise<void>;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
@@ -39,6 +41,8 @@ function owner(
   define: (context: LifecycleExternalEffectContext) => EffectDefinition,
   supportsRetiredCleanup = false,
 ): LifecycleExternalEffectNativeOwner {
+  const cleanupState = (observed: boolean | LifecycleExternalEffectCleanupState): LifecycleExternalEffectCleanupState =>
+    typeof observed === 'boolean' ? (observed ? 'EXACT' : 'ABSENT') : observed;
   const exact = (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): EffectDefinition => {
     const definition = define(context);
     if (expected.kind !== kind || expected.objectRef !== definition.effect.objectRef || expected.definitionDigest !== definition.effect.definitionDigest) {
@@ -55,7 +59,12 @@ function owner(
     query: async (objectRef: string, context: LifecycleExternalEffectContext) => {
       const definition = define(context);
       if (objectRef !== definition.effect.objectRef) throw invalid(`${kind} object ref differs`);
-      return (await definition.query()) ? definition.effect : null;
+      return cleanupState(await definition.query()) === 'EXACT' ? definition.effect : null;
+    },
+    queryCleanupState: async (objectRef: string, context: LifecycleExternalEffectContext) => {
+      const definition = define(context);
+      if (objectRef !== definition.effect.objectRef) throw invalid(`${kind} object ref differs`);
+      return cleanupState(await definition.query());
     },
     remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
       await exact(expected, context).remove();
@@ -134,7 +143,7 @@ export function createProductionLifecycleExternalEffects(input: {
     new ClinePluginInstaller(join(input.layout.clineHome, 'plugins'), {
       bridgePluginPath: asset('cline-connector/plugin.js'),
       dataDir: effectDataDir(context),
-      installationIdPath: join(input.layout.clineHome, 'plugins', 'sapilume-installation-id'),
+      installationIdPath: join(input.layout.clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME),
       installationId: legacy ? clineInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
     });
   const openClaw = (context: LifecycleExternalEffectContext) =>

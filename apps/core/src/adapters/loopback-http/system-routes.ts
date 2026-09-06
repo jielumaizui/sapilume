@@ -1,6 +1,17 @@
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
+  BackupArchiveIncompatible,
+  BackupArchiveInvalid,
+  BackupAuthenticationFailed,
+  BackupKeyInvalid,
+  BackupKeyMissing,
+  BackupResourceLimitExceeded,
+} from '../../composition/backup-archive.js';
+import { BackupOperationInProgress, BackupPathInvalid, BackupSecurityReconciliationFailed, RestoreSwitchFailed } from '../../composition/backup-restore.js';
+import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
+import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
+import {
   BackupCreateCommandSchema,
   BackupCreateResponseSchema,
   BackupOperationProgressSchema,
@@ -11,17 +22,6 @@ import {
   NeedsAttentionPageSchema,
 } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
-import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
-import {
-  BackupArchiveIncompatible,
-  BackupArchiveInvalid,
-  BackupAuthenticationFailed,
-  BackupKeyInvalid,
-  BackupKeyMissing,
-  BackupResourceLimitExceeded,
-} from '../../composition/backup-archive.js';
-import { BackupOperationInProgress, BackupPathInvalid, BackupSecurityReconciliationFailed, RestoreSwitchFailed } from '../../composition/backup-restore.js';
-import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
 
 function backupErrorResponse(reply: FastifyReply, error: unknown, sendError: SendError): FastifyReply | undefined {
   if (error instanceof BackupPathInvalid || error instanceof BackupArchiveInvalid) {
@@ -41,11 +41,11 @@ function backupErrorResponse(reply: FastifyReply, error: unknown, sendError: Sen
 
 type SystemRouteContext = VerticalRouteContext<
   'activityLog' | 'backupRestore' | 'needsAttention' | 'sessionBootstrap' | 'sessions' | 'transaction',
-  'canonicalAddress' | 'webSessionToken' | 'sessionPayload' | 'requireWebSession' | 'runRestoreExclusive'
+  'canonicalAddress' | 'webSessionToken' | 'sessionPayload' | 'requireWebSession' | 'requestSignal' | 'runRestoreExclusive'
 >;
 
 export function registerSystemRoutes(context: SystemRouteContext): void {
-  const { app, options, canonicalAddress, webSessionToken, sessionPayload, requireWebSession, runRestoreExclusive, sendError } = context;
+  const { app, options, canonicalAddress, webSessionToken, sessionPayload, requireWebSession, requestSignal, runRestoreExclusive, sendError } = context;
 
   app.post('/api/v1/session/open-ticket', async (request, reply) => {
     const header = request.headers['x-sapilume-bootstrap'];
@@ -115,7 +115,7 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
     const parsed = BackupCreateCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'BACKUP_COMMAND_INVALID');
     try {
-      const result = await options.backupRestore.create(parsed.data);
+      const result = await options.backupRestore.create({ ...parsed.data, signal: requestSignal(request) });
       return BackupCreateResponseSchema.parse(result);
     } catch (error) {
       const mapped = backupErrorResponse(reply, error, sendError);
@@ -136,7 +136,9 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
       return sendError(reply, 401, 'WEB_SESSION_INVALID');
     }
     try {
-      const result = await options.backupRestore.restore(parsed.data, (operation) => runRestoreExclusive(request.id, operation));
+      const result = await options.backupRestore.restore({ ...parsed.data, signal: requestSignal(request) }, (operation) =>
+        runRestoreExclusive(request.id, operation),
+      );
       const issued = options.sessions.issue();
       return BackupRestoreResponseSchema.parse({
         ...result,

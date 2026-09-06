@@ -9,13 +9,20 @@ import { legacyAgentBindingCredentialAccount, legacyBootstrapCredentialAccount }
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
 import { defaultMigrationsDir } from './paths.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { censusLegacyCredentials, inventoryLegacyCredentialRefs } from './legacy-credential-census.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'legacy credential census fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 
 async function fixture() {
@@ -23,18 +30,22 @@ async function fixture() {
   roots.push(root);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const database = openDatabase(join(root, 'sapilume.db'), 5_000);
-  runMigrations(database, defaultMigrationsDir);
-  const installationId = randomUUID();
-  database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43123, 1)', installationId);
-  const account = legacyBootstrapCredentialAccount(root);
-  const refs = [
-    { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
-    { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
-  ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
-  writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs }), { mode: 0o600 });
-  const credentials = new InMemorySecureCredentialStore();
-  await Promise.all(refs.map(({ service, account: value }) => credentials.create(service, value, 'b'.repeat(32))));
-  return { root, database, credentials, installationId, refs };
+  try {
+    runMigrations(database, defaultMigrationsDir);
+    const installationId = randomUUID();
+    database.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43123, 1)', installationId);
+    const account = legacyBootstrapCredentialAccount(root);
+    const refs = [
+      { service: CONNECTOR_BOOTSTRAP_SERVICE, account },
+      { service: CONTROL_CENTER_BOOTSTRAP_SERVICE, account },
+    ].sort((left, right) => Buffer.compare(Buffer.from(left.service), Buffer.from(right.service)));
+    writeFileSync(join(root, 'installation.identity.json'), JSON.stringify({ schemaVersion: 1, installationId, credentialAccounts: refs }), { mode: 0o600 });
+    const credentials = new InMemorySecureCredentialStore();
+    await Promise.all(refs.map(({ service, account: value }) => credentials.create(service, value, 'b'.repeat(32))));
+    return { root, database, credentials, installationId, refs };
+  } catch (error) {
+    cleanupAndRethrow(error, 'legacy credential census initialization and cleanup failed', [() => database.close()]);
+  }
 }
 
 describe('legacy credential census', () => {

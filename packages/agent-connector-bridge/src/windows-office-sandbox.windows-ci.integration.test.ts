@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { secureNativeFiles, type WindowsOfficeSandboxProcessPin } from './secure-native-files.js';
+import { secureNativeFiles, WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED, type WindowsOfficeSandboxProcessPin } from './secure-native-files.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 const launcherPath = fileURLToPath(new URL('../build/Release/windows_office_sandbox_launcher.exe', import.meta.url));
@@ -786,7 +786,9 @@ worker.once('message', (message) => process.send?.(
       writeFileSync(marker, 'materialize');
       await probeLpacPackageAccess(name, workspace, marker, marker);
       fixture.child = await holdProfileStorage(name);
-      expect(() => secureNativeFiles.deleteWindowsOfficeSandboxProfile(name, workspace)).toThrow(/HRESULT/u);
+      expect(() => secureNativeFiles.deleteWindowsOfficeSandboxProfile(name, workspace)).toThrow(
+        expect.objectContaining({ code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED, message: expect.stringMatching(/HRESULT/u) }),
+      );
     });
   });
 });

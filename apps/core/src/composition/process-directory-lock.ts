@@ -37,11 +37,15 @@ export interface ProcessDirectoryLock {
 export interface ProcessDirectoryLockPolicy {
   readonly lockDirectoryName: string;
   readonly publicationGraceMs?: number;
+  readonly arbitrationPath?: ((canonicalParent: string) => string) | undefined;
   inProgress(dataDir: string, ownerPid: number | null): Error;
   invalid(path: string, detail: string, cause?: unknown): Error;
 }
 
 export interface ProcessDirectoryLockDurability {
+  createFileIfMissingOrExact(path: string, content: string): boolean;
+  /** Acquires a non-blocking exclusive OS lock held until closeSync(descriptor). */
+  lockRegularFile(path: string, expectedContent: string): number;
   syncDirectory(path: string): void;
   syncRegularFile(path: string): void;
   /** Windows-only native process identity (UTC creation time, 'O' format); the POSIX branch keeps its own /bin/ps owner. */
@@ -209,6 +213,7 @@ function buildLease(
   ownedParentStat: Stats,
   owner: LockOwner,
   ownedStat: Stats,
+  arbitrationDescriptor: number,
   policy: ProcessDirectoryLockPolicy,
   durability: ProcessDirectoryLockDurability,
 ): ProcessDirectoryLock {
@@ -247,8 +252,11 @@ function buildLease(
         throw policy.invalid(releasing, 'lock identity changed while releasing');
       }
       released = true;
-      removeExactLockDirectory(releasing);
-      durability.syncDirectory(releaseParent);
+      runAllCleanups('process lock could not be released cleanly', [
+        () => removeExactLockDirectory(releasing),
+        () => durability.syncDirectory(releaseParent),
+        () => closeSync(arbitrationDescriptor),
+      ]);
     },
   };
 }
@@ -271,29 +279,69 @@ export function acquireProcessDirectoryLock(
   }
   const parent = realpathSync.native(requestedDataDir);
   const lockDir = join(parent, policy.lockDirectoryName);
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const published = publishCandidate(parent, lockDir, randomUUID(), policy, durability);
-    if (published !== null) return buildLease(parent, parentStat, published.owner, published.stat, policy, durability);
-
-    const observedStat = directoryStat(lockDir, policy);
-    if (observedStat === null) continue;
-    const observedOwner = parseOwner(join(lockDir, 'owner.json'), policy);
-    if (ownerIsAlive(observedOwner, durability)) throw policy.inProgress(parent, observedOwner.pid);
-
-    const stale = `${lockDir}.stale-${observedOwner.token}`;
-    try {
-      renameSync(lockDir, stale);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw policy.invalid(lockDir, 'stale lock could not be isolated', error);
+  const arbitrationPath = policy.arbitrationPath?.(parent) ?? `${lockDir}.arbitration`;
+  const arbitrationContract = 'SAPILUME_PROCESS_DIRECTORY_LOCK_ARBITRATION_V1\n';
+  let arbitrationDescriptor: number | null = null;
+  try {
+    let arbitrationFailure: unknown = null;
+    for (let attempt = 0; attempt < 3 && arbitrationDescriptor === null; attempt += 1) {
+      try {
+        arbitrationDescriptor = durability.lockRegularFile(arbitrationPath, arbitrationContract);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'CONNECTOR_PATH_BUSY') throw policy.inProgress(parent, null);
+        arbitrationFailure = error;
+        let absent = false;
+        try {
+          lstatSync(arbitrationPath);
+        } catch (statError) {
+          if ((statError as NodeJS.ErrnoException).code === 'ENOENT') absent = true;
+          else throw policy.invalid(arbitrationPath, 'lock arbitration file could not be inspected', statError);
+        }
+        if (!absent) throw policy.invalid(arbitrationPath, 'lock arbitration file could not be acquired', error);
+        try {
+          if (durability.createFileIfMissingOrExact(arbitrationPath, arbitrationContract)) {
+            durability.syncRegularFile(arbitrationPath);
+            durability.syncDirectory(parent);
+          }
+        } catch (creationFailure) {
+          arbitrationFailure = creationFailure;
+        }
+      }
     }
-    const moved = directoryStat(stale, policy);
-    const movedOwner = parseOwner(join(stale, 'owner.json'), policy);
-    if (moved === null || !sameIdentity(moved, observedStat) || movedOwner.token !== observedOwner.token) {
-      throw policy.invalid(stale, 'stale-lock arbitration moved a different owner');
+    if (arbitrationDescriptor === null) {
+      throw policy.invalid(arbitrationPath, 'lock arbitration file could not be acquired', arbitrationFailure);
     }
-    removeExactLockDirectory(stale);
-    durability.syncDirectory(parent);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const published = publishCandidate(parent, lockDir, randomUUID(), policy, durability);
+      if (published !== null) {
+        const leaseDescriptor = arbitrationDescriptor;
+        arbitrationDescriptor = null;
+        return buildLease(parent, parentStat, published.owner, published.stat, leaseDescriptor, policy, durability);
+      }
+
+      const observedStat = directoryStat(lockDir, policy);
+      if (observedStat === null) continue;
+      const observedOwner = parseOwner(join(lockDir, 'owner.json'), policy);
+      if (ownerIsAlive(observedOwner, durability)) throw policy.inProgress(parent, observedOwner.pid);
+
+      const stale = `${lockDir}.stale-${observedOwner.token}`;
+      try {
+        renameSync(lockDir, stale);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw policy.invalid(lockDir, 'stale lock could not be isolated', error);
+      }
+      const moved = directoryStat(stale, policy);
+      const movedOwner = parseOwner(join(stale, 'owner.json'), policy);
+      if (moved === null || !sameIdentity(moved, observedStat) || movedOwner.token !== observedOwner.token) {
+        throw policy.invalid(stale, 'stale-lock arbitration moved a different owner');
+      }
+      removeExactLockDirectory(stale);
+      durability.syncDirectory(parent);
+    }
+    throw policy.inProgress(parent, null);
+  } finally {
+    if (arbitrationDescriptor !== null) closeSync(arbitrationDescriptor);
   }
-  throw policy.inProgress(parent, null);
 }

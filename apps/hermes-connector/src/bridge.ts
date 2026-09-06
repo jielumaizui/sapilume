@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { z } from 'zod';
+import {
+  AgentConnectorCoreClient,
+  CoreClientError,
+  type CredentialReader,
+  defaultCredentialReader,
+  requireConnectorInstallationIdentity,
+  withDesktopCoreAvailability,
+} from '@sapilume/agent-connector-bridge/core-client';
+import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
   AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
+  agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/hermes-connector-extension-contract';
-import {
-  AgentConnectorCoreClient,
-  CoreClientError,
-  defaultCredentialReader,
-  withDesktopCoreAvailability,
-  type CredentialReader,
-} from '@sapilume/agent-connector-bridge/core-client';
-import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { z } from 'zod';
 
 const HERMES_CONNECTOR_IDENTITY = {
   agentType: 'hermes',
@@ -24,6 +26,7 @@ const HERMES_CONNECTOR_IDENTITY = {
   capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'hermes', surfaceId: 'tui' }),
 } as const;
 const MAX_IDENTIFIER_BYTES = AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH;
+const HERMES_GAP_MARKER_PERSIST_FAILED = 'HERMES_GAP_MARKER_PERSIST_FAILED';
 
 const identifier = z
   .string()
@@ -74,6 +77,7 @@ type HermesBridgeRequest = z.infer<typeof requestSchema>;
 export interface HermesBridgeEnvironment {
   readonly credentialReader?: CredentialReader | undefined;
   readonly bridgeRequestId: () => string;
+  readonly gapWriter?: typeof appendAgentConnectorGapMarker | undefined;
 }
 
 function validPaths(request: HermesBridgeRequest): boolean {
@@ -88,13 +92,23 @@ function installationId(path: string): string {
   return value;
 }
 
-function recordGap(dataDir: string, eventKind: string, errorCode: string): void {
-  appendAgentConnectorGapMarker(dataDir, {
-    agentType: HERMES_CONNECTOR_IDENTITY.agentType,
-    source: 'hermes-native-plugin-bridge',
-    eventKind,
-    errorCode,
-  });
+function recordGap(environment: HermesBridgeEnvironment, dataDir: string, eventKind: string, errorCode: string): boolean {
+  try {
+    return (environment.gapWriter ?? appendAgentConnectorGapMarker)(dataDir, {
+      agentType: HERMES_CONNECTOR_IDENTITY.agentType,
+      source: 'hermes-native-plugin-bridge',
+      eventKind,
+      errorCode,
+    });
+  } catch {
+    return false;
+  }
+}
+
+function requireGapReceipt(environment: HermesBridgeEnvironment, dataDir: string, eventKind: string, errorCode: string): void {
+  if (!recordGap(environment, dataDir, eventKind, errorCode)) {
+    throw new CoreClientError(HERMES_GAP_MARKER_PERSIST_FAILED, 'Hermes gap marker could not be persisted');
+  }
 }
 
 async function withCore<T>(request: HermesBridgeRequest, operation: () => Promise<T>): Promise<T> {
@@ -129,6 +143,7 @@ async function connectedClient(
     nativeSessionId: request.native_session_id,
     lifecycleSource: null,
   });
+  requireConnectorInstallationIdentity(handshake);
   if (handshake.outcome !== 'CONNECTED') return null;
   return { client, connectorInstallationId, bindingSecret: await secret(handshake, environment) };
 }
@@ -139,12 +154,13 @@ async function handleSessionStart(request: Extract<HermesBridgeRequest, { action
       dataDir: request.data_dir,
       credentialReader: environment.credentialReader ?? defaultCredentialReader(),
     });
-    await client.bootstrap({
+    const handshake = await client.bootstrap({
       ...HERMES_CONNECTOR_IDENTITY,
       connectorInstallationId: installationId(request.installation_id_path),
       nativeSessionId: request.native_session_id,
       lifecycleSource: 'STARTUP',
     });
+    requireConnectorInstallationIdentity(handshake);
   });
 }
 
@@ -218,8 +234,8 @@ async function handleUserTurn(
         },
         connected.bindingSecret,
       );
-      if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
-        recordGap(request.data_dir, 'USER_PROMPT_SUBMITTED', acceptance.outcome);
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+        requireGapReceipt(environment, request.data_dir, 'USER_PROMPT_SUBMITTED', acceptance.outcome);
       }
     }
     return { context_text: contextText };
@@ -262,8 +278,8 @@ async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { actio
       },
       connected.bindingSecret,
     );
-    if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
-      recordGap(request.data_dir, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome);
+    if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+      requireGapReceipt(environment, request.data_dir, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome);
     }
   });
 }
@@ -277,8 +293,9 @@ export async function handleHermesBridgeRequest(
   const request = parsed.data;
   try {
     if (request.action === 'gap') {
-      recordGap(request.data_dir, 'HERMES_PLUGIN', request.error_code);
-      return { ok: true };
+      return recordGap(environment, request.data_dir, 'HERMES_PLUGIN', request.error_code)
+        ? { ok: true }
+        : { ok: false, error_code: HERMES_GAP_MARKER_PERSIST_FAILED };
     }
     if (request.action === 'session-start') await handleSessionStart(request, environment);
     else if (request.action === 'session-end') await handleSessionEnd(request, environment);
@@ -287,7 +304,7 @@ export async function handleHermesBridgeRequest(
     return { ok: true };
   } catch (error) {
     const code = error instanceof CoreClientError ? error.code : 'HERMES_BRIDGE_OPERATION_FAILED';
-    recordGap(request.data_dir, request.action, code);
-    return { ok: false, error_code: code };
+    const gapRecorded = recordGap(environment, request.data_dir, request.action, code);
+    return { ok: false, error_code: gapRecorded ? code : HERMES_GAP_MARKER_PERSIST_FAILED };
   }
 }

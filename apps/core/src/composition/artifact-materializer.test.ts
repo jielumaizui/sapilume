@@ -18,7 +18,13 @@ import { dirname, join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
 import { windowsResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { type ArtifactCopySecurity, baselineArtifactCopySecurity, materializeArtifactRoot, removeOwnedArtifactTree } from './artifact-materializer.js';
+import {
+  type ArtifactCopySecurity,
+  baselineArtifactCopySecurity,
+  materializeArtifactRoot,
+  removeAuthorizedArtifactTree,
+  removeOwnedArtifactTree,
+} from './artifact-materializer.js';
 import { directoryIdentity } from './fs-target-discipline.js';
 
 const roots: string[] = [];
@@ -340,6 +346,90 @@ describe('artifact root materializer', () => {
 
     expect(() => removeOwnedArtifactTree(staging, parent, windowsResourceCleanupPolicy)).toThrow('artifact tree cleanup failed');
     expect(readdirSync(staging.path).sort()).toEqual(['first-link.bin', 'first.bin']);
+  });
+
+  it.each(['before-checkpoint', 'after-checkpoint'] as const)(
+    'resumes an authorized nested deletion after a crash %s and rejects a completed-path replacement',
+    (crashPoint) => {
+      const installation = mkdtempSync(join(tmpdir(), 'sapilume-authorized-delete-'));
+      roots.push(installation);
+      secureNativeFiles.ensureOwnerOnlyDirectory(installation);
+      const parent = directoryIdentity(installation, (detail) => new Error(detail));
+      const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), 'owned');
+      const root = { path: created.path, dev: created.dev, ino: created.ino };
+      mkdirSync(join(root.path, 'nested'), { mode: 0o700 });
+      writeFileSync(join(root.path, 'a.bin'), 'alpha', { mode: 0o600 });
+      writeFileSync(join(root.path, 'nested', 'b.bin'), 'beta', { mode: 0o600 });
+      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'nested'), true);
+      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'nested', 'b.bin'), false);
+      const files = [
+        { path: 'a.bin', bytes: 5, sha256: digest('alpha'), modeClass: 'REGULAR_0644' as const },
+        { path: 'nested/b.bin', bytes: 4, sha256: digest('beta'), modeClass: 'REGULAR_0644' as const },
+      ];
+      let nextOrdinal = 0;
+      expect(() =>
+        removeAuthorizedArtifactTree(root, parent, files, {
+          nextOrdinal,
+          checkpoint: (next) => {
+            if (crashPoint === 'after-checkpoint') nextOrdinal = next;
+            throw new Error('simulated crash');
+          },
+        }),
+      ).toThrow('simulated crash');
+      expect(nextOrdinal).toBe(crashPoint === 'after-checkpoint' ? 1 : 0);
+      expect(() => readFileSync(join(root.path, 'a.bin'))).toThrow();
+
+      writeFileSync(join(root.path, 'a.bin'), 'foreign', { mode: 0o600 });
+      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+      expect(() =>
+        removeAuthorizedArtifactTree(root, parent, files, {
+          nextOrdinal: 1,
+          checkpoint: () => undefined,
+        }),
+      ).toThrow('unowned or completed file');
+      rmSync(join(root.path, 'a.bin'));
+
+      removeAuthorizedArtifactTree(root, parent, files, {
+        nextOrdinal,
+        checkpoint: (next) => {
+          nextOrdinal = next;
+        },
+      });
+      expect(nextOrdinal).toBe(files.length);
+      expect(() => statSync(root.path)).toThrow();
+    },
+  );
+
+  it('does not advance the deletion receipt when the authorized file fails closed before unlink', () => {
+    const installation = mkdtempSync(join(tmpdir(), 'sapilume-authorized-delete-before-'));
+    roots.push(installation);
+    secureNativeFiles.ensureOwnerOnlyDirectory(installation);
+    const parent = directoryIdentity(installation, (detail) => new Error(detail));
+    const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), 'owned');
+    const root = { path: created.path, dev: created.dev, ino: created.ino };
+    writeFileSync(join(root.path, 'a.bin'), 'changed', { mode: 0o600 });
+    secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+    const files = [{ path: 'a.bin', bytes: 5, sha256: digest('alpha'), modeClass: 'REGULAR_0644' as const }];
+    let nextOrdinal = 0;
+    expect(() =>
+      removeAuthorizedArtifactTree(root, parent, files, {
+        nextOrdinal,
+        checkpoint: (next) => {
+          nextOrdinal = next;
+        },
+      }),
+    ).toThrow('changed before cleanup');
+    expect(nextOrdinal).toBe(0);
+    writeFileSync(join(root.path, 'a.bin'), 'alpha', { mode: 0o600 });
+    secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+    removeAuthorizedArtifactTree(root, parent, files, {
+      nextOrdinal,
+      checkpoint: (next) => {
+        nextOrdinal = next;
+      },
+    });
+    expect(nextOrdinal).toBe(1);
   });
 
   it('cleans staging when pre-publication attestation fails', () => {

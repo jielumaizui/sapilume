@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import type { PortableRestoreOperationStore, PortableRestoreOperationView } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -36,8 +37,16 @@ const sealOwnerOnly = (path: string, directory: boolean): void => {
 };
 
 afterEach(() => {
-  while (batons.length > 0) batons.pop()!.release();
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups('portable restore activation fixture cleanup failed', [
+    ...batons
+      .splice(0)
+      .reverse()
+      .map((baton) => () => baton.release()),
+    ...roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  ]);
 });
 
 const sha256 = (value: Uint8Array | string): string => createHash('sha256').update(value).digest('hex');
@@ -149,7 +158,7 @@ function fixture() {
     platform: hostPlatform,
     executableRootIdentity: rootIdentityV1(previousExecutableRoot, Error, hostPlatform),
     dataDirIdentity: rootIdentityV1(previousDataDir, Error, hostPlatform),
-    schemaVersion: 31,
+    schemaVersion: 32,
   };
   const targetDataGenerationId = randomUUID();
   const targetDataDir = join(dataRoot, targetDataGenerationId);

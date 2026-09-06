@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { diagnosticResultSchema, type DiagnosticCheck } from './diagnostic-check.js';
+import { type DiagnosticCheck, diagnosticResultSchema } from './diagnostic-check.js';
 import { DiagnosticRegistry } from './diagnostic-registry.js';
 import { runDiagnosticChecks } from './diagnostic-runner.js';
 
@@ -75,5 +75,83 @@ describe('diagnostic runner', () => {
       cost: 'FULL',
     });
     expect(ignoresSignal.checks[0]).toMatchObject({ status: 'FAIL', reasonCode: 'CHECK_TIMEOUT' });
+  });
+
+  it.each(['DIAGNOSTIC_RUN_CANCELLED', 'DIAGNOSTIC_RUN_DEADLINE_EXCEEDED'] as const)(
+    'propagates %s to the active check and does not start remaining checks',
+    async (reasonCode) => {
+      const controller = new AbortController();
+      let startActive!: () => void;
+      const active = new Promise<void>((resolve) => {
+        startActive = resolve;
+      });
+      let remainingRuns = 0;
+      const completion = runDiagnosticChecks({
+        registry: new DiagnosticRegistry([
+          check({
+            checkId: 'ACTIVE',
+            executionKind: 'ASYNC_ABORTABLE',
+            run: (_context, signal) =>
+              new Promise((_resolve, reject) => {
+                startActive();
+                signal.addEventListener('abort', () => reject(new Error('ABORTED')), { once: true });
+              }),
+          }),
+          check({
+            checkId: 'REMAINING',
+            run: () => {
+              remainingRuns += 1;
+              return { status: 'PASS', reasonCode: 'OK', recoveryAction: 'NONE', facts: { value: 1 } };
+            },
+          }),
+        ]),
+        context: {},
+        mode: 'ONLINE',
+        cost: 'FULL',
+        signal: controller.signal,
+      });
+      await active;
+      controller.abort(new Error(reasonCode));
+
+      await expect(completion).resolves.toMatchObject({
+        status: 'FAIL',
+        checks: [
+          { checkId: 'ACTIVE', reasonCode, recoveryAction: 'RETRY' },
+          { checkId: 'REMAINING', reasonCode, recoveryAction: 'RETRY' },
+        ],
+      });
+      expect(remainingRuns).toBe(0);
+    },
+  );
+
+  it('does not hide an unconfirmed owner termination behind the run cancellation', async () => {
+    const controller = new AbortController();
+    let startActive!: () => void;
+    const active = new Promise<void>((resolve) => {
+      startActive = resolve;
+    });
+    const completion = runDiagnosticChecks({
+      registry: new DiagnosticRegistry([
+        check({
+          checkId: 'UNCONFIRMED',
+          executionKind: 'ASYNC_OWNER_BOUNDED',
+          run: (_context, signal) =>
+            new Promise((_resolve, reject) => {
+              startActive();
+              signal.addEventListener('abort', () => reject(new Error('TERMINATION_UNCONFIRMED')), { once: true });
+            }),
+        }),
+      ]),
+      context: {},
+      mode: 'ONLINE',
+      cost: 'FULL',
+      signal: controller.signal,
+    });
+    await active;
+    controller.abort(new Error('DIAGNOSTIC_RUN_CANCELLED'));
+
+    await expect(completion).resolves.toMatchObject({
+      checks: [{ checkId: 'UNCONFIRMED', reasonCode: 'TERMINATION_UNCONFIRMED', recoveryAction: 'CONTACT_SUPPORT' }],
+    });
   });
 });

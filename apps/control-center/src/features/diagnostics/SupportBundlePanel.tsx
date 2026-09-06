@@ -1,6 +1,6 @@
-import { useState } from 'react';
 import type { SupportBundleCreateResponse, SupportBundlePreview } from '@sapilume/core/control-center/diagnostics-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import { useEffect, useState } from 'react';
 import { diagnosticsClient } from '../../api/diagnostics-client';
 import primitives from '../../components/primitives.module.css';
 import styles from './diagnostics.module.css';
@@ -17,6 +17,7 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           preview: '预览支持包',
           create: '创建支持包',
           creating: '正在创建…',
+          change: '修改目标 / 重新预览',
           created: '支持包已创建',
           failed: '支持包未创建；现有数据未被更改。',
         }
@@ -29,6 +30,7 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           preview: 'Preview support bundle',
           create: 'Create support bundle',
           creating: 'Creating…',
+          change: 'Change destination / preview again',
           created: 'Support bundle created',
           failed: 'No bundle was created; existing data was not changed.',
         };
@@ -37,6 +39,19 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
   const [created, setCreated] = useState<SupportBundleCreateResponse | null>(null);
   const [busy, setBusy] = useState<'preview' | 'create' | null>(null);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (preview === null) return;
+    const remainingMs = preview.expiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      setPreview(null);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setPreview((current) => (current?.previewId === preview.previewId ? null : current));
+    }, remainingMs);
+    return () => window.clearTimeout(timeout);
+  }, [preview]);
 
   const loadPreview = async () => {
     setBusy('preview');
@@ -52,10 +67,15 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
   };
   const create = async () => {
     if (preview === null) return;
+    const previewId = preview.previewId;
+    // The Core token is one-shot and the result may be unknown after a
+    // transport failure. Remove it before submission so the UI never retries
+    // or offers a second create with a consumed token.
+    setPreview(null);
     setBusy('create');
     setFailed(false);
     try {
-      setCreated(await diagnosticsClient.createSupportBundle(preview.previewId, destinationPath.trim()));
+      setCreated(await diagnosticsClient.createSupportBundle(previewId, destinationPath.trim()));
     } catch {
       setFailed(true);
     } finally {
@@ -95,6 +115,17 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           </p>
           <button type="button" disabled={busy !== null} onClick={() => void create()}>
             {busy === 'create' ? copy.creating : copy.create}
+          </button>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => {
+              setPreview(null);
+              setCreated(null);
+              setFailed(false);
+            }}
+          >
+            {copy.change}
           </button>
         </div>
       )}

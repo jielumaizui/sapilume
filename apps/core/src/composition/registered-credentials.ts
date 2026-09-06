@@ -1,15 +1,15 @@
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 
 export interface CredentialAccountRegistry {
+  listCredentialAccounts(): Array<{ service: string; account: string }>;
   recordCredentialAccount(service: string, account: string): void;
   forgetCredentialAccount(service: string, account: string): void;
 }
 
 /**
  * Keeps non-secret platform credential account references durable beside the data
- * directory. A credential is never reported as created unless both native store
- * and the registry commit; on registry failure the new credential item is
- * removed again.
+ * directory. The registry entry is a creation intent: it is persisted before the
+ * native create so a process exit can never leave an unenumerable credential.
  */
 export class RegisteredSecureCredentialStore implements SecureCredentialStore {
   constructor(
@@ -21,17 +21,21 @@ export class RegisteredSecureCredentialStore implements SecureCredentialStore {
     return this.inner.read(service, account);
   }
 
+  listCredentialAccounts(): Array<{ service: string; account: string }> {
+    return this.registry.listCredentialAccounts();
+  }
+
   async create(service: string, account: string, secret: string): Promise<void> {
-    await this.inner.create(service, account, secret);
+    this.registry.recordCredentialAccount(service, account);
     try {
-      this.registry.recordCredentialAccount(service, account);
-    } catch (error) {
+      await this.inner.create(service, account, secret);
+    } catch (createError) {
       try {
-        await this.inner.delete(service, account);
-      } catch (rollbackError) {
-        throw new AggregateError([error, rollbackError], 'CREDENTIAL_CREATED_BUT_REGISTRY_AND_ROLLBACK_FAILED');
+        this.registry.forgetCredentialAccount(service, account);
+      } catch (intentCleanupError) {
+        throw new AggregateError([createError, intentCleanupError], 'CREDENTIAL_CREATE_FAILED_AND_INTENT_CLEANUP_FAILED');
       }
-      throw error;
+      throw createError;
     }
   }
 

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { userControlClient } from '../../api/user-control-client';
 import { commandErrorText } from '../../api/command-error';
+import { userControlClient } from '../../api/user-control-client';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { PageHeader } from '../../components/PageHeader';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
+import { platformCopy } from '../../i18n/platform-copy';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import type { ReduceMotionPreference, TextScale, ThemePreference } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
@@ -77,7 +78,7 @@ export default function SettingsPage({
         <div className={styles.preferenceGrid}>
           <label>
             <span>{t('settingsThemeLabel', locale)}</span>
-            <small>{t('settingsThemeDescription', locale)}</small>
+            <small>{platformCopy('settingsThemeDescription', locale, session.platform)}</small>
             <select
               aria-label={t('settingsThemeLabel', locale)}
               value={preferences.themePreference}
@@ -90,7 +91,7 @@ export default function SettingsPage({
           </label>
           <label>
             <span>{t('settingsMotionLabel', locale)}</span>
-            <small>{t('settingsMotionDescription', locale)}</small>
+            <small>{platformCopy('settingsMotionDescription', locale, session.platform)}</small>
             <select
               aria-label={t('settingsMotionLabel', locale)}
               value={preferences.reduceMotion}
@@ -118,7 +119,7 @@ export default function SettingsPage({
         <p className={styles.scopeHint}>{t('settingsScopeHint', locale)}</p>
       </section>
 
-      <ModelRolesPanel locale={locale} />
+      <ModelRolesPanel locale={locale} platform={session.platform} />
       <ConfigurationCatalogPanel locale={locale} />
 
       <div className={styles.secondaryGrid}>

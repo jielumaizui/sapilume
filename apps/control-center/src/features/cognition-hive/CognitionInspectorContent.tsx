@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { cognitionCommandResume, forgetCognitionCommand, type ResumableCognitionCommand, rememberCognitionCommand } from '../../api/cognition-command-resume';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import { contextClient } from '../../api/context-client';
 import { hiveClient } from '../../api/hive-client';
-import { workshopClient } from '../../api/workshop-client';
-import {
-  forgetCognitionCommand,
-  rememberCognitionCommand,
-  resumableCognitionCommand,
-  type ResumableCognitionCommand,
-} from '../../api/cognition-command-resume';
-import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import { ApiCommandError } from '../../api/transport';
+import { workshopClient } from '../../api/workshop-client';
+import { pathForRoute } from '../../app/route-paths';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
 import { COGNITION_FRESHNESS_LABELS, QUALITY_FINDING_LABELS } from '../../i18n/cognition-quality';
-import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
-import { pathForRoute } from '../../app/route-paths';
+import { useSession } from '../../session/SessionProvider';
 import { observeDurableOperation } from '../durable-operation-observation';
 import { ContextEvidenceLinks } from './ContextEvidenceLinks';
 
@@ -62,6 +57,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   const [pendingCommand, setPendingCommand] = useState<{
     readonly command: ResumableCognitionCommand;
   } | null>(null);
+  const [reconfirmationCommand, setReconfirmationCommand] = useState<ResumableCognitionCommand | null>(null);
   const [observationCycle, setObservationCycle] = useState(0);
   const [observation, setObservation] = useState<
     { readonly kind: 'IDLE' | 'POLLING' } | { readonly kind: 'PAUSED'; readonly reason: 'PAGE_HIDDEN' | 'AUTOMATIC_WINDOW_EXHAUSTED' }
@@ -88,6 +84,8 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
 
   const closeAction = () => {
     if (actionBusy) return;
+    if (reconfirmationCommand !== null) forgetCognitionCommand(cognitionId, reconfirmationCommand.idempotencyKey);
+    setReconfirmationCommand(null);
     setAction(null);
     setActionError(null);
   };
@@ -95,6 +93,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     (result: CognitionCommandReceipt, completedCommand: ResumableCognitionCommand) => {
       setActionResult(result);
       setActionError(null);
+      setReconfirmationCommand(null);
       forgetCognitionCommand(cognitionId, completedCommand.idempotencyKey);
       setPendingCommand(null);
       if (result.finalResult === 'SAVED' || result.finalResult === 'SAVED_WITH_LIMITS' || result.finalResult === 'NO_CHANGE') {
@@ -116,13 +115,19 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   );
 
   useEffect(() => {
-    if (detail === null || pendingCommand !== null || actionBusy) return;
-    const command = resumableCognitionCommand(cognitionId);
-    if (command === null) return;
+    if (detail === null || pendingCommand !== null || actionBusy || session === null) return;
+    const resume = cognitionCommandResume(cognitionId, session.sessionId);
+    if (resume === null) return;
+    const { command } = resume;
     setAction(command.action);
     if (command.action === 'CORRECT') setCorrection(command.commandText);
+    if (resume.kind === 'RECONFIRM') {
+      setReconfirmationCommand(command);
+      return;
+    }
+    setReconfirmationCommand(null);
     setPendingCommand({ command });
-  }, [actionBusy, cognitionId, detail, pendingCommand]);
+  }, [actionBusy, cognitionId, detail, pendingCommand, session]);
 
   useEffect(() => {
     void observationCycle;
@@ -179,7 +184,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   }, [observation, pendingCommand]);
 
   const submitAction = async () => {
-    if (action === null || detail === null) return;
+    if (action === null || detail === null || session === null) return;
     const commandText = action === 'CORRECT' ? correction.trim() : t('cognitionForgetCommandText', locale);
     if (commandText.length === 0) return;
     setActionBusy(true);
@@ -190,7 +195,9 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
       cognitionId,
       expectedRevisionId: detail.cognitiveRevisionId,
       idempotencyKey: `cognition-${crypto.randomUUID()}`,
+      sessionId: session.sessionId,
     };
+    setReconfirmationCommand(null);
     rememberCognitionCommand(command);
     setPendingCommand({ command });
     try {
@@ -296,14 +303,18 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
               </p>
               {contextExplanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' ? (
                 <p>{t('contextExplanationUnavailable', locale)}</p>
-              ) : (
-                contextExplanation.decisions.map((decision) => (
-                  <div key={decision.cognitiveRevisionId ?? 'query'}>
-                    <strong>{decision.outcome === 'INCLUDED' ? t('contextExplanationIncluded', locale) : t('contextExplanationExcluded', locale)}</strong>
-                    <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
-                    {decision.item === null ? null : <ContextEvidenceLinks item={decision.item} locale={locale} />}
-                  </div>
-                ))
+              ) : contextExplanation.selectedDecision === null ? null : (
+                <div key={contextExplanation.selectedDecision.cognitiveRevisionId ?? 'query'}>
+                  <strong>
+                    {contextExplanation.selectedDecision.outcome === 'INCLUDED'
+                      ? t('contextExplanationIncluded', locale)
+                      : t('contextExplanationExcluded', locale)}
+                  </strong>
+                  <p>{contextExplanation.selectedDecision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
+                  {contextExplanation.selectedDecision.item === null ? null : (
+                    <ContextEvidenceLinks item={contextExplanation.selectedDecision.item} locale={locale} />
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -348,6 +359,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         closeLabel={t('dialogClose', locale)}
         onClose={closeAction}
       >
+        {reconfirmationCommand === null ? null : <p role="status">{t('cognitionActionReconfirmationRequired', locale)}</p>}
         {action === 'CORRECT' ? (
           <label className={inspector.dialogForm}>
             <span>{t('cognitionCorrectionLabel', locale)}</span>
@@ -362,7 +374,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         ) : (
           <p>{t('cognitionForgetConfirm', locale)}</p>
         )}
-        {actionError === null ? null : <p role="alert">{commandErrorText(actionError, locale)}</p>}
+        {actionError === null ? null : <p role="alert">{commandErrorText(actionError, locale, { recovery: 'IDEMPOTENT_RECEIPT' })}</p>}
         <div className={inspector.dialogActions}>
           <button
             type="button"

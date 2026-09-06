@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const OPENCLAW_PLUGIN_ID = 'sapilume-openclaw';
+export const OPENCLAW_HOOKS_PATH = `plugins.entries.${OPENCLAW_PLUGIN_ID}.hooks`;
 export const OPENCLAW_PLUGIN_ENTRY_FILENAME = 'index.js';
 export const OPENCLAW_PLUGIN_PACKAGE_FILENAME = 'package.json';
 export const OPENCLAW_PLUGIN_MANIFEST_FILENAME = 'openclaw.plugin.json';

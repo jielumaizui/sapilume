@@ -1,6 +1,6 @@
+import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import Fastify, { type FastifyReply } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
 
@@ -64,13 +64,18 @@ function connector(): AgentConnectorPort {
   };
 }
 
-function app(port: AgentConnectorPort = connector(), requestSignal: () => AbortSignal = () => new AbortController().signal) {
+function app(
+  port: AgentConnectorPort = connector(),
+  requestSignal: () => AbortSignal = () => new AbortController().signal,
+  retireSessionObservation: Parameters<typeof registerAgentConnectorRoutes>[0]['options']['retireSessionObservation'] = () => Promise.resolve(),
+) {
   const instance = Fastify();
   registerAgentConnectorRoutes({
     app: instance,
     options: {
       connectorBootstrapCredential: 'bootstrap-secret',
       connectorFor: (requestedAgentType) => (requestedAgentType === agentType ? port : null),
+      retireSessionObservation,
     },
     requestSignal,
     sendError: (reply: FastifyReply, statusCode, code) => reply.code(statusCode).send({ error: { code } }),
@@ -115,6 +120,41 @@ describe('vNext Agent connector routes', () => {
       });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toMatchObject({ outcome: 'ACCEPTED', inboxId: 'inbox-1' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('closes a real SessionEnd before surfacing a finite observation-retirement failure', async () => {
+    let closeCount = 0;
+    const port: AgentConnectorPort = {
+      ...connector(),
+      sessionEnded: () => {
+        closeCount += 1;
+        return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
+      },
+    };
+    const server = app(port, undefined, () => Promise.reject(new Error('retirement failed')));
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/internal/v2/connector/session-ended',
+        headers: {
+          'x-sapilume-contract-version': String(AGENT_CONNECTOR_CONTRACT_VERSION),
+          'x-sapilume-connector-bootstrap': 'bootstrap-secret',
+        },
+        payload: {
+          agentType,
+          surfaceId,
+          connectorInstallationId,
+          capabilityFingerprint,
+          nativeSessionId: 'session-1',
+          reason: 'session_end',
+        },
+      });
+
+      expect(response.statusCode).toBe(500);
+      expect(closeCount).toBe(1);
     } finally {
       await server.close();
     }

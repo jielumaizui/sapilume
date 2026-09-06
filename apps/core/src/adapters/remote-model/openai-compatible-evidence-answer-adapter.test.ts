@@ -1,20 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
-import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
+import { z } from 'zod';
+import { EvidenceAnswerModelOutputSchema } from '../../modules/context/evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from '../../modules/context/opaque-model-request-alias.js';
+import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { OpenAiCompatibleEvidenceAnswerAdapter } from './openai-compatible-evidence-answer-adapter.js';
 
 const endpointUrl = 'https://models.example.test/v1/chat/completions';
 const destination = freezeModelDestination(endpointUrl)!;
 
-function response(output: unknown, extra: Record<string, unknown> = {}) {
+function response(output: unknown, extra: Record<string, unknown> = {}, projectWireRoot = true) {
   return new Response(
     JSON.stringify({
       model: 'answer-model-2026-08-01',
-      choices: [{ message: { content: JSON.stringify(output) } }],
+      choices: [{ message: { content: JSON.stringify(projectWireRoot ? { result: output } : output) } }],
       ...extra,
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
+}
+
+function providerAcceptsRootObject(schema: Record<string, unknown>): boolean {
+  return schema['type'] === 'object' && schema['additionalProperties'] === false && !('anyOf' in schema) && !('oneOf' in schema);
 }
 
 describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
@@ -47,10 +53,28 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
   it('sends only opaque aliases and maps a structurally cited answer', async () => {
     const [alias] = createOpaqueModelRequestAliases(1);
     const transport = vi.fn(async (_url: string, init: { body: string }) => {
-      const body = JSON.parse(init.body) as { messages: Array<{ content: string }> };
+      const body = JSON.parse(init.body) as {
+        messages: Array<{ content: string }>;
+        response_format: { json_schema: { schema: Record<string, unknown> } };
+      };
       expect(init.body).not.toContain('source-1');
       expect(init.body).not.toContain('span-1');
       expect(body.messages[1]!.content).toContain(alias);
+      const schema = body.response_format.json_schema.schema;
+      expect(providerAcceptsRootObject(schema)).toBe(true);
+      expect(schema).toMatchObject({
+        type: 'object',
+        required: ['result'],
+        additionalProperties: false,
+        properties: { result: { oneOf: expect.any(Array) } },
+      });
+      const variants = (schema['properties'] as { result: { oneOf: Array<Record<string, unknown>> } }).result.oneOf;
+      expect(variants).toHaveLength(2);
+      for (const variant of variants) {
+        expect(variant['type']).toBe('object');
+        expect(variant['additionalProperties']).toBe(false);
+        expect([...(variant['required'] as string[])].sort()).toEqual(Object.keys(variant['properties'] as Record<string, unknown>).sort());
+      }
       return response(
         { kind: 'ANSWER', claims: [{ text: 'The orchard has three trees.', citations: [alias] }] },
         {
@@ -170,5 +194,31 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
         { signal: new AbortController().signal, deadlineMs: Date.now() + 5_000 },
       ),
     ).resolves.toMatchObject({ output: { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' } });
+  });
+
+  it('rejects the legacy root-union payload while preserving the internal domain union', async () => {
+    const legacySchema = z.toJSONSchema(EvidenceAnswerModelOutputSchema) as Record<string, unknown>;
+    expect(providerAcceptsRootObject(legacySchema)).toBe(false);
+    const [alias] = createOpaqueModelRequestAliases(1);
+    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+      endpointUrl,
+      destination,
+      modelId: 'answer-model-2026-08-01',
+      credentialSecret: null,
+      inputBudgetTokens: 8_000,
+      outputBudgetTokens: 1_000,
+      transport: async () => response({ kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }, {}, false),
+    });
+
+    await expect(
+      adapter.answer(
+        {
+          question: 'Unknown?',
+          retrievalMode: 'L1V0N0R0',
+          evidence: [{ alias: alias!, quote: 'No answer.' }],
+        },
+        { signal: new AbortController().signal, deadlineMs: Date.now() + 5_000 },
+      ),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' });
   });
 });

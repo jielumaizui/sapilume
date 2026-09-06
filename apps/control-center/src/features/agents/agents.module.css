@@ -73,8 +73,8 @@
   display: grid;
   gap: 4px;
   margin: 10px 0 0;
-  color: var(--ink-muted);
-  font-size: var(--text-sm);
+  color: var(--muted);
+  font-size: var(--type-body-small-size);
 }
 
 .evidenceList {

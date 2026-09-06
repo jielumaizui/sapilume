@@ -5,12 +5,12 @@ import {
   type AgentConnectorContextDeliveryResponse,
   type AgentConnectorContextReplayRequest,
 } from '@sapilume/contracts/agent-connector-contract';
-import { AgentRuntimeCommitRejected, type AgentRuntime, type TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
+import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
+import { type AgentRuntime, AgentRuntimeCommitRejected, type TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
-import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
 
 function contextTurnId(parts: readonly string[]): string {
@@ -170,6 +170,9 @@ export class AgentConnectorContextExchange {
   }
 
   private responseOf(delivered: TurnDelivery): AgentConnectorContextDeliveryResponse {
+    if (delivered.delivery.contextPackIdentity === null) {
+      return { ...emptyResponse(), outcome: delivered.delivery.outcome };
+    }
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       outcome: delivered.delivery.outcome,

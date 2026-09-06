@@ -1,6 +1,10 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  type Browser,
   canonicalUrl,
   createHttpServer,
+  dataDir,
   expect,
   expectGardenHealthy,
   expectNoSeriousAccessibilityViolations,
@@ -9,10 +13,59 @@ import {
   navigateTo,
   openControlCenter,
   openReadyControlCenter,
+  type Page,
   routeFetchViaPage,
   test,
-  type Browser,
 } from './control-center-fixture';
+
+interface DisplayCacheSnapshot {
+  readonly records: ReadonlyArray<Record<string, unknown>>;
+  readonly latest: ReadonlyArray<Record<string, unknown>>;
+}
+
+async function displayCacheSnapshot(page: Page): Promise<DisplayCacheSnapshot> {
+  return page.evaluate(
+    () =>
+      new Promise<DisplayCacheSnapshot>((resolve, reject) => {
+        const request = indexedDB.open('sapilume-display-cache');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const transaction = database.transaction(['records', 'latest'], 'readonly');
+          const records = transaction.objectStore('records').getAll();
+          const latest = transaction.objectStore('latest').getAll();
+          transaction.oncomplete = () => {
+            database.close();
+            resolve({ records: records.result, latest: latest.result });
+          };
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        };
+      }),
+  );
+}
+
+function cacheRecordSpace(entry: Record<string, unknown>): unknown {
+  return typeof entry.key === 'object' && entry.key !== null ? Reflect.get(entry.key, 'space') : undefined;
+}
+
+function sourceConditionDescriptor(entry: Record<string, unknown> | undefined): unknown {
+  if (entry === undefined || typeof entry.descriptors !== 'object' || entry.descriptors === null) return undefined;
+  return Reflect.get(entry.descriptors, 'sources');
+}
+
+function cacheRecordContainsSource(entry: Record<string, unknown>, displayName: string): boolean {
+  if (typeof entry.value !== 'object' || entry.value === null) return false;
+  const rows = Reflect.get(entry.value, 'rows');
+  const readModel = Reflect.get(entry.value, 'readModel');
+  return (
+    Array.isArray(rows) &&
+    rows.some((row) => typeof row === 'object' && row !== null && Reflect.get(row, 'displayName') === displayName) &&
+    typeof readModel === 'object' &&
+    readModel !== null &&
+    Reflect.get(readModel, 'readiness') === 'CURRENT'
+  );
+}
 
 test('a direct Control Center address names a missing session instead of falsely blaming Core', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
@@ -247,6 +300,313 @@ test('the three reading surfaces of the cognition space use real routes and nati
     )
     .toBe(true);
   await context.close();
+});
+
+test('DisplayCache keeps purge and generation adoption ahead of delayed native IndexedDB reads and writes', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const ownerPage = await context.newPage();
+  let releaseStaleResponse: () => void = () => {};
+  let releaseCurrentResponse: () => void = () => {};
+  try {
+    await openReadyControlCenter(ownerPage);
+    await navigateTo(ownerPage, '/sources');
+    await expect(ownerPage.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+    await expect.poll(async () => (await displayCacheSnapshot(ownerPage)).records.some((entry) => cacheRecordSpace(entry) === 'sources')).toBe(true);
+
+    const initial = await displayCacheSnapshot(ownerPage);
+    const oldRecord = initial.records.find((entry) => cacheRecordSpace(entry) === 'sources');
+    const oldCondition = initial.latest.find((entry) => entry.kind === 'DISPLAY_CACHE_CONDITION');
+    expect(typeof oldRecord?.cacheKey).toBe('string');
+    expect(oldCondition).toBeDefined();
+    const oldCacheKey = oldRecord!.cacheKey as string;
+    const oldDescriptor = JSON.stringify(sourceConditionDescriptor(oldCondition));
+
+    const staleWritePage = await context.newPage();
+    await staleWritePage.goto(canonicalUrl);
+    let staleResponseCaptured!: () => void;
+    const staleResponseReady = new Promise<void>((resolve) => {
+      staleResponseCaptured = resolve;
+    });
+    const staleResponseRelease = new Promise<void>((resolve) => {
+      releaseStaleResponse = resolve;
+    });
+    await staleWritePage.route(
+      (url) => url.pathname === '/api/v1/sources',
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.body();
+        staleResponseCaptured();
+        await staleResponseRelease;
+        await route.fulfill({ response, body });
+      },
+      { times: 1 },
+    );
+    const staleNavigation = navigateTo(staleWritePage, '/sources');
+    await staleResponseReady;
+
+    const delayedReadPage = await context.newPage();
+    await delayedReadPage.goto(canonicalUrl);
+    await delayedReadPage.evaluate((cacheKey) => {
+      const owner = window as typeof window & {
+        __sapilumeDisplayCacheReadBarrier?: { blocked: boolean; release: () => void };
+      };
+      const originalGet = IDBObjectStore.prototype.get;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let armed = true;
+      IDBObjectStore.prototype.get = function (query: IDBValidKey | IDBKeyRange): IDBRequest {
+        const request = originalGet.call(this, query);
+        if (armed && this.name === 'records' && query === cacheKey) {
+          armed = false;
+          request.addEventListener(
+            'success',
+            (event) => {
+              event.stopImmediatePropagation();
+              owner.__sapilumeDisplayCacheReadBarrier!.blocked = true;
+              void gate.then(() => {
+                IDBObjectStore.prototype.get = originalGet;
+                request.onsuccess?.call(request, event);
+              });
+            },
+            { capture: true, once: true },
+          );
+        }
+        return request;
+      };
+      owner.__sapilumeDisplayCacheReadBarrier = { blocked: false, release };
+    }, oldCacheKey);
+    await delayedReadPage.route(
+      (url) => url.pathname === '/api/v1/sources',
+      (route) => route.abort(),
+      { times: 1 },
+    );
+    const delayedReadNavigation = navigateTo(delayedReadPage, '/sources');
+    await expect
+      .poll(() =>
+        delayedReadPage.evaluate(() =>
+          Boolean((window as typeof window & { __sapilumeDisplayCacheReadBarrier?: { blocked: boolean } }).__sapilumeDisplayCacheReadBarrier?.blocked),
+        ),
+      )
+      .toBe(true);
+
+    await navigateTo(ownerPage, '/data-privacy');
+    const sourcePath = join(dataDir, 'cache-generation-race.md');
+    writeFileSync(sourcePath, '# Cache generation race\n\nThe current generation must remain readable.');
+    await ownerPage.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(sourcePath);
+    await ownerPage.getByRole('button', { name: 'Import this file', exact: true }).click();
+    await expect(ownerPage.getByTestId('file-import-result')).toBeVisible();
+    await navigateTo(ownerPage, '/sources');
+    await expect(ownerPage.getByRole('button', { name: /cache-generation-race\.md/u })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const condition = (await displayCacheSnapshot(ownerPage)).latest.find((entry) => entry.kind === 'DISPLAY_CACHE_CONDITION');
+        return JSON.stringify(sourceConditionDescriptor(condition));
+      })
+      .not.toBe(oldDescriptor);
+    await expect
+      .poll(async () =>
+        (await displayCacheSnapshot(ownerPage)).records.some(
+          (entry) => entry.cacheKey !== oldCacheKey && cacheRecordSpace(entry) === 'sources' && cacheRecordContainsSource(entry, 'cache-generation-race.md'),
+        ),
+      )
+      .toBe(true);
+
+    await delayedReadPage.evaluate(() =>
+      (window as typeof window & { __sapilumeDisplayCacheReadBarrier?: { release: () => void } }).__sapilumeDisplayCacheReadBarrier?.release(),
+    );
+    releaseStaleResponse();
+    await Promise.all([staleNavigation, delayedReadNavigation]);
+
+    await expect.poll(async () => (await displayCacheSnapshot(ownerPage)).records.some((entry) => entry.cacheKey === oldCacheKey)).toBe(false);
+    const settled = await displayCacheSnapshot(ownerPage);
+    expect(settled.latest.some((entry) => entry.cacheKey === oldCacheKey)).toBe(false);
+    const currentRecord = settled.records.find(
+      (entry) => entry.cacheKey !== oldCacheKey && cacheRecordSpace(entry) === 'sources' && cacheRecordContainsSource(entry, 'cache-generation-race.md'),
+    );
+    expect(currentRecord).toBeDefined();
+    const currentCacheKey = currentRecord!.cacheKey as string;
+    const accessedBefore = currentRecord!.lastAccessedAtMs as number;
+
+    let currentResponseCaptured!: () => void;
+    const currentResponseReady = new Promise<void>((resolve) => {
+      currentResponseCaptured = resolve;
+    });
+    const currentResponseRelease = new Promise<void>((resolve) => {
+      releaseCurrentResponse = resolve;
+    });
+    await ownerPage.route(
+      (url) => url.pathname === '/api/v1/sources',
+      async (route) => {
+        currentResponseCaptured();
+        await currentResponseRelease;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await ownerPage.reload();
+    await currentResponseReady;
+    await expect(ownerPage.getByRole('button', { name: /cache-generation-race\.md/u })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const current = (await displayCacheSnapshot(ownerPage)).records.find((entry) => entry.cacheKey === currentCacheKey);
+        return current?.lastAccessedAtMs as number | undefined;
+      })
+      .toBeGreaterThan(accessedBefore);
+    releaseCurrentResponse();
+  } finally {
+    releaseStaleResponse();
+    releaseCurrentResponse();
+    await context.close();
+  }
+});
+
+test('DisplayCache rejects a mismatched latest pointer without deleting the pointed query', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  let releaseRequestedNetwork: () => void = () => {};
+  let releasePointedNetwork: () => void = () => {};
+  try {
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/sources');
+    await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+    await expect.poll(async () => (await displayCacheSnapshot(page)).records.some((entry) => cacheRecordSpace(entry) === 'sources')).toBe(true);
+
+    const injected = await page.evaluate(
+      () =>
+        new Promise<{ requestedLookupKey: string; pointedLookupKey: string; pointedCacheKey: string }>((resolve, reject) => {
+          const request = indexedDB.open('sapilume-display-cache');
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const database = request.result;
+            const transaction = database.transaction(['records', 'latest'], 'readwrite');
+            const records = transaction.objectStore('records');
+            const latest = transaction.objectStore('latest');
+            const all = records.getAll();
+            let identities: { requestedLookupKey: string; pointedLookupKey: string; pointedCacheKey: string } | null = null;
+            all.onerror = () => reject(all.error);
+            all.onsuccess = () => {
+              const requested = all.result.find((entry) => entry.key?.space === 'sources');
+              if (requested === undefined) {
+                transaction.abort();
+                reject(new Error('Sources display cache record was not created'));
+                return;
+              }
+              const key = { ...requested.key, queryKey: 'FILE:all:all:all:start:end' };
+              const pointedLookupKey = [
+                key.installation,
+                key.userId,
+                key.space,
+                key.queryKey,
+                key.generation,
+                key.permissionGeneration,
+                key.deletionGeneration,
+                key.schemaVersion,
+                key.watermark,
+              ].join('\u0000');
+              const pointedCacheKey = [pointedLookupKey, key.layoutVersion ?? 'none'].join('\u0000');
+              const value = {
+                ...requested.value,
+                totalCount: 1,
+                rows: [
+                  {
+                    sourceId: 'mismatched-latest-source',
+                    sourceKind: 'FILE',
+                    originAgentId: null,
+                    latestRevisionId: 'mismatched-latest-revision',
+                    latestRevisionSeq: 1,
+                    latestRevisionKind: 'FILE_IMPORTED',
+                    displayName: 'Mismatched latest proof',
+                    folderId: null,
+                    folderPath: null,
+                    organizationRevision: 1,
+                    receivedAtMs: 1,
+                    sourceGeneration: 1,
+                    lifecycleState: 'ACTIVE',
+                    evidenceSpanCount: 0,
+                    referencedOperationCount: 0,
+                    coverageState: 'WAITING',
+                  },
+                ],
+              };
+              records.put({
+                ...requested,
+                cacheKey: pointedCacheKey,
+                lookupKey: pointedLookupKey,
+                key,
+                value,
+                byteSize: new TextEncoder().encode(JSON.stringify(value)).byteLength,
+              });
+              latest.put({ lookupKey: pointedLookupKey, cacheKey: pointedCacheKey });
+              latest.put({ lookupKey: requested.lookupKey, cacheKey: pointedCacheKey });
+              identities = { requestedLookupKey: requested.lookupKey, pointedLookupKey, pointedCacheKey };
+            };
+            transaction.oncomplete = () => {
+              database.close();
+              resolve(identities!);
+            };
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error);
+          };
+        }),
+    );
+
+    await navigateTo(page, '/');
+    let requestedNetworkCaptured!: () => void;
+    const requestedNetworkReady = new Promise<void>((resolve) => {
+      requestedNetworkCaptured = resolve;
+    });
+    const requestedNetworkRelease = new Promise<void>((resolve) => {
+      releaseRequestedNetwork = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === '/api/v1/sources',
+      async (route) => {
+        requestedNetworkCaptured();
+        await requestedNetworkRelease;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const requestedNavigation = navigateTo(page, '/sources');
+    await requestedNetworkReady;
+
+    await expect(page.getByText('Mismatched latest proof', { exact: true })).toHaveCount(0);
+    const rejected = await displayCacheSnapshot(page);
+    expect(rejected.latest.some((entry) => entry.lookupKey === injected.requestedLookupKey)).toBe(false);
+    expect(rejected.records.some((entry) => entry.cacheKey === injected.pointedCacheKey)).toBe(true);
+    expect(rejected.latest.some((entry) => entry.lookupKey === injected.pointedLookupKey && entry.cacheKey === injected.pointedCacheKey)).toBe(true);
+    releaseRequestedNetwork();
+    await requestedNavigation;
+    await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+
+    let pointedNetworkCaptured!: () => void;
+    const pointedNetworkReady = new Promise<void>((resolve) => {
+      pointedNetworkCaptured = resolve;
+    });
+    const pointedNetworkRelease = new Promise<void>((resolve) => {
+      releasePointedNetwork = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === '/api/v1/sources',
+      async (route) => {
+        pointedNetworkCaptured();
+        await pointedNetworkRelease;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.getByRole('combobox').first().selectOption('FILE');
+    await pointedNetworkReady;
+    await expect(page.getByText('Mismatched latest proof', { exact: true })).toBeVisible();
+    releasePointedNetwork();
+    await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
+  } finally {
+    releaseRequestedNetwork();
+    releasePointedNetwork();
+    await context.close();
+  }
 });
 
 test('Sources reports network, authorization, server and schema failures and recovers on a real reread', async ({ browser }: { browser: Browser }) => {

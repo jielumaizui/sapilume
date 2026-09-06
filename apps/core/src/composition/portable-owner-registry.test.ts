@@ -19,6 +19,9 @@ function codec(ownerId: PortableOwnerId, ownerOrdinal: number): PortableOwnerCod
     estimate: () => {
       throw new Error('not used by registry validation');
     },
+    roundTripEstimate: () => {
+      throw new Error('not used by registry validation');
+    },
     records: () => [],
     restore: () => {},
   };

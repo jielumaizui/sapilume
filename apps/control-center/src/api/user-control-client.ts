@@ -1,21 +1,21 @@
 import {
+  type EvidenceAnswerQualificationStatusResponse,
+  EvidenceAnswerQualificationStatusResponseSchema,
+} from '@sapilume/core/control-center/context-contract';
+import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
+import {
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
   ModelProfileResponseSchema,
-  ModelProfilesOverviewResponseSchema,
-  VectorIndexStatusResponseSchema,
-  type ModelProfileView,
   type ModelProfilesOverviewResponse,
+  ModelProfilesOverviewResponseSchema,
+  type ModelProfileView,
   type VectorIndexStatusResponse,
+  VectorIndexStatusResponseSchema,
 } from '@sapilume/core/control-center/user-control-contract';
-import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import type { AgentConnectionPreference, ModelRole } from '@sapilume/core/user-control-contract';
-import { UserControlCommandResponseSchema, type Locale } from '@sapilume/core/user-control-contract';
-import {
-  EvidenceAnswerQualificationStatusResponseSchema,
-  type EvidenceAnswerQualificationStatusResponse,
-} from '@sapilume/core/control-center/context-contract';
-import { ApiCommandError, type BrowserSessionTransport, browserSessionTransport, type ApiPath } from './transport';
+import { type Locale, UserControlCommandResponseSchema } from '@sapilume/core/user-control-contract';
+import { ApiCommandError, type ApiPath, type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
 export class UserControlClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
@@ -55,8 +55,12 @@ export class UserControlClient {
     return this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog').then((response) => response.entries);
   }
 
-  configurationHistory(key: string) {
-    return this.transport.read(ConfigurationHistoryResponseSchema, '/api/v1/configuration/history', { key }).then((response) => response.revisions);
+  configurationHistory(key: string, input: { readonly cursor: string | null; readonly limit: number }) {
+    return this.transport.read(
+      ConfigurationHistoryResponseSchema,
+      '/api/v1/configuration/history',
+      queryOf({ key, cursor: input.cursor ?? undefined, limit: input.limit }),
+    );
   }
 
   changeConfiguration(changes: Array<{ key: string; value: number; expectedRevision: number }>) {
@@ -133,8 +137,8 @@ export class UserControlClient {
     return this.profileCommand(`/api/v1/model-profiles/${role.toLowerCase()}/activate`, input, 'POST', 'ACTIVATE', role);
   }
 
-  vectorIndexStatus(): Promise<VectorIndexStatusResponse> {
-    return this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index');
+  vectorIndexStatus(signal?: AbortSignal): Promise<VectorIndexStatusResponse> {
+    return this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index', undefined, signal);
   }
 
   rebuildVectorIndex(): Promise<VectorIndexStatusResponse> {

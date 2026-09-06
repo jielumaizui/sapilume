@@ -2,24 +2,31 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { openDatabase, openTransientScratchDatabase, SqliteDatabase } from './database.js';
-import { databaseFileIntegrityOk } from './database-integrity.js';
+import { DATABASE_INTEGRITY_CHECK_DEADLINE_MS, databaseFileIntegrityOk } from './database-integrity.js';
 import { openWindowsDatabase, openWindowsTransientScratchDatabase } from './windows-sqlite-database.js';
 
+function closeOpenDatabase(database: SqliteDatabase | undefined): void {
+  if (database?.isOpen === true) database.close();
+}
+
 describe('databaseFileIntegrityOk', () => {
+  const options = () => ({ deadlineMs: DATABASE_INTEGRITY_CHECK_DEADLINE_MS, signal: new AbortController().signal });
+
   it('validates a SQLite file outside the Core event loop', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-integrity-'));
     const path = join(directory, 'valid.db');
-    const db = openDatabase(path, 1_000);
+    let db: SqliteDatabase | undefined;
     try {
+      db = openDatabase(path, 1_000);
       expect(db.pragmaValue<number>('cache_size')).toBe(-64 * 1024);
       expect(db.pragmaValue<number>('temp_store')).toBe(0);
       db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
-      expect(await databaseFileIntegrityOk(path)).toBe(true);
+      expect(await databaseFileIntegrityOk(path, options())).toBe(true);
     } finally {
-      db.close();
-      rmSync(directory, { recursive: true, force: true });
+      runAllCleanups('database integrity fixture cleanup failed', [() => closeOpenDatabase(db), () => rmSync(directory, { recursive: true, force: true })]);
     }
   });
 
@@ -28,10 +35,42 @@ describe('databaseFileIntegrityOk', () => {
     const path = join(directory, 'invalid.db');
     try {
       writeFileSync(path, 'not a sqlite database', { mode: 0o600 });
-      expect(await databaseFileIntegrityOk(path)).toBe(false);
+      expect(await databaseFileIntegrityOk(path, options())).toBe(false);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it('forwards the caller deadline and cancellation signal to the bounded child owner', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const runChildProcess = vi.fn(async () => ({ status: 'ABORTED', terminationConfirmed: true }) as const);
+
+    await expect(
+      databaseFileIntegrityOk('not-opened.db', {
+        deadlineMs: 123,
+        signal: controller.signal,
+        runChildProcess,
+      }),
+    ).rejects.toThrow('SQLITE_INTEGRITY_CHECK_ABORTED');
+    expect(runChildProcess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deadlineMs: 123,
+        signal: controller.signal,
+        stdin: null,
+        stdoutLimitBytes: 1024,
+        stderrLimitBytes: 1024,
+      }),
+    );
+  });
+
+  it('maps spawn failure without exposing child output or the database path', async () => {
+    await expect(
+      databaseFileIntegrityOk('sensitive-name.db', {
+        ...options(),
+        runChildProcess: async () => ({ status: 'SPAWN_FAILED', reason: 'sensitive child detail' }),
+      }),
+    ).rejects.toThrow('SQLITE_INTEGRITY_CHECK_SPAWN_FAILED');
   });
 });
 
@@ -44,23 +83,23 @@ describe('SQLite writer policy', () => {
     const direct = new SqliteDatabase({ pragma, prepare } as unknown as Database.Database);
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-darwin-scratch-policy-'));
     const path = join(directory, 'scratch.db');
-    writeFileSync(path, '');
     let scratch: SqliteDatabase | undefined;
     try {
+      writeFileSync(path, '');
       expect(direct.pragmaValue<number>('user_version')).toBe(7);
       scratch = openTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 1024 * 1024 });
       expect(scratch.pragmaValue<number>('synchronous')).toBe(2);
     } finally {
-      scratch?.close();
-      rmSync(directory, { recursive: true, force: true });
+      runAllCleanups('transient scratch fixture cleanup failed', [() => closeOpenDatabase(scratch), () => rmSync(directory, { recursive: true, force: true })]);
     }
   });
 
   it('keeps FULL durability, a bounded automatic interval and an explicit zero-baseline checkpoint', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-writer-policy-'));
     const path = join(directory, 'writer.db');
-    let db = openDatabase(path, 1_000);
+    let db: SqliteDatabase | undefined;
     const expectPolicy = () => {
+      if (db === undefined) throw new Error('writer policy database was not initialized');
       const pageSize = db.pragmaValue<number>('page_size');
       expect(pageSize).toBe(4 * 1024);
       expect(db.pragmaValue<string>('journal_mode')).toBe('wal');
@@ -68,9 +107,11 @@ describe('SQLite writer policy', () => {
       expect(db.pragmaValue<number>('wal_autocheckpoint')).toBe((12 * 1024 * 1024) / pageSize);
     };
     try {
-      db.enableWriteAheadLog();
-      db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
-      db.transaction(() => db.run('INSERT INTO sample VALUES (1)'));
+      db = openDatabase(path, 1_000);
+      const activeDatabase = db;
+      activeDatabase.enableWriteAheadLog();
+      activeDatabase.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
+      activeDatabase.transaction(() => activeDatabase.run('INSERT INTO sample VALUES (1)'));
       expectPolicy();
       expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
       db.checkpointWriteAheadLog();
@@ -81,47 +122,48 @@ describe('SQLite writer policy', () => {
       db.enableWriteAheadLog();
       expectPolicy();
     } finally {
-      if (db.isOpen) db.close();
-      rmSync(directory, { recursive: true, force: true });
+      runAllCleanups('writer policy fixture cleanup failed', [() => closeOpenDatabase(db), () => rmSync(directory, { recursive: true, force: true })]);
     }
   });
 
   it.runIf(process.platform === 'win32')('keeps Windows page geometry and explicit checkpoint ownership in the Windows adapter', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-windows-writer-policy-'));
     const databaseRoot = join(directory, ...Array.from({ length: 12 }, () => 'windows-database-owner'));
-    mkdirSync(databaseRoot, { recursive: true });
     const path = join(databaseRoot, 'writer.db');
     expect(path.length).toBeGreaterThan(260);
-    const db = openWindowsDatabase(path, 1_000);
+    let db: SqliteDatabase | undefined;
     try {
+      mkdirSync(databaseRoot, { recursive: true });
+      db = openWindowsDatabase(path, 1_000);
       db.enableWriteAheadLog();
       expect(db.pragmaValue<number>('page_size')).toBe(8 * 1024);
       expect(db.pragmaValue<number>('synchronous')).toBe(2);
       expect(db.pragmaValue<number>('wal_autocheckpoint')).toBe(0);
       expect(db.pragmaValue<number>('temp_store')).toBe(2);
     } finally {
-      db.close();
-      rmSync(directory, { recursive: true, force: true });
+      runAllCleanups('Windows writer policy fixture cleanup failed', [() => closeOpenDatabase(db), () => rmSync(directory, { recursive: true, force: true })]);
     }
   });
 
   it.runIf(process.platform === 'win32')('preserves the page geometry of an existing Windows database', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-existing-page-size-'));
     const path = join(directory, 'existing.db');
-    writeFileSync(path, '');
-    const seed = openWindowsTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 1024 * 1024 });
+    let seed: SqliteDatabase | undefined;
+    let db: SqliteDatabase | undefined;
     try {
+      writeFileSync(path, '');
+      seed = openWindowsTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 1024 * 1024 });
       expect(seed.pragmaValue<number>('synchronous')).toBe(0);
       seed.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
-    } finally {
       seed.close();
-    }
-    const db = openWindowsDatabase(path, 1_000);
-    try {
+      db = openWindowsDatabase(path, 1_000);
       expect(db.pragmaValue<number>('page_size')).toBe(4 * 1024);
     } finally {
-      db.close();
-      rmSync(directory, { recursive: true, force: true });
+      runAllCleanups('existing Windows page-size fixture cleanup failed', [
+        () => closeOpenDatabase(seed),
+        () => closeOpenDatabase(db),
+        () => rmSync(directory, { recursive: true, force: true }),
+      ]);
     }
   });
 });

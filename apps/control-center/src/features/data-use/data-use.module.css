@@ -110,6 +110,15 @@
   flex: none;
 }
 
+.grantHistory {
+  margin-top: 24px;
+}
+
+.historyControls {
+  display: flex;
+  gap: 8px;
+}
+
 .permissionHint {
   margin: 22px 0 0;
   border-left: 3px solid var(--sun);

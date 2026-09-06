@@ -13,6 +13,10 @@
       "types": "./src/core-service.ts",
       "import": "./dist/core-service.js"
     },
+    "./cline-profile-paths": {
+      "types": "./src/cline-profile-paths.ts",
+      "import": "./dist/cline-profile-paths.js"
+    },
     "./macos-core-service": {
       "types": "./src/macos-core-service.ts",
       "import": "./dist/macos-core-service.js"

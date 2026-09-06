@@ -1,5 +1,5 @@
-import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 
 interface AsyncClosable {
   close(): Promise<void>;
@@ -18,6 +18,7 @@ export interface CoreStackLifecycle {
 export function createCoreStackLifecycle(input: {
   readonly durableWorkRunner: DurableWorkRunner;
   readonly portableArchive: PortableArchiveExportCoordinator;
+  readonly humanReadableExport: { stop(): Promise<void> };
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
 }): CoreStackLifecycle {

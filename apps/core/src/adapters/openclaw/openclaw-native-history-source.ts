@@ -2,19 +2,16 @@ import { lstatSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
-  openClawTurnsFromJsonl,
+  assertOpenClawHistoryLive,
   type OpenClawHistorySession,
   type OpenClawHistorySnapshot,
   type OpenClawHistorySource,
+  openClawTurnsFromJsonl,
 } from './openclaw-conversation-history-reader.js';
 import { defaultOpenClawSessionsDir } from './openclaw-paths.js';
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 20_000;
-function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): void {
-  if (input.signal.aborted) throw new Error('OPENCLAW_HISTORY_CANCELLED');
-  if (Date.now() >= input.deadlineAtMs) throw new Error('OPENCLAW_HISTORY_DEADLINE');
-}
 function safeChild(root: string, candidate: string): boolean {
   const value = relative(resolve(root), resolve(candidate));
   return value !== '' && !value.startsWith('..') && !isAbsolute(value);
@@ -83,7 +80,7 @@ export class OpenClawNativeHistorySource implements OpenClawHistorySource {
     return entries;
   }
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly OpenClawHistorySession[]> {
-    assertLive(input);
+    assertOpenClawHistoryLive(input);
     try {
       return this.index()
         .map((entry) => ({
@@ -98,16 +95,16 @@ export class OpenClawNativeHistorySource implements OpenClawHistorySource {
     }
   }
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<OpenClawHistorySnapshot> {
-    assertLive(input);
+    assertOpenClawHistoryLive(input);
     const entry = this.index().find((candidate) => candidate.nativeSessionId === input.nativeSessionId);
     if (entry === undefined) throw new Error('OPENCLAW_HISTORY_SESSION_INVALID');
-    assertLive(input);
+    assertOpenClawHistoryLive(input);
     const raw = readUtf8RegularFileNoFollow(entry.sessionFile, MAX_FILE_BYTES).content;
-    assertLive(input);
+    assertOpenClawHistoryLive(input);
     return {
       nativeSessionId: entry.nativeSessionId,
       source: 'PUBLIC_SESSION_JSONL',
-      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw),
+      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, input),
     };
   }
 }

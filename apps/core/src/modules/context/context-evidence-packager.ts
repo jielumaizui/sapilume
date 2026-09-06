@@ -1,13 +1,6 @@
 import type { CognitionReadPort } from '../cognition/cognition-contract.js';
 import type { EvidenceBundle, EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
-import { readExactEvidenceSpans } from '../source-evidence/read-exact-evidence-spans.js';
-import {
-  CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX,
-  ContextIndexStale,
-  type ContextEvidencePackagerPort,
-  type ContextEvidenceSpan,
-  type PackagedContextCandidate,
-} from './context-contract.js';
+import { type ContextEvidencePackagerPort, type ContextEvidenceSpan, ContextIndexStale, type PackagedContextCandidate } from './context-contract.js';
 
 interface ContextSourceEvidencePort {
   read(request: EvidenceReadRequest): EvidenceBundle;
@@ -36,11 +29,7 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
 
     const ordered = candidateRefs.map((candidateRef) => {
       const revision = byRevision.get(candidateRef.revisionId);
-      if (
-        revision?.cognitionId !== candidateRef.cognitionId ||
-        revision.evidenceRefs.length === 0 ||
-        revision.evidenceRefs.length > CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX
-      ) {
+      if (revision?.cognitionId !== candidateRef.cognitionId || revision.evidenceRefs.length === 0) {
         throw new ContextIndexStale();
       }
       return revision;
@@ -51,7 +40,11 @@ export class ContextEvidencePackager implements ContextEvidencePackagerPort {
     }
     const spanIds = [...new Set(ordered.flatMap(({ evidenceRefs }) => evidenceRefs.map(({ evidenceSpanId }) => evidenceSpanId)))];
     const requestedSpanIds = new Set(spanIds);
-    const spans = readExactEvidenceSpans(this.dependencies.sourceEvidence, 'CONTEXT_PACKAGING', spanIds);
+    const spans = this.dependencies.sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      purpose: 'CONTEXT_PACKAGING',
+      evidenceSpanIds: spanIds,
+    }).spans;
     const spansById = new Map<string, EvidenceSpanView>();
     for (const span of spans) {
       if (!requestedSpanIds.has(span.evidenceSpanId) || spansById.has(span.evidenceSpanId)) {

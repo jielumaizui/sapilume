@@ -1,56 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionFixture } from '../test-support/session-fixture';
-import { ContextClient } from './context-client';
+import { MemoryStorage, makeClients, RecordingTransport, stalledJsonResponse } from '../test-support/vertical-client-fixture';
 import { DataLifecycleClient } from './data-lifecycle-client';
-import { HiveClient } from './hive-client';
-import { SourcesClient } from './sources-client';
-import { SystemClient } from './system-client';
-import { BrowserSessionTransport, ApiRequestTimeout, classifySessionLoadFailure, SessionLoadError } from './transport';
+import { DirectoryBindingsClient } from './directory-bindings-client';
+import { ApiCommandOutcomeUnknown, type ApiPath, ApiRequestTimeout, BrowserSessionTransport, classifySessionLoadFailure, SessionLoadError } from './transport';
 import { UserControlClient } from './user-control-client';
-import { WorkshopClient } from './workshop-client';
-
-class MemoryStorage {
-  private readonly values = new Map<string, string>();
-
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.values.delete(key);
-  }
-}
-
-class RecordingTransport extends BrowserSessionTransport {
-  readonly keys: string[] = [];
-
-  override enqueueCommand<T>(resourceKey: string, _operation: () => Promise<T>): Promise<T> {
-    this.keys.push(resourceKey);
-    return Promise.resolve(undefined as T);
-  }
-}
-
-function makeClients() {
-  const transport = new BrowserSessionTransport();
-  return {
-    context: new ContextClient(transport),
-    dataLifecycle: new DataLifecycleClient(transport),
-    hive: new HiveClient(transport),
-    sources: new SourcesClient(transport),
-    system: new SystemClient(transport),
-    userControl: new UserControlClient(transport),
-    workshop: new WorkshopClient(transport),
-  };
-}
 
 describe('vertical clients session authentication', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('follows binding cursors until every ACTIVE row is collected and stops before retired-only pages', async () => {
+    const binding = (bindingId: string, state: 'ACTIVE' | 'RETIRED') => ({
+      bindingId,
+      rootPath: `/${bindingId}`,
+      state,
+      scanGeneration: 0,
+      grantPermissionId: null,
+      activeSourceCount: 0,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      latestScan: null,
+    });
+    class BindingPageTransport extends BrowserSessionTransport {
+      readonly queries: Array<Record<string, string> | undefined> = [];
+      private readonly pages: unknown[] = [
+        { bindings: [binding('active-1', 'ACTIVE')], nextCursor: 'cursor-1' },
+        { bindings: [binding('active-2', 'ACTIVE'), binding('retired-1', 'RETIRED')], nextCursor: 'cursor-2' },
+        { bindings: [binding('retired-2', 'RETIRED')], nextCursor: null },
+      ];
+
+      override read<T>(schema: { parse(input: unknown): T }, _path: ApiPath, query?: Record<string, string>): Promise<T> {
+        this.queries.push(query);
+        return Promise.resolve(schema.parse(this.pages.shift()));
+      }
+    }
+    const transport = new BindingPageTransport();
+    const active = await new DirectoryBindingsClient(transport).activeDirectoryBindings();
+    expect(active.map((candidate) => candidate.bindingId)).toEqual(['active-1', 'active-2']);
+    expect(transport.queries).toEqual([{}, { cursor: 'cursor-1' }]);
   });
 
   it('exposes no arbitrary URL or raw transport command surface', () => {
@@ -159,6 +149,50 @@ describe('vertical clients session authentication', () => {
       }),
     );
     expect(replaceState).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replay a bootstrap ticket after headers arrive and its response body times out', async () => {
+    vi.useFakeTimers();
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    const location = {
+      hash: '#sapilume-bootstrap=one-time-ticket',
+      pathname: '/agents',
+      search: '',
+    };
+    vi.stubGlobal('window', {
+      location,
+      history: {
+        replaceState: vi.fn(() => {
+          location.hash = '';
+        }),
+      },
+      localStorage,
+      sessionStorage,
+    });
+    const stalled = stalledJsonResponse();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(stalled.response)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sessionFixture()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', request);
+    const client = makeClients().system;
+    const pending = client.loadSession();
+    const observedFailure = pending.catch((error: unknown) => error);
+    await Promise.resolve();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/session/bootstrap', outcomeMayBeCommitted: true });
+    await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/v1/session/bootstrap', '/api/v1/session']);
+    expect(stalled.cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('preserves an invalid browser-session reason instead of treating Core as unreachable', async () => {
@@ -387,6 +421,98 @@ describe('vertical clients session authentication', () => {
     });
   });
 
+  it('preserves an unknown command outcome when the server commits before its socket disconnects', async () => {
+    let committed = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        committed = true;
+        throw new TypeError('socket disconnected before the response');
+      }),
+    );
+
+    const failure = await new BrowserSessionTransport().command('/api/v1/backup/create', {}).catch((error: unknown) => error);
+
+    expect(committed).toBe(true);
+    expect(failure).toBeInstanceOf(ApiCommandOutcomeUnknown);
+    expect(failure).toMatchObject({
+      code: 'COMMAND_OUTCOME_UNKNOWN',
+      path: '/api/v1/backup/create',
+      transportFailure: expect.any(TypeError),
+    });
+  });
+
+  it('propagates external cancellation through a headers-ready response body and cancels its stream', async () => {
+    vi.useFakeTimers();
+    const stalled = stalledJsonResponse();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stalled.response));
+    const controller = new AbortController();
+    const pending = new BrowserSessionTransport().get('/api/v1/sources', undefined, controller.signal);
+    const observedFailure = pending.catch((error: unknown) => error);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
+    expect(stalled.cancel).toHaveBeenCalledOnce();
+  });
+
+  it('preserves external cancellation through error response body normalization', async () => {
+    const stalled = stalledJsonResponse(500);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stalled.response));
+    const controller = new AbortController();
+    const pending = new BrowserSessionTransport().command('/api/v1/backup/create', {}, 'POST', controller.signal);
+    const observedFailure = pending.catch((error: unknown) => error);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    controller.abort();
+
+    await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
+    expect(stalled.cancel).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the read deadline active until a headers-ready success body is consumed', async () => {
+    vi.useFakeTimers();
+    const stalled = stalledJsonResponse();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stalled.response));
+    const pending = new BrowserSessionTransport().get('/api/v1/sources');
+    const observedFailure = pending.catch((error: unknown) => error);
+    await Promise.resolve();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/sources', outcomeMayBeCommitted: false });
+    expect(stalled.cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the unknown-commit deadline through an error body and releases the same-resource queue', async () => {
+    vi.useFakeTimers();
+    const stalled = stalledJsonResponse(500);
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(stalled.response)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ settled: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', request);
+    const transport = new BrowserSessionTransport();
+    const first = transport.enqueueCommand('backup', () => transport.command('/api/v1/backup/create', {}));
+    const observedFailure = first.catch((error: unknown) => error);
+    const next = transport.enqueueCommand('backup', () => transport.command('/api/v1/backup/create', {}));
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/backup/create', outcomeMayBeCommitted: true });
+    await expect(next).resolves.toEqual({ settled: true });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(stalled.cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('bootstraps from the ticket when browser storage is unavailable', async () => {
     const unavailableStorage = {
       getItem: vi.fn(() => {
@@ -491,6 +617,33 @@ describe('vertical clients session authentication', () => {
     expect(client.consumeRestoreCompleted()).toBe('none');
     expect(request).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the current browser session identity when restore is rejected before publication', async () => {
+    const localStorage = new MemoryStorage();
+    const sessionStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'current-session-token-with-more-than-thirty-two-characters');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/data-privacy', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: 'BACKUP_ARCHIVE_INVALID' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    const client = makeClients().system;
+
+    await expect(client.restoreBackup('/tmp/invalid.sapbk')).rejects.toMatchObject({ code: 'BACKUP_ARCHIVE_INVALID' });
+    expect(localStorage.getItem('sapilume.web-session.v1')).toBe('current-session-token-with-more-than-thirty-two-characters');
+    expect(sessionStorage.getItem('sapilume.restore-completed.v2')).toBeNull();
+    expect(client.consumeRestoreCompleted()).toBe('none');
+  });
 });
 
 describe('vertical clients F1-09 reads', () => {
@@ -526,640 +679,5 @@ describe('vertical clients F1-09 reads', () => {
     );
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-  });
-});
-
-describe('vertical clients F1-02 commands', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  function stubWindow() {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-abc');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    return localStorage;
-  }
-
-  it('grants and revokes a scoped data use through the typed route', async () => {
-    stubWindow();
-    const overviews = {
-      dataUses: [
-        {
-          useKind: 'CONTEXT_DELIVERY',
-          generation: 2,
-          grants: [
-            {
-              permissionId: 'grant-1',
-              useKind: 'CONTEXT_DELIVERY',
-              scope: {
-                agent: { mode: 'EXACT', value: 'agent-1' },
-                source: { mode: 'ANY' },
-                operation: { mode: 'ANY' },
-                processingLocation: { mode: 'ANY' },
-                provider: { mode: 'ANY' },
-                profileGeneration: { mode: 'ANY' },
-                binding: { mode: 'ANY' },
-                modelRole: { mode: 'ANY' },
-                modelPurpose: { mode: 'ANY' },
-                destinationFingerprint: { mode: 'ANY' },
-              },
-              state: 'granted',
-              generation: 2,
-              retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
-              createdAtMs: 1,
-              updatedAtMs: 1,
-            },
-          ],
-        },
-      ],
-    };
-    const request = vi.fn().mockImplementation(() =>
-      Promise.resolve(
-        new Response(JSON.stringify(overviews), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().dataLifecycle;
-
-    const granted = await client.grantDataUse('CONTEXT_DELIVERY', { agentRegistrationId: 'agent-1' });
-    expect(granted[0]?.generation).toBe(2);
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/data-use-grants',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({
-          useKind: 'CONTEXT_DELIVERY',
-          agent: { mode: 'EXACT', value: 'agent-1' },
-          processingLocation: { mode: 'ANY' },
-          provider: { mode: 'ANY' },
-          profileGeneration: { mode: 'ANY' },
-          modelRole: { mode: 'ANY' },
-          modelPurpose: { mode: 'ANY' },
-          destinationFingerprint: { mode: 'ANY' },
-        }),
-      }),
-    );
-
-    const revoked = await client.revokeDataUse('grant-1');
-    expect(revoked).toHaveLength(1);
-    expect(request).toHaveBeenLastCalledWith('/api/v1/data-use-grants/revoke', expect.objectContaining({ body: JSON.stringify({ permissionId: 'grant-1' }) }));
-  });
-
-  it('sends a real multipart import without hand-building the body', async () => {
-    stubWindow();
-    const request = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          outcome: 'COMMITTED',
-          sourceId: 'source-1',
-          sourceRevisionId: 'revision-1',
-          evidenceId: 'evidence-1',
-          evidenceSpanId: 'span-1',
-          mode: 'IMPORT_ONLY',
-          distillationOperationId: null,
-          originalSha256: 'sha256:a',
-          originalByteLength: 12,
-          canonicalSha256: 'sha256:b',
-          canonicalByteLength: 9,
-          transformCode: 'UTF8_BOM_STRIPPED',
-          dataUses: [],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().sources;
-
-    const file = new File(['hello 世界'], 'notes.md', { type: 'text/markdown' });
-    const result = await client.importSourceFile({
-      importRequestId: 'req-1',
-      file,
-      target: { sourceId: 'source-1', expectedSourceRevisionId: 'revision-0' },
-    });
-    expect(result.outcome).toBe('COMMITTED');
-    const [, init] = request.mock.calls[0] as [string, RequestInit];
-    expect(request.mock.calls[0]?.[0]).toBe('/api/v1/sources/files');
-    expect(init.method).toBe('POST');
-    expect(init.body).toBeInstanceOf(FormData);
-    const form = init.body as FormData;
-    expect(form.has('projectId')).toBe(false);
-    expect(form.get('importRequestId')).toBe('req-1');
-    expect(form.get('mode')).toBe('IMPORT_ONLY');
-    expect(form.get('sourceId')).toBe('source-1');
-    expect(form.get('expectedSourceRevisionId')).toBe('revision-0');
-    expect((form.get('file') as File | null)?.name).toBe('notes.md');
-    // No manual content-type header: the browser owns the multipart boundary.
-    const headers = init.headers as Record<string, string>;
-    expect(headers['content-type']).toBeUndefined();
-    expect(headers['x-sapilume-web-session']).toBe('session-token-abc');
-  });
-
-  it('keeps path identities out of strict Source command bodies', async () => {
-    stubWindow();
-    const json = (body: unknown) =>
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce(
-        json({
-          folderId: 'folder-1',
-          parentFolderId: null,
-          displayName: 'Research',
-          folderRevision: 2,
-        }),
-      )
-      .mockResolvedValueOnce(
-        json({
-          sourceId: 'source-1',
-          displayName: 'Evidence',
-          folderId: 'folder-1',
-          organizationRevision: 2,
-        }),
-      )
-      .mockResolvedValueOnce(
-        json({
-          mode: 'DELETE_SOURCE_KEEP_COGNITION',
-          sourceId: 'source-1',
-          sourceGeneration: 1,
-          cognitionPolicy: 'KEEP_COGNITION',
-          provenanceAfterDeletion: 'DEGRADED_OR_MISSING',
-          physicalCleanup: 'BACKGROUND',
-        }),
-      )
-      .mockResolvedValueOnce(
-        json({
-          sourceId: 'source-1',
-          operationId: 'delete-1',
-          deletionGeneration: 1,
-          sourceGeneration: 1,
-          status: 'completed',
-          completed: true,
-          warningCode: null,
-        }),
-      );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().sources;
-
-    await client.updateSourceFolder({
-      folderId: 'folder-1',
-      parentFolderId: null,
-      displayName: 'Research',
-      expectedFolderRevision: 1,
-    });
-    await client.organizeSource({
-      sourceId: 'source-1',
-      displayName: 'Evidence',
-      folderId: 'folder-1',
-      expectedOrganizationRevision: 1,
-    });
-    await client.sourceDeletePreview({
-      sourceId: 'source-1',
-      expectedSourceGeneration: 1,
-      mode: 'DELETE_SOURCE_KEEP_COGNITION',
-    });
-    await client.deleteSource({
-      sourceId: 'source-1',
-      expectedSourceGeneration: 1,
-      mode: 'DELETE_SOURCE_KEEP_COGNITION',
-    });
-
-    expect(request.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
-      [
-        '/api/v1/source-folders/folder-1',
-        {
-          parentFolderId: null,
-          displayName: 'Research',
-          expectedFolderRevision: 1,
-        },
-      ],
-      [
-        '/api/v1/sources/source-1/organization',
-        {
-          displayName: 'Evidence',
-          folderId: 'folder-1',
-          expectedOrganizationRevision: 1,
-        },
-      ],
-      [
-        '/api/v1/sources/source-1/deletion-previews',
-        {
-          expectedSourceGeneration: 1,
-          mode: 'DELETE_SOURCE_KEEP_COGNITION',
-        },
-      ],
-      [
-        '/api/v1/sources/source-1',
-        {
-          expectedSourceGeneration: 1,
-          mode: 'DELETE_SOURCE_KEEP_COGNITION',
-          confirm: true,
-        },
-      ],
-    ]);
-  });
-
-  it('saves configuration with expected revisions and parses refreshed entries', async () => {
-    stubWindow();
-    const request = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          entries: [
-            {
-              key: 'file.max_size_mib',
-              owner: 'source-evidence',
-              valueType: 'integer',
-              unit: 'MiB',
-              scope: 'USER_GLOBAL',
-              visibility: 'STANDARD',
-              applyMode: 'HOT',
-              sensitivity: 'PUBLIC_CONFIG',
-              defaultMode: 'FIXED',
-              defaultValue: 10,
-              hardMinimum: 1,
-              hardMaximum: 10,
-              savedValue: 5,
-              effectiveValue: 5,
-              revision: 1,
-              updatedAtMs: 10,
-            },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().userControl;
-
-    const entries = await client.changeConfiguration([{ key: 'file.max_size_mib', value: 5, expectedRevision: 0 }]);
-    expect(entries[0]).toMatchObject({ savedValue: 5, effectiveValue: 5, revision: 1 });
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/configuration/changes',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({
-          changes: [{ key: 'file.max_size_mib', value: 5, expectedRevision: 0 }],
-        }),
-      }),
-    );
-  });
-
-  it('saves the LLM candidate through PUT without echoing the secret in the request result', async () => {
-    stubWindow();
-    const request = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          profile: {
-            profileId: 'profile-1',
-            role: 'LLM',
-            adapterKind: 'OPENAI_COMPATIBLE',
-            endpointUrl: 'https://models.example.com/v1/chat/completions',
-            modelId: 'qwen3',
-            destination: {
-              scheme: 'https',
-              host: 'models.example.com',
-              port: 443,
-              basePath: '/v1/chat/completions',
-              tls: 'required',
-              proxy: 'none',
-              redirect: 'deny',
-              transport: 'https-fetch/1',
-            },
-            destinationFingerprint: `sha256:${'d'.repeat(64)}`,
-            credentialSet: true,
-            credentialFingerprint: 'sha256:abc',
-            limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
-            capabilityFingerprint: null,
-            state: 'candidate',
-            generation: 1,
-            verifiedAtMs: null,
-            remoteProcessingGrants: null,
-            createdAtMs: 1,
-            updatedAtMs: 1,
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().userControl;
-
-    const profile = await client.saveModelProfile({
-      role: 'LLM',
-      profileId: 'profile-1',
-      expectedGeneration: 1,
-      endpointUrl: 'https://models.example.com/v1/chat/completions',
-      modelId: 'qwen3',
-      credential: { action: 'set', secret: 'sk-secret' },
-      inputBudgetTokens: 4096,
-      outputBudgetTokens: 1024,
-      timeoutMs: 30_000,
-    });
-    expect(profile.credentialSet).toBe(true);
-    const [, init] = request.mock.calls[0] as [string, RequestInit];
-    expect(init.method).toBe('PUT');
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      profileId: 'profile-1',
-      expectedGeneration: 1,
-    });
-    expect(JSON.stringify(init.body)).toContain('sk-secret');
-    expect(JSON.stringify(profile)).not.toContain('sk-secret');
-  });
-
-  it('submits a cognition command through the typed route and parses the honest receipt', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const request = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          outcome: 'FINAL',
-          operationId: 'operation-1',
-          commandId: 'command-1',
-          finalResult: 'SAVED',
-          cognitionId: 'cognition-1',
-          detailCode: null,
-          userAction: null,
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().workshop;
-
-    const receipt = await client.submitCognitionCommand({
-      operation: 'REMEMBER',
-      commandText: '记住这个',
-      exactQuote: 'marker',
-      idempotencyKey: 'key-1',
-    });
-
-    expect(receipt).toMatchObject({ outcome: 'FINAL', finalResult: 'SAVED', cognitionId: 'cognition-1' });
-    const [path, init] = request.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe('/api/v1/cognition-commands');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({
-      operation: 'REMEMBER',
-      commandText: '记住这个',
-      evidenceRefs: null,
-      exactQuote: 'marker',
-      cognitionId: null,
-      expectedRevisionId: null,
-      idempotencyKey: 'key-1',
-    });
-  });
-
-  it('recovers a pending cognition command through its idempotent receipt', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const request = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          outcome: 'PROCESSING',
-          operationId: 'operation-1',
-          commandId: 'command-1',
-          finalResult: null,
-          cognitionId: null,
-          detailCode: null,
-          userAction: null,
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const status = await makeClients().workshop.cognitionCommandReceipt('key-1');
-
-    expect(status).toMatchObject({ outcome: 'PROCESSING', operationId: 'operation-1' });
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/cognition-command-receipts/key-1',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
-        }),
-      }),
-    );
-  });
-
-  it('reads the next Workshop artifact page through the typed cursor route', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const request = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          operationId: 'operation-1',
-          trigger: {
-            triggerId: 'trigger-1',
-            triggerKind: 'EXPLICIT_COMMAND',
-            sourceId: null,
-            sourceRevisionId: null,
-            createdAtMs: 1,
-            requestIdFingerprint: null,
-          },
-          operation: {
-            kind: 'INTERPRETATION',
-            state: 'completed',
-            attempt: 1,
-            createdAtMs: 1,
-            startedAtMs: 1,
-            finishedAtMs: 2,
-            deadlineMs: null,
-            terminalReasonCode: null,
-          },
-          failure: null,
-          artifacts: [],
-          nextCursor: null,
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-
-    const detail = await makeClients().workshop.cognitionOperationDetail('operation-1', {
-      cursor: 'cursor-1',
-      limit: 5,
-    });
-
-    expect(detail.artifacts).toEqual([]);
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/cognition-operations/operation-1?cursor=cursor-1&limit=5',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
-        }),
-      }),
-    );
-  });
-
-  it('reads and mutates Cognition organization through bounded typed routes', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const organization = {
-      cognitionId: 'cognition-1',
-      topics: [],
-      collections: [],
-      deliveryExceptions: [],
-      nextCursor: null,
-    };
-    const request = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(new Response(JSON.stringify(organization), { status: 200, headers: { 'content-type': 'application/json' } })));
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().workshop;
-
-    await client.cognitionOrganization('cognition-1');
-    await client.cognitionOrganization('cognition-1', { cursor: 'cursor-1', limit: 25 });
-    await client.createTopic('cognition-1', 'Systems', 'topic-request-1');
-    await client.removeCollection('cognition-1', 'collection-1');
-    await client.setDeliveryException('cognition-1', 'agent-1', 'DENY');
-
-    expect(request.mock.calls.map(([path, init]) => [path, (init as RequestInit).method ?? 'GET', (init as RequestInit).body])).toEqual([
-      ['/api/v1/cognitions/cognition-1/organization', 'GET', undefined],
-      ['/api/v1/cognitions/cognition-1/organization?cursor=cursor-1&limit=25', 'GET', undefined],
-      [
-        '/api/v1/cognitions/cognition-1/topics',
-        'POST',
-        JSON.stringify({
-          displayName: 'Systems',
-          idempotencyKey: 'topic-request-1',
-        }),
-      ],
-      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', JSON.stringify({})],
-      ['/api/v1/cognitions/cognition-1/delivery-exceptions/agent-1', 'PATCH', JSON.stringify({ decision: 'DENY' })],
-    ]);
-  });
-
-  it('surfaces a failed cognition command as a typed command error', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const request = vi.fn().mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { code: 'COGNITION_COMMAND_INVALID' } }), {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-    vi.stubGlobal('fetch', request);
-    const client = makeClients().workshop;
-
-    await expect(
-      client.submitCognitionCommand({
-        operation: 'REMEMBER',
-        commandText: 'x',
-        idempotencyKey: 'key-2',
-      }),
-    ).rejects.toMatchObject({ code: 'COGNITION_COMMAND_INVALID', status: 400 });
-  });
-
-  it('requests one frozen-pack decision with the exact cognition revision identity', async () => {
-    const localStorage = new MemoryStorage();
-    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
-    vi.stubGlobal('window', {
-      location: { hash: '', pathname: '/', search: '' },
-      history: { replaceState: vi.fn() },
-      localStorage,
-      sessionStorage: new MemoryStorage(),
-    });
-    const request = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          packId: 'pack-1',
-          packIdentity: 'pack-identity-1',
-          runId: 'run-1',
-          nativeTurnId: 'turn-1',
-          evaluatedAtMs: 1_700_000_000_000,
-          status: 'FROZEN',
-          truncated: false,
-          retrievalTrace: {
-            evaluatedAtMs: 1_700_000_000_000,
-            cognitionWatermark: '7',
-            contextWatermark: 1,
-            eligibilityDigest: '0'.repeat(64),
-            deletionGeneration: 0,
-            rejectionCounts: {
-              DELIVERY_DENIED: 0,
-              INFLUENCE_NOT_RETRIEVAL: 0,
-              NOT_YET_EFFECTIVE: 0,
-              TEMPORALLY_EXPIRED: 0,
-            },
-            eligibleCount: 1,
-            lexicalCandidateCount: 1,
-            lexicalState: 'USED',
-            vectorCandidateCount: 0,
-            vectorState: 'DISABLED_INDEX',
-            vectorReceipt: null,
-            relationCandidateCount: 0,
-            relationState: 'NOT_USED_NO_MATCHES',
-            rerankCandidateCount: 0,
-            rerankState: 'DISABLED_PROFILE',
-            rerankReceipt: null,
-          },
-          evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PROFILE_UNAVAILABLE' },
-          decisions: [
-            {
-              cognitionId: 'cognition-1',
-              cognitiveRevisionId: 'revision-1',
-              outcome: 'EXCLUDED',
-              reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
-              item: null,
-            },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    vi.stubGlobal('fetch', request);
-    const explanation = await makeClients().context.contextPackExplanation('pack-1', 'cognition-1');
-
-    expect(explanation).toMatchObject({
-      status: 'FROZEN',
-      packIdentity: 'pack-identity-1',
-      nativeTurnId: 'turn-1',
-    });
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/context-packs/pack-1/explanation?cognitionId=cognition-1',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-sapilume-web-session': 'session-token-more-than-thirty-two-chars',
-        }),
-      }),
-    );
   });
 });

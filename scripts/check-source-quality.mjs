@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { extname, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { PRODUCTION_SOURCE_FILE_LINE_LIMIT, VALIDATION_SOURCE_FILE_LINE_LIMIT } from './source-quality-policy.mjs';
@@ -28,34 +28,37 @@ const scriptSourceExtensions = new Set(['.js', '.mjs', '.ts', '.tsx']);
 const nativeSourceExtensions = new Set(['.cc', '.h']);
 const excludedSegments = new Set(['build', 'coverage', 'dist', 'node_modules', 'p2-adverse-mutations']);
 
-function isQualitySource(path) {
-  const relativePath = relative(repositoryRoot, path);
-  const segments = relativePath.split('/');
+export function normalizeRepoRelativePath(root, path, pathApi = { relative, sep }) {
+  return pathApi.relative(root, path).split(pathApi.sep).join('/');
+}
+
+function isQualitySource(path, repoRelativePath) {
+  const segments = repoRelativePath.split('/');
   if (segments.some((segment) => excludedSegments.has(segment))) return false;
-  if (path.endsWith('.d.ts')) return false;
-  if (/(?:-invariant-cases|-test-support)\.mjs$/.test(path)) return false;
+  if (repoRelativePath.endsWith('.d.ts')) return false;
+  if (/(?:-invariant-cases|-test-support)\.mjs$/.test(repoRelativePath)) return false;
   return scriptSourceExtensions.has(extname(path)) || nativeSourceExtensions.has(extname(path));
 }
 
-function isValidationSource(path) {
-  const relativePath = relative(repositoryRoot, path);
+function isValidationSource(repoRelativePath) {
   return (
-    relativePath.startsWith('tests/') ||
-    relativePath.includes('/performance/') ||
-    relativePath.includes('/test-support/') ||
-    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path) ||
-    /vitest\..*config\.[cm]?[jt]s$/.test(path)
+    repoRelativePath.startsWith('tests/') ||
+    repoRelativePath.includes('/performance/') ||
+    repoRelativePath.includes('/test-support/') ||
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(repoRelativePath) ||
+    /vitest\..*config\.[cm]?[jt]s$/.test(repoRelativePath)
   );
 }
 
-function sourceFiles(directory) {
+function sourceFiles(directory, root) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       if (excludedSegments.has(entry.name) || entry.name.startsWith('.')) return [];
-      return sourceFiles(path);
+      return sourceFiles(path, root);
     }
-    return isQualitySource(path) ? [path] : [];
+    const repoRelativePath = normalizeRepoRelativePath(root, path);
+    return isQualitySource(path, repoRelativePath) ? [{ path, repoRelativePath }] : [];
   });
 }
 
@@ -206,12 +209,12 @@ export function checkSourceQuality(root = repositoryRoot) {
   const failures = [];
   for (const sourceRoot of ['apps', 'packages', 'scripts', 'tests'].map((path) => join(root, path))) {
     if (!existsSync(sourceRoot) || !statSync(sourceRoot).isDirectory()) continue;
-    for (const path of sourceFiles(sourceRoot)) {
-      const limits = isValidationSource(path) ? validationThresholds : thresholds;
+    for (const { path, repoRelativePath } of sourceFiles(sourceRoot, root)) {
+      const limits = isValidationSource(repoRelativePath) ? validationThresholds : thresholds;
       const text = readFileSync(path, 'utf8');
       const pathFailures = nativeSourceExtensions.has(extname(path)) ? analyzePhysicalSourceText(text, limits) : analyzeSourceText(path, text, limits);
       for (const failure of pathFailures) {
-        failures.push(`${relative(root, path)}: ${failure}`);
+        failures.push(`${repoRelativePath}: ${failure}`);
       }
     }
   }

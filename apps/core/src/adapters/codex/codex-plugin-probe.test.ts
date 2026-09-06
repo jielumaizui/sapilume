@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
+import { CODEX_CONFIG_TOML_MAX_BYTES, CODEX_PLUGIN_DEFINITION_MAX_BYTES } from './platform/codex-probe-support.js';
 
 describe('FileCodexPluginProbe', () => {
   let codexHome: string;
@@ -151,7 +152,7 @@ enabled = true
     writeCache('0.1.0');
 
     const status = await probe();
-    expect(status.error).toContain('unsupported Codex TOML value');
+    expect(status.error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_TOML');
     expect(status.marketplaceRegistered).toBe(false);
   });
 
@@ -220,8 +221,65 @@ enabled = true
     mkdirSync(join(codexHome, 'config.toml'));
 
     const status = await probe();
-    expect(status.error).toEqual(expect.any(String));
+    expect(status.error).toContain('CODEX_PROFILE_LEAF_INVALID');
     expect(status.pluginInstalled).toBe(false);
+
+    rmSync(join(codexHome, 'config.toml'), { recursive: true });
+    const target = join(codexHome, 'private-config-target');
+    writeFileSync(target, 'private-linked-config');
+    symlinkSync(target, join(codexHome, 'config.toml'));
+    const linked = await probe();
+    expect(linked.error).toContain('CODEX_PROFILE_LEAF_INVALID');
+    expect(linked.error).not.toContain('private-linked-config');
+  });
+
+  it('accepts exact profile leaf caps and rejects cap plus one without reading content into diagnostics', async () => {
+    const exactConfig = CONFIG_INSTALLED + ' '.repeat(CODEX_CONFIG_TOML_MAX_BYTES - Buffer.byteLength(CONFIG_INSTALLED));
+    expect(Buffer.byteLength(exactConfig)).toBe(CODEX_CONFIG_TOML_MAX_BYTES);
+    writeConfig(exactConfig);
+    const pluginDir = writeCache('0.1.0');
+    const manifestPath = join(pluginDir, '.codex-plugin', 'plugin.json');
+    const exactManifest = readFileSync(manifestPath, 'utf8').padEnd(CODEX_PLUGIN_DEFINITION_MAX_BYTES, ' ');
+    writeFileSync(manifestPath, exactManifest);
+    expect((await probe()).error).toBeNull();
+
+    writeConfig(`${exactConfig}p`);
+    const oversizedConfig = await probe();
+    expect(oversizedConfig.error).toContain('CODEX_PROFILE_LEAF_INVALID');
+    expect(oversizedConfig.error).not.toContain(exactConfig.slice(0, 32));
+    writeConfig(CONFIG_INSTALLED);
+    writeFileSync(manifestPath, `${exactManifest}p`);
+    const oversizedManifest = await probe();
+    expect(oversizedManifest.error).toContain('CODEX_PROFILE_LEAF_INVALID');
+    expect(oversizedManifest.error).not.toContain('"name":"sapilume"');
+  });
+
+  it.each(['.codex-plugin/plugin.json', 'hooks/hooks.json', '.mcp.json'])('bounds cached plugin definition leaf %s', async (relativePath) => {
+    writeConfig(CONFIG_INSTALLED);
+    const pluginDir = writeCache('0.1.0');
+    writeFileSync(join(pluginDir, ...relativePath.split('/')), `private-${'x'.repeat(CODEX_PLUGIN_DEFINITION_MAX_BYTES)}`);
+
+    const status = await probe();
+
+    expect(status.error).toContain('CODEX_PROFILE_LEAF_INVALID');
+    expect(status.error).not.toContain('private');
+  });
+
+  it('rejects invalid UTF-8, JSON, and TOML with content-free typed failures', async () => {
+    writeFileSync(join(codexHome, 'config.toml'), Buffer.from([0xff]));
+    expect((await probe()).error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_UTF8');
+
+    writeConfig(CONFIG_INSTALLED);
+    const pluginDir = writeCache('0.1.0');
+    writeFileSync(join(pluginDir, 'hooks', 'hooks.json'), '{private-json');
+    const json = await probe();
+    expect(json.error).toContain('CODEX_PROFILE_LEAF_INVALID:INVALID_JSON');
+    expect(json.error).not.toContain('private-json');
+
+    writeConfig(`${CONFIG_INSTALLED}\nprivate_toml = [secret]`);
+    const toml = await probe();
+    expect(toml.error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_TOML');
+    expect(toml.error).not.toContain('private_toml');
   });
 
   it('treats a missing or changed Hook definition as a damaged installation', async () => {
@@ -250,6 +308,8 @@ enabled = true
       definitionDigest: null,
     });
     expect(malformed.error).toContain('plugin definition could not be read');
+    expect(malformed.error).toContain('CODEX_PROFILE_LEAF_INVALID:INVALID_JSON');
+    expect(malformed.error).not.toContain('not-json');
 
     rmSync(join(pluginDir, 'hooks', 'hooks.json'));
     mkdirSync(join(pluginDir, 'hooks', 'hooks.json'));
@@ -259,13 +319,13 @@ enabled = true
 
   it('fails closed on malformed or duplicate keys in the owned TOML sections', async () => {
     writeConfig(`${CONFIG_INSTALLED}\n[plugins."sapilume@sapilume-local"]\nenabled = true\n`);
-    expect((await probe()).error).toContain('duplicate Codex TOML section');
+    expect((await probe()).error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_TOML');
 
     writeConfig(CONFIG_INSTALLED.replace('enabled = true', 'enabled = true\nenabled = false'));
-    expect((await probe()).error).toContain('duplicate Codex TOML key');
+    expect((await probe()).error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_TOML');
 
     writeConfig(CONFIG_INSTALLED.replace('enabled = true', 'enabled = [true]'));
-    expect((await probe()).error).toContain('unsupported Codex TOML value');
+    expect((await probe()).error).toBe('CODEX_PROFILE_LEAF_INVALID:INVALID_TOML');
   });
 
   it('rejects a coherent-looking plugin that launches a different bridge', async () => {

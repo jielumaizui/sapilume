@@ -292,6 +292,47 @@ describe('LocalAgentGateway catalog sync', () => {
     });
   });
 
+  it('serializes concurrent catalog observations in request order', async () => {
+    let probeCount = 0;
+    const events: string[] = [];
+    let releaseFirst!: () => void;
+    let announceFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      announceFirst = resolve;
+    });
+    const firstCanFinish = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const gateway = gatewayWith({
+      probeCodex: async () => {
+        probeCount += 1;
+        if (probeCount === 1) {
+          events.push('first-started');
+          announceFirst();
+          await firstCanFinish;
+          events.push('first-finished');
+          return NOT_FOUND;
+        }
+        events.push('second-started');
+        return CLI_COMPATIBLE;
+      },
+    });
+
+    const first = gateway.syncCatalog({ initialDeploymentSync: true });
+    await firstStarted;
+    const second = gateway.syncCatalog({ initialDeploymentSync: false });
+    await Promise.resolve();
+    expect(probeCount).toBe(1);
+
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(events).toEqual(['first-started', 'first-finished', 'second-started']);
+    expect(codexProvider(gateway)).toMatchObject({
+      preference: 'disabled',
+      observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
+    });
+  });
+
   it('does not publish a new observed catalog when its commit participant fails', async () => {
     let observed: CodexProbeResult = NOT_FOUND;
     const gateway = gatewayWith({ probeCodex: () => Promise.resolve(observed) });
@@ -311,6 +352,12 @@ describe('LocalAgentGateway catalog sync', () => {
     expect(codexProvider(gateway)).toMatchObject({
       preference: 'disabled',
       observed: { state: 'WAITING_FOR_AGENT', reason: { code: 'CODEX_NOT_FOUND' } },
+    });
+
+    await gateway.syncCatalog({ initialDeploymentSync: false });
+    expect(codexProvider(gateway)).toMatchObject({
+      preference: 'disabled',
+      observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
     });
   });
 

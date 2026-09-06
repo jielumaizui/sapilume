@@ -1,5 +1,14 @@
 import { z } from 'zod';
+import { CognitionMocCursorInvalid } from '../../support/read-models/cognition-moc-read-model.js';
 import {
+  COGNITION_MOC_CURSOR_MAX_CHARS,
+  COGNITION_MOC_PAGE_LIMIT_MAX,
+  type HiveTile,
+  type ReadModelStatus,
+} from '../../support/read-models/read-model-contract.js';
+import {
+  COGNITION_HIVE_TILE_ROUTE,
+  COGNITION_LIST_ROUTE,
   CognitionDetailResponseSchema,
   CognitionListResponseSchema,
   CognitionMocNodeDetailResponseSchema,
@@ -7,13 +16,6 @@ import {
   type HiveTileResponse,
 } from './contracts/hive.js';
 import type { VerticalRouteContext } from './route-context.js';
-import {
-  COGNITION_MOC_CURSOR_MAX_CHARS,
-  COGNITION_MOC_PAGE_LIMIT_MAX,
-  type ReadModelStatus,
-  type HiveTile,
-} from '../../support/read-models/read-model-contract.js';
-import { CognitionMocCursorInvalid } from '../../support/read-models/cognition-moc-read-model.js';
 
 type HiveRouteContext = VerticalRouteContext<
   'cognition' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
@@ -70,7 +72,7 @@ export function encodeHiveTileResponse(tile: HiveTile, readModel: ReadModelStatu
 export function registerHiveRoutes(context: HiveRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
 
-  app.get('/api/v1/cognitions', async (request, reply) => {
+  app.get(COGNITION_LIST_ROUTE, async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const parsed = z
       .object({
@@ -122,7 +124,7 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
     });
   });
 
-  app.get('/api/v1/cognition-hive/tiles', async (request, reply) => {
+  app.get(COGNITION_HIVE_TILE_ROUTE, async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const parsed = z
       .object({

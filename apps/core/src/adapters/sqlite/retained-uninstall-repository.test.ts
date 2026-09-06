@@ -2,14 +2,30 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase } from './database.js';
+import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { RetainedUninstallRepository } from './retained-uninstall-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 
 const roots: string[] = [];
+const databases: SqliteDatabase[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const database of databases.splice(0).reverse()) {
+    try {
+      database.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const root of roots.splice(0).reverse()) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'retained uninstall fixture cleanup failed');
 });
 
 describe('retained uninstall SQLite owner', () => {
@@ -17,6 +33,7 @@ describe('retained uninstall SQLite owner', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-retained-uninstall-'));
     roots.push(root);
     const database = openDatabase(join(root, 'sapilume.db'), 5_000);
+    databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     const destination = JSON.stringify({
       scheme: 'https',
@@ -86,6 +103,5 @@ describe('retained uninstall SQLite owner', () => {
       { owner_kind: 'AGENT_BINDING', account: 'binding-account', status: 'PENDING' },
       { owner_kind: 'MODEL_PROFILE', account: 'model-account', status: 'PENDING' },
     ]);
-    database.close();
   });
 });

@@ -2,25 +2,26 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
   directoryIdentity,
   enforceOwnerOnlyUmask,
-  portableTargetBinding,
-  publishRegularFileNoFollow,
   parseArtifactPathV1,
-  rootIdentityV1,
-  validateArtifactPathSetV1,
-  verifyRootIdentityV1,
+  portableTargetBinding,
   publishOwnerOnlyDirectory,
+  publishRegularFileNoFollow,
   readOwnerOnlyRegularFileChunks,
   reopenPortableTarget,
+  rootIdentityV1,
   unlinkPublishedStagingRegularFileNoFollow,
   unlinkRegularFileNoFollow,
+  validateArtifactPathSetV1,
+  verifyRootIdentityV1,
 } from './fs-target-discipline.js';
 import {
   cleanupPortableScratchLeaf,
@@ -41,7 +42,13 @@ const invalid = (detail: string): Error => new Error(`invalid: ${detail}`);
 const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
 
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'filesystem discipline root cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((ownedRoot) => () => rmSync(ownedRoot, { recursive: true, force: true })),
+  );
 });
 
 describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
@@ -230,24 +237,28 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
       leafName: '.portable.staging',
       invalid,
     });
-    await stagingWriter.write(Buffer.from('archive bytes'));
-    const staged = stagingWriter.finish();
+    try {
+      await stagingWriter.write(Buffer.from('archive bytes'));
+      const staged = stagingWriter.finish();
 
-    const published = publishRegularFileNoFollow({
-      stagingPath: staged.path,
-      stagingIdentity: staged,
-      destination,
-      invalid,
-    });
+      const published = publishRegularFileNoFollow({
+        stagingPath: staged.path,
+        stagingIdentity: staged,
+        destination,
+        invalid,
+      });
 
-    expect(published.size).toBe(Buffer.byteLength('archive bytes'));
-    expect(published.dev).toBe(staged.dev);
-    expect(published.ino).toBe(staged.ino);
-    expect(directoryIdentity(outputRoot, invalid).path).toBe(destination.parent.path);
-    expect(() => publishRegularFileNoFollow({ stagingPath: staged.path, stagingIdentity: staged, destination, invalid })).toThrow('invalid:');
-    unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid);
-    expect(existsSync(staged.path)).toBe(false);
-    expect(existsSync(published.path)).toBe(true);
+      expect(published.size).toBe(Buffer.byteLength('archive bytes'));
+      expect(published.dev).toBe(staged.dev);
+      expect(published.ino).toBe(staged.ino);
+      expect(directoryIdentity(outputRoot, invalid).path).toBe(destination.parent.path);
+      expect(() => publishRegularFileNoFollow({ stagingPath: staged.path, stagingIdentity: staged, destination, invalid })).toThrow('invalid:');
+      unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid);
+      expect(existsSync(staged.path)).toBe(false);
+      expect(existsSync(published.path)).toBe(true);
+    } finally {
+      stagingWriter.discard();
+    }
   });
 
   it('accepts a user-spelled uppercase portable extension without changing the durable leaf', () => {
@@ -264,8 +275,8 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     expect(destination.path).toBe(join(outputRoot, 'Portable.SAPPA'));
   });
 
-  it('refuses an externally writable publication directory before it can reserve a target leaf', () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('refuses an externally writable publication directory before it can reserve a target leaf', () => {
+    expect.assertions(1);
     const dataDir = root();
     const outputRoot = root();
     chmodSync(outputRoot, 0o777);
@@ -300,25 +311,32 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
   it('refuses cleanup when a staged regular file changed after its identity was captured', async () => {
     const parent = directoryIdentity(root(), invalid);
     const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable.staging', invalid });
-    await writer.write(Buffer.from('archive bytes'));
-    const staged = writer.finish();
-    writeFileSync(staged.path, 'changed bytes', { encoding: 'utf8', flag: 'w' });
+    try {
+      await writer.write(Buffer.from('archive bytes'));
+      const staged = writer.finish();
+      writeFileSync(staged.path, 'changed bytes', { encoding: 'utf8', flag: 'w' });
 
-    expect(() => unlinkRegularFileNoFollow(staged.path, staged, invalid)).toThrow('invalid:');
+      expect(() => unlinkRegularFileNoFollow(staged.path, staged, invalid)).toThrow('invalid:');
+    } finally {
+      writer.discard();
+    }
   });
 
   it('owns bounded staging writes and an identity-pinned reopen through the same filesystem owner', async () => {
     const parent = directoryIdentity(root(), invalid);
     const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable.staging', invalid });
+    try {
+      await writer.write(Buffer.from('portable '));
+      await writer.write(Buffer.from('archive'));
+      const identity = writer.finish();
 
-    await writer.write(Buffer.from('portable '));
-    await writer.write(Buffer.from('archive'));
-    const identity = writer.finish();
-
-    const chunks: Buffer[] = [];
-    for await (const chunk of readOwnerOnlyRegularFileChunks({ expected: identity, invalid, chunkBytes: 3 })) chunks.push(chunk);
-    expect(Buffer.concat(chunks)).toEqual(Buffer.from('portable archive'));
-    expect(() => createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable.staging', invalid })).toThrow('already exists');
+      const chunks: Buffer[] = [];
+      for await (const chunk of readOwnerOnlyRegularFileChunks({ expected: identity, invalid, chunkBytes: 3 })) chunks.push(chunk);
+      expect(Buffer.concat(chunks)).toEqual(Buffer.from('portable archive'));
+      expect(() => createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable.staging', invalid })).toThrow('already exists');
+    } finally {
+      writer.discard();
+    }
   });
 
   it('discards an unfinished owner-only file through the same pinned owner', async () => {
@@ -389,15 +407,17 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const dataDir = root();
     chmodSync(dataDir, 0o755);
     const previousUmask = process.umask(0o022);
+    let snapshot: ReturnType<typeof createOwnerOnlyRegularFileWriter> | undefined;
+    let sidecar: ReturnType<typeof createOwnerOnlyRegularFileWriter> | undefined;
     try {
       const leaf = createPortableScratchLeaf(dataDir, randomUUID(), invalid);
-      const snapshot = createOwnerOnlyRegularFileWriter({
+      snapshot = createOwnerOnlyRegularFileWriter({
         parent: leaf.identity,
         leafName: 'snapshot.sqlite',
         scratch: true,
         invalid,
       });
-      const sidecar = createOwnerOnlyRegularFileWriter({
+      sidecar = createOwnerOnlyRegularFileWriter({
         parent: leaf.identity,
         leafName: 'snapshot.sqlite-wal',
         scratch: true,
@@ -426,7 +446,11 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
       });
       expect(existsSync(leaf.path)).toBe(false);
     } finally {
-      process.umask(previousUmask);
+      runAllCleanups('filesystem writer fixture cleanup failed', [
+        ...((sidecar === undefined ? [] : [() => sidecar!.discard()]) as Array<() => void>),
+        ...((snapshot === undefined ? [] : [() => snapshot!.discard()]) as Array<() => void>),
+        () => process.umask(previousUmask),
+      ]);
     }
   });
 });

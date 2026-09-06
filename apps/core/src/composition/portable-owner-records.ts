@@ -555,8 +555,64 @@ export interface PortableOwnerCodec {
   readonly readCompatibility: readonly [1];
   collectOriginFacts(sources: PortableOwnerExportSources): Iterable<PortableExportOriginFact>;
   estimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate;
+  roundTripEstimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate;
   records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord>;
   restore(target: PortableOwnerRestoreWritePort, record: PortableOwnerRestoreRecord): void | Promise<void>;
+}
+
+/**
+ * Canonical restore-equivalence projection. A restore advances its local epoch,
+ * so the protocol-local RESTORE_EPOCH value is normalized without changing the
+ * persisted record or any other owner field.
+ */
+export function portableRoundTripRecordBytes(record: Pick<PortableOwnerRecord, 'body' | 'ordinal' | 'ownerId' | 'recordId' | 'recordType'>): Buffer {
+  const body = record.ownerId === 'data-lifecycle' && record.recordType === 'RESTORE_EPOCH' ? Object.freeze({ ...record.body, restoreEpoch: 0 }) : record.body;
+  try {
+    return Buffer.from(
+      canonicalJsonScj1({
+        body,
+        ordinal: record.ordinal,
+        ownerId: record.ownerId,
+        recordId: record.recordId,
+        recordType: record.recordType,
+        schema: 'OWNER_RECORD_V1',
+        segmentVersion: 1,
+      }),
+      'utf8',
+    );
+  } catch {
+    return invalid();
+  }
+}
+
+function estimateRecords(ownerId: PortableOwnerId, records: Iterable<PortableOwnerRecord>, roundTrip: boolean): PortableOwnerEstimate {
+  const hash = createHash('sha256');
+  let recordCount = 0;
+  let contentRefCount = 0;
+  let logicalBytes = 0;
+  for (const record of records) {
+    const bytes = roundTrip ? portableRoundTripRecordBytes(record) : record.bytes;
+    const length = Buffer.allocUnsafe(4);
+    try {
+      length.writeUInt32BE(bytes.length, 0);
+      hash.update(length);
+      hash.update(bytes);
+      recordCount += 1;
+      contentRefCount += record.contentRefs.length;
+      logicalBytes += bytes.length;
+      if (!Number.isSafeInteger(recordCount) || !Number.isSafeInteger(contentRefCount) || !Number.isSafeInteger(logicalBytes)) invalid();
+    } finally {
+      length.fill(0);
+      if (roundTrip) bytes.fill(0);
+    }
+  }
+  return Object.freeze({
+    recordCount,
+    contentRefCount,
+    logicalBytes,
+    recordsDigest: hash.digest('hex'),
+    recordTypes: PORTABLE_RECORD_TYPES[ownerId],
+  });
 }
 
 function codec(input: {
@@ -576,28 +632,10 @@ function codec(input: {
       return input.originFacts(sources);
     },
     estimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
-      const hash = createHash('sha256');
-      let recordCount = 0;
-      let contentRefCount = 0;
-      let logicalBytes = 0;
-      for (const record of ordered(ownerId, input.definitions(sources, origins))) {
-        const length = Buffer.allocUnsafe(4);
-        length.writeUInt32BE(record.bytes.length, 0);
-        hash.update(length);
-        hash.update(record.bytes);
-        length.fill(0);
-        recordCount += 1;
-        contentRefCount += record.contentRefs.length;
-        logicalBytes += record.bytes.length;
-        if (!Number.isSafeInteger(recordCount) || !Number.isSafeInteger(contentRefCount) || !Number.isSafeInteger(logicalBytes)) invalid();
-      }
-      return Object.freeze({
-        recordCount,
-        contentRefCount,
-        logicalBytes,
-        recordsDigest: hash.digest('hex'),
-        recordTypes: PORTABLE_RECORD_TYPES[ownerId],
-      });
+      return estimateRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)), false);
+    },
+    roundTripEstimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
+      return estimateRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)), true);
     },
     records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord> {
       return ordered(ownerId, input.definitions(sources, origins));

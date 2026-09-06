@@ -1,26 +1,6 @@
 import { z } from 'zod';
-import { dataUseOverviews } from './browser-view-mappers.js';
-import {
-  SourceDeleteCommandSchema,
-  SourceDeletePreviewCommandSchema,
-  SourceDeletePreviewItemsResponseSchema,
-  SourceDeleteOperationResponseSchema,
-  SourceDeletePreviewResponseSchema,
-  SourceDeleteResponseSchema,
-  SourceDeleteRetryCommandSchema,
-  CreateSourceFolderCommandSchema,
-  DeleteSourceFolderCommandSchema,
-  OrganizeSourceCommandSchema,
-  SourceFolderSchema,
-  SourceFolderDeleteResponseSchema,
-  SourceFoldersResponseSchema,
-  SourceOrganizationResponseSchema,
-  UpdateSourceFolderCommandSchema,
-  SourceDetailResponseSchema,
-  SourceFileImportResponseSchema,
-  SourceLibraryResponseSchema,
-} from './contracts/sources.js';
-import type { VerticalRouteContext } from './route-context.js';
+import { SourceDeletionPreviewInvalid, SourceDeletionPreviewTooLarge } from '../../application/source-deletion-command.js';
+import { SourceFileTooLarge } from '../../application/source-ingestion.js';
 import {
   SourceDeletionOperationUnknown,
   SourceDeletionRetryUnavailable,
@@ -38,9 +18,29 @@ import {
   SourceFolderConflict,
   SourceOrganizationConflict,
 } from '../../modules/source-evidence/source-evidence-values.js';
-import { SourceFileTooLarge } from '../../application/source-ingestion.js';
-import { SourceDeletionPreviewInvalid, SourceDeletionPreviewTooLarge } from '../../application/source-deletion-command.js';
 import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
+import { dataUseOverviews } from './browser-view-mappers.js';
+import {
+  CreateSourceFolderCommandSchema,
+  DeleteSourceFolderCommandSchema,
+  OrganizeSourceCommandSchema,
+  SourceDeleteCommandSchema,
+  SourceDeleteOperationResponseSchema,
+  SourceDeletePreviewCommandSchema,
+  SourceDeletePreviewItemsResponseSchema,
+  SourceDeletePreviewResponseSchema,
+  SourceDeleteResponseSchema,
+  SourceDeleteRetryCommandSchema,
+  SourceDetailResponseSchema,
+  SourceFileImportResponseSchema,
+  SourceFolderDeleteResponseSchema,
+  SourceFolderSchema,
+  SourceFoldersResponseSchema,
+  SourceLibraryResponseSchema,
+  SourceOrganizationResponseSchema,
+  UpdateSourceFolderCommandSchema,
+} from './contracts/sources.js';
+import type { VerticalRouteContext } from './route-context.js';
 
 const encodeCursor = (value: object): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 const sourceCursorSchema = z
@@ -313,8 +313,11 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     const parsed = DeleteSourceFolderCommandSchema.safeParse(request.body);
     if (!params.success || !parsed.success) return sendError(reply, 400, 'SOURCE_FOLDER_COMMAND_INVALID');
     try {
-      options.sourceEvidence.deleteSourceFolder({ folderId: params.data.folderId, ...parsed.data });
-      return SourceFolderDeleteResponseSchema.parse({ deleted: true });
+      const reparentedFolders = options.sourceEvidence.deleteSourceFolder({ folderId: params.data.folderId, ...parsed.data });
+      return SourceFolderDeleteResponseSchema.parse({
+        deleted: true,
+        reparentedFolders: reparentedFolders.map(sourceFolderResponse),
+      });
     } catch (error) {
       if (error instanceof SourceFolderConflict) return sendError(reply, 409, error.code);
       throw error;

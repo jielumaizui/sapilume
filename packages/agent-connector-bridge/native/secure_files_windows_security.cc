@@ -10,8 +10,6 @@
 
 namespace sapilume::secure_files {
 
-std::atomic<uint64_t> windows_temporary_file_nonce{0};
-
 void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error) {
   if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
     throw_error(env, "ENOENT", "ENOENT: " + path);

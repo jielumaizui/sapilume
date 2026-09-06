@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import {
   BACKUP_CHUNK_SIZE_BYTES,
   BACKUP_FORMAT_VERSION,
   BACKUP_KEY_ACCOUNT,
   BACKUP_KEY_SERVICE,
+  BackupArchiveHandleClosureFailed,
   type BackupArchiveIncompatible,
   BackupAuthenticationFailed,
   BackupKeyInvalid,
@@ -30,7 +32,13 @@ function temporaryDirectory(): string {
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'backup archive fixture cleanup failed',
+    directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  );
 });
 
 function manifest() {
@@ -104,6 +112,84 @@ describe('SAPBK02 chunked archive', () => {
     expect(writeProgress).toEqual([0, BACKUP_CHUNK_SIZE_BYTES, database.byteLength]);
     expect(restoreProgress[0]).toBe(0);
     expect(restoreProgress.at(-1)).toBeGreaterThan(database.byteLength);
+  });
+
+  it.each([
+    { name: 'source', failedOwners: ['source'] as const },
+    { name: 'destination', failedOwners: ['destination'] as const },
+    { name: 'both handles', failedOwners: ['source', 'destination'] as const },
+  ])('rejects a completed archive when $name close fails after attempting both handles', async ({ failedOwners }) => {
+    const directory = temporaryDirectory();
+    const databasePath = join(directory, 'source.db');
+    const archivePath = join(directory, 'backup.sapbk');
+    const closeErrors = new Map(failedOwners.map((owner) => [owner, new Error(`${owner} close failed`)]));
+    const closeAttempts: string[] = [];
+    writeFileSync(databasePath, randomBytes(512));
+
+    let observed: unknown;
+    try {
+      await writeBackupArchive(
+        { key: randomBytes(32), databasePath, archivePath, manifest: manifest() },
+        {
+          closeHandle: async (handle, owner) => {
+            closeAttempts.push(owner);
+            await handle.close();
+            const failure = closeErrors.get(owner);
+            if (failure !== undefined) throw failure;
+          },
+        },
+      );
+    } catch (error) {
+      observed = error;
+    }
+
+    expect(closeAttempts).toEqual(['source', 'destination']);
+    expect(observed).toBeInstanceOf(BackupArchiveHandleClosureFailed);
+    const failure = observed as BackupArchiveHandleClosureFailed;
+    expect(failure.closeFailures.map((entry) => entry.owner)).toEqual(failedOwners);
+    expect(failure.errors).toEqual(failedOwners.map((owner) => closeErrors.get(owner)));
+  });
+
+  it('keeps the body failure primary while aggregating both close failures', async () => {
+    const directory = temporaryDirectory();
+    const databasePath = join(directory, 'source.db');
+    const archivePath = join(directory, 'backup.sapbk');
+    const primary = new Error('archive body failed');
+    const sourceClose = new Error('source close failed');
+    const destinationClose = new Error('destination close failed');
+    const closeAttempts: string[] = [];
+    writeFileSync(databasePath, randomBytes(512));
+
+    let observed: unknown;
+    try {
+      await writeBackupArchive(
+        {
+          key: randomBytes(32),
+          databasePath,
+          archivePath,
+          manifest: manifest(),
+          onProgress: () => {
+            throw primary;
+          },
+        },
+        {
+          closeHandle: async (handle, owner) => {
+            closeAttempts.push(owner);
+            await handle.close();
+            throw owner === 'source' ? sourceClose : destinationClose;
+          },
+        },
+      );
+    } catch (error) {
+      observed = error;
+    }
+
+    expect(closeAttempts).toEqual(['source', 'destination']);
+    expect(observed).toBeInstanceOf(BackupArchiveHandleClosureFailed);
+    const failure = observed as BackupArchiveHandleClosureFailed;
+    expect(failure.cause).toBe(primary);
+    expect(failure.errors).toEqual([primary, sourceClose, destinationClose]);
+    expect(failure.closeFailures.map((entry) => entry.owner)).toEqual(['source', 'destination']);
   });
 
   it('returns one authentication error for a wrong key or tampered record', async () => {

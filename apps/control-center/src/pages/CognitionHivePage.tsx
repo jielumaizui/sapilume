@@ -1,23 +1,29 @@
+import { type CognitionListResponse, type HiveTileResponse, HiveTileResponseSchema } from '@sapilume/core/control-center/hive-contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HiveTileResponseSchema, type CognitionListResponse, type HiveTileResponse } from '@sapilume/core/control-center/hive-contract';
-import { hiveClient } from '../api/hive-client';
 import { commandErrorText } from '../api/command-error';
+import { hiveClient } from '../api/hive-client';
 import { PageHeader } from '../components/PageHeader';
-import { HiveCanvas } from '../features/cognition-hive/HiveCanvas';
+import primitives from '../components/primitives.module.css';
+import { globalReadState } from '../display-cache/global-read-state';
+import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
+import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import { CognitionMocPanel } from '../features/cognition-hive/CognitionMocPanel';
-import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
-import { centerHiveCell, fitHiveView, visibleHiveTileWindow, type HiveViewport } from '../features/cognition-hive/hive-viewport';
+import { HiveCanvas } from '../features/cognition-hive/HiveCanvas';
+import {
+  HIVE_TILE_RESPONSE_CELL_LIMIT,
+  HIVE_TILE_RESPONSE_EDGE_LIMIT,
+  hiveTileBatches,
+  mergeHiveTileBatches,
+} from '../features/cognition-hive/hive-tile-batches';
+import { centerHiveCell, fitHiveView, type HiveViewport, visibleHiveTileWindow } from '../features/cognition-hive/hive-viewport';
 import space from '../features/cognition-space/cognition-space.module.css';
+import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { translate as t } from '../i18n';
 import { COGNITION_FRESHNESS_LABELS } from '../i18n/cognition-quality';
 import { useInspector } from '../inspector/InspectorProvider';
-import { useSession } from '../session/SessionProvider';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
-import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
-import primitives from '../components/primitives.module.css';
+import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
-import { globalReadState } from '../display-cache/global-read-state';
-import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
 
 const INITIAL_VIEWPORT: HiveViewport = { width: 760, height: 520 };
 function hiveQueryKey(input: { minTileQ: number; maxTileQ: number; minTileR: number; maxTileR: number }): string {
@@ -40,32 +46,47 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'hive');
-  const convergenceRevision = useReadModelConvergenceRevision(tile?.readModel.readiness ?? list?.readModel.readiness ?? null);
   const tileWindow = useMemo(() => (viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan)), [viewport, scale, pan]);
   const tileKey = useMemo(() => (tileWindow === null ? null : hiveQueryKey(tileWindow)), [tileWindow]);
+  const convergence = useReadModelConvergence(
+    tile?.readModel.readiness ?? list?.readModel.readiness ?? null,
+    tileBusy || listBusy,
+    `${cacheRevision}:${tileKey ?? 'no-tile'}`,
+  );
 
   useEffect(() => {
     void cacheRevision;
-    void convergenceRevision;
-    if (tileWindow === null || tileKey === null) return undefined;
+    void convergence.revision;
+    if (!convergence.visible || tileWindow === null || tileKey === null) {
+      setTileBusy(false);
+      return undefined;
+    }
     const controller = new AbortController();
     let active = true;
     setTileBusy(true);
     setError(null);
     void (async () => {
       try {
+        const batches = hiveTileBatches(tileWindow);
         if (session !== null) {
-          const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', tileKey).catch(() => null);
-          if (active && cached !== null) {
-            setTile(cached.value);
+          const cached = await Promise.all(batches.map((batch) => readCachedResponse(HiveTileResponseSchema, 'hive', hiveQueryKey(batch)).catch(() => null)));
+          if (active && cached.every((entry) => entry !== null)) {
+            setTile(mergeHiveTileBatches(cached.map((entry) => entry!.value)));
             setRenderedTileKey(tileKey);
           }
         }
-        const next = await hiveClient.hiveTiles({ ...tileWindow, limit: 1200, edgeLimit: 2400 }, controller.signal);
+        const responses = await Promise.all(
+          batches.map((batch) =>
+            hiveClient.hiveTiles({ ...batch, limit: HIVE_TILE_RESPONSE_CELL_LIMIT, edgeLimit: HIVE_TILE_RESPONSE_EDGE_LIMIT }, controller.signal),
+          ),
+        );
         if (!active) return;
+        const next = mergeHiveTileBatches(responses);
         setTile(next);
         setRenderedTileKey(tileKey);
-        if (session !== null) void cacheResponse(session, 'hive', tileKey, next).catch(() => undefined);
+        if (session !== null) {
+          void Promise.all(responses.map((response, index) => cacheResponse(session, 'hive', hiveQueryKey(batches[index]!), response))).catch(() => undefined);
+        }
       } catch (failure) {
         if (active && !controller.signal.aborted) setError(failure);
       } finally {
@@ -76,7 +97,7 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
       active = false;
       controller.abort();
     };
-  }, [cacheRevision, convergenceRevision, session, tileKey, tileWindow]);
+  }, [cacheRevision, convergence.revision, convergence.visible, session, tileKey, tileWindow]);
 
   const loadList = useCallback(async (cursor?: string, signal?: AbortSignal) => {
     const epoch = listEpoch.current;
@@ -93,12 +114,16 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   }, []);
   useEffect(() => {
     void cacheRevision;
-    void convergenceRevision;
+    void convergence.revision;
     listEpoch.current += 1;
+    if (!convergence.visible) {
+      setListBusy(false);
+      return undefined;
+    }
     const controller = new AbortController();
     void loadList(undefined, controller.signal);
     return () => controller.abort();
-  }, [cacheRevision, convergenceRevision, loadList]);
+  }, [cacheRevision, convergence.revision, convergence.visible, loadList]);
   const cells = useMemo(() => tile?.cells ?? [], [tile]);
   const currentResponse = tile ?? list;
   const readState = globalReadState({

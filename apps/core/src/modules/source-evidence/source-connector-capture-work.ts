@@ -51,6 +51,10 @@ export class SourceConnectorCaptureWork implements OwnerWorkParticipant {
     }
   }
 
+  recoverExpiredClaims(nowMs: number): number {
+    return this.dependencies.capture.recoverExpired(nowMs);
+  }
+
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     const purged = this.dependencies.capture.purgeTerminal(Math.max(0, nowMs - this.dependencies.terminalReceiptRetentionMs), 100);
     if (purged > 0) this.dependencies.onTerminalPurge?.();

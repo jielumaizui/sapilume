@@ -6,9 +6,13 @@ export interface ResumableCognitionCommand {
   readonly cognitionId: string;
   readonly expectedRevisionId: string;
   readonly idempotencyKey: string;
+  readonly sessionId: string;
 }
 
 type StoredCommands = Record<string, ResumableCognitionCommand>;
+export type CognitionCommandResume =
+  | { readonly kind: 'RESUME'; readonly command: ResumableCognitionCommand }
+  | { readonly kind: 'RECONFIRM'; readonly command: ResumableCognitionCommand };
 
 export function rememberCognitionCommand(command: ResumableCognitionCommand): void {
   const commands = readCommands();
@@ -16,8 +20,10 @@ export function rememberCognitionCommand(command: ResumableCognitionCommand): vo
   writeCommands(commands);
 }
 
-export function resumableCognitionCommand(cognitionId: string): ResumableCognitionCommand | null {
-  return readCommands()[cognitionId] ?? null;
+export function cognitionCommandResume(cognitionId: string, sessionId: string): CognitionCommandResume | null {
+  const command = readCommands()[cognitionId];
+  if (command === undefined) return null;
+  return { kind: command.sessionId === sessionId ? 'RESUME' : 'RECONFIRM', command };
 }
 
 export function forgetCognitionCommand(cognitionId: string, idempotencyKey: string): void {
@@ -42,7 +48,8 @@ function readCommands(): StoredCommands {
           typeof Reflect.get(command, 'commandText') === 'string' &&
           Reflect.get(command, 'cognitionId') === entry[0] &&
           typeof Reflect.get(command, 'expectedRevisionId') === 'string' &&
-          typeof Reflect.get(command, 'idempotencyKey') === 'string'
+          typeof Reflect.get(command, 'idempotencyKey') === 'string' &&
+          typeof Reflect.get(command, 'sessionId') === 'string'
         );
       }),
     );

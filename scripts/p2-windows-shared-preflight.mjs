@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 
 import { createP2GateRuntime } from './p2-gate-runtime.mjs';
+import { checkWindowsPlatformTestDenominator } from './p2-windows-platform-test-denominator.mjs';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
@@ -58,6 +59,7 @@ const CORE_SMOKE_TESTS = [
   'src/composition/doctor.test.ts',
   'src/composition/windows-process-identity.test.ts',
   'src/support/diagnostic-registry.test.ts',
+  'src/test-support/cognition-fixture.test.ts',
 ];
 
 // The stable launcher copies and executes the full locked runtime. Keep its
@@ -69,10 +71,13 @@ const PLATFORM_CLI_TESTS = [
   'scripts/run-locked-pnpm.test.mjs',
   'scripts/install-p2-windows-agent.test.mjs',
   'scripts/p2-windows-ci-contract.test.mjs',
+  'scripts/p2-windows-platform-test-denominator.test.mjs',
   'scripts/p2-windows-agent-installation-evidence.test.mjs',
   'scripts/p2-windows-ci-receipt.test.mjs',
   'scripts/p2-windows-cell-process-finalizer.test.mjs',
   'scripts/p2-windows-cell-process-owner.windows.test.mjs',
+  'scripts/p2-gate-runtime.windows.test.mjs',
+  'scripts/p2-performance-command-plan.test.mjs',
 ];
 
 function fail(message) {
@@ -84,6 +89,8 @@ if (process.platform !== 'win32' || process.env.SAPILUME_ALLOW_WINDOWS_CI !== '1
 }
 if (process.argv.length !== 2) fail('does not accept arguments');
 
+const denominator = checkWindowsPlatformTestDenominator(REPOSITORY_ROOT, 'SHARED_PREFLIGHT', fail);
+process.stdout.write(`${JSON.stringify(denominator)}\n`);
 const runtime = createP2GateRuntime({
   errorCode: 'P2_WINDOWS_SHARED_PREFLIGHT_FAILED',
   repositoryRoot: REPOSITORY_ROOT,

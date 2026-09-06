@@ -1,3 +1,11 @@
+import { CognitionAssertionSchema, CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
+import {
+  AllowedInfluenceSchema,
+  ApplicabilityProfileSchema,
+  CognitionRelationExplanationSchema,
+  CognitionRelationTypeSchema,
+  CognitionTypeSchema,
+} from '../../modules/cognition/cognition-domain-contract.js';
 import type {
   CognitionPortableExportReadPort,
   PortableCognitionCollectionEdgeRecord,
@@ -12,13 +20,6 @@ import type {
   PortableCognitionTopicMembershipRecord,
   PortableCognitionTopicRecord,
 } from '../../modules/cognition/portable-export-contract.js';
-import { CognitionAssertionSchema, CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import {
-  AllowedInfluenceSchema,
-  ApplicabilityProfileSchema,
-  CognitionRelationTypeSchema,
-  CognitionTypeSchema,
-} from '../../modules/cognition/cognition-domain-contract.js';
 import { temporalValidityFromRow } from './cognition-temporal-columns.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -334,7 +335,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
         !boundedText(row.from_revision_id, 4096) ||
         !boundedText(row.to_revision_id, 4096) ||
         !CognitionRelationTypeSchema.safeParse(row.relation_type).success ||
-        (row.explanation !== null && !boundedText(row.explanation)) ||
+        !CognitionRelationExplanationSchema.safeParse(row.explanation).success ||
         (row.lifecycle_state !== 'ACTIVE' && row.lifecycle_state !== 'HISTORICAL') ||
         !validNonnegative(row.created_at_ms)
       )

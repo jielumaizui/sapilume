@@ -1,6 +1,7 @@
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { systemClient } from '../api/system-client';
-import { displayCache, type DisplayCacheSpace } from './indexed-display-cache';
+import type { DisplayCacheSpace } from './display-cache-contract';
+import { displayCache } from './indexed-display-cache';
 
 interface CacheableResponse {
   readonly readModel: ControlCenterSession['readModels'][DisplayCacheSpace];

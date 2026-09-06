@@ -2,24 +2,24 @@ import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import { restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
+import { BackupProgressTracker } from './backup-progress.js';
 import {
-  BackupOperationInProgress,
-  RestoreSwitchFailed,
   adoptStagedDatabase,
   assertCurrentRestoreFence,
+  type BackupCreateDeps,
+  BackupOperationInProgress,
+  type BackupRestorePreview,
   cleanupStagedRestore,
   createBackup,
+  RestoreSwitchFailed,
   reconcileStagedRestore,
   sealStagedDatabase,
   stageRestoredDatabase,
-  type BackupCreateDeps,
-  type BackupRestorePreview,
 } from './backup-restore.js';
-import { BackupProgressTracker } from './backup-progress.js';
 import type { CoreStack } from './core-stack.js';
 import { recordActivityWithAttention } from './core-stack.js';
 import type { WebSessionBootstrap } from './web-session-bootstrap.js';
-import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 
 interface LiveCoreStack {
   stack: CoreStack;
@@ -44,14 +44,14 @@ export function createOnlineBackupRestore(input: {
   const progress = new BackupProgressTracker();
 
   const restorePrepared = async (
-    restoreInput: { path: string },
+    restoreInput: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
   ): Promise<{ restored: true; backup: BackupRestorePreview }> =>
     runExclusive(async (admission) => {
       await input.live.stack.stopBackgroundWork();
       let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
       try {
-        staged = await stageRestoredDatabase(input.backupDeps, restoreInput.path, (next) => progress.update(next));
+        staged = await stageRestoredDatabase(input.backupDeps, restoreInput.path, (next) => progress.update(next), restoreInput.signal);
       } catch (error) {
         input.live.stack.startBackgroundWork(input.durableWorkPollIntervalMs);
         throw error;
@@ -74,7 +74,7 @@ export function createOnlineBackupRestore(input: {
         if (reconciliation.snapshot !== null) {
           assertCurrentRestoreFence(previousDb, reconciliation.snapshot);
         }
-        await sealStagedDatabase(staged);
+        await sealStagedDatabase(staged, restoreInput.signal);
         await input.live.stack.portableArchive.prepareForDatabaseReplacement(Date.now());
         await input.live.stack.closeForDatabaseReplacement();
         liveStackRetired = true;
@@ -211,7 +211,14 @@ export function createOnlineBackupRestore(input: {
       operationInFlight = true;
       progress.begin('CREATE');
       try {
-        const result = await createBackup(input.backupDeps, input.live.stack.db, createInput.destinationPath, (next) => progress.update(next));
+        const result = await createBackup(
+          input.backupDeps,
+          input.live.stack.db,
+          createInput.destinationPath,
+          (next) => progress.update(next),
+          undefined,
+          createInput.signal,
+        );
         const activity = recordActivityWithAttention(
           {
             transaction: <T>(operation: () => T): T => input.live.stack.db.transaction(operation),

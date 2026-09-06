@@ -1,15 +1,34 @@
-import { useRef, useState } from 'react';
 import { SOURCE_IMPORT_ACCEPT, SOURCE_IMPORT_FORMATS, type SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import { useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { sourcesClient } from '../../api/sources-client';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
+import type { StringKey } from '../../i18n';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import styles from './file-import.module.css';
 
 const importExtensionList = SOURCE_IMPORT_FORMATS.map((format) => `.${format.fileExtension}`).join(' / ');
+type ImportParserId = (typeof SOURCE_IMPORT_FORMATS)[number]['parserId'];
+const FORMAT_SEMANTIC_KEYS = {
+  text: 'fileImportSemanticsText',
+  markdown: 'fileImportSemanticsText',
+  pdf: 'fileImportSemanticsPdf',
+  docx: 'fileImportSemanticsDocx',
+  xlsx: 'fileImportSemanticsXlsx',
+  pptx: 'fileImportSemanticsPptx',
+  html: 'fileImportSemanticsHtml',
+} as const satisfies Record<ImportParserId, StringKey>;
+
+export function sourceImportDescription(locale: Locale): string {
+  const separator = locale === 'zh' ? '；' : '; ';
+  const formatSemantics = SOURCE_IMPORT_FORMATS.map(
+    (format) => `${format.fileExtension.toUpperCase()} — ${t(FORMAT_SEMANTIC_KEYS[format.parserId], locale)}`,
+  ).join(separator);
+  return t('fileImportDescription', locale).replace('{formatSemantics}', formatSemantics);
+}
 
 function formatBytes(bytes: number, locale: Locale): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -61,7 +80,7 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
         <div>
           <p className={primitives.eyebrow}>F1</p>
           <h2 id="file-import-heading">{t('fileImportTitle', locale)}</h2>
-          <p>{t('fileImportDescription', locale)}</p>
+          <p>{sourceImportDescription(locale)}</p>
         </div>
       </div>
       <div className={styles.form}>

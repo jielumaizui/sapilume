@@ -1,3 +1,5 @@
+import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
+
 export const SUPERSEDED_MARKER = 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME_SECTION';
 
 const POINT_IN_TIME = /<!-- SAPILUME_POINT_IN_TIME_BEGIN -->[\s\S]*?<!-- SAPILUME_POINT_IN_TIME_END -->/gu;
@@ -109,11 +111,19 @@ const RELIABILITY_MILESTONES = [
     localStatus: IN_PROGRESS,
     currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
     nextSlice: 'NEXT_SLICE_NOT_STARTED',
-    migrationMaximums: [31],
+    migrationMaximums: [31, 32],
+  },
+  {
+    slice: 'I',
+    localStatus: LOCAL_VERIFIED,
+    currentSlice: 'P2_06I_WINDOWS_VALIDATION_CLOSED',
+    nextSlice: 'NEXT_SLICE_NOT_STARTED',
+    migrationMaximums: [31, 32],
+    requiresClosure: true,
   },
 ];
 
-function reliabilitySummary(reliability) {
+function reliabilitySummary(reliability, p206iClosed = false) {
   const slices = reliability?.local_slice_status;
   if (
     slices?.A !== 'CLOSED' ||
@@ -125,6 +135,7 @@ function reliabilitySummary(reliability) {
   }
   return (
     RELIABILITY_MILESTONES.find((milestone) => {
+      if (milestone.requiresClosure === true && !p206iClosed) return false;
       const activeIndex = RELIABILITY_SLICE_ORDER.indexOf(milestone.slice);
       return RELIABILITY_SLICE_ORDER.every((slice, index) => {
         const expected = index < activeIndex ? LOCAL_VERIFIED : index === activeIndex ? milestone.localStatus : NOT_STARTED;
@@ -134,9 +145,9 @@ function reliabilitySummary(reliability) {
   );
 }
 
-export function canonicalStandingFromManifest(manifest) {
+export function canonicalStandingFromManifest(manifest, { p206iClosed = false } = {}) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
-  const reliability = reliabilitySummary(manifest.p2_06_reliability);
+  const reliability = reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
   const currentSlice = reliability?.currentSlice ?? manifest.current_slice;
   const nextSlice = reliability?.nextSlice ?? manifest.next_slice;
   return `${currentSlice} / ${nextSlice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
@@ -158,7 +169,7 @@ export function validateRestoreSchemaClassification(binding) {
   }
   addError(errors, binding.sha256 === binding.expectedSha256, 'portable restore schema classification digest drifted');
   const objects =
-    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 31 && Array.isArray(binding.registry.objects)
+    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 32 && Array.isArray(binding.registry.objects)
       ? binding.registry.objects
       : null;
   if (objects === null || typeof binding.design !== 'string') {
@@ -200,12 +211,7 @@ function validWindowsRemoteCell(cell) {
 
 export function validateWindowsValidationTopology(reliability) {
   const errors = [];
-  const policy = reliability?.windows_support_policy;
-  addError(errors, policy?.x64 === 'FORMAL_SUPPORT', 'Windows x64 support tier drifted');
-  addError(errors, policy?.arm64 === 'NOT_SUPPORTED', 'Windows ARM64 support exclusion drifted');
-  addError(errors, policy?.arm64AgentSuiteCertification === 'NOT_APPLICABLE', 'Windows ARM64 Agent certification exclusion drifted');
-  addError(errors, policy?.arm64PhysicalEvidence === 'NOT_APPLICABLE', 'Windows ARM64 physical evidence exclusion drifted');
-  addError(errors, ['PENDING', 'LOCAL_VERIFIED'].includes(policy?.productCiSync), 'Windows product CI sync status is invalid');
+  errors.push(...validateP206IReleaseBoundary(reliability));
 
   const remote = reliability?.windows_remote_evidence;
   addError(
@@ -246,8 +252,11 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
-  const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability);
-  const canonicalStanding = canonicalStandingFromManifest(manifest);
+  const iLocalVerified = manifest.p2_06_reliability?.local_slice_status?.I === LOCAL_VERIFIED;
+  const closureErrors = iLocalVerified ? validateP206IClosurePredicateV3(snapshot) : [];
+  const p206iClosed = iLocalVerified && closureErrors.length === 0;
+  const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
+  const canonicalStanding = canonicalStandingFromManifest(manifest, { p206iClosed });
 
   if (manifest.p2_06_reliability === undefined) {
     addError(errors, manifest.next_slice === 'NEXT_SLICE_NOT_STARTED', 'manifest next_slice is stale');
@@ -259,9 +268,10 @@ export function validateP2Standing(snapshot) {
       addError(errors, reliability.migrationMaximums.includes(migrationMax), 'active migrations do not match the reliability matrix milestone');
     }
   }
-  if (manifest.current_slice === 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS') {
+  if (manifest.p2_06_reliability?.local_slice_status?.I === IN_PROGRESS) {
     errors.push(...validateWindowsValidationTopology(manifest.p2_06_reliability));
   }
+  errors.push(...closureErrors);
   if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
     errors.push(
       ...validateRestoreSchemaClassification({
@@ -316,6 +326,14 @@ export function validateP2Standing(snapshot) {
 
   for (const [name, text] of Object.entries(snapshot.historicalDocuments)) {
     addError(errors, text.includes(SUPERSEDED_MARKER), `${name} lacks a visible superseded marker`);
+  }
+
+  for (const [name, text] of Object.entries(snapshot.closureReferenceDocuments ?? {})) {
+    addError(
+      errors,
+      text.includes('P2_06I_CLOSURE_PREDICATE_V3') && !text.includes('P2_06I_CLOSURE_PREDICATE_V2'),
+      `${name} does not reference only P2_06I_CLOSURE_PREDICATE_V3`,
+    );
   }
 
   return errors;

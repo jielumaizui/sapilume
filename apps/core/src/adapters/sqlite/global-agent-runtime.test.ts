@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { performance } from 'node:perf_hooks';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
@@ -291,6 +292,53 @@ describe('global AgentRuntime repository', () => {
     }
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')?.count).toBe(1);
+  });
+
+  it.each([9_000, 20_000])('records Context duration from the monotonic clock when wall time becomes %i', async (completedAtMs) => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-monotonic-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+
+    let prepared = false;
+    const context = new (class extends DeterministicContextPort {
+      override async prepare(request: Parameters<ContextPort['prepare']>[0]) {
+        const result = await super.prepare(request);
+        prepared = true;
+        return result;
+      }
+    })('stable context');
+    const wallClock = vi.spyOn(Date, 'now').mockImplementation(() => (prepared ? completedAtMs : 10_000));
+    const monotonicClock = vi.spyOn(performance, 'now').mockImplementation(() => (prepared ? 150 : 100));
+
+    try {
+      const result = await new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500).beginTurnAndDeliverContext(
+        {
+          turnId: `monotonic-turn-${completedAtMs}`,
+          userId: 'user-1',
+          agentRegistrationId: 'agent-1',
+          connectorInstallationId: 'installation-1',
+          agentSessionGeneration: 1,
+          nativeSessionId: 'session-1',
+          nativeTurnId: `native-monotonic-turn-${completedAtMs}`,
+          contextPermissionGeneration: 1,
+          deletionGenerationObserved: 0,
+          taskText: 'monotonic duration test',
+          currentCwd: null,
+          signal: new AbortController().signal,
+        },
+        () => 'ALLOWED',
+      );
+
+      expect(result).toMatchObject({ delivery: { outcome: 'EMPTY', durationMs: 50 } });
+      expect(database.get<{ durationMs: number }>('SELECT duration_ms AS durationMs FROM ar_context_delivery_results')).toEqual({ durationMs: 50 });
+    } finally {
+      monotonicClock.mockRestore();
+      wallClock.mockRestore();
+    }
   });
 
   it('shares one terminal resolution for concurrent requests of the same turn', async () => {

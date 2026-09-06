@@ -24,7 +24,7 @@ export const PortableRestorePreviewResponseSchema = z
         format: z.literal('SAPPA01'),
         formatVersion: z.literal(1),
         cutCreatedAtMs: z.number().int().nonnegative(),
-        databaseSchemaVersion: z.number().int().min(29).max(31),
+        databaseSchemaVersion: z.number().int().min(29).max(32),
         restoreEpoch: z.number().int().nonnegative(),
         ownerRecordCount: z.number().int().nonnegative(),
         contentCount: z.number().int().nonnegative(),
@@ -38,7 +38,7 @@ export const PortableRestorePreviewResponseSchema = z
         compatibility: z
           .object({
             status: z.literal('SUPPORTED'),
-            targetDatabaseSchemaVersion: z.literal(31),
+            targetDatabaseSchemaVersion: z.literal(32),
             connectorVersion: z.literal(14),
             ownerSegmentVersion: z.literal(1),
           })

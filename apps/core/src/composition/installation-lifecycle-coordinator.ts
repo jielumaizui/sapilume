@@ -3,31 +3,35 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
-import { openDatabase } from './database-platform-policy.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { RetainedUninstallRepository } from '../adapters/sqlite/retained-uninstall-repository.js';
+import type { InstallationCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { openDatabase } from './database-platform-policy.js';
+import { attestExternalAssets } from './external-asset-inventory.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
-import { ActivePairSchema, type CurrentInstallationLifecyclePayload, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
-import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
-import { attestExternalAssets } from './external-asset-inventory.js';
-import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import type { LifecycleExternalEffectContext } from './lifecycle-external-effects.js';
-import { finalizeInstallActivation, waitForLifecycleActivation } from './lifecycle-activation.js';
-import { publishInstallOperationArtifact } from './lifecycle-install-artifact.js';
-import { scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
-import { InstallationLifecycleRepairEngine } from './installation-lifecycle-repair.js';
-import { InstallationLifecycleBaselineEngine } from './installation-lifecycle-baseline.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
-import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
-import { InstallationLifecycleInstallPreparation } from './installation-lifecycle-install-preparation.js';
-import { InstallationLifecycleRetainedUninstall } from './installation-lifecycle-retained-uninstall.js';
+import { InstallationLifecycleBaselineEngine } from './installation-lifecycle-baseline.js';
+import {
+  type ActivePair,
+  ActivePairSchema,
+  type CurrentInstallationLifecyclePayload,
+  type InstallationLifecyclePayload,
+} from './installation-lifecycle-contract.js';
 import { InstallationLifecycleDeleteData, type LifecycleDeleteDataPlan } from './installation-lifecycle-delete-data.js';
+import { InstallationLifecycleInstallPreparation } from './installation-lifecycle-install-preparation.js';
+import { InstallationLifecycleInstallRollback } from './installation-lifecycle-install-rollback.js';
+import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import { InstallationLifecycleRepairEngine } from './installation-lifecycle-repair.js';
+import { InstallationLifecycleRetainedUninstall } from './installation-lifecycle-retained-uninstall.js';
+import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
+import { finalizeInstallActivation, waitForLifecycleActivation } from './lifecycle-activation.js';
+import { scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
+import type { LifecycleExternalEffectContext, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { decodeInstallExternalEffectApplyPlan, publishInstallOperationArtifact } from './lifecycle-install-artifact.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 export type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
 
@@ -107,11 +111,12 @@ export class InstallationLifecycleCoordinator {
     }).execute();
   }
 
-  private effectContext(payload: CurrentInstallationLifecyclePayload): LifecycleExternalEffectContext {
+  private effectContext(payload: CurrentInstallationLifecyclePayload, targetPair: ActivePair): LifecycleExternalEffectContext {
     const operation = payload.coordinatorPayload.currentOperation;
     if (operation?.kind !== 'INSTALL') throw invalid('external effect mutation requires an INSTALL operation');
-    const pair = payload.launcherControl.installationState.activePair;
-    if (pair === null) throw invalid('external effect mutation requires an active target pair');
+    if (operation.phasePayload.targetPairRef?.pairId !== targetPair.pairId || operation.phasePayload.targetPairRef.pairSha256 !== digest(scj1(targetPair))) {
+      throw invalid('external effect mutation requires the frozen operation target pair');
+    }
     return { installationId: payload.launcherControl.installationId };
   }
 
@@ -189,9 +194,6 @@ export class InstallationLifecycleCoordinator {
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
         });
         const pair = ActivePairSchema.parse(facts['targetPair']);
-        if (operation.phasePayload.targetPairRef?.pairId !== pair.pairId || operation.phasePayload.targetPairRef.pairSha256 !== digest(scj1(pair))) {
-          throw invalid('recoverable install target pair differs from its phase ref');
-        }
         const actions = readLifecycleActionPlan({
           descriptor: operation.phasePayload.operationArtifact,
           operationId,
@@ -199,27 +201,20 @@ export class InstallationLifecycleCoordinator {
           operationsRoot: current.coordinatorPayload.roots.operationsRoot,
           planRef: facts['cleanupPlanRef'],
         });
-        const plannedEffects = actions
-          .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
-          .map(({ after }) => {
-            if (after === null) throw invalid('recoverable external effect has no after state');
-            return parseCanonicalJsonScj1(
-              Buffer.from(after).toString('utf8'),
-              invalid,
-            ) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
-          });
+        const effectApplyPlan = decodeInstallExternalEffectApplyPlan(actions);
+        const plannedEffects = effectApplyPlan.map(({ effect }) => effect);
         const assetsAction = actions.find(({ ownerKind }) => ownerKind === 'EXTERNAL_ASSET');
         if (assetsAction?.after === null || assetsAction === undefined) throw invalid('recoverable install has no external asset state');
         const externalAssets = parseCanonicalJsonScj1(Buffer.from(assetsAction.after).toString('utf8'), invalid) as NonNullable<
           InstallationLifecyclePayload['coordinatorPayload']['externalAssets']
         >;
         attestExternalAssets(externalAssets, this.layout);
-        const context = this.effectContext(current);
+        const context = this.effectContext(current, pair);
         const plannedNow = await this.dependencies.externalEffects.plan(context);
         if (canonicalJsonScj1(plannedNow, invalid) !== canonicalJsonScj1(plannedEffects, invalid)) {
           throw invalid('native effect plan changed after the install artifact was frozen');
         }
-        await this.dependencies.externalEffects.apply(plannedEffects, context);
+        await this.dependencies.externalEffects.applyPreparedPlan(effectApplyPlan, context);
         const credentialRefs = facts['createdCredentialRefs'] as Array<{ service: string; account: string }>;
         for (const { service, account } of credentialRefs) {
           const existing = await this.dependencies.credentials.inspect(service, account);
@@ -414,6 +409,7 @@ export class InstallationLifecycleCoordinator {
   }): Promise<void> {
     const context = { installationId: this.store.read()!.launcherControl.installationId };
     const plannedEffects = await this.dependencies.externalEffects.plan(context);
+    const effectApplyPlan = await this.dependencies.externalEffects.prepareApply(plannedEffects, context);
     for (const { service, account } of input.credentialRefs) {
       if ((await this.dependencies.credentials.inspect(service, account)).presence !== 'ABSENT') {
         throw invalid('install credential account already exists');
@@ -429,7 +425,7 @@ export class InstallationLifecycleCoordinator {
       definitionBytes: input.definitionBytes,
       serviceId: this.dependencies.launcher.serviceId,
       credentialRefs: input.credentialRefs,
-      plannedEffects,
+      effectApplyPlan,
       removeDataOnRollback: input.removeDataOnRollback,
     });
     const materialized = this.store.read();
@@ -456,7 +452,7 @@ export class InstallationLifecycleCoordinator {
         },
       };
     });
-    await this.dependencies.externalEffects.apply(plannedEffects, context);
+    await this.dependencies.externalEffects.applyPreparedPlan(effectApplyPlan, context);
     for (const { service, account } of input.credentialRefs) {
       await this.dependencies.credentials.create(service, account, randomBytes(32).toString('base64url'));
       const created = await this.dependencies.credentials.inspect(service, account);

@@ -3,18 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS, SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
-import { SourceEvidenceEventConflict, SourceFileImportDeleted } from '../../modules/source-evidence/source-evidence-values.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
-import { runMigrations } from './migrations.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { SourceEvidenceEventConflict, SourceFileImportDeleted, unicodeScalarLength } from '../../modules/source-evidence/source-evidence-values.js';
+import { BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS, SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
-import { WINDOWS_EXACT_QUOTE_SMALL_BATCH_RECEIPTS } from './windows-source-exact-quote-index-execution.js';
+import { openDatabase, type SqliteDatabase } from './database.js';
+import { runMigrations } from './migrations.js';
 import { BASELINE_EVIDENCE_SPAN_INSERT_BATCH_SIZE } from './source-evidence-span-writer.js';
 import { WINDOWS_EVIDENCE_SPAN_INSERT_BATCH_SIZE } from './windows-source-evidence-span-writer.js';
+import { WINDOWS_EXACT_QUOTE_SMALL_BATCH_RECEIPTS } from './windows-source-exact-quote-index-execution.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -80,6 +80,80 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it('reads 101 exact spans in one frozen transaction using fixed bounded batches and stable request order', async () => {
+    const { database, repository, sourceEvidence } = harness();
+    const paragraphs = Array.from({ length: 101 }, (_, index) => `paragraph ${index}`);
+    const committed = await commitFileFixture(sourceEvidence, fileCommand(paragraphs.join('\n\n')));
+    const evidenceSpanIds = repository
+      .findSpanJoinsByRevisionIds([committed.sourceRevisionId])
+      .map(({ evidenceSpanId }) => evidenceSpanId)
+      .reverse();
+    const originalFind = repository.findSpanJoinsByIds.bind(repository);
+    const transactionStates: boolean[] = [];
+    const find = vi.spyOn(repository, 'findSpanJoinsByIds').mockImplementation((requestedIds) => {
+      transactionStates.push(database.inTransaction);
+      return originalFind(requestedIds);
+    });
+
+    const bundle = sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      purpose: 'CONTEXT_PACKAGING',
+      evidenceSpanIds,
+    });
+
+    expect(bundle.spans.map(({ evidenceSpanId }) => evidenceSpanId)).toEqual(evidenceSpanIds);
+    expect(find.mock.calls.map(([requestedIds]) => requestedIds.length)).toEqual([100, 1]);
+    expect(transactionStates).toEqual([true, true]);
+  });
+
+  it('measures export eligibility without BLOB reads and loads each selected content once', async () => {
+    const { database, repository, sourceEvidence } = harness();
+    const committed = await commitFileFixture(sourceEvidence, fileCommand('a'.repeat(200)));
+    const revision = repository.findRevisionById(committed.sourceRevisionId)!;
+    const evidence = repository.findEvidenceByRevision(committed.sourceRevisionId)!;
+    const contentId = revision.contentId!;
+    const payload = Buffer.alloc(64 * 1024 * 1024, 0x61);
+    database.run(
+      `UPDATE se_content_objects SET sha256=?, byte_length=?, payload=? WHERE content_id=?`,
+      createHash('sha256').update(payload).digest('hex'),
+      payload.byteLength,
+      payload,
+      contentId,
+    );
+    const spans = repository.insertEvidenceSpans(
+      Array.from({ length: 200 }, (_, index) => ({
+        evidenceId: evidence.evidenceId,
+        startUtf8Byte: index,
+        endUtf8Byte: index + 1,
+        quoteSha256: sha256('a'),
+        lineStart: 1,
+        lineEnd: 1,
+        createdAtMs: 2,
+      })),
+    );
+    const refs = spans.map((span) => ({ evidenceSpanId: span.evidenceSpanId, sourceRevisionId: committed.sourceRevisionId }));
+    const metadataReads = vi.spyOn(repository, 'readContentObjectMetadata');
+    const payloadReads = vi.spyOn(repository, 'readContentObject');
+
+    expect(sourceEvidence.measureExportEvidenceSpans({ refs })).toEqual({ spanCount: 200, quoteBytes: 200, omittedCount: 0 });
+    expect(metadataReads).toHaveBeenCalledTimes(1);
+    expect(metadataReads).toHaveBeenCalledWith([contentId]);
+    expect(payloadReads).not.toHaveBeenCalled();
+
+    metadataReads.mockClear();
+    payloadReads.mockClear();
+    const exported = sourceEvidence.exportEvidenceSpans({ refs });
+    expect(exported.spans).toHaveLength(200);
+    expect(exported.spans.map((span) => span.quote)).toEqual(Array.from({ length: 200 }, () => 'a'));
+    expect(exported.omittedCount).toBe(0);
+    expect(metadataReads).toHaveBeenCalledTimes(1);
+    expect(metadataReads).toHaveBeenCalledWith([contentId]);
+    expect(payloadReads).toHaveBeenCalledTimes(1);
+    expect(payloadReads).toHaveBeenCalledWith(contentId);
+    metadataReads.mockRestore();
+    payloadReads.mockRestore();
+  }, 20_000);
+
   it.each([
     { platform: 'darwin' as const, batchSize: BASELINE_EVIDENCE_SPAN_INSERT_BATCH_SIZE },
     { platform: 'win32' as const, batchSize: WINDOWS_EVIDENCE_SPAN_INSERT_BATCH_SIZE },
@@ -700,6 +774,58 @@ describe('global SourceEvidence owner', () => {
     expect(sourceEvidence.inspectSource(imported.sourceId)?.latestRevision?.revisionSeq).toBe(1);
   });
 
+  it('returns each reparented child revision and retains real concurrent folder CAS conflicts', () => {
+    const { sourceEvidence } = harness();
+    const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Root' });
+    const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'Child' });
+    const destination = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Destination' });
+
+    const reparented = sourceEvidence.deleteSourceFolder({
+      folderId: root.folderId,
+      expectedFolderRevision: root.folderRevision,
+    });
+    expect(reparented).toEqual([{ ...child, parentFolderId: null, folderRevision: 2, updatedAtMs: expect.any(Number) }]);
+    const renamed = sourceEvidence.updateSourceFolder({
+      folderId: child.folderId,
+      parentFolderId: null,
+      displayName: 'Renamed',
+      expectedFolderRevision: reparented[0]!.folderRevision,
+    });
+    const moved = sourceEvidence.updateSourceFolder({
+      folderId: child.folderId,
+      parentFolderId: destination.folderId,
+      displayName: renamed.displayName,
+      expectedFolderRevision: renamed.folderRevision,
+    });
+    expect(
+      sourceEvidence.deleteSourceFolder({
+        folderId: child.folderId,
+        expectedFolderRevision: moved.folderRevision,
+      }),
+    ).toEqual([]);
+
+    const concurrentRoot = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Concurrent root' });
+    const concurrentChild = sourceEvidence.createSourceFolder({ parentFolderId: concurrentRoot.folderId, displayName: 'Concurrent child' });
+    const [childAfterDelete] = sourceEvidence.deleteSourceFolder({
+      folderId: concurrentRoot.folderId,
+      expectedFolderRevision: concurrentRoot.folderRevision,
+    });
+    sourceEvidence.updateSourceFolder({
+      folderId: concurrentChild.folderId,
+      parentFolderId: null,
+      displayName: 'External rename',
+      expectedFolderRevision: childAfterDelete!.folderRevision,
+    });
+    expect(() =>
+      sourceEvidence.updateSourceFolder({
+        folderId: concurrentChild.folderId,
+        parentFolderId: null,
+        displayName: 'Stale UI rename',
+        expectedFolderRevision: childAfterDelete!.folderRevision,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'SOURCE_FOLDER_CONFLICT' }));
+  });
+
   it('resolves exact quote by bounded byte occurrence and rejects undersized targets', async () => {
     const { sourceEvidence, exactQuoteIndex } = harness();
     await commitFileFixture(sourceEvidence, fileCommand('prefix target suffix'));
@@ -713,7 +839,7 @@ describe('global SourceEvidence owner', () => {
     await expect(sourceEvidence.resolveExactQuote({ quote: 'ab' })).rejects.toMatchObject({
       code: 'EXACT_QUOTE_TOO_SHORT',
     });
-    await expect(sourceEvidence.resolveExactQuote({ quote: '\ud800\ud801\ud802' })).rejects.toMatchObject({
+    await expect(sourceEvidence.resolveExactQuote({ quote: 'xx\ud800' })).rejects.toMatchObject({
       code: 'EXACT_QUOTE_TOO_SHORT',
     });
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).rejects.toMatchObject({
@@ -748,6 +874,14 @@ describe('global SourceEvidence owner', () => {
     );
     await convergeExactQuoteIndex(exactQuoteIndex);
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toEqual({ outcome: 'AMBIGUOUS' });
+  });
+
+  it('counts Unicode scalars and rejects isolated surrogate code units at every position', () => {
+    expect(unicodeScalarLength('x😀y')).toBe(3);
+    expect(unicodeScalarLength('🙂🙃🙂')).toBe(3);
+    for (const invalid of ['x\ud800', '\ud800x', 'x\udc00', 'x\ud800y']) {
+      expect(unicodeScalarLength(invalid)).toBeNull();
+    }
   });
 
   it.each([

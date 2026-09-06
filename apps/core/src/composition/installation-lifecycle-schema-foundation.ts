@@ -278,6 +278,29 @@ export const ActivationReceiptSchema = z
   .readonly();
 export type ActivationReceipt = z.infer<typeof ActivationReceiptSchema>;
 
+const ArtifactDeletionProgressSchema = z
+  .object({
+    schema: z.literal('LIFECYCLE_ARTIFACT_DELETION_PROGRESS_V1'),
+    items: z
+      .array(
+        z
+          .object({
+            objectRef: canonicalAbsolutePath,
+            inventorySha256: sha256,
+            nextOrdinal: nonnegativeInteger,
+          })
+          .strict()
+          .readonly(),
+      )
+      .max(16)
+      .refine(
+        (items) => strictAscending(items, (left, right) => compareUtf8(left.objectRef, right.objectRef)),
+        'artifact deletion progress is not strictly sorted and unique',
+      ),
+  })
+  .strict()
+  .readonly();
+
 const BaselinePhaseSchema = z
   .object({
     schema: z.literal('BASELINE_ADOPT_PHASE_V1'),
@@ -311,6 +334,7 @@ const InstallPhaseSchema = z
     targetPairRef: PairRefSchema.nullable(),
     serviceDefinitionDigest: sha256.nullable(),
     activationReceipt: ActivationReceiptSchema.nullable(),
+    artifactDeletionProgress: ArtifactDeletionProgressSchema.optional(),
     plannedIdentities: z
       .object({
         pairId: uuid,
@@ -349,6 +373,7 @@ const UninstallPhaseSchema = z
     sourceStateRef: InstallationStateRefSchema,
     retainedSnapshotRef: InstallationStateRefSchema.nullable(),
     deletionAuthorizationDigest: sha256.nullable(),
+    artifactDeletionProgress: ArtifactDeletionProgressSchema.optional(),
   })
   .strict()
   .readonly();

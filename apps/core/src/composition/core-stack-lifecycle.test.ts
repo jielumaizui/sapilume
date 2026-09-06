@@ -49,6 +49,7 @@ function owners(
   input: {
     readonly durableStop?: () => Promise<void>;
     readonly portableStop?: () => Promise<void>;
+    readonly humanExportStop?: () => Promise<void>;
     readonly contextClose?: () => Promise<void>;
     readonly officeClose?: () => Promise<void>;
     readonly database?: ReturnType<typeof databaseOwner>;
@@ -63,6 +64,7 @@ function owners(
       startMaintenance: vi.fn(),
       stop: vi.fn(input.portableStop ?? (async () => undefined)),
     },
+    humanReadableExport: { stop: vi.fn(input.humanExportStop ?? (async () => undefined)) },
     context: { close: vi.fn(input.contextClose ?? (async () => undefined)) },
     officeParsePool: { close: vi.fn(input.officeClose ?? (async () => undefined)) },
     database: input.database ?? databaseOwner(),
@@ -82,6 +84,7 @@ it('keeps the baseline lifecycle independent of Windows checkpoint state', async
   await lifecycle.closeForDatabaseReplacement();
   expect(input.durableWorkRunner.stop).toHaveBeenCalledOnce();
   expect(input.portableArchive.stop).toHaveBeenCalledTimes(2);
+  expect(input.humanReadableExport.stop).not.toHaveBeenCalled();
   expect(input.context.close).toHaveBeenCalledOnce();
   expect(input.officeParsePool.close).toHaveBeenCalledOnce();
 });
@@ -114,6 +117,32 @@ it.each(['synchronous', 'asynchronous'] as const)('settles every Windows writer 
   await expect(lifecycle.stopBackgroundWork()).resolves.toBeUndefined();
   expect(durableStop).toHaveBeenCalledTimes(2);
   expect(portableStop).toHaveBeenCalledOnce();
+});
+
+it('holds Windows database retirement until the human-readable export writer drains', async () => {
+  let releaseHumanExport!: () => void;
+  const input = owners({
+    humanExportStop: () =>
+      new Promise<void>((resolve) => {
+        releaseHumanExport = resolve;
+      }),
+  });
+  const lifecycle = createWindowsCoreStackLifecycle(input as never);
+
+  const retiring = retireWindowsCoreStackDatabase(lifecycle, input.database as never);
+  await vi.waitFor(() => expect(input.humanReadableExport.stop).toHaveBeenCalledOnce());
+  expect(input.database.drainWriteAheadLogCheckpoint).not.toHaveBeenCalled();
+  expect(input.database.closeRetiredWriteAheadLog).not.toHaveBeenCalled();
+
+  releaseHumanExport();
+  await expect(retiring).resolves.toMatchObject({
+    phase: 'COMPLETE',
+    writersSettled: true,
+    databaseClosed: true,
+    serializationSafe: true,
+  });
+  expect(input.database.drainWriteAheadLogCheckpoint).toHaveBeenCalledOnce();
+  expect(input.database.closeRetiredWriteAheadLog).toHaveBeenCalledOnce();
 });
 
 it('does not drain or close the database while a Windows child process is unsettled', async () => {

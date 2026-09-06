@@ -1,26 +1,72 @@
-import { useCallback, useEffect, useState } from 'react';
 import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import { useCallback, useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { portableArchiveClient } from '../../api/portable-archive-client';
 import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
-import styles from './portable-archive.module.css';
 import { PortableRestoreForm } from './PortableRestoreForm';
+import styles from './portable-archive.module.css';
 
-const ACTIVE_STATES = new Set<PortableArchiveStatus['state']>(['ENCRYPTING', 'VERIFYING', 'PUBLISH_INTENT', 'PUBLISHING']);
 const RETRIEVAL_ATTEMPTS = 3;
 
-function active(state: PortableArchiveStatus['state']): boolean {
-  return ACTIVE_STATES.has(state);
+type WaitingState = 'REQUESTED' | 'PREPARING_CUT' | 'CUT_READY';
+type ActiveState = 'ENCRYPTING' | 'VERIFYING' | 'PUBLISH_INTENT' | 'PUBLISHING';
+type ArchivePresentation =
+  | { readonly kind: 'PREVIEW' }
+  | { readonly kind: 'RECONCILIATION' }
+  | { readonly kind: 'WAITING'; readonly state: WaitingState }
+  | { readonly kind: 'ACTIVE'; readonly state: ActiveState }
+  | { readonly kind: 'TERMINAL' };
+
+function archivePresentation(status: PortableArchiveStatus | null, reconciliationNeeded: boolean): ArchivePresentation {
+  if (reconciliationNeeded) return { kind: 'RECONCILIATION' };
+  if (status === null) return { kind: 'PREVIEW' };
+  switch (status.state) {
+    case 'REQUESTED':
+    case 'PREPARING_CUT':
+    case 'CUT_READY':
+      return { kind: 'WAITING', state: status.state };
+    case 'ENCRYPTING':
+    case 'VERIFYING':
+    case 'PUBLISH_INTENT':
+    case 'PUBLISHING':
+      return { kind: 'ACTIVE', state: status.state };
+    case 'COMPLETED':
+    case 'CANCELLED':
+    case 'FAILED':
+    case 'EXPIRED':
+    case 'CLEANUP_PENDING':
+      return { kind: 'TERMINAL' };
+    default: {
+      const exhaustive: never = status.state;
+      return exhaustive;
+    }
+  }
 }
 
-function activeStateText(status: PortableArchiveStatus, locale: Locale): string {
-  if (status.state === 'ENCRYPTING') return t('portableArchiveStateEncrypting', locale);
-  if (status.state === 'VERIFYING') return t('portableArchiveStateVerifying', locale);
-  return t('portableArchiveStatePublishing', locale);
+function observationStateText(state: WaitingState | ActiveState, locale: Locale): string {
+  switch (state) {
+    case 'REQUESTED':
+      return t('portableArchiveStateRequested', locale);
+    case 'PREPARING_CUT':
+      return t('portableArchiveStatePreparingCut', locale);
+    case 'CUT_READY':
+      return t('portableArchiveStateCutReady', locale);
+    case 'ENCRYPTING':
+      return t('portableArchiveStateEncrypting', locale);
+    case 'VERIFYING':
+      return t('portableArchiveStateVerifying', locale);
+    case 'PUBLISH_INTENT':
+    case 'PUBLISHING':
+      return t('portableArchiveStatePublishing', locale);
+    default: {
+      const exhaustive: never = state;
+      return exhaustive;
+    }
+  }
 }
 
 function timestampView(epochMs: number): { readonly dateTime: string | null; readonly text: string } {
@@ -119,7 +165,8 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
   const [reconciling, setReconciling] = useState(false);
   const [reconciliationNeeded, setReconciliationNeeded] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  const running = status !== null && active(status.state) && !reconciliationNeeded;
+  const presentation = archivePresentation(status, reconciliationNeeded);
+  const running = presentation.kind === 'ACTIVE';
 
   const reconcileStatus = useCallback(async (operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatus | null> => {
     if (signal?.aborted) return null;
@@ -156,11 +203,11 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
       try {
         const next = (await portableArchiveClient.status(preview.operationId, controller.signal)).status;
         setStatus(next);
-        if (active(next.state) && !controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
+        if (archivePresentation(next, false).kind === 'ACTIVE' && !controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
       } catch {
         if (!controller.signal.aborted) {
           const recovered = await reconcileStatus(preview.operationId, controller.signal);
-          if (recovered !== null && active(recovered.state) && !controller.signal.aborted) {
+          if (recovered !== null && archivePresentation(recovered, false).kind === 'ACTIVE' && !controller.signal.aborted) {
             timer = setTimeout(() => void poll(), 250);
           }
         }
@@ -237,13 +284,6 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     }
   };
 
-  const terminal =
-    status?.state === 'COMPLETED' ||
-    status?.state === 'CANCELLED' ||
-    status?.state === 'EXPIRED' ||
-    status?.state === 'FAILED' ||
-    status?.state === 'CLEANUP_PENDING';
-
   return (
     <section className={management.card} aria-labelledby="portable-archive-heading" data-testid="portable-archive-panel">
       <div>
@@ -276,7 +316,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         </form>
       ) : null}
 
-      {preview !== null && status === null && !reconciliationNeeded ? (
+      {preview !== null && presentation.kind === 'PREVIEW' ? (
         <form
           className={styles.preview}
           data-testid="portable-archive-preview"
@@ -311,7 +351,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         </form>
       ) : null}
 
-      {preview !== null && reconciliationNeeded ? (
+      {preview !== null && presentation.kind === 'RECONCILIATION' ? (
         <div className={styles.reconciliation} role="alert" data-testid="portable-archive-reconciliation">
           <p>{t('portableArchiveStatusUncertain', locale)}</p>
           <button type="button" onClick={() => void reconcileStatus(preview.operationId)} disabled={reconciling}>
@@ -320,10 +360,24 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         </div>
       ) : null}
 
-      {running && status !== null ? (
+      {preview !== null && presentation.kind === 'WAITING' ? (
+        <div className={styles.progress} role="status" aria-live="polite" data-testid="portable-archive-waiting">
+          <span>
+            {t('portableArchiveWorking', locale)} · {observationStateText(presentation.state, locale)}
+          </span>
+          <button type="button" onClick={() => void reconcileStatus(preview.operationId)} disabled={reconciling}>
+            {reconciling ? t('portableArchiveCheckingStatus', locale) : t('portableArchiveCheckStatus', locale)}
+          </button>
+          <button type="button" onClick={() => void cancel()} disabled={reconciling}>
+            {t('portableArchiveCancel', locale)}
+          </button>
+        </div>
+      ) : null}
+
+      {presentation.kind === 'ACTIVE' && status !== null ? (
         <div className={styles.progress} role="status" aria-live="polite" data-testid="portable-archive-progress">
           <span id="portable-archive-progress-label">
-            {t('portableArchiveWorking', locale)} · {activeStateText(status, locale)}
+            {t('portableArchiveWorking', locale)} · {observationStateText(presentation.state, locale)}
           </span>
           <progress aria-labelledby="portable-archive-progress-label" max={Math.max(1, status.totalItems)} value={status.completedItems} />
           {status.state === 'ENCRYPTING' ? (
@@ -334,7 +388,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
         </div>
       ) : null}
 
-      {terminal && status !== null ? (
+      {presentation.kind === 'TERMINAL' && status !== null ? (
         <div className={`${styles.result} ${terminalIsSuccess(status) ? styles.resultSuccess : styles.resultAttention}`} data-testid="portable-archive-result">
           <p role="status">{terminalMessage(status, locale)}</p>
           {status.archive === null ? null : (

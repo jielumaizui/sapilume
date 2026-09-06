@@ -1,23 +1,5 @@
 import { z } from 'zod';
-import { dataUseOverviews } from './browser-view-mappers.js';
-import {
-  CreateDirectoryBindingCommandSchema,
-  DirectoryBindingDetailResponseSchema,
-  DirectoryBindingMutationResponseSchema,
-  DirectoryBindingPreviewCommandSchema,
-  DirectoryBindingPreviewResponseSchema,
-  DirectoryBindingViewSchema,
-  DirectoryBindingsResponseSchema,
-  DirectoryScanResponseSchema,
-  DirectoryScanViewSchema,
-  RequestDirectoryScanCommandSchema,
-  RetireDirectoryBindingCommandSchema,
-  RetireDirectoryBindingResponseSchema,
-  type DirectoryBindingView,
-  type DirectoryScanView,
-} from './contracts/directory-bindings.js';
-import type { VerticalRouteContext } from './route-context.js';
-import type { DirectoryBindingRecord, DirectoryScanOperationRecord } from '../../modules/source-evidence/source-directory-contract.js';
+import type { DirectoryBindingCursor, DirectoryBindingRecord, DirectoryScanOperationRecord } from '../../modules/source-evidence/source-directory-contract.js';
 import {
   DirectoryBindingInvalid,
   DirectoryBindingSuspended,
@@ -25,19 +7,58 @@ import {
   DirectorySyncNotAuthorized,
 } from '../../modules/source-evidence/source-directory-contract.js';
 import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
+import { dataUseOverviews } from './browser-view-mappers.js';
+import {
+  CreateDirectoryBindingCommandSchema,
+  DirectoryBindingDetailResponseSchema,
+  DirectoryBindingMutationResponseSchema,
+  DirectoryBindingPreviewCommandSchema,
+  DirectoryBindingPreviewResponseSchema,
+  DirectoryBindingsResponseSchema,
+  type DirectoryBindingView,
+  DirectoryBindingViewSchema,
+  DirectoryScanResponseSchema,
+  type DirectoryScanView,
+  DirectoryScanViewSchema,
+  RequestDirectoryScanCommandSchema,
+  RetireDirectoryBindingCommandSchema,
+  RetireDirectoryBindingResponseSchema,
+} from './contracts/directory-bindings.js';
+import type { VerticalRouteContext } from './route-context.js';
 
 type DirectoryRouteContext = VerticalRouteContext<
   'activityLog' | 'dataLifecycle' | 'needsAttention' | 'sourceDirectorySync' | 'sourceEvidence' | 'transaction' | 'userControl',
   'requireWebSession'
 >;
 
-const encodeEntryCursor = (relativePath: string): string => Buffer.from(relativePath, 'utf8').toString('base64url');
-const decodeEntryCursor = (cursor: string | undefined): string | null => {
-  if (cursor === undefined) return null;
-  if (Buffer.byteLength(cursor, 'utf8') > 4_096) return null;
+const DirectoryEntryCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().regex(/^[1-9][0-9]{0,18}$/u)]);
+const encodeEntryCursor = (cursor: { readonly scanGeneration: number; readonly rowId: string }): string =>
+  Buffer.from(JSON.stringify([1, cursor.scanGeneration, cursor.rowId]), 'utf8').toString('base64url');
+const decodeEntryCursor = (cursor: string | undefined): { readonly scanGeneration: number; readonly rowId: string } | null => {
+  if (cursor === undefined || !/^[A-Za-z0-9_-]+$/u.test(cursor)) return null;
   try {
-    const decoded = Buffer.from(cursor, 'base64url').toString('utf8');
-    return decoded.length > 0 && decoded.length <= 1_024 ? decoded : null;
+    const parsed = DirectoryEntryCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    const value = { scanGeneration: parsed[1], rowId: parsed[2] };
+    return encodeEntryCursor(value) === cursor ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+const DirectoryBindingCursorSchema = z.tuple([
+  z.literal(1),
+  z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  z.number().int().nonnegative(),
+  z.string().min(1).max(4_096),
+]);
+const encodeBindingCursor = (cursor: DirectoryBindingCursor): string =>
+  Buffer.from(JSON.stringify([1, cursor.stateRank, cursor.createdAtMs, cursor.bindingId]), 'utf8').toString('base64url');
+const decodeBindingCursor = (cursor: string | undefined): DirectoryBindingCursor | null => {
+  if (cursor === undefined || !/^[A-Za-z0-9_-]+$/u.test(cursor)) return null;
+  try {
+    const parsed = DirectoryBindingCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    const value = { stateRank: parsed[1], createdAtMs: parsed[2], bindingId: parsed[3] };
+    return encodeBindingCursor(value) === cursor ? value : null;
   } catch {
     return null;
   }
@@ -59,20 +80,21 @@ function scanView(operation: DirectoryScanOperationRecord): DirectoryScanView {
 export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
 
-  const bindingView = (binding: DirectoryBindingRecord): DirectoryBindingView => {
-    const grant = options.dataLifecycle
-      .listUseOverviews()
-      .find((overview) => overview.useKind === 'DIRECTORY_SYNC')
-      ?.grants.find(
-        (candidate) => candidate.state === 'granted' && candidate.scope.binding.mode === 'EXACT' && candidate.scope.binding.value === binding.bindingId,
-      );
+  const directoryGrantByBinding = (): ReadonlyMap<string, string> => {
+    const grants = new Map<string, string>();
+    for (const grant of options.dataLifecycle.listCurrentGrantedGrants('DIRECTORY_SYNC', options.userControl.getState().userId)) {
+      if (grant.scope.binding.mode === 'EXACT') grants.set(grant.scope.binding.value, grant.permissionId);
+    }
+    return grants;
+  };
+  const bindingView = (binding: DirectoryBindingRecord, grantByBinding = directoryGrantByBinding()): DirectoryBindingView => {
     const latest = options.sourceEvidence.directorySync.latestScanOperation(binding.bindingId);
     return DirectoryBindingViewSchema.parse({
       bindingId: binding.bindingId,
       rootPath: binding.rootPath,
       state: binding.state,
       scanGeneration: binding.scanGeneration,
-      grantPermissionId: grant?.permissionId ?? null,
+      grantPermissionId: grantByBinding.get(binding.bindingId) ?? null,
       activeSourceCount: options.sourceEvidence.directorySync.directoryActiveSourceCount(binding.bindingId),
       createdAtMs: binding.createdAtMs,
       updatedAtMs: binding.updatedAtMs,
@@ -140,9 +162,21 @@ export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): 
 
   app.get('/api/v1/directory-bindings', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    const bindings = options.sourceEvidence.directorySync.listDirectoryBindings(options.userControl.getState().userId);
+    const query = z
+      .object({ cursor: z.string().min(1).max(4_096).optional() })
+      .strict()
+      .safeParse(request.query);
+    if (!query.success) return sendError(reply, 400, 'DIRECTORY_BINDING_QUERY_INVALID');
+    const after = decodeBindingCursor(query.data.cursor);
+    if (query.data.cursor !== undefined && after === null) return sendError(reply, 400, 'DIRECTORY_BINDING_CURSOR_INVALID');
+    const page = options.sourceEvidence.directorySync.directoryBindingsPage({
+      userId: options.userControl.getState().userId,
+      after,
+    });
+    const grantByBinding = directoryGrantByBinding();
     return DirectoryBindingsResponseSchema.parse({
-      bindings: bindings.map(bindingView),
+      bindings: page.bindings.map((binding) => bindingView(binding, grantByBinding)),
+      nextCursor: page.nextCursor === null ? null : encodeBindingCursor(page.nextCursor),
     });
   });
 
@@ -167,14 +201,14 @@ export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): 
     if (binding === null) return sendError(reply, 404, 'DIRECTORY_BINDING_UNKNOWN');
     const page = options.sourceEvidence.directorySync.directoryEntriesPage({
       bindingId: binding.bindingId,
-      afterRelativePath: decodeEntryCursor(query.data.cursor),
-      limit: query.data.limit + 1,
+      scanGeneration: binding.scanGeneration,
+      after: decodeEntryCursor(query.data.cursor),
+      limit: query.data.limit,
     });
-    const entries = page.slice(0, query.data.limit);
-    const last = entries.at(-1);
     return DirectoryBindingDetailResponseSchema.parse({
       binding: bindingView(binding),
-      entries: entries.map((entry) => ({
+      cursorState: page.cursorState,
+      entries: page.entries.map((entry) => ({
         relativePath: entry.relativePath,
         identityQuality: entry.identityQuality,
         byteLength: entry.byteLength,
@@ -184,7 +218,7 @@ export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): 
         lastScanGeneration: entry.lastScanGeneration,
         updatedAtMs: entry.updatedAtMs,
       })),
-      nextCursor: page.length > query.data.limit && last !== undefined ? encodeEntryCursor(last.relativePath) : null,
+      nextCursor: page.nextCursor === null ? null : encodeEntryCursor(page.nextCursor),
       totalEntries: options.sourceEvidence.directorySync.directoryEntryCount(binding.bindingId),
     });
   });

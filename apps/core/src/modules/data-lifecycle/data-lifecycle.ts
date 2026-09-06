@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import {
   DATA_USE_KINDS,
-  DataEligibilityRequestSchema,
-  GrantDataUseCommandSchema,
-  dataUseGrantCovers,
-  dataUseScopeTargetKey,
-  sourceDeletionBarrierKey,
   type DataEligibilityRequest,
+  DataEligibilityRequestSchema,
   type DataUseGrant,
   type DataUseKind,
+  dataUseGrantCovers,
+  dataUseScopeTargetKey,
   type GrantDataUseCommand,
+  GrantDataUseCommandSchema,
   type ParsedGrantDataUseCommand,
+  sourceDeletionBarrierKey,
 } from './data-lifecycle-contract.js';
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { PortableArchiveOperationStore } from './portable-archive-operation-contract.js';
 
 export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
@@ -158,12 +158,23 @@ export interface DataLifecycleOwnerGenerations {
   readonly deletionGeneration: number;
 }
 
+export interface DataUseGrantHistoryCursor {
+  readonly updatedAtMs: number;
+  readonly permissionId: string;
+}
+
+export interface DataUseGrantHistoryPage {
+  readonly grants: readonly DataUseGrant[];
+  readonly nextCursor: DataUseGrantHistoryCursor | null;
+}
+
 /** DataLifecycle persistence seam; implementations may touch only dl_* tables. */
 export interface DataLifecycleRepository {
   transact<T>(operation: () => T): T;
   getUseGeneration(useKind: DataUseKind): number | null;
   bumpUseGeneration(useKind: DataUseKind, nowMs: number): number;
-  listGrants(): DataUseGrant[];
+  listCurrentGrants(): DataUseGrant[];
+  listRevokedGrantsPage(input: { readonly userId: string; readonly after: DataUseGrantHistoryCursor | null; readonly limit: number }): DataUseGrant[];
   findGrantById(permissionId: string): DataUseGrant | null;
   findIdenticalGrantedGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null;
   listGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[];
@@ -329,12 +340,34 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   }
 
   listUseOverviews(): DataUseOverview[] {
-    const grants = this.repository.listGrants();
+    const grantsByUse = new Map<DataUseKind, DataUseGrant[]>(DATA_USE_KINDS.map((useKind) => [useKind, []]));
+    for (const grant of this.repository.listCurrentGrants()) grantsByUse.get(grant.useKind)!.push(grant);
     return DATA_USE_KINDS.map((useKind) => ({
       useKind,
       generation: this.currentUseGeneration(useKind),
-      grants: grants.filter((grant) => grant.useKind === useKind),
+      grants: grantsByUse.get(useKind)!,
     }));
+  }
+
+  listCurrentGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[] {
+    return this.repository.listGrantedGrants(useKind, userId);
+  }
+
+  listGrantHistoryPage(input: { readonly userId: string; readonly after: DataUseGrantHistoryCursor | null; readonly limit: number }): DataUseGrantHistoryPage {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) throw new DataLifecycleStateCorrupt();
+    const rows = this.repository.listRevokedGrantsPage({ ...input, limit: input.limit + 1 });
+    const grants = rows.slice(0, input.limit);
+    const last = grants.at(-1);
+    return {
+      grants,
+      nextCursor:
+        rows.length > input.limit && last !== undefined
+          ? {
+              updatedAtMs: last.updatedAtMs,
+              permissionId: last.permissionId,
+            }
+          : null,
+    };
   }
 
   /** One grant by identity; the per-operation authorization recheck reads this. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocCursorInvalid, CognitionMocReadModel } from '../../support/read-models/cognition-moc-read-model.js';
+import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
 import {
   broadApplicability,
   CognitionOrganization,
@@ -138,23 +139,36 @@ describe('global Cognition organization', () => {
 
     organization.createTopic('after-snapshot', 'organized-cognition', 'topic-page-late');
     const snapshotNames = [...first!.topics.map((topic) => topic.displayName)];
+    const snapshotDriver = createFixtureBoundedDriver({ label: 'organization snapshot pagination', fixtureItemCount: 3, batchSize: 1 });
     let cursor = first!.nextCursor;
-    while (cursor !== null) {
-      const page = organization.inspect('organized-cognition', { cursor, limit: 1 });
-      expect(page).not.toBeNull();
-      snapshotNames.push(...page!.topics.map((topic) => topic.displayName));
-      cursor = page!.nextCursor;
+    try {
+      snapshotDriver.recordPage({ itemCount: first!.topics.length, nextCursor: first!.nextCursor });
+      while (cursor !== null) {
+        const page = organization.inspect('organized-cognition', { cursor, limit: 1 });
+        expect(page).not.toBeNull();
+        snapshotDriver.recordPage({ itemCount: page!.topics.length, nextCursor: page!.nextCursor });
+        snapshotNames.push(...page!.topics.map((topic) => topic.displayName));
+        cursor = page!.nextCursor;
+      }
+    } finally {
+      snapshotDriver.dispose();
     }
     expect(snapshotNames).toEqual(['one', 'two', 'three']);
 
     const freshNames: string[] = [];
+    const freshDriver = createFixtureBoundedDriver({ label: 'organization fresh pagination', fixtureItemCount: 4, batchSize: 1 });
     cursor = null;
-    do {
-      const page = organization.inspect('organized-cognition', { cursor, limit: 1 });
-      expect(page).not.toBeNull();
-      freshNames.push(...page!.topics.map((topic) => topic.displayName));
-      cursor = page!.nextCursor;
-    } while (cursor !== null);
+    try {
+      do {
+        const page = organization.inspect('organized-cognition', { cursor, limit: 1 });
+        expect(page).not.toBeNull();
+        freshDriver.recordPage({ itemCount: page!.topics.length, nextCursor: page!.nextCursor });
+        freshNames.push(...page!.topics.map((topic) => topic.displayName));
+        cursor = page!.nextCursor;
+      } while (cursor !== null);
+    } finally {
+      freshDriver.dispose();
+    }
     expect(freshNames).toEqual(['one', 'two', 'three', 'after-snapshot']);
   });
 

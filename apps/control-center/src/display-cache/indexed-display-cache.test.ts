@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DisplayCacheEntryTooLarge,
-  InMemoryDisplayCacheBackend,
-  IndexedDisplayCache,
-  displayCacheKey,
-  type DisplayCacheKey,
-  type DisplayCacheRecord,
-} from './indexed-display-cache';
+import type { DisplayCacheDescriptors, DisplayCacheKey, DisplayCacheRecord } from './display-cache-contract';
+import { DisplayCacheEntryTooLarge, displayCacheKey, IndexedDisplayCache, InMemoryDisplayCacheBackend } from './indexed-display-cache';
 
 const baseKey: DisplayCacheKey = {
   installation: 'installation-1',
@@ -20,6 +14,34 @@ const baseKey: DisplayCacheKey = {
   layoutVersion: null,
   queryKey: 'all:all:all',
 };
+
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function descriptorsFor(sources: DisplayCacheKey): DisplayCacheDescriptors {
+  return {
+    sources: {
+      generation: sources.generation,
+      permissionGeneration: sources.permissionGeneration,
+      deletionGeneration: sources.deletionGeneration,
+      schemaVersion: sources.schemaVersion,
+      watermark: sources.watermark,
+    },
+    workshop: {
+      generation: 0,
+      permissionGeneration: sources.permissionGeneration,
+      deletionGeneration: sources.deletionGeneration,
+      schemaVersion: 1,
+      watermark: 0,
+    },
+    hive: { generation: 0, permissionGeneration: sources.permissionGeneration, deletionGeneration: sources.deletionGeneration, schemaVersion: 1, watermark: 0 },
+  };
+}
 
 class ReadMatchingWithoutEnumerationBackend extends InMemoryDisplayCacheBackend {
   denyEnumeration = false;
@@ -53,6 +75,36 @@ class RepeatedQuotaBackend extends InMemoryDisplayCacheBackend {
       const failure = new Error('synthetic quota');
       failure.name = 'QuotaExceededError';
       return Promise.reject(failure);
+    }
+    return super.put(record);
+  }
+}
+
+class PausingTouchBackend extends InMemoryDisplayCacheBackend {
+  readonly started = deferred();
+  readonly release = deferred();
+  private pause = true;
+
+  override async touch<T>(key: string, lastAccessedAtMs: number): Promise<DisplayCacheRecord<T> | null> {
+    if (this.pause) {
+      this.pause = false;
+      this.started.resolve();
+      await this.release.promise;
+    }
+    return super.touch<T>(key, lastAccessedAtMs);
+  }
+}
+
+class PausingPutBackend extends InMemoryDisplayCacheBackend {
+  readonly started = deferred();
+  readonly release = deferred();
+  private pause = true;
+
+  override async put<T>(record: DisplayCacheRecord<T>): Promise<boolean> {
+    if (this.pause) {
+      this.pause = false;
+      this.started.resolve();
+      await this.release.promise;
     }
     return super.put(record);
   }
@@ -102,6 +154,55 @@ describe('bounded physical display cache', () => {
         watermark: baseKey.watermark,
       }),
     ).resolves.toMatchObject({ value: { rows: ['first'] } });
+  });
+
+  it('fails closed and removes only a stale latest pointer when its record identity is missing or mismatched', async () => {
+    const requested = {
+      installation: baseKey.installation,
+      userId: baseKey.userId,
+      space: baseKey.space,
+      queryKey: baseKey.queryKey,
+      generation: baseKey.generation,
+      permissionGeneration: baseKey.permissionGeneration,
+      deletionGeneration: baseKey.deletionGeneration,
+      schemaVersion: baseKey.schemaVersion,
+      watermark: baseKey.watermark,
+    } as const;
+    const mismatchedKeys: DisplayCacheKey[] = [
+      { ...baseKey, queryKey: 'FILE:all:all' },
+      { ...baseKey, generation: baseKey.generation + 1 },
+      { ...baseKey, space: 'hive', queryKey: '-1:1:-1:1', layoutVersion: 2 },
+    ];
+
+    for (const mismatchedKey of mismatchedKeys) {
+      const backend = new InMemoryDisplayCacheBackend();
+      const cache = new IndexedDisplayCache(backend);
+      await cache.write(baseKey, { rows: ['requested'] });
+      const requestedRecord = await backend.get(displayCacheKey(baseKey));
+      expect(requestedRecord).not.toBeNull();
+      await cache.write(mismatchedKey, { rows: ['mismatched'] });
+      const mismatchedRecord = await backend.get(displayCacheKey(mismatchedKey));
+      expect(mismatchedRecord).not.toBeNull();
+      const pointers = Reflect.get(backend, 'latestEntries') as Map<string, string>;
+      pointers.set(requestedRecord!.lookupKey, mismatchedRecord!.cacheKey);
+
+      await expect(cache.readMatching<{ rows: string[] }>(requested)).resolves.toBeNull();
+      expect(pointers.has(requestedRecord!.lookupKey)).toBe(false);
+      await expect(cache.read<{ rows: string[] }>(mismatchedKey)).resolves.toMatchObject({ value: { rows: ['mismatched'] } });
+      expect(pointers.get(mismatchedRecord!.lookupKey)).toBe(mismatchedRecord!.cacheKey);
+    }
+
+    const backend = new InMemoryDisplayCacheBackend();
+    const cache = new IndexedDisplayCache(backend);
+    await cache.write(baseKey, { rows: ['requested'] });
+    const requestedRecord = await backend.get(displayCacheKey(baseKey));
+    expect(requestedRecord).not.toBeNull();
+    const pointers = Reflect.get(backend, 'latestEntries') as Map<string, string>;
+    pointers.set(requestedRecord!.lookupKey, 'missing-cache-record');
+
+    await expect(cache.readMatching<{ rows: string[] }>(requested)).resolves.toBeNull();
+    expect(pointers.has(requestedRecord!.lookupKey)).toBe(false);
+    await expect(cache.read<{ rows: string[] }>(baseKey)).resolves.toMatchObject({ value: { rows: ['requested'] } });
   });
 
   it('physically removes old generations, installations and expired records', async () => {
@@ -218,6 +319,46 @@ describe('bounded physical display cache', () => {
     });
     expect(await cache.stats()).toMatchObject({ records: 2 });
     await expect(cache.read(baseKey)).resolves.toBeNull();
+  });
+
+  it('does not resurrect a record when purge commits between read and its access touch', async () => {
+    const backend = new PausingTouchBackend();
+    const cache = new IndexedDisplayCache(backend, () => 2_000);
+    await cache.write(baseKey, { rows: ['old'] });
+    const stored = await backend.get(displayCacheKey(baseKey));
+    expect(stored).not.toBeNull();
+
+    const read = cache.read(baseKey);
+    await backend.started.promise;
+    await cache.purge({ installation: baseKey.installation, userId: baseKey.userId, space: 'sources' });
+    backend.release.resolve();
+
+    await expect(read).resolves.toBeNull();
+    expect(await backend.records()).toEqual([]);
+    await expect(backend.latest(stored!.lookupKey)).resolves.toBeNull();
+  });
+
+  it('rejects a delayed old-generation write without deleting the adopted generation', async () => {
+    const backend = new PausingPutBackend();
+    const cache = new IndexedDisplayCache(backend, () => 3_000);
+    const currentKey: DisplayCacheKey = {
+      ...baseKey,
+      generation: 5,
+      permissionGeneration: 9,
+      deletionGeneration: 4,
+      watermark: 5,
+    };
+
+    const delayedOldWrite = cache.write(baseKey, { rows: ['old'] });
+    await backend.started.promise;
+    await cache.reconcile(currentKey.installation, currentKey.userId, descriptorsFor(currentKey));
+    await cache.write(currentKey, { rows: ['current'] });
+    backend.release.resolve();
+    await delayedOldWrite;
+
+    await expect(cache.read(baseKey)).resolves.toBeNull();
+    await expect(cache.read(currentKey)).resolves.toMatchObject({ value: { rows: ['current'] } });
+    expect(await backend.records()).toHaveLength(1);
   });
 
   it('physically removes malformed persistent records instead of trusting TypeScript types', async () => {

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
 import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
-import { editModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
+import { describe, expect, it } from 'vitest';
+import { adoptModelProfileResult, editModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 
 function profile(state: ModelProfileView['state'], generation: number = 4): ModelProfileView {
   return {
@@ -54,6 +54,7 @@ describe('model profile editor', () => {
 
   it('uses explicit defaults only when no profile exists', () => {
     expect(modelProfileEditor(null)).toEqual({
+      role: 'LLM',
       profile: null,
       dirty: false,
       draft: {
@@ -105,5 +106,48 @@ describe('model profile editor', () => {
     expect(refreshed).toBe(dirty);
     expect(refreshed.profile?.generation).toBe(4);
     expect(refreshed.draft.timeoutMs).toBe('55000');
+  });
+
+  it('resets even a dirty editor when its role identity changes', () => {
+    const dirty = editModelProfileDraft(modelProfileEditor(profile('candidate')), 'modelId', 'unsaved-llm-draft');
+    const reranker = {
+      ...profile('active'),
+      profileId: 'reranker-primary',
+      role: 'RERANKER' as const,
+      modelId: 'reranker-current',
+      limits: { kind: 'RERANKER' as const, candidateLimit: 32, timeoutMs: 12_000 },
+    };
+
+    const refreshed = refreshModelProfileEditor(dirty, reranker, 'RERANKER');
+
+    expect(refreshed.role).toBe('RERANKER');
+    expect(refreshed.draft.modelId).toBe('reranker-current');
+    expect(refreshed.dirty).toBe(false);
+  });
+
+  it('keeps edits made after submission while advancing the exact CAS profile version', () => {
+    const submitted = editModelProfileDraft(modelProfileEditor(profile('candidate', 4)), 'modelId', 'submitted-model');
+    const editedAfterSubmission = editModelProfileDraft(submitted, 'modelId', 'newer-local-draft');
+    const saved = { ...profile('candidate', 5), modelId: 'submitted-model' };
+
+    const adopted = adoptModelProfileResult(editedAfterSubmission, submitted, saved, 'LLM');
+
+    expect(adopted.profile?.generation).toBe(5);
+    expect(adopted.draft.modelId).toBe('newer-local-draft');
+    expect(adopted.dirty).toBe(true);
+  });
+
+  it('rejects a command result after the editor has adopted another profile version', () => {
+    const submitted = modelProfileEditor(profile('candidate', 4));
+    const current = modelProfileEditor(profile('verified', 6));
+
+    expect(adoptModelProfileResult(current, submitted, profile('verified', 5), 'LLM')).toBe(current);
+  });
+
+  it('rejects a command result with the wrong entity or a regressed generation', () => {
+    const submitted = modelProfileEditor(profile('verified', 5));
+
+    expect(adoptModelProfileResult(submitted, submitted, profile('candidate', 4), 'LLM')).toBe(submitted);
+    expect(adoptModelProfileResult(submitted, submitted, { ...profile('verified', 6), profileId: 'other-profile' }, 'LLM')).toBe(submitted);
   });
 });

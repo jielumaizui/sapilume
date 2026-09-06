@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
@@ -14,18 +14,18 @@ import type { SourceFileImportCommit } from '../modules/source-evidence/source-e
 import { ActivityLog } from '../support/activity-log.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
-import { seedCognitionFixture } from '../test-support/cognition-fixture.js';
+import { seedCognitionFixture } from '../test-support/cognition-fixture.mjs';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import {
+  type ExportCancelled,
   type ExportCutStale,
   type ExportDestinationInvalid,
   type ExportDiskSpaceInsufficient,
   type ExportIntegrityViolation,
   type ExportOperationInProgress,
-  type ExportCancelled,
   type ExportPreviewInvalid,
-  HumanReadableExportCoordinator,
   exportCutDigest,
+  HumanReadableExportCoordinator,
   sweepExportStagingDirectories,
 } from './export-composer.js';
 import { canonicalJson } from './export-render.js';
@@ -41,6 +41,7 @@ const fsFaults = vi.hoisted(() => ({
   publishFsyncThrown: false,
   abortAfterVerifyRead: false,
   verifyReadSeen: false,
+  stagingCleanupFailuresRemaining: 0,
 }));
 
 // Filesystem fault injection for the failure-generation proofs. The default
@@ -81,6 +82,16 @@ vi.mock('node:fs', async (importOriginal) => {
       }
       return original.renameSync(...args);
     }) as typeof original.renameSync,
+    rmSync: ((...args: Parameters<typeof original.rmSync>) => {
+      const target = typeof args[0] === 'string' ? args[0] : '';
+      if (fsFaults.stagingCleanupFailuresRemaining > 0 && target.includes('.sapilume-export-')) {
+        fsFaults.stagingCleanupFailuresRemaining -= 1;
+        const error = new Error('synthetic staging cleanup failure') as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        throw error;
+      }
+      return original.rmSync(...args);
+    }) as typeof original.rmSync,
   };
 });
 
@@ -162,6 +173,7 @@ function harness() {
   const seedCognition = (seed: CognitionSeed): void =>
     seedCognitionFixture({
       database,
+      repository: cognitionRepository,
       cognitionId: seed.cognitionId,
       revisionId: seed.revisionId,
       statement: seed.statement,
@@ -205,6 +217,7 @@ afterEach(() => {
   fsFaults.publishFsyncThrown = false;
   fsFaults.abortAfterVerifyRead = false;
   fsFaults.verifyReadSeen = false;
+  fsFaults.stagingCleanupFailuresRemaining = 0;
   while (databases.length > 0) databases.pop()?.close();
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
@@ -631,6 +644,69 @@ describe('human-readable export publication', () => {
     );
     await firstRun;
   });
+
+  it('stops and drains a fire-and-forget export after its first pagination turn', async () => {
+    const fixture = harness();
+    fixture.seedCognition({ cognitionId: 'cognition-1', revisionId: 'revision-1', statement: 'one' });
+    let running = false;
+    let firstPageObserved!: () => void;
+    const firstPage = new Promise<void>((resolve) => {
+      firstPageObserved = resolve;
+    });
+    let runPages = 0;
+    const coordinator = new HumanReadableExportCoordinator({
+      dataDir: fixture.dataDir,
+      installationId: 'installation-1',
+      transact: <T>(operation: () => T) => fixture.database.transaction(operation),
+      dataLifecycle: fixture.dataLifecycle,
+      cognition: {
+        cognitionHeadIdentity: () => fixture.cognitionRepository.cognitionHeadIdentity(),
+        enumerateExportableRevisions: (input) => {
+          const page = fixture.cognitionRepository.enumerateExportableRevisions(input);
+          if (!running || runPages > 0) return page;
+          runPages += 1;
+          firstPageObserved();
+          return { ...page, nextAfterRevisionId: 'after-first-page' };
+        },
+      },
+      sourceEvidence: fixture.sourceEvidence,
+      activitySupport: {
+        transaction: <T>(operation: () => T) => fixture.database.transaction(operation),
+        activityLog: fixture.activityLog,
+        needsAttention: new NeedsAttention(fixture.database),
+      },
+    });
+    const preview = coordinator.createPreview({ requestId: 'request-lifecycle', userId: 'user-1', includeEvidence: false });
+    const signal = new AbortController();
+    const removeAbortListener = vi.spyOn(signal.signal, 'removeEventListener');
+    running = true;
+
+    const handle = coordinator.start({
+      previewId: preview.previewId,
+      userId: 'user-1',
+      destinationPath: join(temporaryDirectory(), 'export-out'),
+      signal: signal.signal,
+    });
+    let completionSettled = false;
+    void handle.completion.then(
+      () => {
+        completionSettled = true;
+      },
+      () => {
+        completionSettled = true;
+      },
+    );
+    expect(completionSettled).toBe(false);
+    await firstPage;
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toHaveLength(1);
+
+    await expect(coordinator.stop()).resolves.toBeUndefined();
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
+    await expect(handle.completion).rejects.toMatchObject({ code: 'EXPORT_CANCELLED' });
+    expect(coordinator.status().state).toBe('CANCELLED');
+    expect(coordinator.cancel()).toBe(false);
+    expect(removeAbortListener).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
 });
 
 describe('human-readable export deletion barrier', () => {
@@ -804,6 +880,57 @@ describe('export audit failure generations', () => {
       }),
     );
     expect(existsSync(destination)).toBe(false);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
+  });
+
+  it('settles run state and preserves both failures when staging cleanup fails', async () => {
+    const fixture = harness();
+    fixture.seedCognition({ cognitionId: 'cognition-1', revisionId: 'revision-1', statement: 'one' });
+    const preview = fixture.coordinator.createPreview({
+      requestId: 'request-1',
+      userId: 'user-1',
+      includeEvidence: false,
+    });
+    const signal = new AbortController();
+    const removeAbortListener = vi.spyOn(signal.signal, 'removeEventListener');
+    fsFaults.enospcOnStagingWrite = true;
+    fsFaults.stagingCleanupFailuresRemaining = 1;
+
+    const failure = await fixture.coordinator
+      .run({
+        previewId: preview.previewId,
+        userId: 'user-1',
+        destinationPath: join(temporaryDirectory(), 'first-export'),
+        signal: signal.signal,
+      })
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors).toEqual([
+      expect.objectContaining<Partial<ExportDiskSpaceInsufficient>>({ code: 'EXPORT_DISK_SPACE_INSUFFICIENT' }),
+      expect.objectContaining<Partial<NodeJS.ErrnoException>>({ code: 'EACCES' }),
+    ]);
+    expect(removeAbortListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(fixture.coordinator.cancel()).toBe(false);
+    expect(fixture.coordinator.status()).toMatchObject({ state: 'FAILED', code: 'ExportDiskSpaceInsufficient' });
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toHaveLength(1);
+
+    fsFaults.enospcOnStagingWrite = false;
+    const second = fixture.coordinator.createPreview({
+      requestId: 'request-2',
+      userId: 'user-1',
+      includeEvidence: false,
+    });
+    await expect(
+      fixture.coordinator.run({
+        previewId: second.previewId,
+        userId: 'user-1',
+        destinationPath: join(temporaryDirectory(), 'second-export'),
+      }),
+    ).resolves.toMatchObject({ exportOperationId: expect.any(String) });
+    expect(fixture.coordinator.cancel()).toBe(false);
+
+    sweepExportStagingDirectories(fixture.dataDir);
     expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });
 

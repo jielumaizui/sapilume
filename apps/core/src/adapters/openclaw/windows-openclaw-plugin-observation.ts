@@ -1,9 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
-import { OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
+import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
 
-export const WINDOWS_OPENCLAW_HOOKS_PATH = `plugins.entries.${OPENCLAW_PLUGIN_ID}.hooks`;
+export const WINDOWS_OPENCLAW_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
 
 export interface WindowsOpenClawPluginState {
   readonly registered: boolean;
@@ -42,7 +42,7 @@ function parseHooks(value: unknown): WindowsOpenClawPluginState['hooks'] {
   });
 }
 
-function configState(result: OpenClawCommandResult, root: string): Readonly<{ state: WindowsOpenClawPluginState; inspect: boolean }> {
+function configState(result: OpenClawCommandResult): Readonly<{ state: WindowsOpenClawPluginState; inspect: boolean }> {
   if (result.exitCode !== 0) {
     if (/Config path not found/u.test(`${result.stdout}\n${result.stderr}`))
       return Object.freeze({ state: Object.freeze({ registered: false, exactRegistration: false, enabled: false, hooks: null }), inspect: false });
@@ -68,10 +68,11 @@ function configState(result: OpenClawCommandResult, root: string): Readonly<{ st
   const entry = (entries as Record<string, unknown> | undefined)?.[OPENCLAW_PLUGIN_ID];
   if (entry !== undefined && (typeof entry !== 'object' || entry === null || Array.isArray(entry))) throw new Error('config get plugins returned invalid JSON');
   const entryRecord = entry as Record<string, unknown> | undefined;
-  const registered = paths.some((path) => exactPath(path, root));
   return Object.freeze({
-    state: Object.freeze({ registered, exactRegistration: registered, enabled: entryRecord?.['enabled'] === true, hooks: parseHooks(entryRecord?.['hooks']) }),
-    inspect: !registered && entryRecord !== undefined,
+    // Configured paths are discovery candidates, not the selected plugin.
+    // Only `plugins inspect` can identify the first-ranked root for this ID.
+    state: Object.freeze({ registered: false, exactRegistration: false, enabled: false, hooks: parseHooks(entryRecord?.['hooks']) }),
+    inspect: paths.length > 0 || entryRecord !== undefined,
   });
 }
 
@@ -110,7 +111,7 @@ export async function queryWindowsOpenClawPluginState(root: string, options: Win
       environment: options.environment ?? process.env,
       timeoutMs: options.timeoutMs ?? 15_000,
     });
-  const observed = configState(await command(['config', 'get', 'plugins', '--json']), root);
+  const observed = configState(await command(['config', 'get', 'plugins', '--json']));
   if (!observed.inspect) return observed.state;
   return Object.freeze({ ...inspectState(await command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']), root), hooks: observed.state.hooks });
 }

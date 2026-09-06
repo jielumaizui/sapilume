@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { AgentListEntrySchema } from '../../../gateway/local-agent-gateway/agent-connection-contract.js';
+import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
 import { UserControlStateSchema } from '../../../modules/user-control/user-control-contract.js';
+import { DiagnosticsSummaryFactsSchema as DiagnosticsSummarySchema } from '../../../support/diagnostics-summary-facts.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
-import { DiagnosticsSummaryFactsSchema as DiagnosticsSummarySchema } from '../../../support/diagnostics-summary-facts.js';
-import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
 
 const CognitionQualityIssueTargetSchema = z
   .object({
@@ -53,6 +53,12 @@ export const ControlCenterSessionSchema = z
     sessionId: z.string().min(1),
     csrfToken: z.string().min(1),
     installationId: z.string().min(1),
+    platform: z
+      .object({
+        kind: z.string().min(1),
+        credentialStoreLabel: z.string().min(1),
+      })
+      .strict(),
     userControl: UserControlStateSchema,
     dataUses: z.array(DataUseOverviewSchema),
     agents: z.array(AgentListEntrySchema),

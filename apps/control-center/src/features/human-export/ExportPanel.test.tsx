@@ -1,0 +1,233 @@
+// @vitest-environment happy-dom
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiRequestTimeout } from '../../api/transport';
+import { ExportPanel } from './ExportPanel';
+
+const { previewExport, startExport, exportStatus, cancelExport } = vi.hoisted(() => ({
+  previewExport: vi.fn(),
+  startExport: vi.fn(),
+  exportStatus: vi.fn(),
+  cancelExport: vi.fn(),
+}));
+vi.mock('../../api/exports-client', () => ({
+  exportsClient: { previewExport, startExport, exportStatus, cancelExport },
+}));
+
+function previewButton(container: HTMLElement): HTMLButtonElement {
+  const button = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Preview export');
+  if (button === undefined) throw new Error('Preview export button was not rendered');
+  return button;
+}
+
+async function click(element: HTMLElement): Promise<void> {
+  await act(async () => {
+    element.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function exportPreview(requestId: string, includeEvidence = false) {
+  return {
+    preview: {
+      previewId: `preview-${requestId}`,
+      requestId,
+      includeEvidence,
+      cognitionCount: 1,
+      evidenceSpanCount: includeEvidence ? 2 : 0,
+      estimatedBytes: 100,
+      cutDigest: '0'.repeat(64),
+      status: 'ACTIVE' as const,
+      createdAtMs: 1,
+      expiresAtMs: 9_999_999_999_999,
+    },
+  };
+}
+
+const runningStatus = {
+  state: 'RUNNING' as const,
+  phase: 'WRITE' as const,
+  processedFiles: 1,
+  exportOperationId: 'export-operation',
+  startedAtMs: 1,
+  updatedAtMs: 2,
+};
+
+const completedStatus = {
+  state: 'COMPLETED' as const,
+  exportOperationId: 'export-operation',
+  path: '/safe/export',
+  cognitionCount: 1,
+  evidenceSpanCount: 0,
+  sizeBytes: 100,
+  finishedAtMs: 3,
+};
+
+describe('ExportPanel preview request identity', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let nextUuid: number;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    nextUuid = 0;
+    vi.stubGlobal('crypto', { randomUUID: () => `request-${++nextUuid}` });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    previewExport.mockReset();
+    startExport.mockReset();
+    exportStatus.mockReset();
+    cancelExport.mockReset();
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('rotates the request id every time the content intent changes', async () => {
+    previewExport.mockImplementation(({ requestId, includeEvidence }: { requestId: string; includeEvidence: boolean }) =>
+      Promise.resolve({
+        preview: {
+          previewId: `preview-${requestId}`,
+          requestId,
+          includeEvidence,
+          cognitionCount: 1,
+          evidenceSpanCount: includeEvidence ? 2 : 0,
+          estimatedBytes: 100,
+          cutDigest: '0'.repeat(64),
+          status: 'ACTIVE',
+          createdAtMs: 1,
+          expiresAtMs: 9_999_999_999_999,
+        },
+      }),
+    );
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    const [cognitionsOnly, withEvidence] = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    if (cognitionsOnly === undefined || withEvidence === undefined) throw new Error('Content choices were not rendered');
+
+    await click(previewButton(container));
+    await click(withEvidence);
+    expect(container.querySelector('[data-testid="export-preview-summary"]')).toBeNull();
+    await click(previewButton(container));
+    await click(cognitionsOnly);
+    await click(previewButton(container));
+
+    expect(previewExport.mock.calls.map(([input]) => input)).toEqual([
+      { requestId: 'request-1', includeEvidence: false },
+      { requestId: 'request-2', includeEvidence: true },
+      { requestId: 'request-3', includeEvidence: false },
+    ]);
+  });
+
+  it('reuses an id for same-intent unknown-result retries but rotates it after each intent change', async () => {
+    previewExport.mockRejectedValue(new Error('unknown transport outcome'));
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    const [cognitionsOnly, withEvidence] = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    if (cognitionsOnly === undefined || withEvidence === undefined) throw new Error('Content choices were not rendered');
+
+    await click(previewButton(container));
+    await click(previewButton(container));
+    await click(withEvidence);
+    await click(previewButton(container));
+    await click(previewButton(container));
+    await click(cognitionsOnly);
+    await click(previewButton(container));
+
+    expect(previewExport.mock.calls.map(([input]) => input)).toEqual([
+      { requestId: 'request-1', includeEvidence: false },
+      { requestId: 'request-1', includeEvidence: false },
+      { requestId: 'request-2', includeEvidence: true },
+      { requestId: 'request-2', includeEvidence: true },
+      { requestId: 'request-3', includeEvidence: false },
+    ]);
+  });
+
+  it('pauses permanent read failures at the foreground observation boundary and completes after a manual check', async () => {
+    vi.useFakeTimers();
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockResolvedValue({ status: runningStatus });
+    exportStatus.mockRejectedValue(new Error('Core status unavailable'));
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Confirm export');
+    if (confirm === undefined) throw new Error('Confirm export button was not rendered');
+    await click(confirm);
+
+    await act(async () => vi.runAllTimersAsync());
+    expect(container.querySelector('[data-testid="export-progress"]')?.textContent).toContain('Automatic status checks are paused');
+    expect(exportStatus.mock.calls.length).toBeGreaterThan(0);
+    expect(exportStatus.mock.calls.length).toBeLessThan(40);
+
+    exportStatus.mockResolvedValue({ status: completedStatus });
+    const check = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Check export status');
+    if (check === undefined) throw new Error('Check export status button was not rendered');
+    await act(async () => {
+      check.click();
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(container.querySelector('[data-testid="export-result"]')?.textContent).toContain('/safe/export');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps observing after start and cancel responses are lost, then renders the authoritative cancelled state', async () => {
+    vi.useFakeTimers();
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockRejectedValue(new ApiRequestTimeout('/api/v1/exports', true));
+    exportStatus
+      .mockResolvedValueOnce({ status: runningStatus })
+      .mockResolvedValueOnce({ status: { state: 'CANCELLED', exportOperationId: 'export-operation', finishedAtMs: 4 } });
+    cancelExport.mockRejectedValue(new ApiRequestTimeout('/api/v1/exports/current/cancel', true));
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Confirm export');
+    if (confirm === undefined) throw new Error('Confirm export button was not rendered');
+    await click(confirm);
+    expect(container.querySelector('[data-testid="export-progress"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('Export again');
+
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    const cancel = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Cancel export');
+    if (cancel === undefined) throw new Error('Cancel export button was not rendered');
+    await click(cancel);
+    expect(container.querySelector('[data-testid="export-progress"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('Export again');
+
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(container.querySelector('[data-testid="export-cancelled"]')).not.toBeNull();
+    expect(startExport).toHaveBeenCalledTimes(1);
+    expect(cancelExport).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('pauses without reading while hidden and removes the pending observation timer on unmount', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockResolvedValue({ status: runningStatus });
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Confirm export');
+    if (confirm === undefined) throw new Error('Confirm export button was not rendered');
+    await click(confirm);
+
+    expect(container.querySelector('[data-testid="export-progress"]')?.textContent).toContain('Automatic status checks are paused');
+    expect(exportStatus).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    visibility.mockReturnValue('visible');
+    const check = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Check export status');
+    if (check === undefined) throw new Error('Check export status button was not rendered');
+    exportStatus.mockImplementation(() => new Promise(() => {}));
+    await click(check);
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    visibility.mockRestore();
+  });
+});

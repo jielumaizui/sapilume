@@ -88,6 +88,5 @@ try {
   );
 } finally {
   rmSync(stagingRoot, { recursive: true, force: true });
-  rmSync(previousRoot, { recursive: true, force: true });
   rmSync(extractionRoot, { recursive: true, force: true });
 }

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,20 +8,80 @@ import type Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 import { directoryIdentity, reserveOwnerOnlyRegularFile } from '../../composition/fs-target-discipline.js';
 import { databaseBackupEntrypoint } from '../../composition/paths.js';
+import { cleanupAndRethrow, runAllCleanups } from '../../support/resource-cleanup.js';
+import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
 import { openDatabase as openBaselineDatabase, SqliteDatabase } from './database.js';
 import { backupDatabaseFileOnWindows } from './database-backup-process.js';
+import { DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS } from './database-child-process-entry-lifecycle.js';
 import { WindowsDatabaseChildUnreapedError, windowsDatabaseSourceIdentity } from './database-child-process-supervisor.js';
 import { openWindowsDatabase, WindowsSqliteDatabase } from './windows-sqlite-database.js';
 import { windowsSqliteFileSetPaths } from './windows-sqlite-physical-files.js';
 
 function temporaryDirectory(prefix: string): string {
   const directory = mkdtempSync(join(tmpdir(), prefix));
-  if (process.platform === 'win32') sealWindowsOwnerOnlyPath(directory, true);
-  return directory;
+  try {
+    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(directory, true);
+    return directory;
+  } catch (error) {
+    cleanupAndRethrow(error, 'database backup temporary directory initialization failed', [() => removeTemporaryDirectory(directory)]);
+  }
 }
 
 function removeTemporaryDirectory(directory: string): void {
   rmSync(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+}
+
+function closeOpenDatabase(database: SqliteDatabase | undefined): void {
+  if (database?.isOpen === true) database.close();
+}
+
+function cleanupDatabaseFixture(message: string, directory: string, databases: ReadonlyArray<SqliteDatabase | undefined>): void {
+  runAllCleanups(message, [...databases.map((database) => () => closeOpenDatabase(database)), () => removeTemporaryDirectory(directory)]);
+}
+
+const TEST_CHILD_SETTLEMENT_DEADLINE_MS = DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS + 1_000;
+const IPC_DISCONNECT_TEST_LIFECYCLE_DEADLINE_MS = TEST_CHILD_SETTLEMENT_DEADLINE_MS + 5_000;
+
+function waitForChildSettlement(
+  child: ChildProcess,
+  deadlineMs = TEST_CHILD_SETTLEMENT_DEADLINE_MS,
+): Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }> {
+  return new Promise((resolve, reject) => {
+    const finish = (result: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | Error): void => {
+      clearTimeout(timer);
+      child.off('error', onError);
+      child.off('exit', onSettlement);
+      child.off('close', onSettlement);
+      if (result instanceof Error) reject(result);
+      else resolve(result);
+    };
+    const onError = (error: Error): void => finish(error);
+    const onSettlement = (code: number | null, signal: NodeJS.Signals | null): void => finish({ code, signal });
+    const timer = setTimeout(() => finish(new Error('test child settlement deadline expired')), deadlineMs);
+    child.once('error', onError);
+    child.once('exit', onSettlement);
+    child.once('close', onSettlement);
+  });
+}
+
+async function withOwnedTestChild<T>(create: () => ChildProcess, body: (child: ChildProcess) => Promise<T>): Promise<T> {
+  const resources = new TestProcessResourceOwner();
+  let primaryFailure: unknown;
+  let primaryFailed = false;
+  try {
+    return await body(resources.trackChild(create()));
+  } catch (error) {
+    primaryFailed = true;
+    primaryFailure = error;
+    throw error;
+  } finally {
+    try {
+      await resources.close();
+    } catch (cleanupFailure) {
+      if (primaryFailed) throw new AggregateError([primaryFailure, cleanupFailure], 'database backup child fixture cleanup failed');
+      throw cleanupFailure;
+    }
+  }
 }
 
 function fakeLargeBackupDriver(sourcePath: string): { readonly driver: Database.Database; readonly isOpen: () => boolean } {
@@ -86,8 +146,9 @@ describe('SqliteDatabase backup', () => {
 
   it.runIf(process.platform === 'win32')('propagates a progress callback failure from the isolated large-snapshot process', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-callback-');
-    const source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
+    let source: WindowsSqliteDatabase | undefined;
     try {
+      source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
       source.run('INSERT INTO sample (value) VALUES (zeroblob(17825792))');
       await expect(
@@ -96,16 +157,16 @@ describe('SqliteDatabase backup', () => {
         }),
       ).rejects.toThrow('EXPECTED_PROGRESS_FAILURE');
     } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('backup progress callback fixture cleanup failed', directory, [source]);
     }
   });
 
   it.runIf(process.platform === 'win32')('writes only to the exact empty destination reserved by its caller', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-reserved-target-');
-    const source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
+    let source: WindowsSqliteDatabase | undefined;
     const invalid = (detail: string): Error => new Error(`TEST_INVALID: ${detail}`);
     try {
+      source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
       source.run('INSERT INTO sample (value) VALUES (?)', 'reserved');
       const target = reserveOwnerOnlyRegularFile({
@@ -123,77 +184,85 @@ describe('SqliteDatabase backup', () => {
         snapshot.close();
       }
     } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('reserved backup target fixture cleanup failed', directory, [source]);
     }
   });
 
   it.runIf(process.platform === 'win32')('rejects an existing destination without changing its bytes', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-existing-target-');
-    const source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
+    let source: WindowsSqliteDatabase | undefined;
     const destinationPath = join(directory, 'snapshot.db');
     try {
+      source = openWindowsDatabase(join(directory, 'source.db'), 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
       writeFileSync(destinationPath, 'foreign');
 
       await expect(source.backup(destinationPath)).rejects.toThrow('destination physical file set already exists');
       expect(readFileSync(destinationPath, 'utf8')).toBe('foreign');
     } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('existing backup target fixture cleanup failed', directory, [source]);
     }
   });
 
-  it.runIf(process.platform === 'win32')('reaps a backup entrypoint when its parent disconnects before completion', async () => {
-    const directory = temporaryDirectory('sapilume-sqlite-backup-ipc-disconnect-');
-    const sourcePath = join(directory, 'source.db');
-    const source = openWindowsDatabase(sourcePath, 1_000);
-    try {
-      source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
-      source.run('INSERT INTO sample (value) VALUES (?)', 'source');
-      const identity = windowsDatabaseSourceIdentity(sourcePath);
-      const target = reserveOwnerOnlyRegularFile({
-        parent: directoryIdentity(directory, (detail) => new Error(detail)),
-        leafName: 'snapshot.db',
-        invalid: (detail) => new Error(detail),
-      });
-      const child = spawn(
-        process.execPath,
-        [
-          databaseBackupEntrypoint,
-          identity.path,
-          identity.dev.toString(),
-          identity.ino.toString(),
-          target.path,
-          target.dev.toString(),
-          target.ino.toString(),
-          String(target.size),
-          target.mtimeNs.toString(),
-          target.changeNs.toString(),
-          '0',
-          '1',
-        ],
-        {
-          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-          windowsHide: true,
-        },
-      );
-      const exited = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve) => {
-        child.once('exit', (code, signal) => resolve({ code, signal }));
-      });
-      child.disconnect();
-      await expect(exited).resolves.toEqual({ code: 70, signal: null });
-    } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
-    }
-  });
+  it.runIf(process.platform === 'win32')(
+    'reaps a backup entrypoint when its parent disconnects before completion',
+    async () => {
+      const directory = temporaryDirectory('sapilume-sqlite-backup-ipc-disconnect-');
+      const sourcePath = join(directory, 'source.db');
+      let source: WindowsSqliteDatabase | undefined;
+      try {
+        source = openWindowsDatabase(sourcePath, 1_000);
+        source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
+        source.run('INSERT INTO sample (value) VALUES (?)', 'source');
+        const identity = windowsDatabaseSourceIdentity(sourcePath);
+        const target = reserveOwnerOnlyRegularFile({
+          parent: directoryIdentity(directory, (detail) => new Error(detail)),
+          leafName: 'snapshot.db',
+          invalid: (detail) => new Error(detail),
+        });
+        await withOwnedTestChild(
+          () =>
+            spawn(
+              process.execPath,
+              [
+                databaseBackupEntrypoint,
+                identity.path,
+                identity.dev.toString(),
+                identity.ino.toString(),
+                target.path,
+                target.dev.toString(),
+                target.ino.toString(),
+                String(target.size),
+                target.mtimeNs.toString(),
+                target.changeNs.toString(),
+                '0',
+                '1',
+              ],
+              {
+                stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+                windowsHide: true,
+              },
+            ),
+          async (child) => {
+            const closed = waitForChildSettlement(child);
+            void closed.catch(() => undefined);
+            child.disconnect();
+            await expect(closed).resolves.toEqual({ code: 70, signal: null });
+          },
+        );
+      } finally {
+        cleanupDatabaseFixture('backup IPC disconnect fixture cleanup failed', directory, [source]);
+      }
+    },
+    IPC_DISCONNECT_TEST_LIFECYCLE_DEADLINE_MS,
+  );
 
   it.runIf(process.platform === 'win32')('rejects an extra backup entrypoint argument before opening the database', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-extra-argument-');
     const sourcePath = join(directory, 'source.db');
-    const source = openWindowsDatabase(sourcePath, 1_000);
+    let source: WindowsSqliteDatabase | undefined;
     try {
+      source = openWindowsDatabase(sourcePath, 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
       const identity = windowsDatabaseSourceIdentity(sourcePath);
       const target = reserveOwnerOnlyRegularFile({
@@ -201,33 +270,33 @@ describe('SqliteDatabase backup', () => {
         leafName: 'snapshot.db',
         invalid: (detail) => new Error(detail),
       });
-      const child = spawn(
-        process.execPath,
-        [
-          databaseBackupEntrypoint,
-          identity.path,
-          identity.dev.toString(),
-          identity.ino.toString(),
-          target.path,
-          target.dev.toString(),
-          target.ino.toString(),
-          String(target.size),
-          target.mtimeNs.toString(),
-          target.changeNs.toString(),
-          '0',
-          '1',
-          'EXTRA',
-        ],
-        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true },
+      await withOwnedTestChild(
+        () =>
+          spawn(
+            process.execPath,
+            [
+              databaseBackupEntrypoint,
+              identity.path,
+              identity.dev.toString(),
+              identity.ino.toString(),
+              target.path,
+              target.dev.toString(),
+              target.ino.toString(),
+              String(target.size),
+              target.mtimeNs.toString(),
+              target.changeNs.toString(),
+              '0',
+              '1',
+              'EXTRA',
+            ],
+            { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true },
+          ),
+        async (child) => {
+          await expect(waitForChildSettlement(child)).resolves.toEqual({ code: 64, signal: null });
+        },
       );
-      await expect(
-        new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve) => {
-          child.once('close', (code, signal) => resolve({ code, signal }));
-        }),
-      ).resolves.toEqual({ code: 64, signal: null });
     } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('backup extra argument fixture cleanup failed', directory, [source]);
     }
   });
 
@@ -244,8 +313,10 @@ describe('SqliteDatabase backup', () => {
 
     const directory = temporaryDirectory('sapilume-sqlite-backup-target-replacement-');
     const sourcePath = join(directory, 'source.db');
-    const source = openWindowsDatabase(sourcePath, 1_000);
+    let source: WindowsSqliteDatabase | undefined;
+    let replacement: SqliteDatabase | undefined;
     try {
+      source = openWindowsDatabase(sourcePath, 1_000);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
       source.run('INSERT INTO sample (value) VALUES (?)', 'private source');
       const target = reserveOwnerOnlyRegularFile({
@@ -254,7 +325,7 @@ describe('SqliteDatabase backup', () => {
         invalid: (detail) => new Error(detail),
       });
       renameSync(target.path, join(directory, 'detached-reservation.db'));
-      const replacement = openBaselineDatabase(target.path, 1_000);
+      replacement = openBaselineDatabase(target.path, 1_000);
       replacement.exec('CREATE TABLE sentinel (value TEXT NOT NULL)');
       replacement.run('INSERT INTO sentinel VALUES (?)', 'replacement');
       replacement.close();
@@ -274,8 +345,7 @@ describe('SqliteDatabase backup', () => {
       ).rejects.toThrow('SQLITE_BACKUP_PROCESS_FAILED: 1');
       expect(readFileSync(target.path)).toEqual(replacementBytes);
     } finally {
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('replaced backup target fixture cleanup failed', directory, [replacement, source]);
     }
   });
 
@@ -309,7 +379,12 @@ describe('SqliteDatabase backup', () => {
       expect(() => subject.close()).not.toThrow();
       expect(isOpen()).toBe(false);
     } finally {
-      removeTemporaryDirectory(directory);
+      runAllCleanups('unreaped backup fixture cleanup failed', [
+        () => {
+          if (isOpen()) driver.close();
+        },
+        () => removeTemporaryDirectory(directory),
+      ]);
     }
   });
 
@@ -338,7 +413,12 @@ describe('SqliteDatabase backup', () => {
       expect(isOpen()).toBe(true);
       for (const path of windowsSqliteFileSetPaths(destinationPath)) expect(existsSync(path)).toBe(true);
     } finally {
-      removeTemporaryDirectory(directory);
+      runAllCleanups('rejected backup settlement fixture cleanup failed', [
+        () => {
+          if (isOpen()) driver.close();
+        },
+        () => removeTemporaryDirectory(directory),
+      ]);
     }
   });
 
@@ -352,7 +432,7 @@ describe('SqliteDatabase backup', () => {
       for (const path of windowsSqliteFileSetPaths(destinationPath).slice(1)) writeFileSync(path, 'sidecar');
       throw primary;
     });
-    const { driver } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
     let failure: unknown;
 
@@ -367,7 +447,12 @@ describe('SqliteDatabase backup', () => {
       for (const path of windowsSqliteFileSetPaths(destinationPath).slice(1)) expect(existsSync(path)).toBe(false);
       subject.close();
     } finally {
-      removeTemporaryDirectory(directory);
+      runAllCleanups('backup cleanup ordering fixture cleanup failed', [
+        () => {
+          if (isOpen()) driver.close();
+        },
+        () => removeTemporaryDirectory(directory),
+      ]);
     }
   });
 
@@ -378,7 +463,7 @@ describe('SqliteDatabase backup', () => {
       writeFileSync(input.destinationPath, 'snapshot');
       writeFileSync(`${input.destinationPath}-journal`, 'sidecar');
     });
-    const { driver } = fakeLargeBackupDriver(join(directory, 'source.db'));
+    const { driver, isOpen } = fakeLargeBackupDriver(join(directory, 'source.db'));
     const subject = new WindowsSqliteDatabase(driver, { backupFile });
 
     try {
@@ -386,29 +471,38 @@ describe('SqliteDatabase backup', () => {
       for (const path of windowsSqliteFileSetPaths(destinationPath)) expect(existsSync(path)).toBe(false);
       subject.close();
     } finally {
-      removeTemporaryDirectory(directory);
+      runAllCleanups('backup sidecar fixture cleanup failed', [
+        () => {
+          if (isOpen()) driver.close();
+        },
+        () => removeTemporaryDirectory(directory),
+      ]);
     }
   });
 
   it.runIf(process.platform === 'win32')('snapshots a live large WAL through the isolated backup owner', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-live-wal-');
     const sourcePath = join(directory, 'source.db');
-    const snapshotRoot = join(directory, ...Array.from({ length: 12 }, () => 'portable-snapshot-owner'));
-    mkdirSync(snapshotRoot, { recursive: true });
-    sealWindowsOwnerOnlyPath(snapshotRoot, true);
-    const snapshotPath = join(snapshotRoot, 'snapshot.db');
-    expect(snapshotPath.length).toBeGreaterThan(260);
-    const source = openWindowsDatabase(sourcePath, 5_000);
     const workerResidentBytes: number[] = [];
+    let source: WindowsSqliteDatabase | undefined;
     let snapshot: SqliteDatabase | undefined;
     let concurrentWriter: NodeJS.Timeout | undefined;
     let concurrentWrites = 0;
+    let primaryFailure: unknown;
+    let primaryFailed = false;
     try {
-      source.enableWriteAheadLog();
-      source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
-      source.enableAutomaticWriteAheadLogCheckpoints();
-      source.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(64 * 1024 * 1024, 0x61));
-      await source.waitForWriteAheadLogCheckpoint();
+      const snapshotRoot = join(directory, ...Array.from({ length: 12 }, () => 'portable-snapshot-owner'));
+      mkdirSync(snapshotRoot, { recursive: true });
+      sealWindowsOwnerOnlyPath(snapshotRoot, true);
+      const snapshotPath = join(snapshotRoot, 'snapshot.db');
+      expect(snapshotPath.length).toBeGreaterThan(260);
+      source = openWindowsDatabase(sourcePath, 5_000);
+      const activeSource = source;
+      activeSource.enableWriteAheadLog();
+      activeSource.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value BLOB NOT NULL)');
+      activeSource.enableAutomaticWriteAheadLogCheckpoints();
+      activeSource.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(64 * 1024 * 1024, 0x61));
+      await activeSource.waitForWriteAheadLogCheckpoint();
 
       concurrentWriter = setInterval(() => {
         if (concurrentWrites >= 20) {
@@ -416,36 +510,64 @@ describe('SqliteDatabase backup', () => {
           concurrentWriter = undefined;
           return;
         }
-        source.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(128 * 1024, concurrentWrites));
+        activeSource.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(128 * 1024, concurrentWrites));
         concurrentWrites += 1;
       }, 1);
-      await source.backup(snapshotPath, undefined, (residentBytes) => workerResidentBytes.push(residentBytes));
+      await activeSource.backup(snapshotPath, undefined, (residentBytes) => workerResidentBytes.push(residentBytes));
       snapshot = openWindowsDatabase(snapshotPath, 5_000);
 
       expect(snapshot.get<{ bytes: number }>('SELECT length(value) AS bytes FROM sample WHERE id = 1')).toEqual({ bytes: 64 * 1024 * 1024 });
       expect(concurrentWrites).toBeGreaterThan(0);
       expect(workerResidentBytes.length).toBeGreaterThan(0);
       expect(Math.max(...workerResidentBytes)).toBeLessThanOrEqual(256 * 1024 * 1024);
+    } catch (error) {
+      primaryFailed = true;
+      primaryFailure = error;
     } finally {
+      const cleanupFailures: unknown[] = [];
       if (concurrentWriter !== undefined) clearInterval(concurrentWriter);
-      snapshot?.close();
-      await source.drainWriteAheadLogCheckpoint();
-      source.close();
-      removeTemporaryDirectory(directory);
+      try {
+        closeOpenDatabase(snapshot);
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+      if (source !== undefined) {
+        try {
+          await source.drainWriteAheadLogCheckpoint();
+        } catch (error) {
+          cleanupFailures.push(error);
+        }
+        try {
+          closeOpenDatabase(source);
+        } catch (error) {
+          cleanupFailures.push(error);
+        }
+      }
+      try {
+        removeTemporaryDirectory(directory);
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+      if (primaryFailed) {
+        if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'live WAL backup fixture cleanup failed');
+        throw primaryFailure;
+      }
+      if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'live WAL backup fixture cleanup failed');
     }
   });
 
   it('completes a progress-observed online snapshot with readable content', async () => {
     const directory = temporaryDirectory('sapilume-sqlite-backup-');
     const openHostDatabase = process.platform === 'win32' ? openWindowsDatabase : openBaselineDatabase;
-    const source = openHostDatabase(join(directory, 'source.db'), 1_000);
-    const snapshotRoot = process.platform === 'win32' ? join(directory, ...Array.from({ length: 12 }, () => 'small-snapshot-owner')) : directory;
-    mkdirSync(snapshotRoot, { recursive: true });
-    if (process.platform === 'win32') sealWindowsOwnerOnlyPath(snapshotRoot, true);
-    const snapshotPath = join(snapshotRoot, 'snapshot.db');
-    if (process.platform === 'win32') expect(snapshotPath.length).toBeGreaterThan(260);
+    let source: SqliteDatabase | undefined;
     let restored: SqliteDatabase | undefined;
     try {
+      source = openHostDatabase(join(directory, 'source.db'), 1_000);
+      const snapshotRoot = process.platform === 'win32' ? join(directory, ...Array.from({ length: 12 }, () => 'small-snapshot-owner')) : directory;
+      mkdirSync(snapshotRoot, { recursive: true });
+      if (process.platform === 'win32') sealWindowsOwnerOnlyPath(snapshotRoot, true);
+      const snapshotPath = join(snapshotRoot, 'snapshot.db');
+      if (process.platform === 'win32') expect(snapshotPath.length).toBeGreaterThan(260);
       source.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
       source.run('INSERT INTO sample (value) VALUES (?)', 'canonical-owner');
       const progress: Array<{ totalPages: number; remainingPages: number }> = [];
@@ -459,9 +581,7 @@ describe('SqliteDatabase backup', () => {
         value: 'canonical-owner',
       });
     } finally {
-      restored?.close();
-      source.close();
-      removeTemporaryDirectory(directory);
+      cleanupDatabaseFixture('online snapshot fixture cleanup failed', directory, [restored, source]);
     }
   });
 });

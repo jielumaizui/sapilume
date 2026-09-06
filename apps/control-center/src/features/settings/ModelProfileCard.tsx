@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
-import type { ModelProfileView, VectorIndexStatusResponse } from '@sapilume/core/control-center/user-control-contract';
 import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
-import { RERANKER_CANDIDATE_LIMIT_MAX, type Locale, type ModelRole } from '@sapilume/core/user-control-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import type { ModelProfileView, VectorIndexStatusResponse } from '@sapilume/core/control-center/user-control-contract';
+import { type Locale, type ModelRole, RERANKER_CANDIDATE_LIMIT_MAX } from '@sapilume/core/user-control-contract';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { userControlClient } from '../../api/user-control-client';
-import { translate as t } from '../../i18n';
 import type { StringKey } from '../../i18n';
-import { editModelProfileDraft, modelProfileEditor, refreshModelProfileEditor, type ModelProfileDraft } from './model-profile-editor';
+import { translate as t } from '../../i18n';
+import { platformCopy } from '../../i18n/platform-copy';
+import { adoptModelProfileResult, editModelProfileDraft, type ModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 import styles from './settings.module.css';
 
 const MODEL_ROLE_COPY = {
@@ -94,6 +96,147 @@ const REMOTE_GRANTS = {
   }[]
 >;
 
+type AsyncOwner = 'profile' | 'qualification' | 'vector';
+
+interface AsyncAdoptionGuard {
+  readonly signal: AbortSignal | undefined;
+  accepts(): boolean;
+  sameLifetime(): boolean;
+  cancel(): void;
+}
+
+type EditModelProfileDraft = <K extends keyof ModelProfileDraft>(key: K, value: ModelProfileDraft[K]) => void;
+
+function ModelProfileFields({
+  locale,
+  platform,
+  role,
+  profile,
+  draft,
+  edit,
+}: {
+  readonly locale: Locale;
+  readonly platform: ControlCenterSession['platform'];
+  readonly role: ModelRole;
+  readonly profile: ModelProfileView | null;
+  readonly draft: ModelProfileDraft;
+  readonly edit: EditModelProfileDraft;
+}) {
+  const copy = MODEL_ROLE_COPY[role];
+  return (
+    <>
+      <label>
+        <span>{t('settingsModelEndpointLabel', locale)}</span>
+        <small>{t(copy.endpointHint, locale)}</small>
+        <input
+          aria-label={t('settingsModelEndpointLabel', locale)}
+          type="text"
+          value={draft.endpointUrl}
+          placeholder={copy.endpointPlaceholder}
+          onChange={(event) => edit('endpointUrl', event.target.value)}
+        />
+      </label>
+      <label>
+        <span>{t('settingsModelIdLabel', locale)}</span>
+        <input aria-label={t('settingsModelIdLabel', locale)} type="text" value={draft.modelId} onChange={(event) => edit('modelId', event.target.value)} />
+      </label>
+      <label>
+        <span>{t('settingsModelCredentialLabel', locale)}</span>
+        <small>
+          {profile !== null && profile.credentialSet
+            ? t('settingsModelCredentialSet', locale).replace('{fingerprint}', profile.credentialFingerprint ?? '')
+            : t('settingsModelCredentialUnset', locale)}
+        </small>
+        <select
+          aria-label={t('settingsModelCredentialActionLabel', locale)}
+          value={draft.credentialAction}
+          onChange={(event) => edit('credentialAction', event.target.value as 'keep' | 'set' | 'clear')}
+        >
+          <option value="keep">{t('settingsModelCredentialKeep', locale)}</option>
+          <option value="set">{t('settingsModelCredentialSetAction', locale)}</option>
+          <option value="clear">{t('settingsModelCredentialClear', locale)}</option>
+        </select>
+      </label>
+      {draft.credentialAction === 'set' ? (
+        <label>
+          <span>{platformCopy('settingsModelCredentialSecretLabel', locale, platform)}</span>
+          <input
+            aria-label={platformCopy('settingsModelCredentialSecretLabel', locale, platform)}
+            type="password"
+            autoComplete="off"
+            value={draft.secret}
+            onChange={(event) => edit('secret', event.target.value)}
+          />
+        </label>
+      ) : null}
+      {role === 'LLM' ? (
+        <>
+          <label>
+            <span>{t('settingsModelInputBudgetLabel', locale)}</span>
+            <input
+              aria-label={t('settingsModelInputBudgetLabel', locale)}
+              type="number"
+              min={1}
+              step={1}
+              value={draft.inputBudgetTokens}
+              onChange={(event) => edit('inputBudgetTokens', event.target.value)}
+            />
+          </label>
+          <label>
+            <span>{t('settingsModelOutputBudgetLabel', locale)}</span>
+            <input
+              aria-label={t('settingsModelOutputBudgetLabel', locale)}
+              type="number"
+              min={1}
+              step={1}
+              value={draft.outputBudgetTokens}
+              onChange={(event) => edit('outputBudgetTokens', event.target.value)}
+            />
+          </label>
+        </>
+      ) : role === 'EMBEDDING' ? (
+        <label>
+          <span>{t('settingsEmbeddingDimensionLabel', locale)}</span>
+          <input
+            aria-label={t('settingsEmbeddingDimensionLabel', locale)}
+            type="number"
+            min={1}
+            max={16384}
+            step={1}
+            value={draft.dimension}
+            onChange={(event) => edit('dimension', event.target.value)}
+          />
+        </label>
+      ) : (
+        <label>
+          <span>{t('settingsRerankerCandidateLimitLabel', locale)}</span>
+          <input
+            aria-label={t('settingsRerankerCandidateLimitLabel', locale)}
+            type="number"
+            min={1}
+            max={RERANKER_CANDIDATE_LIMIT_MAX}
+            step={1}
+            value={draft.candidateLimit}
+            onChange={(event) => edit('candidateLimit', event.target.value)}
+          />
+        </label>
+      )}
+      <label>
+        <span>{t('settingsModelTimeoutLabel', locale)}</span>
+        <input
+          aria-label={t('settingsModelTimeoutLabel', locale)}
+          type="number"
+          min={1000}
+          max={120000}
+          step={1000}
+          value={draft.timeoutMs}
+          onChange={(event) => edit('timeoutMs', event.target.value)}
+        />
+      </label>
+    </>
+  );
+}
+
 /**
  * Functional remote model role card: the shared surface with a 3px
  * sky semantic bar and a text+icon state badge. The user walks candidate →
@@ -102,7 +245,17 @@ const REMOTE_GRANTS = {
  * and the frozen destination. Embedding also exposes its explicit local
  * generation rebuild.
  */
-export function ModelProfileCard({ locale, role, initialProfile }: { locale: Locale; role: ModelRole; initialProfile: ModelProfileView | null }) {
+export function ModelProfileCard({
+  locale,
+  platform,
+  role,
+  initialProfile,
+}: {
+  locale: Locale;
+  platform: ControlCenterSession['platform'];
+  role: ModelRole;
+  initialProfile: ModelProfileView | null;
+}) {
   const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile, role));
   const [vectorStatus, setVectorStatus] = useState<VectorIndexStatusResponse | null>(null);
   const [answerQualification, setAnswerQualification] = useState<EvidenceAnswerQualificationStatusResponse | null>(null);
@@ -110,149 +263,279 @@ export function ModelProfileCard({ locale, role, initialProfile }: { locale: Loc
   const [error, setError] = useState<unknown | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { profile, draft } = editor;
+  const profileId = profile?.profileId ?? null;
+  const profileGeneration = profile?.generation ?? null;
+  const lifetime = useRef(0);
+  const renderedProfile = useRef({ role, profileId, generation: profileGeneration });
+  renderedProfile.current = { role, profileId, generation: profileGeneration };
+  const renderedInput = useRef({ role, profileId: initialProfile?.profileId ?? null, generation: initialProfile?.generation ?? null });
+  const requestOwners = useRef<Record<AsyncOwner, { sequence: number; controller: AbortController | null }>>({
+    profile: { sequence: 0, controller: null },
+    qualification: { sequence: 0, controller: null },
+    vector: { sequence: 0, controller: null },
+  });
+  const nextInput = { role, profileId: initialProfile?.profileId ?? null, generation: initialProfile?.generation ?? null };
+  const inputChanged =
+    renderedInput.current.role !== nextInput.role ||
+    renderedInput.current.profileId !== nextInput.profileId ||
+    renderedInput.current.generation !== nextInput.generation;
+  const inputMatchesEditor =
+    editor.role === role && editor.profile?.profileId === (initialProfile?.profileId ?? undefined) && editor.profile?.generation === initialProfile?.generation;
+  const inputSupersedesEditor = inputChanged && !inputMatchesEditor;
+  if (inputChanged) {
+    renderedInput.current = nextInput;
+    if (inputSupersedesEditor) lifetime.current += 1;
+  }
+
+  const invalidateRequest = useCallback((owner: AsyncOwner) => {
+    const current = requestOwners.current[owner];
+    current.controller?.abort();
+    current.controller = null;
+    current.sequence += 1;
+  }, []);
+
+  const beginRequest = useCallback(
+    (owner: AsyncOwner, cancellable: boolean = false): AsyncAdoptionGuard => {
+      if (owner === 'profile') {
+        invalidateRequest('qualification');
+        invalidateRequest('vector');
+      }
+      const current = requestOwners.current[owner];
+      current.controller?.abort();
+      const controller = cancellable ? new AbortController() : null;
+      const sequence = current.sequence + 1;
+      const requestLifetime = lifetime.current;
+      current.controller = controller;
+      current.sequence = sequence;
+      let active = true;
+      return {
+        signal: controller?.signal,
+        accepts: () => active && lifetime.current === requestLifetime && requestOwners.current[owner].sequence === sequence,
+        sameLifetime: () => lifetime.current === requestLifetime,
+        cancel: () => {
+          active = false;
+          const latest = requestOwners.current[owner];
+          if (latest.sequence === sequence) {
+            controller?.abort();
+            latest.controller = null;
+          }
+        },
+      };
+    },
+    [invalidateRequest],
+  );
 
   useEffect(() => {
+    if (inputSupersedesEditor) {
+      invalidateRequest('profile');
+      invalidateRequest('qualification');
+      invalidateRequest('vector');
+      setBusy(null);
+      setError(null);
+      setNotice(null);
+      setVectorStatus(null);
+      setAnswerQualification(null);
+    }
     setEditor((current) => refreshModelProfileEditor(current, initialProfile, role));
-  }, [initialProfile, role]);
+  }, [initialProfile, inputSupersedesEditor, invalidateRequest, role]);
+
+  useEffect(
+    () => () => {
+      lifetime.current += 1;
+      invalidateRequest('profile');
+      invalidateRequest('qualification');
+      invalidateRequest('vector');
+    },
+    [invalidateRequest],
+  );
 
   useEffect(() => {
-    void initialProfile;
-    if (role !== 'EMBEDDING') return;
+    if (role !== 'EMBEDDING') {
+      invalidateRequest('vector');
+      setVectorStatus(null);
+      return;
+    }
+    const request = beginRequest('vector', true);
+    const requestProfile = { role, profileId, generation: profileGeneration };
     void userControlClient
-      .vectorIndexStatus()
-      .then(setVectorStatus)
+      .vectorIndexStatus(request.signal)
+      .then((status) => {
+        const current = renderedProfile.current;
+        if (
+          request.accepts() &&
+          current.role === requestProfile.role &&
+          current.profileId === requestProfile.profileId &&
+          current.generation === requestProfile.generation
+        ) {
+          setVectorStatus(status);
+        }
+      })
       .catch((failure) => {
-        setError(() => failure);
+        const current = renderedProfile.current;
+        if (
+          request.accepts() &&
+          current.role === requestProfile.role &&
+          current.profileId === requestProfile.profileId &&
+          current.generation === requestProfile.generation
+        ) {
+          setError(() => failure);
+        }
       });
-  }, [role, initialProfile]);
+    return request.cancel;
+  }, [beginRequest, invalidateRequest, profileGeneration, profileId, role]);
 
   useEffect(() => {
-    if (role !== 'EMBEDDING' || vectorStatus?.readiness !== 'BUILDING') return;
+    if (role !== 'EMBEDDING' || vectorStatus?.readiness !== 'BUILDING' || busy !== null) return;
+    let request: AsyncAdoptionGuard | null = null;
     const timer = window.setTimeout(() => {
+      request = beginRequest('vector', true);
       void userControlClient
-        .vectorIndexStatus()
-        .then(setVectorStatus)
+        .vectorIndexStatus(request.signal)
+        .then((status) => {
+          if (request?.accepts()) setVectorStatus(status);
+        })
         .catch((failure) => {
-          setError(() => failure);
+          if (request?.accepts()) setError(() => failure);
         });
     }, 1_000);
-    return () => window.clearTimeout(timer);
-  }, [role, vectorStatus]);
+    return () => {
+      window.clearTimeout(timer);
+      request?.cancel();
+    };
+  }, [beginRequest, busy, role, vectorStatus]);
 
   useEffect(() => {
-    void profile?.generation;
-    void profile?.profileId;
     if (role !== 'LLM' || profile?.state !== 'active') {
       setAnswerQualification(null);
       return;
     }
-    const controller = new AbortController();
+    const request = beginRequest('qualification', true);
+    const requestProfile = { role, profileId, generation: profileGeneration };
     setAnswerQualification(null);
     void userControlClient
-      .evidenceAnswerQualificationStatus(controller.signal)
+      .evidenceAnswerQualificationStatus(request.signal)
       .then((status) => {
-        if (!controller.signal.aborted) setAnswerQualification(status);
+        const current = renderedProfile.current;
+        if (
+          request.accepts() &&
+          current.role === requestProfile.role &&
+          current.profileId === requestProfile.profileId &&
+          current.generation === requestProfile.generation
+        ) {
+          setAnswerQualification(status);
+        }
       })
       .catch((failure) => {
-        if (!controller.signal.aborted) setError(() => failure);
+        const current = renderedProfile.current;
+        if (
+          request.accepts() &&
+          current.role === requestProfile.role &&
+          current.profileId === requestProfile.profileId &&
+          current.generation === requestProfile.generation
+        ) {
+          setError(() => failure);
+        }
       });
-    return () => controller.abort();
-  }, [profile?.generation, profile?.profileId, profile?.state, role]);
+    return request.cancel;
+  }, [beginRequest, profile?.state, profileGeneration, profileId, role]);
 
   const edit = <K extends keyof ModelProfileDraft>(key: K, value: ModelProfileDraft[K]) => {
     setEditor((current) => editModelProfileDraft(current, key, value));
   };
 
-  const run = async (action: string, operation: () => Promise<void>) => {
+  const run = async (action: string, owner: AsyncOwner, operation: (request: AsyncAdoptionGuard) => Promise<void>) => {
+    const request = beginRequest(owner);
     setBusy(action);
     setError(null);
     setNotice(null);
     try {
-      await operation();
+      await operation(request);
     } catch (failure) {
-      setError(() => failure);
+      if (request.accepts()) setError(() => failure);
     } finally {
-      setBusy(null);
+      if (request.sameLifetime()) setBusy((current) => (current === action ? null : current));
     }
   };
 
-  const save = () =>
-    run('save', async () => {
+  const save = () => {
+    const submitted = editor;
+    return run('save', 'profile', async (request) => {
       const credential: { action: 'keep' } | { action: 'set'; secret: string } | { action: 'clear' } =
-        draft.credentialAction === 'set'
-          ? { action: 'set', secret: draft.secret }
-          : draft.credentialAction === 'clear'
+        submitted.draft.credentialAction === 'set'
+          ? { action: 'set', secret: submitted.draft.secret }
+          : submitted.draft.credentialAction === 'clear'
             ? { action: 'clear' }
             : { action: 'keep' };
       const common = {
-        profileId: profile?.profileId,
-        expectedGeneration: profile?.generation,
-        endpointUrl: draft.endpointUrl,
-        modelId: draft.modelId,
+        profileId: submitted.profile?.profileId,
+        expectedGeneration: submitted.profile?.generation,
+        endpointUrl: submitted.draft.endpointUrl,
+        modelId: submitted.draft.modelId,
         credential,
-        timeoutMs: Number(draft.timeoutMs),
+        timeoutMs: Number(submitted.draft.timeoutMs),
       };
       const next =
         role === 'LLM'
           ? await userControlClient.saveModelProfile({
               role,
               ...common,
-              inputBudgetTokens: Number(draft.inputBudgetTokens),
-              outputBudgetTokens: Number(draft.outputBudgetTokens),
+              inputBudgetTokens: Number(submitted.draft.inputBudgetTokens),
+              outputBudgetTokens: Number(submitted.draft.outputBudgetTokens),
             })
           : role === 'EMBEDDING'
             ? await userControlClient.saveModelProfile({
                 role,
                 ...common,
-                dimension: Number(draft.dimension),
+                dimension: Number(submitted.draft.dimension),
               })
             : await userControlClient.saveModelProfile({
                 role,
                 ...common,
-                candidateLimit: Number(draft.candidateLimit),
+                candidateLimit: Number(submitted.draft.candidateLimit),
               });
-      setEditor(modelProfileEditor(next, role));
-      setNotice(t('settingsModelSaved', locale));
+      if (!request.accepts()) return;
+      setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
+      if (request.accepts()) setNotice(t('settingsModelSaved', locale));
     });
+  };
 
-  const smoke = () =>
-    run('smoke', async () => {
-      if (profile === null) return;
-      setEditor(
-        modelProfileEditor(
-          await userControlClient.smokeModelProfile(role, {
-            profileId: profile.profileId,
-            expectedGeneration: profile.generation,
-          }),
-          role,
-        ),
-      );
-      setNotice(t('settingsModelSmokePassed', locale));
+  const smoke = () => {
+    const submitted = editor;
+    return run('smoke', 'profile', async (request) => {
+      if (submitted.profile === null) return;
+      const next = await userControlClient.smokeModelProfile(role, {
+        profileId: submitted.profile.profileId,
+        expectedGeneration: submitted.profile.generation,
+      });
+      if (!request.accepts()) return;
+      setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
+      if (request.accepts()) setNotice(t('settingsModelSmokePassed', locale));
     });
+  };
 
-  const activate = () =>
-    run('activate', async () => {
-      if (profile === null) return;
-      setEditor(
-        modelProfileEditor(
-          await userControlClient.activateModelProfile(role, {
-            profileId: profile.profileId,
-            expectedGeneration: profile.generation,
-          }),
-          role,
-        ),
-      );
-      setNotice(t('settingsModelActivated', locale));
+  const activate = () => {
+    const submitted = editor;
+    return run('activate', 'profile', async (request) => {
+      if (submitted.profile === null) return;
+      const next = await userControlClient.activateModelProfile(role, {
+        profileId: submitted.profile.profileId,
+        expectedGeneration: submitted.profile.generation,
+      });
+      if (!request.accepts()) return;
+      setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
+      if (request.accepts()) setNotice(t('settingsModelActivated', locale));
     });
+  };
 
-  const grantProcessing = (purpose: GrantPurpose) =>
-    run(`grant-${purpose}`, async () => {
-      if (profile === null) return;
+  const grantProcessing = (purpose: GrantPurpose) => {
+    const submitted = editor;
+    return run(`grant-${purpose}`, 'profile', async (request) => {
+      if (submitted.profile === null) return;
       const common = {
         processingLocation: 'REMOTE',
-        providerId: profile.profileId,
-        profileGeneration: profile.generation,
-        destinationFingerprint: profile.destinationFingerprint,
+        providerId: submitted.profile.profileId,
+        profileGeneration: submitted.profile.generation,
+        destinationFingerprint: submitted.profile.destinationFingerprint,
       } as const;
       const processingScope =
         purpose === 'RERANK'
@@ -265,23 +548,35 @@ export function ModelProfileCard({ locale, role, initialProfile }: { locale: Loc
         ...common,
         ...processingScope,
       });
+      if (!request.accepts()) return;
       const refreshed = await userControlClient.modelProfile(role);
-      setEditor(modelProfileEditor(refreshed, role));
+      if (!request.accepts()) return;
+      setEditor((current) => (request.accepts() && refreshed !== null ? adoptModelProfileResult(current, submitted, refreshed, role) : current));
       if (role === 'EMBEDDING') {
-        setVectorStatus(await userControlClient.vectorIndexStatus());
+        const vectorRequest = beginRequest('vector', true);
+        try {
+          const status = await userControlClient.vectorIndexStatus(vectorRequest.signal);
+          if (vectorRequest.accepts()) setVectorStatus(status);
+        } catch (failure) {
+          if (vectorRequest.accepts()) throw failure;
+        }
       }
-      setNotice(t('settingsModelGrantSaved', locale));
+      if (request.accepts()) setNotice(t('settingsModelGrantSaved', locale));
     });
+  };
 
   const qualifyEvidenceAnswer = (modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS') =>
-    run(`qualify-${modelIdentityKind}`, async () => {
-      setAnswerQualification(await userControlClient.qualifyEvidenceAnswer(modelIdentityKind));
+    run(`qualify-${modelIdentityKind}`, 'qualification', async (request) => {
+      const status = await userControlClient.qualifyEvidenceAnswer(modelIdentityKind);
+      if (!request.accepts()) return;
+      setAnswerQualification(status);
       setNotice(t('settingsEvidenceAnswerQualificationSaved', locale));
     });
 
   const rebuildVectors = () =>
-    run('rebuild', async () => {
+    run('rebuild', 'vector', async (request) => {
       const status = await userControlClient.rebuildVectorIndex();
+      if (!request.accepts()) return;
       setVectorStatus(status);
       setNotice(status.readiness === 'CURRENT' ? t('settingsEmbeddingRebuildCompleted', locale) : t('settingsEmbeddingRebuildStarted', locale));
     });
@@ -317,114 +612,7 @@ export function ModelProfileCard({ locale, role, initialProfile }: { locale: Loc
         <p>{t(copy.description, locale)}</p>
       </div>
       <div className={styles.preferenceGrid}>
-        <label>
-          <span>{t('settingsModelEndpointLabel', locale)}</span>
-          <small>{t(copy.endpointHint, locale)}</small>
-          <input
-            aria-label={t('settingsModelEndpointLabel', locale)}
-            type="text"
-            value={draft.endpointUrl}
-            placeholder={copy.endpointPlaceholder}
-            onChange={(event) => edit('endpointUrl', event.target.value)}
-          />
-        </label>
-        <label>
-          <span>{t('settingsModelIdLabel', locale)}</span>
-          <input aria-label={t('settingsModelIdLabel', locale)} type="text" value={draft.modelId} onChange={(event) => edit('modelId', event.target.value)} />
-        </label>
-        <label>
-          <span>{t('settingsModelCredentialLabel', locale)}</span>
-          <small>
-            {profile !== null && profile.credentialSet
-              ? t('settingsModelCredentialSet', locale).replace('{fingerprint}', profile.credentialFingerprint ?? '')
-              : t('settingsModelCredentialUnset', locale)}
-          </small>
-          <select
-            aria-label={t('settingsModelCredentialActionLabel', locale)}
-            value={draft.credentialAction}
-            onChange={(event) => edit('credentialAction', event.target.value as 'keep' | 'set' | 'clear')}
-          >
-            <option value="keep">{t('settingsModelCredentialKeep', locale)}</option>
-            <option value="set">{t('settingsModelCredentialSetAction', locale)}</option>
-            <option value="clear">{t('settingsModelCredentialClear', locale)}</option>
-          </select>
-        </label>
-        {draft.credentialAction === 'set' ? (
-          <label>
-            <span>{t('settingsModelCredentialSecretLabel', locale)}</span>
-            <input
-              aria-label={t('settingsModelCredentialSecretLabel', locale)}
-              type="password"
-              autoComplete="off"
-              value={draft.secret}
-              onChange={(event) => edit('secret', event.target.value)}
-            />
-          </label>
-        ) : null}
-        {role === 'LLM' ? (
-          <>
-            <label>
-              <span>{t('settingsModelInputBudgetLabel', locale)}</span>
-              <input
-                aria-label={t('settingsModelInputBudgetLabel', locale)}
-                type="number"
-                min={1}
-                step={1}
-                value={draft.inputBudgetTokens}
-                onChange={(event) => edit('inputBudgetTokens', event.target.value)}
-              />
-            </label>
-            <label>
-              <span>{t('settingsModelOutputBudgetLabel', locale)}</span>
-              <input
-                aria-label={t('settingsModelOutputBudgetLabel', locale)}
-                type="number"
-                min={1}
-                step={1}
-                value={draft.outputBudgetTokens}
-                onChange={(event) => edit('outputBudgetTokens', event.target.value)}
-              />
-            </label>
-          </>
-        ) : role === 'EMBEDDING' ? (
-          <label>
-            <span>{t('settingsEmbeddingDimensionLabel', locale)}</span>
-            <input
-              aria-label={t('settingsEmbeddingDimensionLabel', locale)}
-              type="number"
-              min={1}
-              max={16384}
-              step={1}
-              value={draft.dimension}
-              onChange={(event) => edit('dimension', event.target.value)}
-            />
-          </label>
-        ) : (
-          <label>
-            <span>{t('settingsRerankerCandidateLimitLabel', locale)}</span>
-            <input
-              aria-label={t('settingsRerankerCandidateLimitLabel', locale)}
-              type="number"
-              min={1}
-              max={RERANKER_CANDIDATE_LIMIT_MAX}
-              step={1}
-              value={draft.candidateLimit}
-              onChange={(event) => edit('candidateLimit', event.target.value)}
-            />
-          </label>
-        )}
-        <label>
-          <span>{t('settingsModelTimeoutLabel', locale)}</span>
-          <input
-            aria-label={t('settingsModelTimeoutLabel', locale)}
-            type="number"
-            min={1000}
-            max={120000}
-            step={1000}
-            value={draft.timeoutMs}
-            onChange={(event) => edit('timeoutMs', event.target.value)}
-          />
-        </label>
+        <ModelProfileFields locale={locale} platform={platform} role={role} profile={profile} draft={draft} edit={edit} />
         <div>
           <button type="button" disabled={busy !== null || draft.endpointUrl.trim() === '' || draft.modelId.trim() === ''} onClick={() => void save()}>
             {t('settingsModelSave', locale)}

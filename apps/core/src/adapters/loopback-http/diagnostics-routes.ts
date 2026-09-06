@@ -1,3 +1,5 @@
+import { SupportBundleInvalid } from '../../composition/support-bundle.js';
+import { DiagnosticsFullRunBusy } from '../../support/diagnostics-read-model.js';
 import {
   DiagnosticsFullResponseSchema,
   F1DiagnosticsResponseSchema,
@@ -6,13 +8,12 @@ import {
   SupportBundlePreviewSchema,
 } from './contracts/diagnostics.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { SupportBundleInvalid } from '../../composition/support-bundle.js';
 
-type DiagnosticsRouteContext = VerticalRouteContext<'diagnosticsReadModel' | 'supportBundle', 'requireWebSession'>;
+type DiagnosticsRouteContext = VerticalRouteContext<'diagnosticsReadModel' | 'supportBundle', 'requireWebSession' | 'requestSignal'>;
 
 /** Sole HTTP owner for every diagnostics route. */
 export function registerDiagnosticsRoutes(context: DiagnosticsRouteContext): void {
-  const { app, options, requireWebSession } = context;
+  const { app, options, requireWebSession, requestSignal } = context;
 
   app.get('/api/v1/diagnostics/f1', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
@@ -21,12 +22,22 @@ export function registerDiagnosticsRoutes(context: DiagnosticsRouteContext): voi
 
   app.post('/api/v1/diagnostics/recheck', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    return DiagnosticsFullResponseSchema.parse(await options.diagnosticsReadModel.fullRecheck());
+    try {
+      return DiagnosticsFullResponseSchema.parse(await options.diagnosticsReadModel.fullRecheck(requestSignal(request)));
+    } catch (error) {
+      if (error instanceof DiagnosticsFullRunBusy) return context.sendError(reply, 429, error.code);
+      throw error;
+    }
   });
 
   app.post('/api/v1/diagnostics/support/preview', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
-    return SupportBundlePreviewSchema.parse(await options.supportBundle.preview());
+    try {
+      return SupportBundlePreviewSchema.parse(await options.supportBundle.preview(requestSignal(request)));
+    } catch (error) {
+      if (error instanceof DiagnosticsFullRunBusy) return context.sendError(reply, 429, error.code);
+      throw error;
+    }
   });
 
   app.post('/api/v1/diagnostics/support/create', async (request, reply) => {

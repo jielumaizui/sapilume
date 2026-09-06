@@ -4,15 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { openDiagnosticReadonlyDatabase } from '../adapters/sqlite/diagnostic-readonly-database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
-import { defaultMigrationsDir } from '../composition/paths.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
 import {
+  type DiagnosticSqliteCheckRequest,
   DiagnosticSqliteCheckRequestSchema,
   DiagnosticSqliteCheckResponseSchema,
   executeDiagnosticSqliteCheck,
-  type DiagnosticSqliteCheckRequest,
 } from './diagnostic-sqlite-child.js';
 
 const directories: string[] = [];
@@ -74,6 +75,36 @@ describe('read-only diagnostic SQLite child', () => {
     });
     expect(() => executeDiagnosticSqliteCheck({ ...request, activePairBindingId: 'foreign' })).toThrow('DIAGNOSTIC_ACTIVE_PAIR_BINDING_MISMATCH');
     expect(() => executeDiagnosticSqliteCheck({ ...request, ownerWatermark: 1 })).toThrow('DIAGNOSTIC_OWNER_WATERMARK_DRIFT');
+  });
+
+  it('materializes at most maximumRows plus one foreign-key violation sentinel', () => {
+    const { request } = harness();
+    const databasePath = join(request.dataRoot, request.databaseRelative);
+    const db = openDatabase(databasePath, 1_000);
+    db.exec(`
+      CREATE TABLE diagnostic_fk_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE diagnostic_fk_child (
+        id INTEGER PRIMARY KEY,
+        parent_id INTEGER NOT NULL REFERENCES diagnostic_fk_parent(id)
+      );
+    `);
+    db.setForeignKeyEnforcement(false);
+    db.transaction(() => {
+      db.runMany(
+        'INSERT INTO diagnostic_fk_child (id, parent_id) VALUES (?, ?)',
+        Array.from({ length: 10_257 }, (_, index) => [index + 1, index + 1]),
+      );
+    });
+    db.setForeignKeyEnforcement(true);
+    db.close();
+
+    const diagnostic = openDiagnosticReadonlyDatabase(databasePath, 1_000);
+    try {
+      expect(diagnostic.foreignKeyViolationRows(10_000)).toHaveLength(10_001);
+    } finally {
+      diagnostic.close();
+    }
+    expect(() => executeDiagnosticSqliteCheck({ ...request, checkId: 'FOREIGN_KEY_CHECK', maxRows: 10_000 })).toThrow('DIAGNOSTIC_ROW_LIMIT_EXCEEDED');
   });
 
   it('rejects SQL text, alternate database paths and unknown checks at the exact protocol boundary', () => {

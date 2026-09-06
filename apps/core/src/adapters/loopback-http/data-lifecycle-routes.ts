@@ -1,26 +1,41 @@
 import { z } from 'zod';
+import { ModelProfileGenerationConflict, ModelProfileStateInvalid, modelPurposesForProfileRole } from '../../application/model-profiles.js';
+import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
+import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DATA_USE_DIMENSION_ANY } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { AgentRegistrationUnknown, ModelProfileUnknown } from '../../modules/user-control/user-control.js';
+import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { dataUseGrantView, dataUseOverviews } from './browser-view-mappers.js';
 import {
-  AgentRunsResponseSchema,
   AgentRunStopCommandSchema,
   AgentRunStopResponseSchema,
+  AgentRunsResponseSchema,
   DataUseGrantCommandSchema,
+  DataUseGrantHistoryResponseSchema,
   DataUseRevokeCommandSchema,
   DataUsesCommandResponseSchema,
 } from './contracts/data-lifecycle.js';
-import { DATA_USE_DIMENSION_ANY } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { dataUseOverviews } from './browser-view-mappers.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
-import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
-import { ModelProfileGenerationConflict, ModelProfileStateInvalid, modelPurposesForProfileRole } from '../../application/model-profiles.js';
-import { AgentRegistrationUnknown, ModelProfileUnknown } from '../../modules/user-control/user-control.js';
-import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 
 type DataLifecycleRouteContext = VerticalRouteContext<
   'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl',
   'requireWebSession'
 >;
+
+const DataUseGrantHistoryCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
+const encodeGrantHistoryCursor = (cursor: { readonly updatedAtMs: number; readonly permissionId: string }): string =>
+  Buffer.from(JSON.stringify([1, cursor.updatedAtMs, cursor.permissionId]), 'utf8').toString('base64url');
+const decodeGrantHistoryCursor = (cursor: string | undefined): { readonly updatedAtMs: number; readonly permissionId: string } | null => {
+  if (cursor === undefined || !/^[A-Za-z0-9_-]+$/u.test(cursor)) return null;
+  try {
+    const parsed = DataUseGrantHistoryCursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    const value = { updatedAtMs: parsed[1], permissionId: parsed[2] };
+    return encodeGrantHistoryCursor(value) === cursor ? value : null;
+  } catch {
+    return null;
+  }
+};
 
 export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
@@ -105,6 +120,29 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
       throw error;
     }
     return DataUsesCommandResponseSchema.parse({ dataUses: dataUseOverviews(options.dataLifecycle) });
+  });
+
+  app.get('/api/v1/data-use-grants/history', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z
+      .object({
+        cursor: z.string().min(1).max(1_024).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(20),
+      })
+      .strict()
+      .safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'DATA_USE_HISTORY_QUERY_INVALID');
+    const after = decodeGrantHistoryCursor(parsed.data.cursor);
+    if (parsed.data.cursor !== undefined && after === null) return sendError(reply, 400, 'DATA_USE_HISTORY_CURSOR_INVALID');
+    const page = options.dataLifecycle.listGrantHistoryPage({
+      userId: options.userControl.getState().userId,
+      after,
+      limit: parsed.data.limit,
+    });
+    return DataUseGrantHistoryResponseSchema.parse({
+      grants: page.grants.map(dataUseGrantView),
+      nextCursor: page.nextCursor === null ? null : encodeGrantHistoryCursor(page.nextCursor),
+    });
   });
 
   app.get('/api/v1/agent-runs', async (request, reply) => {

@@ -1,4 +1,4 @@
-import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
+import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 
 /**
  * The five distillation.* configuration keys (implementation plan §9.5,
@@ -138,26 +138,7 @@ export class DistillationConfiguration {
     if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
       throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
     }
-    const budgets = this.dependencies.activeModelBudgets();
-    const reserves = this.effectiveReserves();
-    if (key === DISTILLATION_TARGET_INPUT_TOKENS_KEY && budgets !== null) {
-      const capability = distillationAutoTargetTokens(budgets.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens);
-      if (value > capability) {
-        throw new ConfigurationValueInvalid(key, `exceeds the active model capability of ${capability}`);
-      }
-    }
-    if (key === DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY && budgets !== null) {
-      if (value >= budgets.outputBudgetTokens) {
-        throw new ConfigurationValueInvalid(key, `must stay below the active model output cap of ${budgets.outputBudgetTokens}`);
-      }
-    }
-    if (key === DISTILLATION_OVERLAP_TOKENS_KEY) {
-      const target = this.effectiveTargetInputTokens();
-      const cap = target === null ? bounds.hardMaximum : Math.min(bounds.hardMaximum, Math.floor(target / 4));
-      if (value > cap) {
-        throw new ConfigurationValueInvalid(key, `exceeds one quarter of the effective target (${cap})`);
-      }
-    }
+    this.assertValidProposedConfiguration(key, value);
     return this.requireStore().saveValue({
       key,
       valueJson: JSON.stringify(value),
@@ -168,6 +149,7 @@ export class DistillationConfiguration {
 
   /** Owner typed command: removes the override so AUTO applies again. */
   reset(key: DistillationConfigurationKey, expectedRevision: number): number {
+    this.assertValidProposedConfiguration(key, null);
     return this.requireStore().resetValue({ key, expectedRevision, applyMode: 'NEXT_OPERATION' });
   }
 
@@ -182,8 +164,8 @@ export class DistillationConfiguration {
   }
 
   /** Content-free revision history of one registered key. */
-  history(key: DistillationConfigurationKey) {
-    return this.requireStore().listRevisions(key);
+  history(key: DistillationConfigurationKey, input: ConfigurationHistoryPageRequest) {
+    return this.requireStore().listRevisions(key, input);
   }
 
   private effectiveValueOf(key: DistillationConfigurationKey, savedValue: number | null): number | null {
@@ -208,6 +190,40 @@ export class DistillationConfiguration {
       return null;
     }
     return Math.min(AUTO_OVERLAP_CAP_TOKENS, Math.floor(target / 8));
+  }
+
+  /** Validates every cross-field invariant against the state after this command. */
+  private assertValidProposedConfiguration(changedKey: DistillationConfigurationKey, changedValue: number | null): void {
+    const saved = new Map<DistillationConfigurationKey, number | null>(
+      DISTILLATION_CONFIGURATION_KEY_LIST.map((key) => {
+        const stored = this.requireStore().readValue(key);
+        return [key, this.parseSaved(key, stored?.valueJson ?? null)];
+      }),
+    );
+    saved.set(changedKey, changedValue);
+    const systemReserveTokens = saved.get(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY) ?? AUTO_SYSTEM_RESERVE_TOKENS;
+    const outputReserveTokens = saved.get(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY) ?? AUTO_OUTPUT_RESERVE_TOKENS;
+    const budgets = this.dependencies.activeModelBudgets();
+    const savedTarget = saved.get(DISTILLATION_TARGET_INPUT_TOKENS_KEY) ?? null;
+    const target = savedTarget ?? (budgets === null ? null : distillationAutoTargetTokens(budgets.inputBudgetTokens, systemReserveTokens, outputReserveTokens));
+    const savedOverlap = saved.get(DISTILLATION_OVERLAP_TOKENS_KEY) ?? null;
+    const overlap = savedOverlap ?? (target === null ? null : Math.min(AUTO_OVERLAP_CAP_TOKENS, Math.floor(target / 8)));
+
+    if (budgets !== null) {
+      if (outputReserveTokens >= budgets.outputBudgetTokens) {
+        throw new ConfigurationValueInvalid(changedKey, `output reserve must stay below the active model output cap of ${budgets.outputBudgetTokens}`);
+      }
+      const capability = distillationAutoTargetTokens(budgets.inputBudgetTokens, systemReserveTokens, outputReserveTokens);
+      if (target !== null && target > capability) {
+        throw new ConfigurationValueInvalid(changedKey, `effective target exceeds the active model capability of ${capability}`);
+      }
+    }
+    if (target !== null && overlap !== null) {
+      const overlapCap = Math.min(DISTILLATION_KEY_BOUNDS[DISTILLATION_OVERLAP_TOKENS_KEY].hardMaximum, Math.floor(target / 4));
+      if (overlap > overlapCap) {
+        throw new ConfigurationValueInvalid(changedKey, `effective overlap exceeds one quarter of the effective target (${overlapCap})`);
+      }
+    }
   }
 
   private parseSaved(key: DistillationConfigurationKey, valueJson: string | null): number | null {

@@ -1,6 +1,7 @@
 /** Neutral persistence seam used by typed Module configuration owners. */
 export interface StoredConfigurationValue {
-  readonly valueJson: string;
+  /** Null is the canonical codec value for a persisted JSON null reset epoch. */
+  readonly valueJson: string | null;
   readonly revision: number;
   readonly updatedAtMs: number;
 }
@@ -18,13 +19,35 @@ export interface ConfigurationRevisionRecord {
   readonly createdAtMs: number;
 }
 
+export const CONFIGURATION_HISTORY_PAGE_DEFAULT = 100;
+export const CONFIGURATION_HISTORY_PAGE_MAX = 100;
+
+export interface ConfigurationHistoryPageRequest {
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+export interface ConfigurationRevisionPage {
+  readonly revisions: readonly ConfigurationRevisionRecord[];
+  readonly nextCursor: string | null;
+}
+
 export interface ConfigurationStore {
   transact<T>(operation: () => T): T;
   readValue(key: string): StoredConfigurationValue | null;
   saveValue(input: { key: string; valueJson: string; expectedRevision: number; applyMode: string }): number;
   resetValue(input: { key: string; expectedRevision: number; applyMode: string }): number;
   recordRejectedRevision(input: { key: string; expectedRevision: number; applyMode: string; reasonCode: 'VALUE_INVALID' | 'REVISION_CONFLICT' }): void;
-  listRevisions(key: string): ConfigurationRevisionRecord[];
+  listRevisions(key: string, input: ConfigurationHistoryPageRequest): ConfigurationRevisionPage;
+}
+
+export class ConfigurationHistoryCursorInvalid extends Error {
+  readonly code = 'CONFIGURATION_HISTORY_CURSOR_INVALID';
+
+  constructor() {
+    super('The configuration history cursor is invalid or belongs to another key');
+    this.name = 'ConfigurationHistoryCursorInvalid';
+  }
 }
 
 export class ConfigurationRevisionConflict extends Error {

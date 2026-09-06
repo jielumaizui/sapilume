@@ -90,6 +90,15 @@ export function replaceUtf8RegularFileNoFollow(path: string, content: string): v
   }
 }
 
+/** Replaces one regular file only while its complete bytes still equal the caller's snapshot. */
+export function replaceUtf8RegularFileIfExact(path: string, expectedContent: string, content: string): void {
+  try {
+    secureNativeFiles.replaceFileIfExact(path, expectedContent, content);
+  } catch (error) {
+    translateNativePathError(error, path);
+  }
+}
+
 /** Atomically replaces one stable owner-only file, sealing its Windows DACL before publication. */
 export function replaceOwnerOnlyUtf8RegularFileNoFollow(path: string, content: string): void {
   try {

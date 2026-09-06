@@ -664,6 +664,7 @@ export abstract class SqliteSourceHistoryRepository extends SqliteSourceDirector
     claimToken: string,
     input: {
       errorCode: string;
+      importedEventCount: number;
       nextRetryAtMs: number | null;
       terminal: boolean;
       failedAtMs: number;
@@ -672,11 +673,12 @@ export abstract class SqliteSourceHistoryRepository extends SqliteSourceDirector
     if (
       this.db.run(
         `UPDATE se_history_import_operations
-       SET state = ?, last_error_code = ?, next_retry_at_ms = ?, finished_at_ms = ?,
+       SET state = ?, imported_event_count = ?, last_error_code = ?, next_retry_at_ms = ?, finished_at_ms = ?,
            attempt_count = attempt_count + 1,
            claim_token = NULL, lease_until_ms = NULL, updated_at_ms = ?
        WHERE claim_token = ? AND state = 'RUNNING'`,
         input.terminal ? 'FAILED' : 'PENDING',
+        input.importedEventCount,
         input.errorCode,
         input.nextRetryAtMs,
         input.terminal ? input.failedAtMs : null,

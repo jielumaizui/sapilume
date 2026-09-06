@@ -1,25 +1,31 @@
 import { dirname, join } from 'node:path';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import type { ClinePluginProbe, ClinePluginStatus } from './cline-observation.js';
 import {
+  CLINE_PLUGIN_FILENAME,
+  CLINE_SESSION_SHUTDOWN_HOOK_FILENAME,
+  type ClinePluginExpectation,
   clinePluginDefinitionDigest,
   clinePluginSource,
   clineSessionShutdownHookSource,
   isClinePluginExpectationAbsolute,
-  type ClinePluginExpectation,
-  CLINE_PLUGIN_FILENAME,
-  CLINE_SESSION_SHUTDOWN_HOOK_FILENAME,
 } from './cline-plugin-definition.js';
-import { defaultClinePluginDir } from './cline-paths.js';
 
 /** Read-only proof of the complete, exact public plugin entry and identity. */
 export class FileClinePluginProbe implements ClinePluginProbe {
+  private readonly pluginDir: string;
+  private readonly hookDir: string;
   constructor(
-    private readonly pluginDir: string = defaultClinePluginDir(),
+    pluginDir: string | undefined = undefined,
     private readonly expectation?: ClinePluginExpectation,
-    private readonly hookDir: string = join(dirname(pluginDir), 'hooks'),
-  ) {}
+    hookDir: string | undefined = undefined,
+    environment: NodeJS.ProcessEnv = process.env,
+  ) {
+    this.pluginDir = pluginDir ?? defaultClinePluginDir(environment);
+    this.hookDir = hookDir ?? join(dirname(this.pluginDir), 'hooks');
+  }
   async probeClinePlugin(): Promise<ClinePluginStatus> {
     try {
       if (this.expectation === undefined || !isClinePluginExpectationAbsolute(this.expectation))

@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { RetrievalVectorReceiptSchema } from '../retrieval-vector-receipt.js';
 import { retrievalVectorReceiptMatchesState } from '../context-contract.js';
+import { RETRIEVAL_TERM_MAX_CHARS, RETRIEVAL_TERM_MAX_COUNT } from '../retrieval-terms.js';
+import { RetrievalVectorReceiptSchema } from '../retrieval-vector-receipt.js';
 
 export const CONTEXT_WORKER_IPC_MAX_BYTES = 128 * 1024;
 export const CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1;
@@ -28,7 +29,7 @@ const SelectionRequestBaseSchema = z.object({
   requestId: WorkerIdSchema,
   generation: z.number().int().positive(),
   userId: WorkerIdSchema,
-  terms: z.array(z.string().min(1).max(128)).max(12),
+  terms: z.array(z.string().min(1).max(RETRIEVAL_TERM_MAX_CHARS)).max(RETRIEVAL_TERM_MAX_COUNT),
   evaluatedAtMs: z.number().int().nonnegative(),
   limit: z.number().int().min(1).max(100),
   vectorQuery: z

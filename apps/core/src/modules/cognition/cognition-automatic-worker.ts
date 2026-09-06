@@ -87,7 +87,7 @@ export class CognitionAutomaticWorker {
           finalResult: 'NO_CHANGE',
           detailCode: null,
         });
-        if (streamHasRevisionAfter(this.dependencies, state, blocked.lastAcceptanceSeq)) {
+        if (blocked.integrity === 'INVALID_ORDER' && streamHasRevisionAfter(this.dependencies, state, blocked.lastAcceptanceSeq)) {
           this.owner.insertAutomaticOperation(state.subjectKey, COGNITION_AUTOMATIC_WINDOW_PRIORITY, null);
         }
       });

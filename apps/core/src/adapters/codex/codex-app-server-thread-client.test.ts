@@ -341,13 +341,22 @@ describe('CodexAppServerThreadClient', () => {
       processLifecycle: createCodexPlatformPolicy().processLifecycle,
     });
 
-    await expect(
-      client.read({
+    const failure = await client
+      .read({
         nativeSessionId: 'child-exits',
         signal: new AbortController().signal,
         deadlineAtMs: Date.now() + HISTORY_READER_CALL_TIMEOUT_MS,
-      }),
-    ).rejects.toThrow('app-server exited: 23');
+      })
+      .catch((error: unknown) => error);
+    if (process.platform === 'win32') {
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).errors).toEqual([
+        expect.objectContaining({ message: 'app-server exited: 23' }),
+        expect.objectContaining({ message: 'CODEX_APP_SERVER_PROCESS_TREE_TERMINATION_FAILED' }),
+      ]);
+    } else {
+      expect(failure).toMatchObject({ message: 'app-server exited: 23' });
+    }
   });
 
   it('preserves primary protocol failure before every cleanup failure', async () => {

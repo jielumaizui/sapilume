@@ -1,12 +1,13 @@
 import { join } from 'node:path';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
 import type { InstallLayout } from './install-layout.js';
-import { InstallationLifecyclePayloadSchema, type InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { type InstallationLifecyclePayload, InstallationLifecyclePayloadSchema } from './installation-lifecycle-contract.js';
 import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
-import type { LifecycleExternalEffect } from './lifecycle-external-effects.js';
-import { publishLifecycleOperationArtifact, type LifecycleOperationArtifactEntry } from './lifecycle-operation-artifact.js';
 import { lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
+import type { LifecycleExternalEffect, LifecycleExternalEffectApplyEntry } from './lifecycle-external-effects.js';
+import { type LifecycleOperationArtifactEntry, publishLifecycleOperationArtifact, type ReadLifecycleAction } from './lifecycle-operation-artifact.js';
 
 type InstallArtifact = NonNullable<
   Extract<NonNullable<InstallationLifecyclePayload['coordinatorPayload']['currentOperation']>, { kind: 'INSTALL' }>['phasePayload']['operationArtifact']
@@ -14,6 +15,24 @@ type InstallArtifact = NonNullable<
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_INSTALL_ARTIFACT_INVALID: ${detail}`);
 const scj1 = (value: unknown): Buffer => scj1Bytes(value, invalid);
+
+export function decodeInstallExternalEffectApplyPlan(actions: readonly ReadLifecycleAction[]): readonly LifecycleExternalEffectApplyEntry[] {
+  return Object.freeze(
+    actions
+      .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
+      .map((action) => {
+        if (action.after === null || (action.actionKind !== 'REGISTER' && action.actionKind !== 'REPLACE')) {
+          throw invalid('external effect action is invalid');
+        }
+        if (action.actionKind === 'REPLACE' && (action.before === null || !Buffer.from(action.before).equals(Buffer.from(action.after)))) {
+          throw invalid('preserved external effect states differ');
+        }
+        const effect = parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid) as LifecycleExternalEffect;
+        if (effect.objectRef !== action.objectRef) throw invalid('external effect state object ref differs from its action');
+        return Object.freeze({ effect, disposition: action.actionKind === 'REGISTER' ? 'REGISTER' : 'PRESERVE' });
+      }),
+  );
+}
 
 /** Constructs the single durable starting point for a fresh INSTALL. */
 export function createInitialInstallationPayload(input: {
@@ -99,7 +118,7 @@ export function publishInstallOperationArtifact(input: {
   readonly definitionBytes: Uint8Array;
   readonly serviceId: string;
   readonly credentialRefs: readonly { service: string; account: string }[];
-  readonly plannedEffects: readonly LifecycleExternalEffect[];
+  readonly effectApplyPlan: readonly LifecycleExternalEffectApplyEntry[];
   readonly removeDataOnRollback: boolean;
 }): InstallArtifact {
   const launcherBytes = Buffer.from(readUtf8RegularFileNoFollow(input.prepared.stableLauncher.path, 192 * 1024).content, 'utf8');
@@ -128,10 +147,11 @@ export function publishInstallOperationArtifact(input: {
       objectRef: `${service}\u0000${account}`,
       after: credentialPresenceState(service, account, 'PRESENT'),
     })),
-    ...input.plannedEffects.map((effect) => ({
+    ...input.effectApplyPlan.map(({ effect, disposition }) => ({
       ownerKind: 'EXTERNAL_EFFECT' as const,
-      actionKind: 'REGISTER' as const,
+      actionKind: disposition === 'REGISTER' ? ('REGISTER' as const) : ('REPLACE' as const),
       objectRef: effect.objectRef,
+      ...(disposition === 'PRESERVE' ? { before: lifecycleStateBytes(scj1(effect)) } : {}),
       after: lifecycleStateBytes(scj1(effect)),
     })),
     {
@@ -185,7 +205,7 @@ export function publishInstallOperationArtifact(input: {
         ]
       : []),
   ]);
-  const serviceOrdinal = (input.sourceInstallationState === null ? 0 : 1) + input.credentialRefs.length + input.plannedEffects.length;
+  const serviceOrdinal = (input.sourceInstallationState === null ? 0 : 1) + input.credentialRefs.length + input.effectApplyPlan.length;
   const serviceDefinition = cleanup.states.find(({ path }) => path === `action-states/${String(serviceOrdinal).padStart(3, '0')}/after.bin`);
   if (serviceDefinition === undefined) throw invalid('service definition state is absent');
   const facts: LifecycleOperationArtifactEntry = Object.freeze({

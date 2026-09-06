@@ -65,9 +65,9 @@
 }
 
 .focusedEvidence {
-  border: 1px solid var(--accent);
+  border: 1px solid var(--honey);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: color-mix(in srgb, var(--honey) 8%, transparent);
   padding: 18px;
   outline: none;
   animation: evidence-focus 520ms ease-out both;

@@ -1,3 +1,9 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 const CORE_AGENT_BOUNDARIES = Object.freeze([
   'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
   'src/adapters/agent-connector/agent-connector-gap-projection.test.ts',
@@ -5,6 +11,14 @@ const CORE_AGENT_BOUNDARIES = Object.freeze([
   'src/architecture/p2-agent-adapter-boundaries.test.ts',
   'src/architecture/import-cycles.test.ts',
 ]);
+const VITEST_TEST_FILTER = /(?:^|[\\/])[^\\/]+\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const WINDOWS_CI_FILTER_PACKAGE_ROOTS = Object.freeze({
+  '@sapilume/agent-connector-bridge': 'packages/agent-connector-bridge',
+  '@sapilume/core': 'apps/core',
+});
+
+export const WINDOWS_CI_TEST_FILTER_RECEIPT_FILENAME = 'windows-ci-test-filters.json';
+export const WINDOWS_CI_TEST_FILTER_RECEIPT_SCHEMA = 'P2_WINDOWS_CI_TEST_FILTERS_V1';
 
 function freezeCommands(commands) {
   return Object.freeze(commands.map((command) => Object.freeze([...command])));
@@ -50,8 +64,6 @@ export const WINDOWS_CI_SUITE_COMMANDS = Object.freeze({
       'vitest',
       'run',
       'src/adapters/codex/codex-cli-process.test.ts',
-      'src/adapters/codex/codex-agent-adapter.test.ts',
-      'src/adapters/codex/codex-agent-adapter-handshake.test.ts',
       'src/adapters/codex/codex-agent-catalog.integration.test.ts',
       'src/adapters/codex/codex-conversation-history-reader.test.ts',
       'src/adapters/codex/codex-native-history-source.test.ts',
@@ -146,10 +158,101 @@ export function assertWindowsCiSuiteCommands(suite, commands, fail) {
   }
 }
 
+function commandTestFilters(suite, command, fail) {
+  const vitestIndex = command.indexOf('vitest');
+  if (vitestIndex < 0) return [];
+  if (command[vitestIndex + 1] !== 'run') fail(`suite ${suite} contains a non-canonical Vitest invocation`);
+  const filters = [];
+  for (const argument of command.slice(vitestIndex + 2)) {
+    if (argument.startsWith('-')) continue;
+    if (!VITEST_TEST_FILTER.test(argument)) fail(`suite ${suite} contains an unowned Vitest argument: ${argument}`);
+    filters.push(argument);
+  }
+  return filters;
+}
+
+export function resolveWindowsCiSuiteTestFiles(suite, commands, fail, repositoryRoot = REPOSITORY_ROOT, requireTracked = false) {
+  const root = resolve(repositoryRoot);
+  const files = [];
+  const seen = new Set();
+  for (const command of commands) {
+    const filters = commandTestFilters(suite, command, fail);
+    if (filters.length === 0) continue;
+    const packageIndex = command.indexOf('--filter');
+    const packageName = packageIndex < 0 ? undefined : command[packageIndex + 1];
+    const packageRoot = WINDOWS_CI_FILTER_PACKAGE_ROOTS[packageName];
+    if (packageRoot === undefined) fail(`suite ${suite} has no package root for explicit test filters: ${packageName ?? '<missing>'}`);
+    for (const filter of filters) {
+      const absolute = resolve(root, packageRoot, filter);
+      const repositoryRelative = relative(root, absolute);
+      if (repositoryRelative.startsWith(`..${sep}`) || repositoryRelative === '..' || isAbsolute(repositoryRelative)) {
+        fail(`suite ${suite} test filter escapes the repository: ${filter}`);
+      }
+      const canonical = repositoryRelative.split(sep).join('/');
+      let metadata;
+      try {
+        metadata = lstatSync(absolute);
+      } catch {
+        fail(`suite ${suite} test filter is missing: ${canonical}`);
+        continue;
+      }
+      if (!metadata.isFile() || metadata.isSymbolicLink()) fail(`suite ${suite} test filter is not a regular file: ${canonical}`);
+      if (seen.has(canonical)) fail(`suite ${suite} test filter is duplicated: ${canonical}`);
+      seen.add(canonical);
+      files.push(canonical);
+    }
+  }
+  if (requireTracked && files.length > 0) {
+    const tracked = spawnSync('git', ['ls-files', '--cached', '-z', '--', ...files], { cwd: root, encoding: 'utf8' });
+    if (tracked.status !== 0) fail(`suite ${suite} could not resolve tracked test filters`);
+    const trackedFiles = new Set(tracked.stdout.split('\0').filter(Boolean));
+    for (const file of files) {
+      if (!trackedFiles.has(file)) fail(`suite ${suite} test filter is not tracked: ${file}`);
+    }
+  }
+  return Object.freeze(files);
+}
+
+function testFilterReceiptBytes(suite, files) {
+  return Buffer.from(`${JSON.stringify({ schema: WINDOWS_CI_TEST_FILTER_RECEIPT_SCHEMA, suite, files })}\n`, 'utf8');
+}
+
+export function writeWindowsCiSuiteTestFilterReceipt(suite, commands, fail, evidenceDirectory, repositoryRoot = REPOSITORY_ROOT) {
+  const files = resolveWindowsCiSuiteTestFiles(suite, commands, fail, repositoryRoot, true);
+  const bytes = testFilterReceiptBytes(suite, files);
+  const path = join(evidenceDirectory, WINDOWS_CI_TEST_FILTER_RECEIPT_FILENAME);
+  const descriptor = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  try {
+    if (writeSync(descriptor, bytes) !== bytes.length) fail(`suite ${suite} test-filter receipt write was short`);
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+  return { path, files };
+}
+
+export function verifyWindowsCiSuiteTestFilterReceipt(suite, commands, fail, evidenceDirectory, repositoryRoot = REPOSITORY_ROOT) {
+  const path = join(evidenceDirectory, WINDOWS_CI_TEST_FILTER_RECEIPT_FILENAME);
+  let metadata;
+  try {
+    metadata = lstatSync(path);
+  } catch {
+    fail(`suite ${suite} test-filter receipt is missing`);
+  }
+  if (!metadata.isFile() || metadata.isSymbolicLink()) fail(`suite ${suite} test-filter receipt is not a regular file`);
+  const bytes = readFileSync(path);
+  const files = resolveWindowsCiSuiteTestFiles(suite, commands, fail, repositoryRoot, true);
+  if (!bytes.equals(testFilterReceiptBytes(suite, files))) fail(`suite ${suite} test-filter receipt differs from the canonical command denominator`);
+  return Object.freeze({ fileCount: files.length, inventorySha256: createHash('sha256').update(bytes).digest('hex') });
+}
+
 export function assertWindowsCiContract(fail, suiteCommands = WINDOWS_CI_SUITE_COMMANDS) {
   const suites = Object.keys(suiteCommands);
   if (suites.length !== 7 || new Set(suites).size !== suites.length) fail('Windows CI must contain exactly seven unique suite cells');
-  for (const suite of suites) assertWindowsCiSuiteCommands(suite, suiteCommands[suite], fail);
+  for (const suite of suites) {
+    assertWindowsCiSuiteCommands(suite, suiteCommands[suite], fail);
+    resolveWindowsCiSuiteTestFiles(suite, suiteCommands[suite], fail);
+  }
   if (WINDOWS_CI_CELLS.length !== 8 || new Set(WINDOWS_CI_CELLS).size !== 8) fail('Windows CI must contain exactly one preflight and seven suites');
   if (JSON.stringify(Object.keys(WINDOWS_CI_PROCESS_STAGE_MANIFEST)) !== JSON.stringify(WINDOWS_CI_CELLS)) {
     fail('Windows process-stage manifest must own the canonical 1+7 cells exactly once');

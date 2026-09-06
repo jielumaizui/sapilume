@@ -1,11 +1,13 @@
-import { chromium, expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
-import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
+import AxeBuilder from '@axe-core/playwright';
+import { type Browser, type CDPSession, chromium, expect, type Page, test } from '@playwright/test';
 import { hiveTilePanDistance } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
+import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
+import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
+import { type EndpointResponseSample, requiredEndpointBudgetFailures } from '../../apps/core/performance/web-response-budget.js';
+import { COGNITION_HIVE_TILE_ROUTE, COGNITION_LIST_ROUTE } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 
 const CORPUS_SIZE = 1_000;
 const WARMUPS = 3;
@@ -25,6 +27,13 @@ const ROUTES: ReadonlyArray<{ kind: RouteKind; path: string; limits: LatencyLimi
   { kind: 'workshop', path: '/workshop', limits: { p95: 1_500, p99: 2_200, max: 3_000, responseBytes: 64 * 1024 } },
   { kind: 'hive', path: '/hive', limits: { p95: 2_000, p99: 3_000, max: 4_000, responseBytes: 2 * 1024 * 1024 } },
 ];
+
+const REQUIRED_API_PATHS: Readonly<Record<RouteKind, readonly string[]>> = {
+  garden: ['/api/v1/garden-summary'],
+  sources: ['/api/v1/sources'],
+  workshop: ['/api/v1/cognition-operations'],
+  hive: [COGNITION_HIVE_TILE_ROUTE, COGNITION_LIST_ROUTE],
+};
 
 const percentile = (values: readonly number[], fraction: number): number => {
   const sorted = [...values].sort((left, right) => left - right);
@@ -195,6 +204,7 @@ async function sampleRoute(
   domNodes: number;
   scriptWork: ScriptWork;
   moduleTrace: ModuleTrace | null;
+  responseSamples: Readonly<Record<string, EndpointResponseSample>>;
 }> {
   const sampleDir = join(root, `${kind}-${ordinal}`);
   mkdirSync(sampleDir);
@@ -206,21 +216,22 @@ async function sampleRoute(
   await cdp.send('Performance.enable');
   const finishModuleTrace = traceModules ? await startModuleTrace(cdp) : null;
   const responseSizes: number[] = [];
+  const responseSamples: Record<string, EndpointResponseSample> = Object.fromEntries(
+    REQUIRED_API_PATHS[kind].map((requiredPath) => [requiredPath, { sampleCount: 0, maxResponseBytes: 0 }]),
+  );
   const responseReads: Promise<void>[] = [];
   page.on('response', (response) => {
     const url = new URL(response.url());
-    const relevant =
-      kind === 'sources'
-        ? url.pathname === '/api/v1/sources'
-        : kind === 'workshop'
-          ? url.pathname === '/api/v1/cognition-operations'
-          : kind === 'garden'
-            ? url.pathname === '/api/v1/garden-summary'
-            : url.pathname === '/api/v1/hive/tiles' || url.pathname === '/api/v1/cognitions';
-    if (!relevant) return;
+    if (!REQUIRED_API_PATHS[kind].includes(url.pathname)) return;
     responseReads.push(
       response.body().then((body) => {
         responseSizes.push(body.byteLength);
+        const current = responseSamples[url.pathname];
+        if (current === undefined) throw new Error(`unregistered required endpoint ${url.pathname}`);
+        responseSamples[url.pathname] = {
+          sampleCount: current.sampleCount + 1,
+          maxResponseBytes: Math.max(current.maxResponseBytes, body.byteLength),
+        };
       }),
     );
   });
@@ -242,6 +253,7 @@ async function sampleRoute(
       domNodes: await page.locator('*').count(),
       scriptWork: coldScriptWork,
       moduleTrace,
+      responseSamples,
     };
   } finally {
     await context.close();
@@ -381,6 +393,14 @@ test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }
       responseBytes: route.limits.responseBytes,
     });
     expect(Math.max(...measured.map((sample) => sample.maxLongTaskMs)), `${route.kind} long task`).toBeLessThanOrEqual(100);
+    expect(
+      requiredEndpointBudgetFailures(
+        measured.map((sample) => sample.responseSamples),
+        REQUIRED_API_PATHS[route.kind],
+        route.limits.responseBytes,
+      ),
+      `${route.kind} required API samples and response bytes`,
+    ).toEqual([]);
     expect(Math.max(...measured.map((sample) => sample.maxResponseBytes)), `${route.kind} API bytes`).toBeLessThanOrEqual(route.limits.responseBytes);
     expect(Math.max(...measured.map((sample) => sample.domNodes)), `${route.kind} DOM nodes`).toBeLessThanOrEqual(2_500);
     const scriptDuration = measured.map((sample) => sample.scriptWork.scriptDurationMs);

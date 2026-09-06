@@ -682,7 +682,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       proposalId,
     );
     if (changed === undefined) return false;
-    this.recordWorkshopChange(changed.operation_id, changedAtMs);
+    this.recordOperationProjectionChange(changed.operation_id, changedAtMs);
     return true;
   }
 

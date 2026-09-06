@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { RetireConfirmDialog } from './DirectorySyncPanel';
+import { DirectoryEntryRow, RetireConfirmDialog } from './DirectorySyncPanel';
 import {
   bindingRootPathById,
   formatScopeBinding,
@@ -58,5 +58,28 @@ describe('directory sync panel model', () => {
     expect(markup).toContain('3');
     expect(markup).toContain('Confirm retire');
     expect(markup).toContain('Cancel');
+  });
+
+  it('keeps a long virtual-row path in its title and accessible name', () => {
+    const relativePath = `${'nested/'.repeat(90)}evidence.md`;
+    const markup = renderToStaticMarkup(
+      <DirectoryEntryRow
+        entry={{
+          relativePath,
+          identityQuality: 'STABLE',
+          byteLength: 12,
+          contentSha256: '0'.repeat(64),
+          sourceId: 'source-1',
+          lastOutcome: 'NEW_COMMITTED',
+          lastScanGeneration: 1,
+          updatedAtMs: 1,
+        }}
+        locale="en"
+        focus={{ tabIndex: 0, onFocus: () => undefined, 'data-virtual-index': 0 }}
+      />,
+    );
+    expect(markup).toContain(`title="${relativePath}"`);
+    expect(markup).toContain(`aria-label="${relativePath} · Newly imported"`);
+    expect(markup).toContain(`>${relativePath}</span>`);
   });
 });

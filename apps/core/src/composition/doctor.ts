@@ -3,9 +3,9 @@ import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/sa
 import { PLATFORM_DIAGNOSTICS_FILENAME, RUNTIME_DESCRIPTOR_FILENAME, RuntimeDescriptorSchema } from '@sapilume/contracts/runtime-descriptor';
 import { config } from '../config.js';
 import { verifyCoreLiveness } from '../support/core-liveness.js';
-import { DIAGNOSTIC_REGISTRY_VERSION } from '../support/diagnostic-check.js';
 import { diagnosticRegistry } from '../support/diagnostic-catalog.js';
-import { OfflineReportFactsSchema, type OfflineReportFacts } from '../support/diagnostic-facts.js';
+import { DIAGNOSTIC_REGISTRY_VERSION } from '../support/diagnostic-check.js';
+import { type OfflineReportFacts, OfflineReportFactsSchema, RenderableUtcEpochMillisecondsSchema } from '../support/diagnostic-facts.js';
 import { runDiagnosticChecks } from '../support/diagnostic-runner.js';
 import { readInstalledCoreVersion } from '../support/diagnostics-read-model.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
@@ -220,16 +220,15 @@ async function collectDoctorFacts(dataDir: string, options: DoctorOptions): Prom
         eventKind?: string;
         errorCode?: string;
       };
+      const atMs = RenderableUtcEpochMillisecondsSchema.safeParse(parsed.atMs);
       if (
-        typeof parsed.atMs === 'number' &&
-        Number.isSafeInteger(parsed.atMs) &&
-        parsed.atMs >= 0 &&
+        atMs.success &&
         typeof parsed.eventKind === 'string' &&
         CONTENT_FREE_CODE.test(parsed.eventKind) &&
         typeof parsed.errorCode === 'string' &&
         CONTENT_FREE_CODE.test(parsed.errorCode)
       ) {
-        markers.push({ atMs: parsed.atMs, eventKind: parsed.eventKind, errorCode: parsed.errorCode });
+        markers.push({ atMs: atMs.data, eventKind: parsed.eventKind, errorCode: parsed.errorCode });
       } else {
         markers.push({ atMs: 0, eventKind: 'UNKNOWN', errorCode: 'GAP_MARKER_CORRUPT' });
       }

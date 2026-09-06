@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
@@ -7,11 +6,11 @@ import {
   AgentConnectorPreflightResponseSchema,
   agentConnectorCapabilityFingerprint,
 } from '@sapilume/contracts/agent-connector-contract';
+import { describe, expect, it } from 'vitest';
 import { ContextPackExplanationResponseSchema, EvidenceAnswerQualificationStatusResponseSchema } from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
 import { GlobalSearchResponseSchema } from './contracts/discovery.js';
 import { HiveTileResponseSchema } from './contracts/hive.js';
-import { encodeHiveTileResponse } from './hive-routes.js';
 import { ReadModelMetaSchema } from './contracts/read-model.js';
 import {
   CreateSourceFolderCommandSchema,
@@ -28,6 +27,7 @@ import {
   CognitionOrganizationCreateRequestSchema,
   CognitionOrganizationResponseSchema,
 } from './contracts/workshop.js';
+import { encodeHiveTileResponse } from './hive-routes.js';
 
 const currentReadModel = {
   schemaVersion: 1,
@@ -488,12 +488,32 @@ describe('Project-free multi-Agent connector wire', () => {
       truncated: false,
       retrievalTrace,
       evidenceAnswer: { kind: 'UNAVAILABLE_HISTORICAL' },
+      selectedDecision: null,
       decisions: [],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);
     expect(ContextPackExplanationResponseSchema.safeParse({ ...explanation, projectId: 'legacy' }).success).toBe(false);
     const evidenceExplanation = {
       ...explanation,
+      selectedDecision: {
+        cognitionId: 'cognition-1',
+        cognitiveRevisionId: 'revision-1',
+        outcome: 'INCLUDED',
+        reasonCodes: ['INCLUDED_APPLICABILITY_MATCH'],
+        item: {
+          cognitionId: 'cognition-1',
+          cognitiveRevisionId: 'revision-1',
+          statement: 'Canonical owner',
+          type: 'UserDirective',
+          applicabilitySummary: 'global',
+          allowedInfluence: ['RETRIEVAL'],
+          temporalSummary: '{"kind":"STANDING"}',
+          uncertainty: 0,
+          provenanceHealth: 'HEALTHY',
+          evidenceState: 'PACKAGED',
+          evidenceSpans: [exactSpan],
+        },
+      },
       decisions: [
         {
           cognitionId: 'cognition-1',
@@ -530,6 +550,44 @@ describe('Project-free multi-Agent connector wire', () => {
       },
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(citedExplanation).success).toBe(true);
+    const secondDecision = {
+      cognitionId: 'cognition-2',
+      cognitiveRevisionId: 'revision-2',
+      outcome: 'INCLUDED',
+      reasonCodes: ['INCLUDED_TASK_RELEVANT'],
+      item: {
+        ...evidenceExplanation.decisions[0].item,
+        cognitionId: 'cognition-2',
+        cognitiveRevisionId: 'revision-2',
+        statement: 'Second owner',
+        evidenceSpans: [{ ...exactSpan, evidenceSpanId: 'span-2' }],
+      },
+    } as const;
+    const crossCognitionAnswer = {
+      ...citedExplanation,
+      evidenceAnswer: {
+        ...citedExplanation.evidenceAnswer,
+        claims: [{ text: 'The second owner supplies the evidence.', evidenceSpanIds: ['span-2'] }],
+      },
+      decisions: [evidenceExplanation.decisions[0], secondDecision],
+    } as const;
+    expect(ContextPackExplanationResponseSchema.safeParse(crossCognitionAnswer).success).toBe(true);
+    expect(ContextPackExplanationResponseSchema.safeParse({ ...crossCognitionAnswer, decisions: [evidenceExplanation.decisions[0]] }).success).toBe(false);
+    const excludedDecision = {
+      cognitionId: 'cognition-excluded',
+      cognitiveRevisionId: 'revision-excluded',
+      outcome: 'EXCLUDED',
+      reasonCodes: ['EXCLUDED_LOW_RELEVANCE'],
+      item: null,
+    } as const;
+    expect(
+      ContextPackExplanationResponseSchema.safeParse({
+        ...citedExplanation,
+        selectedDecision: excludedDecision,
+        decisions: [evidenceExplanation.decisions[0], excludedDecision],
+      }).success,
+    ).toBe(true);
+    expect(ContextPackExplanationResponseSchema.safeParse({ ...crossCognitionAnswer, selectedDecision: null }).success).toBe(true);
     expect(
       ContextPackExplanationResponseSchema.safeParse({
         ...citedExplanation,
@@ -542,6 +600,7 @@ describe('Project-free multi-Agent connector wire', () => {
     expect(
       ContextPackExplanationResponseSchema.safeParse({
         ...evidenceExplanation,
+        selectedDecision: null,
         decisions: [
           {
             ...evidenceExplanation.decisions[0],
@@ -553,6 +612,7 @@ describe('Project-free multi-Agent connector wire', () => {
     expect(
       ContextPackExplanationResponseSchema.safeParse({
         ...evidenceExplanation,
+        selectedDecision: null,
         decisions: [
           {
             ...evidenceExplanation.decisions[0],
@@ -568,6 +628,7 @@ describe('Project-free multi-Agent connector wire', () => {
     expect(
       ContextPackExplanationResponseSchema.safeParse({
         ...evidenceExplanation,
+        selectedDecision: null,
         decisions: [
           {
             ...evidenceExplanation.decisions[0],
@@ -582,6 +643,7 @@ describe('Project-free multi-Agent connector wire', () => {
     expect(
       ContextPackExplanationResponseSchema.safeParse({
         ...evidenceExplanation,
+        selectedDecision: null,
         decisions: [
           {
             ...evidenceExplanation.decisions[0],

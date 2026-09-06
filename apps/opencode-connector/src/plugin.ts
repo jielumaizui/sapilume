@@ -2,23 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
-  agentConnectorCapabilityFingerprint,
-  type AgentConnectorPreflightResponse,
-} from '@sapilume/contracts/agent-connector-contract';
-import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
-import {
   AgentConnectorCoreClient,
   CoreClientError,
+  type CredentialReader,
   defaultConnectorDataDir,
   defaultCredentialReader,
+  requireConnectorInstallationIdentity,
   withDesktopCoreAvailability,
-  type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
+  type AgentConnectorPreflightResponse,
+  agentConnectorAcceptanceIsSuccessful,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 
 const OPENCODE_CONNECTOR_IDENTITY = {
   agentType: 'opencode',
@@ -35,6 +37,7 @@ const OPENCODE_CONTEXT_TOAST = {
 
 const MAX_TRACKED_NATIVE_SESSIONS = 128;
 const MAX_VISIBLE_MESSAGE_PARTS = 4_096;
+const OPENCODE_HOST_CALL_TIMEOUT_MS = 5_000;
 
 export interface OpenCodePluginBridgeEnvironment {
   readonly dataDir: string;
@@ -71,12 +74,12 @@ interface OpenCodeAssistantMessage {
 
 interface OpenCodePluginClient {
   readonly session: {
-    message(input: { readonly path: { readonly id: string; readonly messageID: string } }): Promise<{
+    message(input: { readonly path: { readonly id: string; readonly messageID: string }; readonly signal: AbortSignal }): Promise<{
       readonly data?: { readonly info: OpenCodeAssistantMessage; readonly parts: readonly OpenCodeTextPart[] } | undefined;
     }>;
   };
   readonly tui: {
-    showToast(input: { readonly body: typeof OPENCODE_CONTEXT_TOAST }): Promise<unknown>;
+    showToast(input: { readonly body: typeof OPENCODE_CONTEXT_TOAST; readonly signal: AbortSignal }): Promise<unknown>;
   };
 }
 
@@ -130,6 +133,28 @@ export function defaultOpenCodePluginBridgeEnvironment(): OpenCodePluginBridgeEn
 function errorCode(error: unknown, defaultCode: string): string {
   const candidate = error instanceof CoreClientError ? error.code : defaultCode;
   return /^[A-Z0-9_]+$/u.test(candidate) ? candidate : defaultCode;
+}
+
+async function boundedOpenCodeHostCall<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutCode: string): Promise<T> {
+  const controller = new AbortController();
+  const timeoutError = new CoreClientError(timeoutCode, 'OpenCode host call exceeded its local settlement budget');
+  let timedOut = false;
+  let timeout: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort(timeoutError);
+      reject(timeoutError);
+    }, OPENCODE_HOST_CALL_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([operation(controller.signal), deadline]);
+  } catch (error) {
+    if (timedOut) throw timeoutError;
+    throw error;
+  } finally {
+    clearTimeout(timeout!);
+  }
 }
 
 function recordGapMarker(environment: OpenCodePluginBridgeEnvironment, eventKind: string, cause: unknown, defaultCode: string): void {
@@ -223,12 +248,13 @@ class OpenCodePluginBridge {
         dataDir: this.environment.dataDir,
         credentialReader: this.environment.credentialReader ?? defaultCredentialReader(),
       });
-      await client.bootstrap({
+      const handshake = await client.bootstrap({
         ...OPENCODE_CONNECTOR_IDENTITY,
         connectorInstallationId,
         nativeSessionId,
         lifecycleSource: 'STARTUP',
       });
+      requireConnectorInstallationIdentity(handshake);
     });
   }
 
@@ -261,6 +287,7 @@ class OpenCodePluginBridge {
         nativeSessionId: input.nativeSessionId,
         lifecycleSource: null,
       });
+      requireConnectorInstallationIdentity(handshake);
       if (handshake.outcome !== 'CONNECTED') return null;
       const secret = await bindingSecret(handshake, this.environment);
       const decision = await client.preflight(
@@ -303,7 +330,7 @@ class OpenCodePluginBridge {
       contextText = delivery.contextText;
     }
     if (prepared.decision.captureEligible) {
-      await prepared.client.event(
+      const acceptance = await prepared.client.event(
         {
           schemaVersion: 2,
           ...OPENCODE_CONNECTOR_IDENTITY,
@@ -323,6 +350,9 @@ class OpenCodePluginBridge {
         },
         prepared.bindingSecret,
       );
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+        recordGapMarker(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+      }
     }
     return contextText;
   }
@@ -336,7 +366,7 @@ class OpenCodePluginBridge {
     readonly occurredAtMs: number | null;
   }): Promise<void> {
     if (!input.prepared.decision.captureEligible) return;
-    await input.prepared.client.event(
+    const acceptance = await input.prepared.client.event(
       {
         schemaVersion: 2,
         ...OPENCODE_CONNECTOR_IDENTITY,
@@ -356,6 +386,9 @@ class OpenCodePluginBridge {
       },
       input.prepared.bindingSecret,
     );
+    if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+      recordGapMarker(this.environment, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome, acceptance.outcome);
+    }
   }
 
   gap(eventKind: string, cause: unknown, defaultCode: string): void {
@@ -457,9 +490,14 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
       }
       if (prepared === null || !prepared.decision.captureEligible) return;
       try {
-        const response = await input.client.session.message({
-          path: { id: message.sessionID, messageID: message.id },
-        });
+        const response = await boundedOpenCodeHostCall(
+          (signal) =>
+            input.client.session.message({
+              path: { id: message.sessionID, messageID: message.id },
+              signal,
+            }),
+          'OPENCODE_ASSISTANT_MESSAGE_TIMEOUT',
+        );
         const result = response.data;
         if (
           result?.info.id !== message.id ||
@@ -622,7 +660,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           pendingSystemContext.delete(sessionID);
           output.system.push(context);
           try {
-            await input.client.tui.showToast({ body: OPENCODE_CONTEXT_TOAST });
+            await boundedOpenCodeHostCall((signal) => input.client.tui.showToast({ body: OPENCODE_CONTEXT_TOAST, signal }), 'OPENCODE_TUI_NOTICE_TIMEOUT');
           } catch (error) {
             bridge.gap('USER_PROMPT_SUBMITTED', error, 'OPENCODE_TUI_NOTICE_FAILED');
           }

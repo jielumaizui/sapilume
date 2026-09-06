@@ -1,9 +1,38 @@
 import { execFile } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 
 const VERSION_OUTPUT = /(\d+\.\d+\.\d+)/;
 const IDE_EXTENSION_PREFIXES = ['openai.chatgpt', 'openai.codex'];
+export const CODEX_INSTALLATION_ID_MAX_BYTES = 4 * 1024;
+export const CODEX_CONFIG_TOML_MAX_BYTES = 1024 * 1024;
+export const CODEX_PLUGIN_DEFINITION_MAX_BYTES = 256 * 1024;
+
+export class CodexProfileLeafInvalid extends Error {
+  readonly code = 'CODEX_PROFILE_LEAF_INVALID';
+
+  constructor(
+    readonly reason: string,
+    cause?: unknown,
+  ) {
+    super(`CODEX_PROFILE_LEAF_INVALID:${reason}`, { cause });
+    this.name = 'CodexProfileLeafInvalid';
+  }
+}
+
+export function readCodexProfileLeaf(path: string, maxBytes: number): string {
+  let result: ReturnType<typeof readUtf8RegularFileNoFollow>;
+  try {
+    result = readUtf8RegularFileNoFollow(path, maxBytes);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
+    const nativeCode = (error as NodeJS.ErrnoException).code;
+    throw new CodexProfileLeafInvalid(typeof nativeCode === 'string' ? nativeCode : 'READ_FAILED', error);
+  }
+  if (Buffer.byteLength(result.content, 'utf8') !== result.identity.size) throw new CodexProfileLeafInvalid('INVALID_UTF8');
+  return result.content;
+}
 
 export function runVersionCommand(executable: string, args: readonly string[], timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   return new Promise((resolveRun, rejectRun) => {
@@ -31,7 +60,7 @@ export function processCommandNotFound(error: unknown): boolean {
 
 export function probeCodexInstallationId(codexHome: string): { value: string | null; error: string | null } {
   try {
-    const value = readFileSync(join(codexHome, 'installation_id'), 'utf8').trim();
+    const value = readCodexProfileLeaf(join(codexHome, 'installation_id'), CODEX_INSTALLATION_ID_MAX_BYTES).trim();
     return { value: value.length > 0 ? value : null, error: null };
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { value: null, error: null } : { value: null, error: processErrorMessage(error) };

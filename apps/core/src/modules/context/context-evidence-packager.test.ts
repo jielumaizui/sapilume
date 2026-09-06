@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { EvidenceReadRequest, EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
+import { ContextIndexStale } from './context-contract.js';
 import { ContextEvidencePackager } from './context-evidence-packager.js';
-import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX, ContextIndexStale } from './context-contract.js';
 
 const candidate = (overrides: Partial<CurrentCognitionRevision> = {}): CurrentCognitionRevision => ({
   revisionId: 'revision-1',
@@ -128,7 +128,7 @@ describe('ContextEvidencePackager exact owner composition', () => {
     }
   });
 
-  it('batches owner reads without exceeding the per-candidate package bound', () => {
+  it('submits one complete frozen evidence cut to the SourceEvidence batch owner', () => {
     const evidenceRefs = Array.from({ length: 120 }, (_, ordinal) => ({
       evidenceSpanId: `span-${ordinal}`,
       sourceRevisionId: `source-revision-${ordinal}`,
@@ -171,28 +171,34 @@ describe('ContextEvidencePackager exact owner composition', () => {
         ])
         .map(({ evidenceSpans }) => evidenceSpans.length),
     ).toEqual([60, 60]);
-    expect(read.mock.calls.map(([request]) => (request.mode === 'EXACT_SPANS' ? request.evidenceSpanIds.length : -1))).toEqual([100, 20]);
+    expect(read.mock.calls.map(([request]) => (request.mode === 'EXACT_SPANS' ? request.evidenceSpanIds.length : -1))).toEqual([120]);
   });
 
-  it('rejects an overbound candidate before reading SourceEvidence', () => {
-    const read = vi.fn();
-    const evidenceRefs = Array.from(
-      {
-        length: CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX + 1,
-      },
-      (_, ordinal) => ({
-        evidenceSpanId: `span-${ordinal}`,
-        sourceRevisionId: `source-revision-${ordinal}`,
-        linkRole: 'BASIS' as const,
-        ordinal,
-      }),
-    );
+  it('packages a 101-reference current head without dropping any BASIS citation', () => {
+    const evidenceRefs = Array.from({ length: 101 }, (_, ordinal) => ({
+      evidenceSpanId: `span-${ordinal}`,
+      sourceRevisionId: `source-revision-${ordinal}`,
+      linkRole: 'BASIS' as const,
+      ordinal,
+    }));
+    const read = vi.fn((request: EvidenceReadRequest) => ({
+      spans:
+        request.mode === 'EXACT_SPANS'
+          ? request.evidenceSpanIds.map((evidenceSpanId) => {
+              const ordinal = Number(evidenceSpanId.slice(5));
+              return span({ evidenceSpanId, sourceRevisionId: `source-revision-${ordinal}` });
+            })
+          : [],
+    }));
     const packager = new ContextEvidencePackager({
       cognition: { readCurrent: () => [candidate({ evidenceRefs })] },
       sourceEvidence: { read },
     });
 
-    expect(() => packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }])).toThrow(ContextIndexStale);
-    expect(read).not.toHaveBeenCalled();
+    const packaged = packager.package([{ revisionId: 'revision-1', cognitionId: 'cognition-1' }]);
+    expect(packaged[0]?.revision.evidenceRefs).toHaveLength(101);
+    expect(packaged[0]?.evidenceSpans).toHaveLength(101);
+    expect(packaged[0]?.evidenceContents).toHaveLength(101);
+    expect(read).toHaveBeenCalledOnce();
   });
 });

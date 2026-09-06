@@ -46,6 +46,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const participant: OwnerWorkParticipant = {
       participantId: 'capture',
       lane: 'CAPTURE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => {
         claimed = true;
         return [claim('capture', 'one')];
@@ -105,6 +106,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const model: OwnerWorkParticipant = {
       participantId: 'model',
       lane: 'MODEL',
+      recoverExpiredClaims: () => 0,
       claimDue: () => [claim('model', 'one')],
       renewClaim: () => true,
       executeClaim: () =>
@@ -118,6 +120,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const broken: OwnerWorkParticipant = {
       participantId: 'broken',
       lane: 'CAPTURE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => {
         throw failure;
       },
@@ -148,6 +151,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const maintenance: OwnerWorkParticipant = {
       participantId: 'maintenance',
       lane: 'MAINTENANCE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => (next < 20 ? [claim('maintenance', String(next++))] : []),
       renewClaim: () => true,
       executeClaim: async (held) => {
@@ -169,6 +173,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const participant: OwnerWorkParticipant = {
       participantId: 'maintenance',
       lane: 'MAINTENANCE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => {
         if (broken) throw Object.assign(new Error('broken'), { code: 'BROKEN_OWNER' });
         return [];
@@ -201,6 +206,7 @@ describe('DurableWorkRunner baseline golden behavior', () => {
     const maintenance: OwnerWorkParticipant = {
       participantId: 'maintenance',
       lane: 'MAINTENANCE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => (ran === 0 ? [claim('maintenance', 'one')] : []),
       renewClaim: () => true,
       executeClaim: async () => {

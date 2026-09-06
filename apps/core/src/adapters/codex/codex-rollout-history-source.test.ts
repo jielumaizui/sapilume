@@ -202,6 +202,21 @@ describe('CodexRolloutHistorySource', () => {
     ).rejects.toThrow('CODEX_ROLLOUT_NOT_FOUND');
   });
 
+  it('propagates cancellation before reading another bounded directory entry', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-cancel-'));
+    directories.push(home);
+    mkdirSync(join(home, 'sessions'));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      new CodexRolloutHistorySource(home).listSessions({
+        signal: controller.signal,
+        deadlineAtMs: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow('CODEX_HISTORY_CANCELLED');
+  });
+
   it('rejects a rollout root replaced while its enumerated entries are being pinned', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-swap-'));
     directories.push(home);

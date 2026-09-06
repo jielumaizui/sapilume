@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
 import type { ConfigurationEntryView, ConfigurationRevisionView, F1ConfigurationKey } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
+import { useCallback, useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { ApiCommandError } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
-import styles from './settings.module.css';
 import { assertConfigurationCatalogComplete, CONFIGURATION_PRESENTATIONS, type ConfigurationGroup } from './configuration-presentations';
+import styles from './settings.module.css';
 
 const GROUPS: readonly ConfigurationGroup[] = ['source', 'cognition', 'distillation', 'context'];
+const CONFIGURATION_HISTORY_PAGE_SIZE = 100;
+
+interface ConfigurationHistoryPageState {
+  readonly key: string;
+  readonly revisions: readonly ConfigurationRevisionView[];
+  readonly cursor: string | null;
+  readonly nextCursor: string | null;
+  readonly previousCursors: readonly (string | null)[];
+}
 
 const GROUP_LABELS: Record<ConfigurationGroup, Record<Locale, string>> = {
   source: { zh: '来源与文件', en: 'Sources & files' },
@@ -28,7 +37,7 @@ function valueText(value: number | null, locale: Locale): string {
 export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   const [entries, setEntries] = useState<readonly ConfigurationEntryView[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [history, setHistory] = useState<Record<string, readonly ConfigurationRevisionView[]>>({});
+  const [historyPage, setHistoryPage] = useState<ConfigurationHistoryPageState | null>(null);
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
@@ -50,9 +59,25 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     void reload().catch((failure) => setError(() => failure));
   }, [reload]);
 
+  const loadHistoryPage = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[]) => {
+    const page = await userControlClient.configurationHistory(key, { cursor, limit: CONFIGURATION_HISTORY_PAGE_SIZE });
+    setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });
+  };
+
   const refreshHistory = async (key: string) => {
-    const revisions = await userControlClient.configurationHistory(key);
-    setHistory((current) => ({ ...current, [key]: revisions }));
+    await loadHistoryPage(key, null, []);
+  };
+
+  const navigateHistory = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[]) => {
+    setBusyKey(key);
+    setError(null);
+    try {
+      await loadHistoryPage(key, cursor, previousCursors);
+    } catch (failure) {
+      setError(() => failure);
+    } finally {
+      setBusyKey(null);
+    }
   };
 
   const save = async (entry: ConfigurationEntryView) => {
@@ -105,6 +130,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   const toggleHistory = async (key: string) => {
     if (historyKey === key) {
       setHistoryKey(null);
+      setHistoryPage(null);
       return;
     }
     setHistoryKey(key);
@@ -141,7 +167,8 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
                   .filter((entry) => CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey].group === group)
                   .map((entry) => {
                     const presentation = CONFIGURATION_PRESENTATIONS[entry.key as F1ConfigurationKey];
-                    const revisions = history[entry.key] ?? [];
+                    const activeHistory = historyPage?.key === entry.key ? historyPage : null;
+                    const revisions = activeHistory?.revisions ?? [];
                     return (
                       <article key={entry.key} className={styles.catalogItem} data-configuration-key={entry.key}>
                         <label>
@@ -195,22 +222,49 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
                           </button>
                         </div>
                         {historyKey === entry.key ? (
-                          <ol className={styles.configurationHistory} aria-label={`${presentation.label[locale]} history`}>
-                            {revisions.length === 0 ? <li>{locale === 'zh' ? '尚无变更' : 'No changes yet'}</li> : null}
-                            {[...revisions].reverse().map((revision) => (
-                              <li key={revision.revisionId}>
-                                <strong>
-                                  {revision.result === 'applied' ? (locale === 'zh' ? '已接受' : 'Accepted') : locale === 'zh' ? '已拒绝' : 'Rejected'}
-                                </strong>
-                                {' · '}
-                                {valueText(revision.previousValue, locale)} → {valueText(revision.value, locale)}
-                                {' · '}
-                                {revision.reasonCode}
-                                {' · '}
-                                {new Date(revision.createdAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
-                              </li>
-                            ))}
-                          </ol>
+                          <div>
+                            <ol className={styles.configurationHistory} aria-label={`${presentation.label[locale]} history`}>
+                              {revisions.length === 0 ? <li>{locale === 'zh' ? '尚无变更' : 'No changes yet'}</li> : null}
+                              {revisions.map((revision) => (
+                                <li key={revision.revisionId} data-configuration-revision-id={revision.revisionId}>
+                                  <strong>
+                                    {revision.result === 'applied' ? (locale === 'zh' ? '已接受' : 'Accepted') : locale === 'zh' ? '已拒绝' : 'Rejected'}
+                                  </strong>
+                                  {' · '}
+                                  {valueText(revision.previousValue, locale)} → {valueText(revision.value, locale)}
+                                  {' · '}
+                                  {revision.reasonCode}
+                                  {' · '}
+                                  {new Date(revision.createdAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
+                                </li>
+                              ))}
+                            </ol>
+                            <nav aria-label={locale === 'zh' ? '配置历史分页' : 'Configuration history pages'}>
+                              <button
+                                type="button"
+                                data-testid={`configuration-history-previous-${entry.key}`}
+                                disabled={busyKey === entry.key || activeHistory === null || activeHistory.previousCursors.length === 0}
+                                onClick={() => {
+                                  if (activeHistory === null || activeHistory.previousCursors.length === 0) return;
+                                  const cursor = activeHistory.previousCursors.at(-1) ?? null;
+                                  void navigateHistory(entry.key, cursor, activeHistory.previousCursors.slice(0, -1));
+                                }}
+                              >
+                                {locale === 'zh' ? '较新' : 'Newer'}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`configuration-history-next-${entry.key}`}
+                                disabled={busyKey === entry.key || activeHistory?.nextCursor == null}
+                                onClick={() => {
+                                  if (activeHistory?.nextCursor == null) return;
+                                  void navigateHistory(entry.key, activeHistory.nextCursor, [...activeHistory.previousCursors, activeHistory.cursor]);
+                                }}
+                              >
+                                {locale === 'zh' ? '较早' : 'Older'}
+                              </button>
+                            </nav>
+                          </div>
                         ) : null}
                       </article>
                     );

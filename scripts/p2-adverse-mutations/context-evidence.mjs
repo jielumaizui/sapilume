@@ -44,8 +44,8 @@ export const mutations = [
   {
     name: 'Context wire packaged evidence nonempty',
     target: 'apps/core/src/adapters/loopback-http/contracts/context.ts',
-    search: '  .min(1)\n  .max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX)',
-    replacement: '  .max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX)',
+    search: 'z.array(ContextEvidenceSpanResponseSchema).min(1)',
+    replacement: 'z.array(ContextEvidenceSpanResponseSchema)',
     suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
   },
   {

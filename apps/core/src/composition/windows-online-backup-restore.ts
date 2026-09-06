@@ -1,9 +1,8 @@
 import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import { restorableDatabaseLogicalIssue } from '../adapters/sqlite/backup-restore-support.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { openWindowsDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
+import { openWindowsDatabase, requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { supportErrorCode } from '../support/error-code.js';
 import type { ApplicationExclusiveAdmission } from '../support/request-quiescence.js';
 import { BackupProgressTracker } from './backup-progress.js';
@@ -19,11 +18,11 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import type { CoreStack } from './core-stack.js';
-import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
 import { recordActivityWithAttention } from './core-stack.js';
+import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
 import {
-  retireWindowsCoreStackDatabase,
   retireUnattachedWindowsDatabase,
+  retireWindowsCoreStackDatabase,
   type WindowsDatabaseReplacementDisposition,
   type WindowsDatabaseRetirementReceipt,
   windowsDatabaseReplacementDisposition,
@@ -174,7 +173,7 @@ export function createWindowsOnlineBackupRestore(input: {
   };
 
   const restorePrepared = async (
-    restoreInput: { path: string },
+    restoreInput: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
   ): Promise<{ restored: true; backup: BackupRestorePreview }> =>
     runExclusive(async (admission) => {
@@ -186,7 +185,7 @@ export function createWindowsOnlineBackupRestore(input: {
       }
       let staged: Awaited<ReturnType<typeof stageRestoredDatabase>>;
       try {
-        staged = await input.restoreSwitch.stage(input.backupDeps, restoreInput.path, (next) => progress.update(next));
+        staged = await input.restoreSwitch.stage(input.backupDeps, restoreInput.path, (next) => progress.update(next), restoreInput.signal);
       } catch (error) {
         return resumeOrFailClosed(stoppedStack, error);
       }
@@ -210,7 +209,7 @@ export function createWindowsOnlineBackupRestore(input: {
         if (reconciliation.snapshot !== null) {
           input.restoreSwitch.assertCurrentFence(previousDb, reconciliation.snapshot);
         }
-        await input.restoreSwitch.seal(staged);
+        await input.restoreSwitch.seal(staged, restoreInput.signal);
         await stoppedStack.portableArchive.prepareForDatabaseReplacement(Date.now());
         oldStackRetirementReceipt = await input.restoreSwitch.retireStackDatabase(stoppedStack, previousDb);
         oldDatabaseDisposition = windowsDatabaseReplacementDisposition(oldStackRetirementReceipt);
@@ -385,7 +384,14 @@ export function createWindowsOnlineBackupRestore(input: {
       operationInFlight = true;
       progress.begin('CREATE');
       try {
-        const result = await createBackup(input.backupDeps, input.live.stack.db, createInput.destinationPath, (next) => progress.update(next));
+        const result = await createBackup(
+          input.backupDeps,
+          input.live.stack.db,
+          createInput.destinationPath,
+          (next) => progress.update(next),
+          undefined,
+          createInput.signal,
+        );
         const activity = recordActivityWithAttention(
           {
             transaction: <T>(operation: () => T): T => input.live.stack.db.transaction(operation),

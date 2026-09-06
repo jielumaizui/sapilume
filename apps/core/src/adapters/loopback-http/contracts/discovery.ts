@@ -1,14 +1,15 @@
 import { z } from 'zod';
+import { evidenceAnswerRetrievalMode } from '../../../modules/context/evidence-answer-contract.js';
+import { GLOBAL_SEARCH_RESULT_TEXT_LIMIT } from '../../../support/read-models/global-discovery-read-model.js';
+import { EvidenceAnswerResponseSchema, PackagedContextEvidenceSpansResponseSchema } from './context.js';
 import { ReadModelMetaSchema } from './read-model.js';
 import { LiveRetrievalTraceResponseSchema } from './retrieval-trace.js';
-import { EvidenceAnswerResponseSchema, PackagedContextEvidenceSpansResponseSchema } from './context.js';
-import { evidenceAnswerRetrievalMode } from '../../../modules/context/evidence-answer-contract.js';
 
 const SearchResultSchema = z
   .object({
     id: z.string().min(1),
-    title: z.string().min(1).max(512),
-    detail: z.string().max(512),
+    title: z.string().min(1).max(GLOBAL_SEARCH_RESULT_TEXT_LIMIT),
+    detail: z.string().max(GLOBAL_SEARCH_RESULT_TEXT_LIMIT),
     occurredAtMs: z.number().int().nonnegative(),
   })
   .strict();

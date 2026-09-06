@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
@@ -12,8 +12,22 @@ const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
 
 afterEach(async () => {
-  while (runningCores.length > 0) await runningCores.pop()?.close();
-  while (tempDirectories.length > 0) rmSync(tempDirectories.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of runningCores.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of tempDirectories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'directory bindings HTTP fixture cleanup failed');
 });
 
 async function fixture() {
@@ -102,7 +116,7 @@ describe('directory binding routes', () => {
       path: '/api/v1/directory-bindings',
       headers: readHeaders,
     });
-    expect(JSON.parse(emptyList.body)).toEqual({ bindings: [] });
+    expect(JSON.parse(emptyList.body)).toEqual({ bindings: [], nextCursor: null });
 
     const missing = await http({
       port: core.port,
@@ -331,5 +345,148 @@ describe('directory binding routes', () => {
     });
     expect(unknown.status).toBe(404);
     expect(JSON.parse(unknown.body)).toEqual({ error: { code: 'DIRECTORY_BINDING_UNKNOWN' } });
+  }, 20_000);
+
+  it('keeps a new ACTIVE binding on the first page and exposes the full retired history by cursor', async () => {
+    const { core, readHeaders } = await fixture();
+    const userId = core.stack.userControl.getState().userId;
+    for (let index = 0; index < 100; index += 1) {
+      core.stack.db.run(
+        `INSERT INTO se_directory_bindings (
+           binding_id, user_id, root_path, root_dev, root_ino, state,
+           scan_generation, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, NULL, NULL, 'RETIRED', 0, ?, ?)`,
+        `binding-retired-${String(index).padStart(3, '0')}`,
+        userId,
+        `/retired/${index}`,
+        index,
+        index,
+      );
+    }
+    core.stack.db.run(
+      `INSERT INTO se_directory_bindings (
+         binding_id, user_id, root_path, root_dev, root_ino, state,
+         scan_generation, created_at_ms, updated_at_ms
+       ) VALUES ('binding-active-newest', ?, '/active/newest', NULL, NULL, 'ACTIVE', 0, 1000, 1000)`,
+      userId,
+    );
+
+    const grantReads = vi.spyOn(core.stack.dataLifecycle, 'listCurrentGrantedGrants');
+    const first = await http({ port: core.port, path: '/api/v1/directory-bindings', headers: readHeaders });
+    expect(first.status).toBe(200);
+    const firstBody = JSON.parse(first.body) as { bindings: Array<{ bindingId: string; state: string }>; nextCursor: string | null };
+    expect(firstBody.bindings).toHaveLength(100);
+    expect(firstBody.bindings[0]).toMatchObject({ bindingId: 'binding-active-newest', state: 'ACTIVE' });
+    expect(firstBody.nextCursor).toEqual(expect.any(String));
+    expect(grantReads).toHaveBeenCalledTimes(1);
+
+    grantReads.mockClear();
+    const second = await http({
+      port: core.port,
+      path: `/api/v1/directory-bindings?cursor=${encodeURIComponent(firstBody.nextCursor!)}`,
+      headers: readHeaders,
+    });
+    expect(second.status).toBe(200);
+    const secondBody = JSON.parse(second.body) as { bindings: Array<{ bindingId: string }>; nextCursor: string | null };
+    expect(secondBody.bindings).toEqual([{ bindingId: 'binding-retired-099' }].map((binding) => expect.objectContaining(binding)));
+    expect(secondBody.nextCursor).toBeNull();
+    expect(grantReads).toHaveBeenCalledTimes(1);
+
+    const invalid = await http({ port: core.port, path: '/api/v1/directory-bindings?cursor=not-a-canonical-cursor', headers: readHeaders });
+    expect(invalid.status).toBe(400);
+    expect(JSON.parse(invalid.body)).toEqual({ error: { code: 'DIRECTORY_BINDING_CURSOR_INVALID' } });
+  }, 20_000);
+
+  it('pages arbitrary-length relative paths with a fixed cursor and restarts typed stale cursors', async () => {
+    const { core, readHeaders } = await fixture();
+    const userId = core.stack.userControl.getState().userId;
+    const paths = [`a/${'a'.repeat(1_022)}`, `b/${'界'.repeat(400)}`, `c/${'c'.repeat(2_900)}`, `d/${'d'.repeat(1_023)}`];
+    for (const [bindingId, scanGeneration] of [
+      ['binding-long', 7],
+      ['binding-other', 8],
+    ] as const) {
+      core.stack.db.run(
+        `INSERT INTO se_directory_bindings (
+           binding_id, user_id, root_path, root_dev, root_ino, state,
+           scan_generation, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, NULL, NULL, 'ACTIVE', ?, 1, 1)`,
+        bindingId,
+        userId,
+        `/${bindingId}`,
+        scanGeneration,
+      );
+    }
+    const insertEntry = (bindingId: string, relativePath: string) =>
+      core.stack.db.run(
+        `INSERT INTO se_directory_entries (
+           binding_id, relative_path, identity_quality, entry_dev, entry_ino,
+           byte_length, mtime_ns, content_sha256, source_id, last_outcome,
+           last_scan_generation, updated_at_ms
+         ) VALUES (?, ?, 'PATH_SCOPED', NULL, NULL, 1, NULL, NULL, NULL, 'TERMINAL_UNSUPPORTED', 7, 1)`,
+        bindingId,
+        relativePath,
+      );
+    for (const relativePath of paths) insertEntry('binding-long', relativePath);
+    insertEntry('binding-other', 'other-a');
+    insertEntry('binding-other', 'other-b');
+
+    const observed: string[] = [];
+    let cursor: string | null = null;
+    let firstCursor: string | null = null;
+    do {
+      const response = await http({
+        port: core.port,
+        path: `/api/v1/directory-bindings/binding-long?limit=1${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+        headers: readHeaders,
+      });
+      expect(response.status).toBe(200);
+      const body = JSON.parse(response.body) as { cursorState: string; entries: Array<{ relativePath: string }>; nextCursor: string | null };
+      expect(body.cursorState).toBe('CURRENT');
+      expect(body.entries).toHaveLength(1);
+      observed.push(body.entries[0]!.relativePath);
+      if (firstCursor === null) firstCursor = body.nextCursor;
+      cursor = body.nextCursor;
+    } while (cursor !== null);
+    expect(observed).toEqual(paths);
+    expect(new Set(observed).size).toBe(paths.length);
+    expect(firstCursor!.length).toBeLessThan(80);
+
+    core.stack.db.run(`UPDATE se_directory_bindings SET scan_generation = 8 WHERE binding_id = 'binding-long'`);
+    const generationStale = await http({
+      port: core.port,
+      path: `/api/v1/directory-bindings/binding-long?limit=1&cursor=${encodeURIComponent(firstCursor!)}`,
+      headers: readHeaders,
+    });
+    expect(JSON.parse(generationStale.body)).toMatchObject({ cursorState: 'STALE_RESTARTED', entries: [{ relativePath: paths[0] }] });
+
+    const currentFirst = JSON.parse((await http({ port: core.port, path: '/api/v1/directory-bindings/binding-long?limit=1', headers: readHeaders })).body) as {
+      nextCursor: string;
+    };
+    core.stack.db.run(`DELETE FROM se_directory_entries WHERE binding_id = 'binding-long' AND relative_path = ?`, paths[0]!);
+    const deletedStale = await http({
+      port: core.port,
+      path: `/api/v1/directory-bindings/binding-long?limit=1&cursor=${encodeURIComponent(currentFirst.nextCursor)}`,
+      headers: readHeaders,
+    });
+    expect(JSON.parse(deletedStale.body)).toMatchObject({ cursorState: 'STALE_RESTARTED', entries: [{ relativePath: paths[1] }] });
+
+    const other = JSON.parse((await http({ port: core.port, path: '/api/v1/directory-bindings/binding-other?limit=1', headers: readHeaders })).body) as {
+      nextCursor: string;
+    };
+    const crossBinding = await http({
+      port: core.port,
+      path: `/api/v1/directory-bindings/binding-long?limit=1&cursor=${encodeURIComponent(other.nextCursor)}`,
+      headers: readHeaders,
+    });
+    expect(JSON.parse(crossBinding.body).cursorState).toBe('STALE_RESTARTED');
+
+    const decoded = JSON.parse(Buffer.from(currentFirst.nextCursor, 'base64url').toString('utf8')) as [number, number, string];
+    const tampered = Buffer.from(JSON.stringify([decoded[0], decoded[1], '9223372036854775807']), 'utf8').toString('base64url');
+    const tamperedResponse = await http({
+      port: core.port,
+      path: `/api/v1/directory-bindings/binding-long?limit=1&cursor=${encodeURIComponent(tampered)}`,
+      headers: readHeaders,
+    });
+    expect(JSON.parse(tamperedResponse.body).cursorState).toBe('STALE_RESTARTED');
   }, 20_000);
 });

@@ -10,7 +10,7 @@ import { NODE_HEADERS_ARTIFACT, nodeImportLibraryArtifactFor } from './node-tool
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
 import { verifyWindowsAgentCellDescriptor } from './p2-windows-agent-installation-evidence.mjs';
 import { verifyWindowsCellProcessCleanupReceipt } from './p2-windows-cell-process-finalizer.mjs';
-import { WINDOWS_AGENT_SUITES, WINDOWS_CI_CELLS } from './p2-windows-ci-contract.mjs';
+import { verifyWindowsCiSuiteTestFilterReceipt, WINDOWS_AGENT_SUITES, WINDOWS_CI_CELLS, WINDOWS_CI_SUITE_COMMANDS } from './p2-windows-ci-contract.mjs';
 import { windowsRunnerArchitecture } from './process-platform-contract.mjs';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
@@ -111,6 +111,10 @@ function main() {
     fail('toolchain receipt does not match the tested runtime');
   }
   const processCleanup = verifyWindowsCellProcessCleanupReceipt(input.suite, input.commit, input.processOwnerEvidenceDirectory, input.processCleanupReceipt);
+  const testFilters =
+    input.suite === 'shared-preflight'
+      ? null
+      : verifyWindowsCiSuiteTestFilterReceipt(input.suite, WINDOWS_CI_SUITE_COMMANDS[input.suite], fail, input.processOwnerEvidenceDirectory);
   let browserInventorySha256 = null;
   if (input.suite === 'core-lifecycle') {
     if (!existsSync(input.browserReceipt)) fail('core lifecycle receipt is missing its browser inventory');
@@ -145,7 +149,7 @@ function main() {
       pnpmArtifactSha256: toolchain.pnpmArtifactSha256,
       pnpmVersion: toolchain.pnpmVersion,
       runner: input.runner,
-      schema: 'P2_WINDOWS_CI_RECEIPT_V7',
+      schema: 'P2_WINDOWS_CI_RECEIPT_V8',
       status: 'PASS',
       suite: input.suite,
       toolchainInventoryDigest: toolchain.toolchainInventoryDigest,
@@ -158,6 +162,8 @@ function main() {
       processOwnerScriptSha256: processCleanup.ownerScriptSha256,
       processOwnerJobBridgeSha256: processCleanup.jobBridgeSha256,
       requiredProcessStages: processCleanup.requiredStages,
+      testFilterFileCount: testFilters?.fileCount ?? null,
+      testFilterFilesSha256: testFilters?.inventorySha256 ?? null,
     })}\n`,
     'utf8',
   );

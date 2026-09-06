@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
-  agentConnectorCapabilityFingerprint,
-  type AgentConnectorPreflightResponse,
-} from '@sapilume/contracts/agent-connector-contract';
-import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from '@sapilume/contracts/openclaw-connector-extension-contract';
-import {
   AgentConnectorCoreClient,
   CoreClientError,
+  type CredentialReader,
   defaultConnectorDataDir,
   defaultCredentialReader,
+  requireConnectorInstallationIdentity,
   withDesktopCoreAvailability,
-  type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
+  type AgentConnectorPreflightResponse,
+  agentConnectorAcceptanceIsSuccessful,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
+import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from '@sapilume/contracts/openclaw-connector-extension-contract';
 
 const OPENCLAW_CONNECTOR_IDENTITY = {
   agentType: 'openclaw',
@@ -191,6 +193,7 @@ class OpenClawPluginBridge {
         nativeSessionId,
         lifecycleSource: 'STARTUP',
       });
+      requireConnectorInstallationIdentity(handshake);
       if (handshake.outcome !== 'CONNECTED') return null;
       const secret = await bindingSecret(handshake, this.environment);
       const decision = await client.preflight(
@@ -226,7 +229,7 @@ class OpenClawPluginBridge {
       ).contextText;
     }
     if (prepared.decision.captureEligible) {
-      await prepared.client.event(
+      const acceptance = await prepared.client.event(
         {
           schemaVersion: 2,
           ...OPENCLAW_CONNECTOR_IDENTITY,
@@ -246,6 +249,9 @@ class OpenClawPluginBridge {
         },
         prepared.bindingSecret,
       );
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+        gap(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+      }
     }
     return contextText;
   }
@@ -263,7 +269,7 @@ class OpenClawPluginBridge {
       prepared.bindingSecret,
     );
     if (!decision.captureEligible) return;
-    await prepared.client.event(
+    const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
         ...OPENCLAW_CONNECTOR_IDENTITY,
@@ -283,6 +289,9 @@ class OpenClawPluginBridge {
       },
       prepared.bindingSecret,
     );
+    if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+      gap(this.environment, 'ASSISTANT_STOP_OBSERVED', acceptance.outcome, acceptance.outcome);
+    }
   }
 
   async endSession(nativeSessionId: string, reason: string): Promise<void> {

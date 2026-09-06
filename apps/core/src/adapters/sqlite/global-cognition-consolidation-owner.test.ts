@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { Cognition } from '../../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
+import { COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE, COGNITION_CONSOLIDATION_MAX_HEADS } from '../../modules/cognition/cognition-consolidation-contract.js';
 import { scheduleConsolidationCuts } from '../../modules/cognition/cognition-consolidation-worker.js';
 import type { CognitionDependencies } from '../../modules/cognition/cognition-dependencies.js';
 import type { CognitionInterpretationBatch, CognitionModelPort, CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
@@ -22,7 +23,8 @@ import { CognitionOrganizationStore } from './cognition-organization-store.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { CognitionWorkshopStore } from './cognition-workshop-store.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { openDatabase, type SqliteDatabase, type SqliteValue } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 
@@ -30,8 +32,16 @@ const databases: SqliteDatabase[] = [];
 const directories: string[] = [];
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups('global cognition consolidation fixture cleanup failed', [
+    ...databases
+      .splice(0)
+      .reverse()
+      .map((database) => () => database.close()),
+    ...directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 const noChange = (): CognitionInterpretationBatch => ({
@@ -859,6 +869,70 @@ describe('P2-03B Cognition consolidation owner', () => {
     expect(harness.schedule()).toEqual([]);
     expect(harness.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_operations WHERE operation_kind = 'CONSOLIDATION'`)?.count).toBe(0);
   });
+
+  it('queries DENY only for the bounded cut after selecting more heads than the SQLite variable limit', async () => {
+    const harness = await setup();
+    harness.database.exec(`
+      WITH digits(value) AS (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)),
+      numbers(value) AS (
+        SELECT a.value + 10*b.value + 100*c.value + 1000*d.value + 10000*e.value
+        FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d CROSS JOIN digits e
+        WHERE a.value + 10*b.value + 100*c.value + 1000*d.value + 10000*e.value < 33000
+      )
+      INSERT INTO cg_cognitions (cognition_id,current_revision_id,lifecycle_state,created_at_ms)
+      SELECT 'bulk-cognition-' || printf('%05d',value), NULL, 'ACTIVE', 3 FROM numbers;
+
+      INSERT INTO cg_revisions
+        (cognitive_revision_id,cognition_id,revision_no,statement,cognition_type,
+         applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,created_by_operation_id,lifecycle_state,created_at_ms)
+      SELECT 'bulk-revision-' || substr(cognition_id,-5), cognition_id, 1,
+             'Bulk durable claim ' || substr(cognition_id,-5), 'WorldClaim',
+             '${JSON.stringify(broadApplicability)}', '["RETRIEVAL"]', 'STANDING', 0.1,
+             'SOURCE_ASSERTED_UNVERIFIED', 'seed-operation', 'ACTIVE', 3
+      FROM cg_cognitions WHERE cognition_id LIKE 'bulk-cognition-%';
+
+      UPDATE cg_cognitions
+      SET current_revision_id='bulk-revision-' || substr(cognition_id,-5)
+      WHERE cognition_id LIKE 'bulk-cognition-%';
+
+      INSERT INTO cg_revision_evidence
+        (cognitive_revision_id,evidence_span_id,source_revision_id,link_role,ordinal)
+      SELECT 'bulk-revision-' || substr(cognition.cognition_id,-5), seed.evidence_span_id,
+             seed.source_revision_id, 'BASIS', 0
+      FROM cg_cognitions AS cognition
+      CROSS JOIN (SELECT evidence_span_id,source_revision_id FROM cg_revision_evidence LIMIT 1) AS seed
+      WHERE cognition.cognition_id LIKE 'bulk-cognition-%';
+
+      INSERT INTO cg_proposals
+        (proposal_id,proposal_identity,operation_id,canonical_statement,statement_digest,
+         cognition_type,applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,disposition,cognition_id,created_at_ms)
+      SELECT 'bulk-proposal-' || substr(cognition_id,-5),
+             'bulk-identity-' || substr(cognition_id,-5), 'seed-operation',
+             'Bulk durable claim ' || substr(cognition_id,-5),
+             'bulk-digest-' || substr(cognition_id,-5), 'WorldClaim',
+             '${JSON.stringify(broadApplicability)}', '["RETRIEVAL"]', 'STANDING', 0.1,
+             'SOURCE_ASSERTED_UNVERIFIED', 'COMMITTED', cognition_id, 3
+      FROM cg_cognitions WHERE cognition_id LIKE 'bulk-cognition-%';
+    `);
+    harness.repository.applyConsolidationDeniedAgents('bulk-cognition-00000', ['agent-a'], 'user-1', 4);
+    harness.repository.applyConsolidationDeniedAgents('bulk-cognition-32999', ['agent-b'], 'user-1', 4);
+    const originalAll = harness.database.all.bind(harness.database);
+    let maximumParameters = 0;
+    harness.database.all = (<T>(sql: string, ...parameters: SqliteValue[]): T[] => {
+      maximumParameters = Math.max(maximumParameters, parameters.length);
+      return originalAll<T>(sql, ...parameters);
+    }) as SqliteDatabase['all'];
+
+    const cuts = harness.repository.planConsolidationCuts({ episodeId: 'episode-1', subjectKey: 'subject-1' });
+
+    expect(cuts).toHaveLength(COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE);
+    expect(cuts.flatMap((cut) => cut.inputRevisionIds)).toHaveLength(COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE * COGNITION_CONSOLIDATION_MAX_HEADS);
+    expect(cuts[0]?.deniedAgentIds).toEqual(['agent-a']);
+    expect(cuts.flatMap((cut) => cut.deniedAgentIds)).not.toContain('agent-b');
+    expect(maximumParameters).toBeLessThanOrEqual(COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE * COGNITION_CONSOLIDATION_MAX_HEADS);
+  }, 30_000);
 
   it('stales the whole cut when the post-model DENY union grows beyond its bound', async () => {
     const harness = await setup((request) => proposal(request));

@@ -40,6 +40,11 @@ const execFileAsync = promisify(execFile);
 interface Observation {
   elapsedMs: number;
   rssDeltaBytes: number;
+  mainRssBaselineBytes: number;
+  mainRssPeakBytes: number;
+  mainRssPeakDeltaBytes: number;
+  workerRssPeakBytes: number;
+  rssAggregation: 'MAIN_PEAK_DELTA_PLUS_WORKER_PEAK';
   maxProgressIntervalByPhase: Record<string, number>;
   lagSamples: number[];
   progressFirstMs: number;
@@ -105,7 +110,12 @@ async function runPair(input: {
 
 function assertObservationHardLimits(label: string, observation: Observation, elapsedMaxMs: number): void {
   expect.soft(observation.elapsedMs, `${label} elapsed hard max`).toBeLessThanOrEqual(elapsedMaxMs);
-  expect.soft(observation.rssDeltaBytes, `${label} RSS high-water delta`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.rssDeltaBytes);
+  expect.soft(observation.rssAggregation, `${label} RSS aggregation contract`).toBe('MAIN_PEAK_DELTA_PLUS_WORKER_PEAK');
+  expect
+    .soft(observation.rssDeltaBytes, `${label} operation RSS = main peak delta + worker peak`)
+    .toBe(observation.mainRssPeakDeltaBytes + observation.workerRssPeakBytes);
+  expect.soft(observation.mainRssPeakBytes, `${label} main RSS peak`).toBeGreaterThanOrEqual(observation.mainRssBaselineBytes);
+  expect.soft(observation.rssDeltaBytes, `${label} operation RSS peak delta`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.rssDeltaBytes);
   expect.soft(percentile(observation.lagSamples, 0.99), `${label} event-loop lag p99`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.lagP99Ms);
   expect.soft(observation.progressFirstMs, `${label} progress first frame`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.progressFirstMs);
   expect

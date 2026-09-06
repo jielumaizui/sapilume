@@ -7,11 +7,11 @@ import {
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 import {
-  isSapilumeOpenCodePluginSource,
   isOpenCodePluginExpectationAbsolute,
-  openCodePluginSource,
-  type OpenCodePluginExpectation,
+  isSapilumeOpenCodePluginSource,
   OPENCODE_PLUGIN_FILENAME,
+  type OpenCodePluginExpectation,
+  openCodePluginSource,
 } from './opencode-plugin-definition.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 
@@ -134,12 +134,18 @@ export class OpenCodePluginInstaller {
   }
 
   async installOrRepair(): Promise<string> {
+    let removeCreatedPlugin = false;
+    let removeCreatedIdentity = false;
     try {
       const expected = this.expectedDefinition();
       if (!isOpenCodePluginExpectationAbsolute(expected)) {
         throw new OpenCodePluginInstallFailed('plugin expectation requires absolute runtime paths');
       }
+      const identityPresent = this.queryInstallationIdentity();
+      const pluginPresent = this.queryPluginDefinition();
+      removeCreatedPlugin = !pluginPresent;
       this.applyPluginDefinition();
+      removeCreatedIdentity = !identityPresent;
       this.applyInstallationIdentity();
       const observed = await new FileOpenCodePluginProbe(this.pluginDir(), {
         ...expected,
@@ -150,6 +156,26 @@ export class OpenCodePluginInstaller {
       }
       return expected.installationId;
     } catch (error) {
+      const rollbackFailures: unknown[] = [];
+      if (removeCreatedIdentity) {
+        try {
+          this.removeInstallationIdentity();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (removeCreatedPlugin) {
+        try {
+          this.removePluginDefinition();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (rollbackFailures.length > 0) {
+        throw new OpenCodePluginInstallFailed(
+          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
+        );
+      }
       if (error instanceof OpenCodePluginInstallFailed) throw error;
       throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
     }

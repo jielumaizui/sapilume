@@ -126,6 +126,7 @@ export const ClaudeCodeHookStatusSchema = z
   .object({
     configured: z.boolean(),
     definitionDigest: z.string().min(1).nullable(),
+    ownership: z.enum(['ABSENT', 'EXACT', 'PARTIAL_CONFLICT']).optional(),
     error: z.string().nullable(),
   })
   .strict();

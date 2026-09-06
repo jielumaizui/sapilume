@@ -54,7 +54,7 @@ import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
-import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
+import { readDirectoryFileAtCut, readDirectoryRootAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
@@ -74,8 +74,8 @@ import type { CognitionMocReadModel } from '../support/read-models/cognition-moc
 import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
 import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
 import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
@@ -274,6 +274,21 @@ function prepareOwnerWork(input: {
   input.cognitionVectorGeneration.recoverExpiredClaims(nowMs);
   input.lexicalIndex.rebuildIfFailed(nowMs);
   input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
+}
+
+function startRetrievalWorker(
+  stack: CoreStack,
+  worker: ReturnType<typeof buildRetrievalStack>['worker'],
+  officeParsePool: ReturnType<typeof createOfficeParseWorkerPool>,
+): CoreStack {
+  try {
+    worker.start();
+    return stack;
+  } catch (error) {
+    worker.shutdown();
+    officeParsePool.shutdown();
+    throw error;
+  }
 }
 
 /**
@@ -534,6 +549,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       },
     },
     fileRead: { read: (input) => readDirectoryFileAtCut(input) },
+    rootRead: { read: (rootPath) => readDirectoryRootAtCut(rootPath) },
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
@@ -725,6 +741,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     database,
     durableWorkRunner,
     portableArchive,
+    humanReadableExport,
     context,
     officeParsePool,
   });
@@ -777,12 +794,5 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     synchronizeFailureProjection: failureProjection.synchronize,
     ...lifecycle,
   };
-  try {
-    retrieval.worker.start();
-    return stack;
-  } catch (error) {
-    retrieval.worker.shutdown();
-    officeParsePool.shutdown();
-    throw error;
-  }
+  return startRetrievalWorker(stack, retrieval.worker, officeParsePool);
 }

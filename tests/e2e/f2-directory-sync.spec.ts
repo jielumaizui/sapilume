@@ -1,19 +1,20 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { type Browser, expect, type Page, test } from '@playwright/test';
+import { credentialSocketPathFor } from './credential-socket-path';
 import {
   freePort,
+  type ProcessMessage,
   runE2ECleanup,
+  shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
-  type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
-import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-01C E2E: directory binding authorization, first and follow-up scans,
@@ -56,11 +57,7 @@ async function stopCoreInstance(): Promise<void> {
     return;
   }
   coreProcess = null;
-  const stopped = waitForProcessMessage(child, 'core-stopped');
-  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
-  child.send?.({ type: 'stop' });
-  await stopped;
-  await exited;
+  await shutdownCoreProcess(child);
 }
 
 async function openControlCenter(page: Page): Promise<void> {

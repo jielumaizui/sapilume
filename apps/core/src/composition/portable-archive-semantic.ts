@@ -1,15 +1,17 @@
 import {
   AllowedInfluenceSchema,
   ApplicabilityProfileSchema,
+  CognitionRelationExplanationSchema,
   CognitionTypeSchema,
   TemporalValiditySchema,
 } from '../modules/cognition/cognition-domain-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { PortableArchiveRelationshipList, PortableArchiveRelationshipMap } from './portable-archive-relationship-index.js';
 import {
-  type PortableArchiveOwnerId,
-  type PortableArchiveRelationshipIndex,
   invalid,
   numberValue,
+  type PortableArchiveOwnerId,
+  type PortableArchiveRelationshipIndex,
   stringValue,
   validNonnegative,
   validSha256,
@@ -49,6 +51,7 @@ function jsonText(value: unknown): string {
 
 type OriginClass = 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION';
 type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+type GraphVisitState = 'UNSEEN' | 'VISITING' | 'VISITED';
 
 interface PortableOriginRelation {
   readonly originClass: OriginClass;
@@ -68,64 +71,6 @@ interface PortableSourceRevisionRelation {
   readonly contentId: string | null;
   readonly originAlias: string;
   readonly revisionSeq: number;
-}
-
-class PortableArchiveRelationshipMap<T> {
-  constructor(
-    private readonly index: PortableArchiveRelationshipIndex,
-    private readonly kind: string,
-  ) {}
-
-  has(key: string): boolean {
-    return this.index.get(this.kind, key) !== undefined;
-  }
-
-  get(key: string): T | undefined {
-    return this.index.get(this.kind, key) as T | undefined;
-  }
-
-  set(key: string, value: T): void {
-    this.index.put(this.kind, key, value);
-  }
-
-  replace(key: string, value: T): void {
-    this.index.replace(this.kind, key, value);
-  }
-
-  *values(): IterableIterator<T> {
-    for (const [, value] of this.index.entries(this.kind)) yield value as T;
-  }
-
-  *entries(): IterableIterator<[string, T]> {
-    for (const [key, value] of this.index.entries(this.kind)) yield [key, value as T];
-  }
-
-  *[Symbol.iterator](): IterableIterator<[string, T]> {
-    yield* this.entries();
-  }
-}
-
-class PortableArchiveRelationshipList<T> {
-  private count = 0;
-
-  constructor(
-    private readonly index: PortableArchiveRelationshipIndex,
-    private readonly kind: string,
-  ) {}
-
-  push(value: T): void {
-    const key = String(this.count).padStart(9, '0');
-    this.index.put(this.kind, key, value);
-    this.count += 1;
-  }
-
-  *values(): IterableIterator<T> {
-    for (const [, value] of this.index.entries(this.kind)) yield value as T;
-  }
-
-  *[Symbol.iterator](): IterableIterator<T> {
-    yield* this.values();
-  }
 }
 
 /**
@@ -158,7 +103,10 @@ export class PortableArchiveRelationships {
     readonly originAlias: string;
   }>;
   private readonly evidenceSpans: PortableArchiveRelationshipMap<string>;
-  private readonly folders: PortableArchiveRelationshipMap<string | null>;
+  private readonly folders: PortableArchiveRelationshipMap<{
+    readonly parentFolderId: string | null;
+    readonly visitState: GraphVisitState;
+  }>;
   private readonly organizations: PortableArchiveRelationshipMap<string | null>;
   private readonly cognitions: PortableArchiveRelationshipMap<string | null>;
   private readonly revisions: PortableArchiveRelationshipMap<{
@@ -187,15 +135,21 @@ export class PortableArchiveRelationships {
     readonly topicId: string;
     readonly cognitionId: string;
   }>;
-  private readonly collections: PortableArchiveRelationshipMap<string>;
+  private readonly collections: PortableArchiveRelationshipMap<{
+    readonly authorizedByUserId: string;
+    readonly firstEdgeKey: string | null;
+    readonly visitState: GraphVisitState;
+  }>;
   private readonly collectionItems: PortableArchiveRelationshipList<{
     readonly collectionId: string;
     readonly cognitionId: string;
   }>;
-  private readonly collectionEdges: PortableArchiveRelationshipList<{
+  private readonly collectionEdges: PortableArchiveRelationshipMap<{
     readonly parentCollectionId: string;
     readonly childCollectionId: string;
+    readonly nextEdgeKey: string | null;
   }>;
+  private collectionEdgeCount = 0;
   private readonly contentMetadata: PortableArchiveRelationshipMap<{
     readonly sha256: string;
     readonly byteLength: number;
@@ -225,7 +179,7 @@ export class PortableArchiveRelationships {
     this.topicMemberships = new PortableArchiveRelationshipList(index, 'topic-memberships');
     this.collections = new PortableArchiveRelationshipMap(index, 'collections');
     this.collectionItems = new PortableArchiveRelationshipList(index, 'collection-items');
-    this.collectionEdges = new PortableArchiveRelationshipList(index, 'collection-edges');
+    this.collectionEdges = new PortableArchiveRelationshipMap(index, 'collection-edges');
     this.contentMetadata = new PortableArchiveRelationshipMap(index, 'content-metadata');
   }
 
@@ -445,16 +399,17 @@ export class PortableArchiveRelationships {
       }
       if (recordType === 'FOLDER') {
         const id = stringValue(body.folderId, 512);
+        const parentFolderId = nullableText(body.parentFolderId, 512);
         if (
           this.folders.has(id) ||
-          nullableText(body.parentFolderId, 512) === id ||
+          parentFolderId === id ||
           !validText(stringValue(body.displayName, 512), 512) ||
           numberValue(body.folderRevision) < 1 ||
           !validNonnegative(numberValue(body.createdAtMs)) ||
           !validNonnegative(numberValue(body.updatedAtMs))
         )
           invalid();
-        this.folders.set(id, nullableText(body.parentFolderId, 512));
+        this.folders.set(id, { parentFolderId, visitState: 'UNSEEN' });
         return;
       }
       if (recordType === 'ORGANIZATION') {
@@ -552,7 +507,7 @@ export class PortableArchiveRelationships {
         const toRevisionId = stringValue(body.toRevisionId, 512);
         if (!['ACTIVE', 'HISTORICAL'].includes(String(body.lifecycleState)) || !validNonnegative(numberValue(body.createdAtMs))) invalid();
         if (fromRevisionId === toRevisionId) invalid();
-        nullableText(body.explanation, 16 * 1024 * 1024);
+        if (!CognitionRelationExplanationSchema.safeParse(body.explanation).success) invalid();
         this.relations.push({ fromRevisionId, toRevisionId, originAlias: aliasValue(body.originAlias) });
         return;
       }
@@ -584,7 +539,11 @@ export class PortableArchiveRelationships {
       if (recordType === 'COLLECTION') {
         const id = stringValue(body.collectionId, 512);
         if (this.collections.has(id)) invalid();
-        this.collections.set(id, stringValue(body.authorizedByUserId, 512));
+        this.collections.set(id, {
+          authorizedByUserId: stringValue(body.authorizedByUserId, 512),
+          firstEdgeKey: null,
+          visitState: 'UNSEEN',
+        });
         stringValue(body.displayName, 512);
         numberValue(body.createdAtMs);
         numberValue(body.updatedAtMs);
@@ -600,10 +559,14 @@ export class PortableArchiveRelationships {
         return;
       }
       if (recordType === 'COLLECTION_EDGE') {
-        this.collectionEdges.push({
-          parentCollectionId: stringValue(body.parentCollectionId, 512),
-          childCollectionId: stringValue(body.childCollectionId, 512),
-        });
+        const parentCollectionId = stringValue(body.parentCollectionId, 512);
+        const childCollectionId = stringValue(body.childCollectionId, 512);
+        const parent = this.collections.get(parentCollectionId);
+        if (parent === undefined || !this.collections.has(childCollectionId) || parentCollectionId === childCollectionId) invalid();
+        const edgeKey = String(this.collectionEdgeCount).padStart(9, '0');
+        this.collectionEdges.set(edgeKey, { parentCollectionId, childCollectionId, nextEdgeKey: parent.firstEdgeKey });
+        this.collections.replace(parentCollectionId, { ...parent, firstEdgeKey: edgeKey });
+        this.collectionEdgeCount += 1;
         numberValue(body.createdAtMs);
         return;
       }
@@ -643,6 +606,60 @@ export class PortableArchiveRelationships {
     const metadata = this.contentMetadata.get(contentId);
     if (metadata === undefined || metadata.seen) invalid();
     this.contentMetadata.replace(contentId, { ...metadata, seen: true });
+  }
+
+  private assertFolderGraphAcyclic(): void {
+    const rootIds = Array.from(this.folders, ([folderId]) => folderId);
+    for (const rootId of rootIds) {
+      const root = this.folders.get(rootId);
+      if (root === undefined) invalid();
+      if (root.visitState !== 'UNSEEN') continue;
+      const path: string[] = [];
+      let currentId: string | null = rootId;
+      while (currentId !== null) {
+        const current = this.folders.get(currentId);
+        if (current === undefined || current.visitState === 'VISITING') invalid();
+        if (current.visitState === 'VISITED') break;
+        this.folders.replace(currentId, { ...current, visitState: 'VISITING' });
+        path.push(currentId);
+        currentId = current.parentFolderId;
+      }
+      for (const folderId of path) {
+        const folder = this.folders.get(folderId);
+        if (folder === undefined) invalid();
+        this.folders.replace(folderId, { ...folder, visitState: 'VISITED' });
+      }
+    }
+  }
+
+  private assertCollectionGraphAcyclic(): void {
+    const rootIds = Array.from(this.collections, ([collectionId]) => collectionId);
+    for (const rootId of rootIds) {
+      const root = this.collections.get(rootId);
+      if (root === undefined) invalid();
+      if (root.visitState !== 'UNSEEN') continue;
+      this.collections.replace(rootId, { ...root, visitState: 'VISITING' });
+      const stack: { readonly collectionId: string; nextEdgeKey: string | null }[] = [{ collectionId: rootId, nextEdgeKey: root.firstEdgeKey }];
+      while (stack.length > 0) {
+        const current = stack[stack.length - 1]!;
+        if (current.nextEdgeKey === null) {
+          const collection = this.collections.get(current.collectionId);
+          if (collection === undefined) invalid();
+          this.collections.replace(current.collectionId, { ...collection, visitState: 'VISITED' });
+          stack.pop();
+          continue;
+        }
+        const edge = this.collectionEdges.get(current.nextEdgeKey);
+        if (edge === undefined || edge.parentCollectionId !== current.collectionId) invalid();
+        current.nextEdgeKey = edge.nextEdgeKey;
+        const child = this.collections.get(edge.childCollectionId);
+        if (child === undefined || child.visitState === 'VISITING') invalid();
+        if (child.visitState === 'UNSEEN') {
+          this.collections.replace(edge.childCollectionId, { ...child, visitState: 'VISITING' });
+          stack.push({ collectionId: edge.childCollectionId, nextEdgeKey: child.firstEdgeKey });
+        }
+      }
+    }
   }
 
   finish(): void {
@@ -693,7 +710,8 @@ export class PortableArchiveRelationships {
       if (revision === undefined || evidence.originAlias !== this.sources.get(revision.sourceId)?.originAlias) invalid();
     }
     for (const evidenceId of this.evidenceSpans.values()) if (!this.evidence.has(evidenceId)) invalid();
-    for (const parent of this.folders.values()) if (parent !== null && !this.folders.has(parent)) invalid();
+    for (const folder of this.folders.values()) if (folder.parentFolderId !== null && !this.folders.has(folder.parentFolderId)) invalid();
+    this.assertFolderGraphAcyclic();
     for (const [sourceId, folderId] of this.organizations) if (!this.sources.has(sourceId) || (folderId !== null && !this.folders.has(folderId))) invalid();
     for (const [cognitionId, currentRevisionId] of this.cognitions)
       if (currentRevisionId !== null && this.revisions.get(currentRevisionId)?.cognitionId !== cognitionId) invalid();
@@ -724,11 +742,9 @@ export class PortableArchiveRelationships {
       )
         invalid();
     for (const member of this.topicMemberships) if (!this.topics.has(member.topicId) || !this.cognitions.has(member.cognitionId)) invalid();
-    for (const ownerId of this.collections.values()) if (ownerId !== this.userId) invalid();
+    for (const collection of this.collections.values()) if (collection.authorizedByUserId !== this.userId) invalid();
     for (const item of this.collectionItems) if (!this.collections.has(item.collectionId) || !this.cognitions.has(item.cognitionId)) invalid();
-    for (const edge of this.collectionEdges)
-      if (edge.parentCollectionId === edge.childCollectionId || !this.collections.has(edge.parentCollectionId) || !this.collections.has(edge.childCollectionId))
-        invalid();
+    this.assertCollectionGraphAcyclic();
     for (const metadata of this.contentMetadata.values()) if (metadata.hasPayload !== metadata.seen) invalid();
   }
 }

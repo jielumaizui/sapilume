@@ -4,17 +4,29 @@ import { join } from 'node:path';
 import { sealWindowsOwnerOnlyPath } from '@sapilume/agent-connector-bridge/safe-files';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import type { backupDatabaseFileOnWindows } from '../adapters/sqlite/database-backup-process.js';
+import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { WindowsSqliteDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
 import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { PortableArchiveDeferredSnapshotCleanupOwner } from './portable-archive-deferred-snapshot-cleanup.js';
 import { PortableArchiveOperationActivity } from './portable-archive-operation-activity.js';
 import type { PortableArchiveRecovery } from './portable-archive-recovery.js';
 
 const roots: string[] = [];
-afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+const pendingSettlements: Array<{ readonly resolve: () => void; readonly settlement: Promise<void> }> = [];
+afterEach(async () => {
+  for (const pending of pendingSettlements.splice(0).reverse()) {
+    pending.resolve();
+    await flushSettlement(pending.settlement);
+  }
+  runAllCleanups(
+    'portable deferred snapshot fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 
 function operation(operationId: string): PortableArchiveOperationView {
@@ -79,6 +91,7 @@ function deferred(): {
     resolve = settled;
     reject = failed;
   });
+  pendingSettlements.push({ resolve, settlement });
   return { cleanup: { error: new Error('SQLITE_BACKUP_PROCESS_UNREAPED'), settlement }, resolve, reject };
 }
 
@@ -161,7 +174,7 @@ describe('portable deferred snapshot cleanup owner', () => {
     expect(() => owner.assertSettled()).toThrow('PORTABLE_ARCHIVE_DEFERRED_CLEANUP_FAILED');
   });
 
-  it('reports a throwing failure CAS and a rejected receipt CAS in deterministic order', () => {
+  it('reports a throwing failure CAS and a rejected receipt CAS in deterministic order', async () => {
     const operationId = '96daa125-ab1f-4bbf-8cb0-b9b2b4b36791';
     const activity = new PortableArchiveOperationActivity(() => new Error('conflict'));
     activity.activate(operationId, null);
@@ -179,14 +192,20 @@ describe('portable deferred snapshot cleanup owner', () => {
       nowMs: () => 11,
     });
 
-    const registrationFailure = owner.retain(operationId, deferred().cleanup, 10);
+    const pending = deferred();
+    try {
+      const registrationFailure = owner.retain(operationId, pending.cleanup, 10);
 
-    expect(registrationFailure).toBeInstanceOf(AggregateError);
-    expect((registrationFailure as AggregateError).errors.map((error) => (error as Error).message)).toEqual([
-      'PORTABLE_ARCHIVE_DEFERRED_FAIL_CAS_THREW',
-      'PORTABLE_ARCHIVE_DEFERRED_RECEIPT_CAS_REJECTED',
-    ]);
-    expect(() => owner.assertSettled()).toThrow('PORTABLE_ARCHIVE_DEFERRED_CLEANUP_FAILED');
+      expect(registrationFailure).toBeInstanceOf(AggregateError);
+      expect((registrationFailure as AggregateError).errors.map((error) => (error as Error).message)).toEqual([
+        'PORTABLE_ARCHIVE_DEFERRED_FAIL_CAS_THREW',
+        'PORTABLE_ARCHIVE_DEFERRED_RECEIPT_CAS_REJECTED',
+      ]);
+      expect(() => owner.assertSettled()).toThrow('PORTABLE_ARCHIVE_DEFERRED_CLEANUP_FAILED');
+    } finally {
+      pending.resolve();
+      await flushSettlement(pending.cleanup.settlement);
+    }
   });
 
   it('consumes a rejected settlement and exposes one bounded failure instead of an unhandled rejection', async () => {
@@ -263,41 +282,67 @@ describe('portable deferred snapshot cleanup owner', () => {
       for (const suffix of ['', '-wal', '-shm', '-journal']) writeFileSync(`${input.destinationPath}${suffix}`, suffix || 'database');
       throw new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     });
-    const driver = new Database(join(root, 'source.db'));
-    driver.pragma('busy_timeout = 1000');
-    driver.exec(`CREATE TABLE payload (bytes BLOB NOT NULL); INSERT INTO payload VALUES (zeroblob(${17 * 1024 * 1024}))`);
-    const database = new WindowsSqliteDatabase(driver, { backupFile });
-    let unreaped!: WindowsDatabaseChildUnreapedError;
+    let driver: Database.Database | undefined;
+    let database: WindowsSqliteDatabase | undefined;
+    let primaryFailure: unknown;
+    let primaryFailed = false;
     try {
-      await database.backup(destinationPath);
+      driver = new Database(join(root, 'source.db'));
+      driver.pragma('busy_timeout = 1000');
+      driver.exec(`CREATE TABLE payload (bytes BLOB NOT NULL); INSERT INTO payload VALUES (zeroblob(${17 * 1024 * 1024}))`);
+      database = new WindowsSqliteDatabase(driver, { backupFile });
+      let unreaped!: WindowsDatabaseChildUnreapedError;
+      try {
+        await database.backup(destinationPath);
+      } catch (error) {
+        unreaped = error as WindowsDatabaseChildUnreapedError;
+      }
+      expect(unreaped).toBeInstanceOf(WindowsDatabaseChildUnreapedError);
+      expect(() => database!.close()).toThrow('SQLITE_BACKUP_CHILD_UNREAPED');
+      expect(driver.open).toBe(true);
+
+      const operationId = '471536a7-bcc9-4237-be95-9cfa5a3d5e26';
+      const activity = new PortableArchiveOperationActivity(() => new Error('conflict'));
+      activity.activate(operationId, null);
+      const state = operationStore(operationId);
+      const recovery = {
+        releaseResources: vi.fn(() => {
+          for (const suffix of ['', '-wal', '-shm', '-journal']) expect(existsSync(`${destinationPath}${suffix}`)).toBe(false);
+          expect(() => database!.close()).not.toThrow();
+          return true;
+        }),
+      } satisfies Pick<PortableArchiveRecovery, 'releaseResources'>;
+      const owner = new PortableArchiveDeferredSnapshotCleanupOwner({ operationStore: state.store, recovery, activity, nowMs: () => 11 });
+      expect(owner.retain(operationId, { error: unreaped, settlement: unreaped.settlement }, 10)).toBeNull();
+
+      resolveSettlement();
+      await flushSettlement(settlement);
+
+      expect(backupFile).toHaveBeenCalledTimes(1);
+      expect(recovery.releaseResources).toHaveBeenCalledTimes(1);
+      expect(driver.open).toBe(false);
+      expect(activity.has(operationId)).toBe(false);
+      expect(() => owner.assertSettled()).not.toThrow();
     } catch (error) {
-      unreaped = error as WindowsDatabaseChildUnreapedError;
+      primaryFailed = true;
+      primaryFailure = error;
     }
-    expect(unreaped).toBeInstanceOf(WindowsDatabaseChildUnreapedError);
-    expect(() => database.close()).toThrow('SQLITE_BACKUP_CHILD_UNREAPED');
-    expect(driver.open).toBe(true);
-
-    const operationId = '471536a7-bcc9-4237-be95-9cfa5a3d5e26';
-    const activity = new PortableArchiveOperationActivity(() => new Error('conflict'));
-    activity.activate(operationId, null);
-    const state = operationStore(operationId);
-    const recovery = {
-      releaseResources: vi.fn(() => {
-        for (const suffix of ['', '-wal', '-shm', '-journal']) expect(existsSync(`${destinationPath}${suffix}`)).toBe(false);
-        expect(() => database.close()).not.toThrow();
-        return true;
-      }),
-    } satisfies Pick<PortableArchiveRecovery, 'releaseResources'>;
-    const owner = new PortableArchiveDeferredSnapshotCleanupOwner({ operationStore: state.store, recovery, activity, nowMs: () => 11 });
-    expect(owner.retain(operationId, { error: unreaped, settlement: unreaped.settlement }, 10)).toBeNull();
-
+    const cleanupFailures: unknown[] = [];
     resolveSettlement();
-    await flushSettlement(settlement);
-
-    expect(backupFile).toHaveBeenCalledTimes(1);
-    expect(recovery.releaseResources).toHaveBeenCalledTimes(1);
-    expect(driver.open).toBe(false);
-    expect(activity.has(operationId)).toBe(false);
-    expect(() => owner.assertSettled()).not.toThrow();
+    try {
+      await flushSettlement(settlement);
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    try {
+      if (driver?.open) database?.close();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (primaryFailed) {
+      if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'deferred snapshot body and cleanup failed');
+      throw primaryFailure;
+    }
+    if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'deferred snapshot cleanup failed');
   });
 });

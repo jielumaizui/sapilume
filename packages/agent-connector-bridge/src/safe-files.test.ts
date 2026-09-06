@@ -1,19 +1,20 @@
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ConnectorPathRejected,
   appendBoundedUtf8RegularFileNoFollow,
   assertNonSymlinkDirectory,
+  assertWindowsOwnerOnlyPath,
+  ConnectorPathRejected,
   createUtf8RegularFileIfMissingOrExact,
   readUtf8RegularFileNoFollow,
   removeUtf8RegularFileIfExact,
   removeUtf8RegularFileIfMissingOrExact,
   replaceOwnerOnlyUtf8RegularFileNoFollow,
+  replaceUtf8RegularFileIfExact,
   replaceUtf8RegularFileNoFollow,
-  assertWindowsOwnerOnlyPath,
   sealWindowsOwnerOnlyPath,
 } from './safe-files.js';
 import { secureNativeFiles } from './secure-native-files.js';
@@ -26,11 +27,100 @@ function directory(): string {
   return value;
 }
 
+async function holdWritableFile(path: string): Promise<{ readonly child: ChildProcess; readonly release: () => Promise<void> }> {
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      [
+        "import { closeSync, openSync } from 'node:fs';",
+        "const fd=openSync(process.argv[1],'r+');",
+        "process.stdout.write('READY\\n');",
+        "process.stdin.once('data',()=>{closeSync(fd);});",
+        'process.stdin.resume();',
+      ].join(' '),
+      path,
+    ],
+    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+  );
+  const closed = new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`writer holder exited ${code}`))));
+  });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('writer holder readiness timed out')), 5_000);
+    child.stdout?.once('data', (chunk: Buffer) => {
+      clearTimeout(timer);
+      if (chunk.toString('utf8').includes('READY')) resolve();
+      else reject(new Error('writer holder returned invalid readiness output'));
+    });
+    child.once('error', reject);
+  });
+  return {
+    child,
+    release: async () => {
+      child.stdin?.end('release');
+      await closed;
+    },
+  };
+}
+
+async function leaveReplacementTemporaryFromTerminatedProcess(path: string): Promise<void> {
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      [
+        "import { openSync, writeSync } from 'node:fs';",
+        "const fd=openSync(process.argv[1],'wx');",
+        "writeSync(fd,'partial replacement');",
+        "process.stdout.write('READY\\n');",
+        'setInterval(()=>{},1000);',
+      ].join(' '),
+      path,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+  );
+  const closed = new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', () => resolve());
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('replacement temporary readiness timed out')), 5_000);
+      child.stdout?.once('data', (chunk: Buffer) => {
+        clearTimeout(timer);
+        if (chunk.toString('utf8').includes('READY')) resolve();
+        else reject(new Error('replacement temporary returned invalid readiness output'));
+      });
+      child.once('error', reject);
+    });
+  } catch (error) {
+    child.kill();
+    await closed.catch(() => undefined);
+    throw error;
+  }
+  if (!child.kill()) throw new Error('replacement temporary process could not be terminated');
+  await closed;
+}
+
 afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
 describe('connector no-follow file boundary', () => {
+  it('enumerates owner-only directory leaves with an exact entry limit', () => {
+    const root = directory();
+    secureNativeFiles.ensureOwnerOnlyDirectory(root);
+    writeFileSync(join(root, 'alpha.txt'), 'alpha');
+    writeFileSync(join(root, '第二.txt'), 'second');
+
+    expect([...secureNativeFiles.ownerOnlyDirectoryEntries(root, 2)].sort()).toEqual(['alpha.txt', '第二.txt'].sort());
+    expect(() => secureNativeFiles.ownerOnlyDirectoryEntries(root, 1)).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_LIMIT_EXCEEDED' }));
+  });
+
   it('rejects non-canonical portable leaves at the native mutation boundary', () => {
     const root = directory();
     const parent = secureNativeFiles.describePublishDirectory(root);
@@ -93,6 +183,89 @@ describe('connector no-follow file boundary', () => {
 
     expect(readFileSync(launcher, 'utf8')).toBe('// candidate launcher\n');
     if (process.platform === 'win32') assertWindowsOwnerOnlyPath(launcher, false);
+  });
+
+  it('conditionally replaces only the exact complete file snapshot', () => {
+    const root = directory();
+    const settings = join(root, 'settings.json');
+    writeFileSync(settings, '{"theme":"dark"}\n');
+
+    replaceUtf8RegularFileIfExact(settings, '{"theme":"dark"}\n', '{"theme":"light"}\n');
+    expect(readFileSync(settings, 'utf8')).toBe('{"theme":"light"}\n');
+
+    writeFileSync(settings, '{"theme":"light","userConcurrent":true}\n');
+    expect(() => replaceUtf8RegularFileIfExact(settings, '{"theme":"light"}\n', '{"theme":"system"}\n')).toThrow(ConnectorPathRejected);
+    expect(readFileSync(settings, 'utf8')).toBe('{"theme":"light","userConcurrent":true}\n');
+  });
+
+  it.runIf(process.platform === 'win32')('recovers only the predictable sibling temporary after a terminated replace process', async () => {
+    const root = directory();
+    const plain = join(root, 'settings.json');
+    const exact = join(root, 'lifecycle.json');
+    const ownerOnly = join(root, 'launcher.cjs');
+    writeFileSync(plain, 'old plain');
+    writeFileSync(exact, 'old exact');
+    writeFileSync(ownerOnly, 'old owner');
+
+    const plainTemporary = join(root, '.settings.json.sapilume-replace.tmp');
+    await leaveReplacementTemporaryFromTerminatedProcess(plainTemporary);
+    replaceUtf8RegularFileNoFollow(plain, 'new plain');
+    expect(readFileSync(plain, 'utf8')).toBe('new plain');
+    expect(existsSync(plainTemporary)).toBe(false);
+
+    const exactTemporary = join(root, '.lifecycle.json.sapilume-replace.tmp');
+    writeFileSync(exactTemporary, 'partial exact');
+    replaceUtf8RegularFileIfExact(exact, 'old exact', 'new exact');
+    expect(readFileSync(exact, 'utf8')).toBe('new exact');
+    expect(existsSync(exactTemporary)).toBe(false);
+
+    const ownerTemporary = join(root, '.launcher.cjs.sapilume-replace.tmp');
+    writeFileSync(ownerTemporary, 'partial owner');
+    replaceOwnerOnlyUtf8RegularFileNoFollow(ownerOnly, 'new owner');
+    expect(readFileSync(ownerOnly, 'utf8')).toBe('new owner');
+    expect(existsSync(ownerTemporary)).toBe(false);
+    assertWindowsOwnerOnlyPath(ownerOnly, false);
+  });
+
+  it.runIf(process.platform === 'win32')('fails closed without deleting a hard-linked replacement sibling', () => {
+    const root = directory();
+    const target = join(root, 'settings.json');
+    const temporary = join(root, '.settings.json.sapilume-replace.tmp');
+    const foreignLink = join(root, 'foreign-linked.tmp');
+    writeFileSync(target, 'user content');
+    writeFileSync(temporary, 'foreign content');
+    linkSync(temporary, foreignLink);
+
+    expect(() => replaceUtf8RegularFileNoFollow(target, 'replacement')).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID' }));
+    expect(readFileSync(target, 'utf8')).toBe('user content');
+    expect(readFileSync(temporary, 'utf8')).toBe('foreign content');
+    expect(readFileSync(foreignLink, 'utf8')).toBe('foreign content');
+  });
+
+  it.runIf(process.platform === 'win32')('surfaces failure to clean a recoverable replacement sibling', () => {
+    const root = directory();
+    const target = join(root, 'settings.json');
+    const temporary = join(root, '.settings.json.sapilume-replace.tmp');
+    writeFileSync(target, 'user content');
+    writeFileSync(temporary, 'stale content');
+    chmodSync(temporary, 0o444);
+    try {
+      expect(() => replaceUtf8RegularFileNoFollow(target, 'replacement')).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_TEMPORARY_CLEANUP_FAILED' }));
+      expect(readFileSync(target, 'utf8')).toBe('user content');
+      expect(existsSync(temporary)).toBe(true);
+    } finally {
+      chmodSync(temporary, 0o600);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('removes its exact sibling temporary when destination validation fails', () => {
+    const root = directory();
+    const target = join(root, 'settings.json');
+    const temporary = join(root, '.settings.json.sapilume-replace.tmp');
+    mkdirSync(target);
+
+    expect(() => replaceUtf8RegularFileNoFollow(target, 'replacement')).toThrow(ConnectorPathRejected);
+    expect(existsSync(temporary)).toBe(false);
   });
 
   it('replaces a hard-linked profile entry without changing the linked target', () => {
@@ -162,6 +335,26 @@ describe('connector no-follow file boundary', () => {
     expect(readFileSync(foreign, 'utf8')).toBe('foreign\n');
   });
 
+  it.runIf(process.platform === 'win32')('fails stable read and exact-byte operations closed while the same file has a writer', async () => {
+    const root = directory();
+    const owned = join(root, 'stable-owned.txt');
+    writeFileSync(owned, 'owned-generation\n');
+    const holder = await holdWritableFile(owned);
+    try {
+      expect(() => readUtf8RegularFileNoFollow(owned, 1024)).toThrow(ConnectorPathRejected);
+      expect(() => createUtf8RegularFileIfMissingOrExact(owned, 'owned-generation\n')).toThrow(ConnectorPathRejected);
+      expect(() => removeUtf8RegularFileIfExact(owned, 'owned-generation\n')).toThrow(ConnectorPathRejected);
+      expect(readFileSync(owned, 'utf8')).toBe('owned-generation\n');
+    } finally {
+      await holder.release();
+    }
+
+    expect(readUtf8RegularFileNoFollow(owned, 1024).content).toBe('owned-generation\n');
+    expect(createUtf8RegularFileIfMissingOrExact(owned, 'owned-generation\n')).toBe(false);
+    removeUtf8RegularFileIfExact(owned, 'owned-generation\n');
+    expect(() => readFileSync(owned, 'utf8')).toThrow(/ENOENT/u);
+  });
+
   it('does not apply the path byte limit to owned file contents', () => {
     const root = directory();
     const owned = join(root, 'large-owned.txt');
@@ -175,7 +368,24 @@ describe('connector no-follow file boundary', () => {
 });
 
 describe.skipIf(process.platform !== 'win32' || process.env['SAPILUME_ALLOW_WINDOWS_CI'] !== '1')('Windows owner-only DACL', () => {
+  it('enforces the requested hard-link policy on the identity-pinned native reopen', () => {
+    const root = directory();
+    const file = join(root, 'archive.sappa');
+    const secondLink = join(root, 'archive-linked.sappa');
+    writeFileSync(file, 'archive');
+    sealWindowsOwnerOnlyPath(file, false);
+    linkSync(file, secondLink);
+    const identity = secureNativeFiles.describeOwnerOnlyRegularFile(file, false);
+
+    expect(() =>
+      secureNativeFiles.openOwnerOnlyRegularFile(file, identity.dev, identity.ino, identity.size, identity.mtimeNs, identity.changeNs, true),
+    ).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_OWNER_ONLY_INVALID' }));
+    const descriptor = secureNativeFiles.openOwnerOnlyRegularFile(file, identity.dev, identity.ino, identity.size, identity.mtimeNs, identity.changeNs, false);
+    closeSync(descriptor);
+  });
+
   it('seals and then exactly re-verifies one directory and file through the native owner', () => {
+    expect.assertions(6);
     const root = directory();
     const child = join(root, 'private');
     const file = join(child, 'archive.sappa');

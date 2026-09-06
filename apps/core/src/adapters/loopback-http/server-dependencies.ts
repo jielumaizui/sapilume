@@ -30,8 +30,8 @@ import type { CognitionMocReadModel } from '../../support/read-models/cognition-
 import type { CognitionWorkshopReadModel } from '../../support/read-models/cognition-workshop-read-model.js';
 import type { GlobalDiscoveryReadModel } from '../../support/read-models/global-discovery-read-model.js';
 import type { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
-import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { ReadModelStatusReader } from '../../support/read-models/read-model-status.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
 import type { ApplicationAdmissionGate, ApplicationExclusiveAdmission } from '../../support/request-quiescence.js';
 import type { CodexAgentAdapter } from '../codex/codex-agent-adapter.js';
@@ -41,9 +41,9 @@ import type { BackupCreateResponse, BackupOperationProgress } from './contracts/
 /** Backup/restore use cases wired by the one composition root. */
 export interface BackupRestoreRoutes {
   status(): BackupOperationProgress;
-  create(input: { destinationPath?: string | undefined }): Promise<BackupCreateResponse>;
+  create(input: { destinationPath?: string | undefined; signal?: AbortSignal | undefined }): Promise<BackupCreateResponse>;
   restore(
-    input: { path: string },
+    input: { path: string; signal?: AbortSignal | undefined },
     runExclusive: <T>(operation: (admission: ApplicationExclusiveAdmission) => Promise<T>) => Promise<T>,
   ): Promise<{
     restored: true;
@@ -60,6 +60,10 @@ export interface ControlCenterServerOptions {
   port: number;
   runtimeId: string;
   installationId: string;
+  platform: {
+    readonly kind: string;
+    readonly credentialStoreLabel: string;
+  };
   sessions: WebSessions;
   userControl: UserControl;
   /** Runs the one Agent catalog owner after a lifecycle fresh install leaves onboarding. */

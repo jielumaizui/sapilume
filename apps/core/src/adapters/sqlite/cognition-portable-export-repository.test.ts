@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
-import { SqliteCognitionPortableExportRepository } from './cognition-portable-export-repository.js';
 import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
+import { SqliteCognitionPortableExportRepository } from './cognition-portable-export-repository.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
@@ -117,6 +117,49 @@ describe('Cognition portable export snapshot port', () => {
     database.run(`UPDATE cg_revisions SET allowed_influence_json = '[]' WHERE cognitive_revision_id = 'revision-1'`);
     const subject = new SqliteCognitionPortableExportRepository(database);
     expect(() => [...subject.revisions()]).toThrow(CognitionStateCorrupt);
+  });
+
+  it.each([null, '', 'why'])('exports the canonical relation explanation value %j without changing its semantics', (explanation) => {
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'cognition-a', 'revision-a', 'WorldClaim');
+    insertFinalRevision(repository, 'cognition-b', 'revision-b', 'WorldClaim');
+    database.run(
+      `INSERT INTO cg_proposals
+         (proposal_id, proposal_identity, operation_id, canonical_statement, statement_digest,
+          cognition_type, applicability_json, allowed_influence_json, temporal_validity,
+          uncertainty, assertion_status, disposition, cognition_id, created_at_ms)
+       VALUES ('proposal-1', 'identity-1', 'operation-1', 'claim', 'digest', 'WorldClaim',
+         ?, '["RETRIEVAL"]', 'STANDING', 0.1, 'AUTO_DERIVED', 'COMMITTED', 'cognition-a', 3)`,
+      JSON.stringify({
+        summary: 'all coding work',
+        activities: ['coding', 'review'],
+        objects: [],
+        toolsTechnologies: [],
+        environments: [],
+        audiences: [],
+      }),
+    );
+    database.run(
+      `INSERT INTO cg_admission_decisions
+         (admission_decision_id, operation_id, proposal_id, decision, reason_code,
+          result_cognition_id, result_revision_id, created_at_ms)
+       VALUES ('decision-1', 'operation-1', 'proposal-1', 'ACCEPT', 'TEST',
+         'cognition-a', 'revision-a', 3)`,
+    );
+    repository.insertSemanticRelation({
+      relationId: 'relation-1',
+      fromRevisionId: 'revision-b',
+      toRevisionId: 'revision-a',
+      relation: 'RELATED',
+      explanation,
+      admissionDecisionId: 'decision-1',
+      createdByOperationId: 'operation-1',
+      createdAtMs: 3,
+    });
+
+    expect([...new SqliteCognitionPortableExportRepository(database).relations()]).toEqual([
+      expect.objectContaining({ relationId: 'relation-1', explanation }),
+    ]);
   });
 
   it('re-exports restored revision and topic provenance without requiring native operation rows', () => {

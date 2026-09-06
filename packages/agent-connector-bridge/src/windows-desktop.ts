@@ -4,6 +4,7 @@ export type { WindowsCoreTaskRecord } from './secure-native-files.js';
 
 export interface WindowsDesktopNative {
   readWindowsCredential(targetName: string): string | null;
+  inspectWindowsCredential(targetName: string): boolean;
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
   describeWindowsCoreTask(definitionRef: string): WindowsCoreTaskRecord | null;
@@ -49,13 +50,21 @@ export function windowsCredentialTargetName(service: string, account: string): s
  */
 export class WindowsCredentialManager {
   constructor(
-    private readonly native: Pick<WindowsDesktopNative, 'readWindowsCredential' | 'createWindowsCredential' | 'deleteWindowsCredential'> = secureNativeFiles,
+    private readonly native: Pick<
+      WindowsDesktopNative,
+      'readWindowsCredential' | 'inspectWindowsCredential' | 'createWindowsCredential' | 'deleteWindowsCredential'
+    > = secureNativeFiles,
     private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   read(service: string, account: string): string | null {
     assertWindows(this.platform);
     return this.native.readWindowsCredential(windowsCredentialTargetName(service, account));
+  }
+
+  inspect(service: string, account: string): boolean {
+    assertWindows(this.platform);
+    return this.native.inspectWindowsCredential(windowsCredentialTargetName(service, account));
   }
 
   create(service: string, account: string, secret: string): void {

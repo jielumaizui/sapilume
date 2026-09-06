@@ -1,14 +1,16 @@
 import {
-  CognitionDetailResponseSchema,
-  CognitionListResponseSchema,
-  CognitionMocNodeDetailResponseSchema,
-  CognitionMocNodesResponseSchema,
-  HiveTileResponseSchema,
+  COGNITION_HIVE_TILE_ROUTE,
+  COGNITION_LIST_ROUTE,
   type CognitionDetailResponse,
+  CognitionDetailResponseSchema,
   type CognitionListResponse,
+  CognitionListResponseSchema,
   type CognitionMocNodeDetailResponse,
+  CognitionMocNodeDetailResponseSchema,
   type CognitionMocNodesResponse,
+  CognitionMocNodesResponseSchema,
   type HiveTileResponse,
+  HiveTileResponseSchema,
 } from '@sapilume/core/control-center/hive-contract';
 import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
@@ -23,7 +25,7 @@ export class HiveClient {
     },
     signal?: AbortSignal,
   ): Promise<CognitionListResponse> {
-    return this.transport.read(CognitionListResponseSchema, '/api/v1/cognitions', queryOf(input), signal);
+    return this.transport.read(CognitionListResponseSchema, COGNITION_LIST_ROUTE, queryOf(input), signal);
   }
 
   cognitionDetail(cognitionId: string, signal?: AbortSignal): Promise<CognitionDetailResponse> {
@@ -41,7 +43,7 @@ export class HiveClient {
     },
     signal?: AbortSignal,
   ): Promise<HiveTileResponse> {
-    return this.transport.read(HiveTileResponseSchema, '/api/v1/cognition-hive/tiles', queryOf(input), signal);
+    return this.transport.read(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf(input), signal);
   }
 
   cognitionMoc(input: { cursor?: string | undefined; limit?: number | undefined } = {}, signal?: AbortSignal): Promise<CognitionMocNodesResponse> {

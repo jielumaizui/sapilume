@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  canonicalModelDestinationJson,
+  freezeModelDestination,
+  MODEL_PROFILE_TIMEOUT_MS_DEFAULT,
+  MODEL_PROFILE_TIMEOUT_MS_MAX,
+  MODEL_PROFILE_TIMEOUT_MS_MIN,
+} from '../../modules/user-control/user-control-contract.js';
 import type { SqliteDatabase } from './database.js';
 
 export const GLOBAL_SCHEMA_FAMILY = 'sapilume-global-v1';
@@ -40,6 +47,30 @@ interface MigrationLedgerRow {
   version: number;
   name: string;
   sha256: string;
+}
+
+interface LegacyModelProfileRow {
+  profile_id: string;
+  adapter_kind: string;
+  endpoint_url: string;
+  model_id: string;
+  processing_location: string;
+  credential_ref: string | null;
+  credential_fingerprint: string | null;
+  input_budget_tokens: number;
+  output_budget_tokens: number;
+  state: 'candidate' | 'verified' | 'active' | 'retired';
+  generation: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+interface CanonicalLegacyModelProfile extends LegacyModelProfileRow {
+  destinationJson: string;
+  timeoutMs: number;
+  migratedState: 'candidate' | 'retired';
+  migratedGeneration: number;
+  migratedUpdatedAtMs: number;
 }
 
 function sha256(bytes: Buffer): string {
@@ -180,6 +211,110 @@ function assertGlobalSchema(db: SqliteDatabase, expectedVersion: number): void {
   }
 }
 
+function legacyModelProfileTimeout(db: SqliteDatabase): number {
+  const row = db.get<{ value_json: string }>(
+    `SELECT value_json FROM app_configuration_values
+     WHERE key = 'cognition.model.timeout_ms'`,
+  );
+  if (row === undefined) return MODEL_PROFILE_TIMEOUT_MS_DEFAULT;
+  try {
+    const value: unknown = JSON.parse(row.value_json);
+    return Number.isInteger(value) && Number(value) >= MODEL_PROFILE_TIMEOUT_MS_MIN && Number(value) <= MODEL_PROFILE_TIMEOUT_MS_MAX
+      ? Number(value)
+      : MODEL_PROFILE_TIMEOUT_MS_DEFAULT;
+  } catch {
+    return MODEL_PROFILE_TIMEOUT_MS_DEFAULT;
+  }
+}
+
+/**
+ * Migration 0014 is immutable and deliberately contains no second URL
+ * parser. Before its table rebuild, retain every legacy REMOTE row that the
+ * current canonical WHATWG owner can prove. The rows are republished inside
+ * the same migration transaction after the SQL-only subset has run, so a
+ * crash can expose neither a deleted profile nor an unledgered intermediate.
+ */
+function captureCanonicalLegacyModelProfiles(db: SqliteDatabase): readonly CanonicalLegacyModelProfile[] {
+  const timeoutMs = legacyModelProfileTimeout(db);
+  const observedAtMs = Date.now();
+  return db
+    .all<LegacyModelProfileRow>(
+      `SELECT profile_id, adapter_kind, endpoint_url, model_id, processing_location,
+              credential_ref, credential_fingerprint, input_budget_tokens,
+              output_budget_tokens, state, generation, created_at_ms, updated_at_ms
+       FROM uc_cognition_model_profiles
+       WHERE processing_location = 'REMOTE'
+       ORDER BY profile_id`,
+    )
+    .flatMap((row) => {
+      const destination = freezeModelDestination(row.endpoint_url);
+      if (destination === null) return [];
+      const mustReverify = row.state === 'verified' || row.state === 'active';
+      return [
+        {
+          ...row,
+          destinationJson: canonicalModelDestinationJson(destination),
+          timeoutMs,
+          migratedState: row.state === 'retired' ? 'retired' : 'candidate',
+          migratedGeneration: mustReverify ? row.generation + 1 : row.generation,
+          migratedUpdatedAtMs: mustReverify ? Math.max(row.updated_at_ms, observedAtMs) : row.updated_at_ms,
+        },
+      ];
+    });
+}
+
+function publishCanonicalLegacyModelProfiles(db: SqliteDatabase, profiles: readonly CanonicalLegacyModelProfile[]): void {
+  for (const profile of profiles) {
+    db.run(
+      `INSERT INTO uc_cognition_model_profiles (
+         profile_id, model_role, adapter_kind, endpoint_url, model_id,
+         destination_json, credential_ref, credential_fingerprint,
+         input_budget_tokens, output_budget_tokens, timeout_ms,
+         capability_fingerprint, state, generation, created_at_ms, updated_at_ms
+       ) VALUES (?, 'LLM', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+       ON CONFLICT(profile_id) DO UPDATE SET
+         model_role = excluded.model_role,
+         adapter_kind = excluded.adapter_kind,
+         endpoint_url = excluded.endpoint_url,
+         model_id = excluded.model_id,
+         destination_json = excluded.destination_json,
+         credential_ref = excluded.credential_ref,
+         credential_fingerprint = excluded.credential_fingerprint,
+         input_budget_tokens = excluded.input_budget_tokens,
+         output_budget_tokens = excluded.output_budget_tokens,
+         timeout_ms = excluded.timeout_ms,
+         capability_fingerprint = NULL,
+         state = excluded.state,
+         generation = excluded.generation,
+         created_at_ms = excluded.created_at_ms,
+         updated_at_ms = excluded.updated_at_ms`,
+      profile.profile_id,
+      profile.adapter_kind,
+      profile.endpoint_url,
+      profile.model_id,
+      profile.destinationJson,
+      profile.credential_ref,
+      profile.credential_fingerprint,
+      profile.input_budget_tokens,
+      profile.output_budget_tokens,
+      profile.timeoutMs,
+      profile.migratedState,
+      profile.migratedGeneration,
+      profile.created_at_ms,
+      profile.migratedUpdatedAtMs,
+    );
+    db.run(
+      `DELETE FROM uc_credential_cleanup_operations
+       WHERE cleanup_id = ? AND service = 'com.sapilume.cognition-model.llm'
+         AND account IS ? AND owner_kind = 'MODEL_PROFILE' AND owner_id = ?
+         AND status = 'PENDING' AND attempt_count = 0`,
+      `migration-0014:${profile.profile_id}`,
+      profile.credential_ref,
+      profile.profile_id,
+    );
+  }
+}
+
 /** Highest version in the one active global family; restore compatibility gate. */
 export function highestAvailableMigrationVersion(migrationsDir: string): number {
   return migrationFiles(migrationsDir).at(-1)!.version;
@@ -208,7 +343,9 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
     }
     const apply = (): void =>
       db.transaction(() => {
+        const canonicalLegacyModelProfiles = migration.version === 14 ? captureCanonicalLegacyModelProfiles(db) : [];
         db.exec(migration.sql);
+        if (migration.version === 14) publishCanonicalLegacyModelProfiles(db, canonicalLegacyModelProfiles);
         assertGlobalSchema(db, migration.version);
         db.run(
           `INSERT INTO sl_schema_migrations (version, name, sha256, applied_at_ms)

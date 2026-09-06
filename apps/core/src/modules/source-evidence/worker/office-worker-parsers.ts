@@ -53,6 +53,87 @@ interface ZipEntryFacts {
   readonly uncompressedSize: number;
 }
 
+interface ZipEntryChunkStream {
+  on(event: 'data', callback: (chunk: Uint8Array) => void): this;
+  on(event: 'end', callback: () => void): this;
+  on(event: 'error', callback: (error: Error) => void): this;
+  resume(): this;
+  readonly _worker: { error(error: Error): boolean };
+}
+
+export class OfficeZipEntryChunkAccumulator {
+  private readonly chunks: Buffer[] = [];
+  private entryBytes = 0;
+
+  constructor(private totalBytes: number) {
+    if (!Number.isSafeInteger(totalBytes) || totalBytes < 0 || totalBytes > OFFICE_ZIP_MAX_DECOMPRESSED_BYTES) {
+      throw new OfficeParseInvalid('the archive exceeds the real decompressed size budget');
+    }
+  }
+
+  push(chunk: Uint8Array): void {
+    if (chunk.byteLength > OFFICE_ZIP_MAX_DECOMPRESSED_BYTES - this.totalBytes) {
+      throw new OfficeParseInvalid('the archive exceeds the real decompressed size budget');
+    }
+    this.totalBytes += chunk.byteLength;
+    this.entryBytes += chunk.byteLength;
+    this.chunks.push(Buffer.from(chunk));
+  }
+
+  finish(name: string, declaredBytes: number): { readonly bytes: Buffer; readonly totalBytes: number } {
+    if (this.entryBytes !== declaredBytes) {
+      throw new OfficeParseInvalid(`entry ${name} declared size does not match its inflated content`);
+    }
+    return { bytes: Buffer.concat(this.chunks, this.entryBytes), totalBytes: this.totalBytes };
+  }
+}
+
+function inflateEntry(
+  file: JSZip.JSZipObject,
+  name: string,
+  declaredBytes: number,
+  alreadyInflatedBytes: number,
+): Promise<{ readonly bytes: Buffer; readonly totalBytes: number }> {
+  const accumulator = new OfficeZipEntryChunkAccumulator(alreadyInflatedBytes);
+  const stream = (
+    file as unknown as {
+      internalStream(type: 'uint8array'): ZipEntryChunkStream;
+    }
+  ).internalStream('uint8array');
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const rejectOnce = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    stream
+      .on('data', (chunk) => {
+        if (settled) return;
+        try {
+          accumulator.push(chunk);
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error(String(error));
+          settled = true;
+          stream._worker.error(failure);
+          reject(failure);
+        }
+      })
+      .on('error', rejectOnce)
+      .on('end', () => {
+        if (settled) return;
+        try {
+          const result = accumulator.finish(name, declaredBytes);
+          settled = true;
+          resolve(result);
+        } catch (error) {
+          rejectOnce(error instanceof Error ? error : new Error(String(error)));
+        }
+      })
+      .resume();
+  });
+}
+
 /**
  * Opens an OOXML zip under the fixed safety budgets. Entry count, per-entry
  * and total decompressed sizes and the aggregate ratio are enforced from
@@ -108,26 +189,21 @@ async function openOoxmlZip(bytes: Buffer): Promise<{
   const readEntryText = async (name: string): Promise<string> => {
     const file = zip.file(name);
     if (file === null) throw new OfficeParseInvalid(`the archive is missing ${name}`);
-    let inflated: Uint8Array;
+    const declared = declaredByName.get(name);
+    if (declared === undefined) throw new OfficeParseInvalid(`the archive has no size metadata for ${name}`);
+    let inflated: Buffer;
     try {
-      inflated = await file.async('uint8array');
-    } catch {
+      const result = await inflateEntry(file, name, declared, actualDecompressed);
+      inflated = result.bytes;
+      actualDecompressed = result.totalBytes;
+    } catch (error) {
+      if (error instanceof OfficeParseInvalid) throw error;
       throw new OfficeParseInvalid(`entry ${name} could not be inflated`);
     }
-    const declared = declaredByName.get(name);
-    if (declared !== undefined && inflated.byteLength !== declared) {
-      // The central directory is attacker controlled; a forged declared size
-      // must fail closed before any budget arithmetic trusts it.
-      throw new OfficeParseInvalid(`entry ${name} declared size does not match its inflated content`);
-    }
-    actualDecompressed += inflated.byteLength;
-    if (actualDecompressed > OFFICE_ZIP_MAX_DECOMPRESSED_BYTES) {
-      throw new OfficeParseInvalid('the archive exceeds the real decompressed size budget');
-    }
-    if (!isUtf8(Buffer.from(inflated))) {
+    if (!isUtf8(inflated)) {
       throw new OfficeParseInvalid(`entry ${name} is not valid UTF-8`);
     }
-    return Buffer.from(inflated).toString('utf8');
+    return inflated.toString('utf8');
   };
   return { entries, readEntryText };
 }
@@ -446,6 +522,20 @@ function htmlElementPath(parentPath: string, element: HtmlLikeElement, index: nu
   return `${parentPath}/${element.tagName.toLowerCase()}[${index}]`;
 }
 
+function visibleHtmlText(element: HtmlLikeElement): string {
+  let text = '';
+  for (const node of Array.from(element.childNodes)) {
+    if (node.nodeType === 3) {
+      text += node.textContent ?? '';
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const child = node as unknown as HtmlLikeElement;
+    if (!HTML_SKIP_TAGS.has(child.tagName)) text += visibleHtmlText(child);
+  }
+  return text;
+}
+
 function walkHtml(element: HtmlLikeElement, path: string, blocks: OfficeTextBlock[]): void {
   let inlineBuffer = '';
   const flushInline = (): void => {
@@ -463,7 +553,7 @@ function walkHtml(element: HtmlLikeElement, path: string, blocks: OfficeTextBloc
     const child = node as unknown as HtmlLikeElement;
     if (HTML_SKIP_TAGS.has(child.tagName)) continue;
     if (!HTML_BLOCK_TAGS.has(child.tagName)) {
-      inlineBuffer += child.textContent ?? '';
+      inlineBuffer += visibleHtmlText(child);
       continue;
     }
     flushInline();
@@ -473,7 +563,7 @@ function walkHtml(element: HtmlLikeElement, path: string, blocks: OfficeTextBloc
     if (hasBlockDescendant(child)) {
       walkHtml(child, childPath, blocks);
     } else {
-      const text = normalizeBlockText(child.textContent ?? '');
+      const text = normalizeBlockText(visibleHtmlText(child));
       if (text.length > 0) blocks.push({ text, locator: { format: 'html', elementPath: childPath } });
     }
   }
@@ -512,6 +602,67 @@ interface PdfTextItem {
   readonly transform?: readonly number[];
 }
 
+export interface OfficePdfLoadingTask {
+  readonly promise: Promise<{
+    readonly numPages: number;
+    getPage(pageNumber: number): Promise<{
+      getTextContent(): Promise<{ readonly items: readonly PdfTextItem[] }>;
+    }>;
+  }>;
+  destroy(): Promise<void>;
+}
+
+export async function extractPdfLoadingTask(loadingTask: OfficePdfLoadingTask): Promise<OfficeParseBlocks> {
+  let primaryFailure: unknown;
+  let failed = false;
+  try {
+    let document_: Awaited<OfficePdfLoadingTask['promise']>;
+    try {
+      document_ = await loadingTask.promise;
+    } catch {
+      throw new OfficeParseInvalid('the file is not a readable PDF document');
+    }
+    const blocks: OfficeTextBlock[] = [];
+    let textItemCount = 0;
+    for (let pageNumber = 1; pageNumber <= document_.numPages; pageNumber += 1) {
+      const page = await document_.getPage(pageNumber);
+      const content = await page.getTextContent();
+      let line = '';
+      let currentY: number | null = null;
+      const flush = (): void => {
+        const text = normalizeBlockText(line);
+        line = '';
+        if (text.length > 0) blocks.push({ text, locator: { format: 'pdf', page: pageNumber } });
+      };
+      for (const item of content.items) {
+        if (typeof item.str !== 'string') continue;
+        if (item.str.trim().length > 0) textItemCount += 1;
+        const y = item.transform?.[5] ?? null;
+        if (currentY !== null && y !== null && Math.abs(y - currentY) > 2) flush();
+        line += item.str;
+        if (y !== null) currentY = y;
+        if (item.hasEOL === true) flush();
+      }
+      flush();
+    }
+    if (textItemCount === 0) throw new OfficeParseNoTextLayer();
+    return { blocks, warnings: [] };
+  } catch (error) {
+    failed = true;
+    primaryFailure = error;
+    throw error;
+  } finally {
+    try {
+      await loadingTask.destroy();
+    } catch (cleanupFailure) {
+      if (failed) {
+        throw new AggregateError([primaryFailure, cleanupFailure], 'PDF extraction and loading task cleanup both failed');
+      }
+      throw cleanupFailure;
+    }
+  }
+}
+
 async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
   // pdfjs probes DOMMatrix at module initialization for rendering. Sapilume
   // only extracts text and never renders; providing the inert constructor
@@ -529,7 +680,6 @@ async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
     // or worker capability is granted to this parser process.
     workerGlobals.pdfjsWorker ??= { WorkerMessageHandler: pdfWorker.WorkerMessageHandler };
   }
-  let document_: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     // Text extraction must not widen the worker's file capability to host
@@ -540,37 +690,7 @@ async function parsePdf(bytes: Buffer): Promise<OfficeParseBlocks> {
     disableFontFace: true,
     verbosity: 0,
   });
-  try {
-    document_ = await loadingTask.promise;
-  } catch {
-    throw new OfficeParseInvalid('the file is not a readable PDF document');
-  }
-  const blocks: OfficeTextBlock[] = [];
-  let textItemCount = 0;
-  for (let pageNumber = 1; pageNumber <= document_.numPages; pageNumber += 1) {
-    const page = await document_.getPage(pageNumber);
-    const content = await page.getTextContent();
-    let line = '';
-    let currentY: number | null = null;
-    const flush = (): void => {
-      const text = normalizeBlockText(line);
-      line = '';
-      if (text.length > 0) blocks.push({ text, locator: { format: 'pdf', page: pageNumber } });
-    };
-    for (const item of content.items as readonly PdfTextItem[]) {
-      if (typeof item.str !== 'string') continue;
-      if (item.str.trim().length > 0) textItemCount += 1;
-      const y = item.transform?.[5] ?? null;
-      if (currentY !== null && y !== null && Math.abs(y - currentY) > 2) flush();
-      line += item.str;
-      if (y !== null) currentY = y;
-      if (item.hasEOL === true) flush();
-    }
-    flush();
-  }
-  void loadingTask.destroy();
-  if (textItemCount === 0) throw new OfficeParseNoTextLayer();
-  return { blocks, warnings: [] };
+  return extractPdfLoadingTask(loadingTask as unknown as OfficePdfLoadingTask);
 }
 
 /** Parses the staged bytes into canonical text blocks with native locators. */

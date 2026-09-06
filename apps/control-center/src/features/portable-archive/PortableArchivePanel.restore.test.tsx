@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 
+import type { PortableRestorePreview } from '@sapilume/core/control-center/portable-restore-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PortableRestorePreview } from '@sapilume/core/control-center/portable-restore-contract';
 import { ApiCommandError } from '../../api/transport';
 import { PortableRestoreForm } from './PortableRestoreForm';
 
@@ -25,7 +25,7 @@ const preview: PortableRestorePreview = {
   source: { platform: 'win32', arch: 'arm64' },
   compatibility: {
     status: 'SUPPORTED',
-    targetDatabaseSchemaVersion: 31,
+    targetDatabaseSchemaVersion: 32,
     connectorVersion: 14,
     ownerSegmentVersion: 1,
   },

@@ -7,9 +7,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { lifecycleTestMaterializer as materializer } from '../test-support/lifecycle-install-materializer-fixture.js';
-import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { CompletingLifecycleService, SecondaryLifecycleEffectOwner, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { resolveInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
@@ -19,14 +23,21 @@ import { InstallationLifecycleInstallRollback } from './installation-lifecycle-i
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
-import { type LifecycleExternalEffect, type LifecycleExternalEffectNativeOwner, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
+import { type LifecycleExternalEffect, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { defaultMigrationsDir } from './paths.js';
 import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'installation lifecycle coordinator fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value)).digest('hex');
@@ -52,41 +63,61 @@ class FailingLifecycleEffectOwner extends TestLifecycleEffectOwner {
   }
 }
 
-class CrashMatrixLifecycleEffectOwner extends FailingLifecycleEffectOwner {
-  private queries = 0;
-  override query(objectRef: string): Promise<LifecycleExternalEffect | null> {
-    this.queries += 1;
-    if (this.queries === 3) return Promise.resolve(null);
-    return super.query(objectRef);
+class ArmedInstallEffectOwner extends TestLifecycleEffectOwner {
+  private failNextApply = false;
+
+  armFailure(): void {
+    this.failNextApply = true;
+  }
+
+  override apply(expected: LifecycleExternalEffect): Promise<void> {
+    if (this.failNextApply) {
+      this.failNextApply = false;
+      return Promise.reject(new Error('simulated reinstall effect crash'));
+    }
+    return super.apply(expected);
   }
 }
 
-class SecondaryLifecycleEffectOwner implements LifecycleExternalEffectNativeOwner {
-  readonly kind = 'claude-code-hooks' as const;
-  private current: LifecycleExternalEffect | null = null;
+class ArmedInstallCredentialStore extends InMemorySecureCredentialStore {
+  private failCreateAt: number | null = null;
+  private armedCreateIndex = 0;
 
-  constructor(private readonly objectRef = '/managed/claude/settings.json') {}
-
-  plan(): Promise<LifecycleExternalEffect> {
-    return Promise.resolve({
-      kind: this.kind,
-      objectRef: this.objectRef,
-      definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
-    });
+  armFailure(index: number): void {
+    this.failCreateAt = index;
+    this.armedCreateIndex = 0;
   }
 
-  apply(expected: LifecycleExternalEffect): Promise<void> {
-    this.current = expected;
-    return Promise.resolve();
+  override create(service: string, account: string, secret: string): Promise<void> {
+    if (this.failCreateAt !== null) {
+      const index = this.armedCreateIndex;
+      this.armedCreateIndex += 1;
+      if (index === this.failCreateAt) {
+        this.failCreateAt = null;
+        return Promise.reject(new Error(`simulated reinstall credential ${index} crash`));
+      }
+    }
+    return super.create(service, account, secret);
+  }
+}
+
+class RetirementDriftLifecycleEffectOwner extends FailingLifecycleEffectOwner {
+  private driftInjected = false;
+
+  constructor(
+    objectRef: string,
+    private readonly lifecycleStorePath: string,
+  ) {
+    super(objectRef);
   }
 
-  query(objectRef: string): Promise<LifecycleExternalEffect | null> {
-    return Promise.resolve(this.current?.objectRef === objectRef ? this.current : null);
-  }
-
-  remove(): Promise<void> {
-    this.current = null;
-    return Promise.resolve();
+  override query(objectRef: string): Promise<LifecycleExternalEffect | null> {
+    const phase = new InstallationLifecycleStore(this.lifecycleStorePath).read()?.coordinatorPayload.currentOperation?.phasePayload.phase;
+    if (!this.driftInjected && phase === 'LEGACY_RETIRING') {
+      this.driftInjected = true;
+      return Promise.resolve(null);
+    }
+    return super.query(objectRef);
   }
 }
 
@@ -331,9 +362,12 @@ describe('installation lifecycle coordinator', () => {
     expect(statSync(join(root, 'logs')).mode & 0o7777).toBe(expectedMode(0o755));
     expect(statSync(databasePath).mode & 0o7777).toBe(expectedMode(0o644));
     const recoveredDatabase = openDatabase(databasePath, 5_000);
-    expect(recoveredDatabase.pragmaValue<string>('journal_mode')).toBe('wal');
-    expect(recoveredDatabase.pragmaValue<string>('quick_check')).toBe('ok');
-    recoveredDatabase.close();
+    try {
+      expect(recoveredDatabase.pragmaValue<string>('journal_mode')).toBe('wal');
+      expect(recoveredDatabase.pragmaValue<string>('quick_check')).toBe('ok');
+    } finally {
+      recoveredDatabase.close();
+    }
   });
 
   it('restores the exact legacy owners after an unacknowledged baseline target hard crash', async () => {
@@ -435,6 +469,46 @@ describe('installation lifecycle coordinator', () => {
     const pair = interrupted.launcherControl.installationState.activePair;
     const credentialRefs = interrupted.coordinatorPayload.credentialRefs;
     expect(interrupted.launcherControl.operationalHealth).toBe('REPAIR_REQUIRED');
+
+    const executableInventory = developmentExecutableContract({
+      platform: pair.platform,
+      arch: pair.arch,
+      files: walkArtifactFilesV1({
+        root: pair.executableRoot,
+        invalid: (detail) => new Error(detail),
+        executablePaths: developmentExecutablePaths(),
+      }),
+    });
+    const firstExecutable = (executableInventory.inventory['files'] as Array<{ path: string }>)[0]!;
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      expect(() =>
+        runArtifactDeletionWithProgress({
+          store,
+          current: interrupted,
+          baton,
+          kind: 'INSTALL',
+          objectRef: pair.executableRoot,
+          inventoryBytes: executableInventory.inventoryBytes,
+          remove: (progress) => {
+            rmSync(join(pair.executableRoot, ...firstExecutable.path.split('/')));
+            progress.checkpoint(1);
+            throw new Error('simulated executable deletion crash');
+          },
+        }),
+      ).toThrow('simulated executable deletion crash');
+    } finally {
+      baton.release();
+    }
+    const deletionInterrupted = store.read()!;
+    expect(deletionInterrupted.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
+    if (deletionInterrupted.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('install operation disappeared');
+    expect(deletionInterrupted.coordinatorPayload.currentOperation.phasePayload.artifactDeletionProgress?.items).toContainEqual({
+      objectRef: pair.executableRoot,
+      inventorySha256: createHash('sha256').update(executableInventory.inventoryBytes).digest('hex'),
+      nextOrdinal: 1,
+    });
 
     await new InstallationLifecycleInstallRollback(layout, {
       launcher: service,
@@ -566,7 +640,7 @@ describe('installation lifecycle coordinator', () => {
     );
     const credentials = new InMemorySecureCredentialStore();
     await Promise.all(refs.map((ref) => credentials.create(ref.service, ref.account, 'b'.repeat(32))));
-    const managedEffect = new CrashMatrixLifecycleEffectOwner('/managed/codex/plugin');
+    const managedEffect = new RetirementDriftLifecycleEffectOwner('/managed/codex/plugin', layout.lifecycleStorePath);
     const secondaryManagedEffect = new SecondaryLifecycleEffectOwner();
     const coordinator = new InstallationLifecycleCoordinator(layout, {
       launcher: service,
@@ -613,33 +687,71 @@ describe('installation lifecycle coordinator', () => {
     expect(readFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), 'utf8')).toBe('{}\n');
   });
 
-  it('durably binds the one artifact before the first external effect mutation', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-effect-crash-'));
+  it.each([
+    ['retained', 'effect', null],
+    ['retained', 'credential-0', 0],
+    ['retained', 'credential-1', 1],
+    ['fresh', 'effect', null],
+    ['fresh', 'credential-0', 0],
+    ['fresh', 'credential-1', 1],
+  ] as const)('resumes a %s reinstall from QUARANTINE_READY after the %s prefix', async (mode, failureStage, credentialIndex) => {
+    const root = mkdtempSync(join(tmpdir(), `sapilume-${mode}-reinstall-quarantine-`));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
     const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
-    const coordinator = new InstallationLifecycleCoordinator(layout, {
+    const credentials = new ArmedInstallCredentialStore();
+    const effect = new ArmedInstallEffectOwner();
+    const dependencies = {
       launcher: service,
-      credentials: new InMemorySecureCredentialStore(),
+      credentials,
       materializer: materializer(layout),
-      externalEffects: new LifecycleExternalEffectRegistry([new FailingLifecycleEffectOwner()]),
+      externalEffects: new LifecycleExternalEffectRegistry([effect]),
       controlCenterPort: 43119,
       terminalTimeoutMs: 1_000,
       terminalPollIntervalMs: 1,
+    };
+    const coordinator = new InstallationLifecycleCoordinator(layout, dependencies);
+    await coordinator.install();
+    await coordinator.uninstallRetainingData();
+    if (mode === 'fresh') {
+      const deletion = coordinator.planDeleteData();
+      coordinator.deleteData(deletion.authorizationDigest);
+    }
+    const source = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(source.launcherControl.installationState.mode).toBe(mode === 'fresh' ? 'UNINSTALLED_DATA_DELETED' : 'UNINSTALLED_DATA_RETAINED');
+    const sourceState = source.launcherControl.installationState;
+
+    if (failureStage === 'effect') effect.armFailure();
+    else credentials.armFailure(credentialIndex!);
+    const reinstall = mode === 'fresh' ? coordinator.reinstallFresh() : coordinator.reinstallRetained();
+    await expect(reinstall).rejects.toThrow(
+      failureStage === 'effect' ? 'simulated reinstall effect crash' : `simulated reinstall credential ${credentialIndex} crash`,
+    );
+
+    const interrupted = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
+    expect(interrupted.launcherControl.installationState).toEqual(sourceState);
+    expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
+    if (interrupted.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('interrupted reinstall operation absent');
+    expect(interrupted.coordinatorPayload.currentOperation.phasePayload.phase).toBe('QUARANTINE_READY');
+    const targetPairRef = interrupted.coordinatorPayload.currentOperation.phasePayload.targetPairRef;
+    expect(targetPairRef).not.toBeNull();
+    expect(interrupted.coordinatorPayload.currentOperation.phasePayload.sourceStateRef).toEqual({
+      storeRevision: source.launcherControl.storeRevision,
+      stateSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
     });
-    await expect(coordinator.install()).rejects.toThrow(/simulated native effect crash/u);
-    const stored = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
-    expect(stored.coordinatorPayload.currentOperation?.kind).toBe('INSTALL');
-    if (stored.coordinatorPayload.currentOperation?.kind !== 'INSTALL') throw new Error('test operation absent');
-    expect(stored.coordinatorPayload.currentOperation.phasePayload.phase).toBe('QUARANTINE_READY');
-    expect(stored.coordinatorPayload.currentOperation.phasePayload.operationArtifact).not.toBeNull();
-    expect(stored.coordinatorPayload.externalEffects).toEqual([]);
-    expect(service.readInstalledDefinition()).toBeNull();
-    await coordinator.resumeInterruptedInstall();
+
+    await new InstallationLifecycleCoordinator(layout, dependencies).resumeInterruptedInstall();
+
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
-    expect(recovered.coordinatorPayload.externalEffects.map(({ kind }) => kind)).toEqual(['codex-plugin']);
-    expect(recovered.launcherControl.applicationBarrier.mode).toBe('OPEN');
+    expect(recovered.launcherControl.installationState.mode).toBe('ACTIVE');
+    if (recovered.launcherControl.installationState.mode !== 'ACTIVE' || targetPairRef === null) throw new Error('reinstall target pair absent');
+    expect(recovered.launcherControl.installationState.activePair.pairId).toBe(targetPairRef.pairId);
+    expect(recovered.coordinatorPayload.credentialRefs).toHaveLength(2);
+    for (const ref of recovered.coordinatorPayload.credentialRefs) {
+      await expect(credentials.inspect(ref.service, ref.account)).resolves.toMatchObject({ presence: 'PRESENT', accessPolicy: 'CURRENT' });
+    }
+    await expect(effect.query('/isolated/codex/plugin')).resolves.not.toBeNull();
   });
 
   it('reinstalls an exact service definition when registration vanished after bootstrap failed', async () => {
@@ -812,6 +924,79 @@ describe('installation lifecycle coordinator', () => {
     expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
   });
 
+  it('finalizes retained uninstall without rereading a partially cleaned operation artifact', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-uninstall-finalizing-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new CrashAfterServiceRemoval(root, layout.lifecycleStorePath);
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service,
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: materializer(layout),
+      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
+    });
+    await coordinator.install();
+    await expect(coordinator.uninstallRetainingData()).rejects.toThrow('simulated crash after service removal');
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const interrupted = store.read()!;
+    if (interrupted.launcherControl.installationState.mode !== 'ACTIVE') throw new Error('test active pair absent');
+    if (interrupted.coordinatorPayload.currentOperation?.kind !== 'UNINSTALL') throw new Error('test uninstall operation absent');
+    if (interrupted.coordinatorPayload.currentOperation.phasePayload.operationArtifact === null) throw new Error('test uninstall artifact absent');
+    const pair = interrupted.launcherControl.installationState.activePair;
+    const artifact = interrupted.coordinatorPayload.currentOperation.phasePayload.operationArtifact;
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      store.compareAndSwap(interrupted.launcherControl.storeRevision, baton, (value) => {
+        const operation = value.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'UNINSTALL') throw new Error('test uninstall operation changed');
+        return {
+          ...value,
+          launcherControl: {
+            ...value.launcherControl,
+            storeRevision: value.launcherControl.storeRevision + 1,
+            activePairRevision: value.launcherControl.activePairRevision + 1,
+            installationState: {
+              mode: 'UNINSTALLED_DATA_RETAINED' as const,
+              activePair: null,
+              retainedDataGeneration: {
+                dataGenerationId: pair.dataGenerationId,
+                activePairBindingId: pair.activePairBindingId,
+                dataDir: pair.dataDir,
+                dataDirIdentity: pair.dataDirIdentity,
+                lastBuildIdentity: pair.buildIdentity,
+                provenance: pair.provenance,
+                platform: pair.platform,
+                arch: pair.arch,
+                schemaFamily: pair.schemaFamily,
+                schemaVersion: pair.schemaVersion,
+                restoreEpoch: pair.restoreEpoch,
+              },
+            },
+            launcherView: null,
+          },
+          coordinatorPayload: {
+            ...value.coordinatorPayload,
+            serviceRef: null,
+            currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, phase: 'FINALIZING' as const } },
+          },
+        };
+      });
+    } finally {
+      baton.release();
+    }
+    rmSync(pair.executableRoot, { recursive: true });
+    rmSync(join(artifact.root, 'deletion-plan.scj1'));
+
+    await coordinator.uninstallRetainingData();
+    const recovered = store.read()!;
+    expect(recovered.coordinatorPayload.currentOperation).toBeNull();
+    expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_RETAINED');
+    expect(existsSync(artifact.root)).toBe(false);
+  });
+
   it('runs fresh install through one artifact, target attestation and terminal CAS', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-coordinator-'));
     roots.push(root);
@@ -972,6 +1157,71 @@ describe('installation lifecycle coordinator', () => {
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_DELETED');
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();
+  });
+
+  it('persists the authorized remaining suffix and resumes delete-data after one unlink', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-progress-'));
+    roots.push(root);
+    const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+    const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+    const coordinator = new InstallationLifecycleCoordinator(layout, {
+      launcher: service,
+      credentials: new InMemorySecureCredentialStore(),
+      materializer: materializer(layout),
+      externalEffects: new LifecycleExternalEffectRegistry([new TestLifecycleEffectOwner()]),
+      controlCenterPort: 43119,
+      terminalTimeoutMs: 1_000,
+      terminalPollIntervalMs: 1,
+    });
+    await coordinator.install();
+    await coordinator.uninstallRetainingData();
+    const engine = new InstallationLifecycleDeleteData(layout, service);
+    const plan = engine.plan();
+    engine.authorize(plan.authorizationDigest);
+
+    const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+    const authorized = store.read()!;
+    const inventory = Buffer.from(
+      canonicalJsonScj1({ schema: 'DATA_GENERATION_DELETE_INVENTORY_V1', files: plan.files }, (detail) => new Error(detail)),
+      'utf8',
+    );
+    const first = plan.files[0]!;
+    const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    try {
+      expect(() =>
+        runArtifactDeletionWithProgress({
+          store,
+          current: authorized,
+          baton,
+          kind: 'UNINSTALL',
+          objectRef: plan.dataDir,
+          inventoryBytes: inventory,
+          remove: (progress) => {
+            rmSync(join(plan.dataDir, ...first.path.split('/')));
+            progress.checkpoint(1);
+            throw new Error('simulated process exit after checkpoint');
+          },
+        }),
+      ).toThrow('simulated process exit after checkpoint');
+    } finally {
+      baton.release();
+    }
+    const interrupted = store.read()!;
+    expect(interrupted.coordinatorPayload.currentOperation?.kind).toBe('UNINSTALL');
+    if (interrupted.coordinatorPayload.currentOperation?.kind !== 'UNINSTALL') throw new Error('delete operation disappeared');
+    expect(interrupted.coordinatorPayload.currentOperation.phasePayload.artifactDeletionProgress?.items).toEqual([
+      {
+        objectRef: plan.dataDir,
+        inventorySha256: createHash('sha256').update(inventory).digest('hex'),
+        nextOrdinal: 1,
+      },
+    ]);
+
+    engine.resumeAuthorized(plan.authorizationDigest);
+    const recovered = store.read()!;
+    expect(recovered.launcherControl.installationState.mode).toBe('UNINSTALLED_DATA_DELETED');
+    expect(recovered.coordinatorPayload.currentOperation).toBeNull();
+    expect(existsSync(plan.dataDir)).toBe(false);
   });
 
   it('rolls a fresh reinstall hard crash back to the exact deleted-data state', async () => {

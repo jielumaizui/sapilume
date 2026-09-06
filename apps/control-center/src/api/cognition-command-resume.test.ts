@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { forgetCognitionCommand, rememberCognitionCommand, resumableCognitionCommand, type ResumableCognitionCommand } from './cognition-command-resume';
+import { cognitionCommandResume, forgetCognitionCommand, type ResumableCognitionCommand, rememberCognitionCommand } from './cognition-command-resume';
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -20,6 +20,7 @@ const command = (overrides: Partial<ResumableCognitionCommand> = {}): ResumableC
   cognitionId: 'cognition-1',
   expectedRevisionId: 'revision-1',
   idempotencyKey: 'idempotency-1',
+  sessionId: 'session-1',
   ...overrides,
 });
 
@@ -30,11 +31,19 @@ describe('durable Cognition command pointer', () => {
     vi.stubGlobal('window', { localStorage: new MemoryStorage() });
     rememberCognitionCommand(command());
 
-    expect(resumableCognitionCommand('cognition-1')).toEqual(command());
+    expect(cognitionCommandResume('cognition-1', 'session-1')).toEqual({ kind: 'RESUME', command: command() });
     forgetCognitionCommand('cognition-1', 'different-request');
-    expect(resumableCognitionCommand('cognition-1')).toEqual(command());
+    expect(cognitionCommandResume('cognition-1', 'session-1')).toEqual({ kind: 'RESUME', command: command() });
     forgetCognitionCommand('cognition-1', 'idempotency-1');
-    expect(resumableCognitionCommand('cognition-1')).toBeNull();
+    expect(cognitionCommandResume('cognition-1', 'session-1')).toBeNull();
+  });
+
+  it('requires explicit reconfirmation after the browser session generation changes', () => {
+    vi.stubGlobal('window', { localStorage: new MemoryStorage() });
+    rememberCognitionCommand(command());
+
+    expect(cognitionCommandResume('cognition-1', 'restored-session')).toEqual({ kind: 'RECONFIRM', command: command() });
+    expect(cognitionCommandResume('cognition-1', 'session-1')).toEqual({ kind: 'RESUME', command: command() });
   });
 
   it('fails closed on malformed or cross-cognition storage records', () => {
@@ -44,11 +53,19 @@ describe('durable Cognition command pointer', () => {
       JSON.stringify({
         'cognition-1': command({ cognitionId: 'cognition-2' }),
         'cognition-2': { ...command({ cognitionId: 'cognition-2' }), action: 'RETRY' },
+        'cognition-3': {
+          action: 'CORRECT',
+          commandText: 'legacy unbound command',
+          cognitionId: 'cognition-3',
+          expectedRevisionId: 'revision-3',
+          idempotencyKey: 'idempotency-3',
+        },
       }),
     );
     vi.stubGlobal('window', { localStorage: storage });
 
-    expect(resumableCognitionCommand('cognition-1')).toBeNull();
-    expect(resumableCognitionCommand('cognition-2')).toBeNull();
+    expect(cognitionCommandResume('cognition-1', 'session-1')).toBeNull();
+    expect(cognitionCommandResume('cognition-2', 'session-1')).toBeNull();
+    expect(cognitionCommandResume('cognition-3', 'session-1')).toBeNull();
   });
 });

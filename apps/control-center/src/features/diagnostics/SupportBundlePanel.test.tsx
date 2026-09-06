@@ -27,6 +27,7 @@ describe('SupportBundlePanel', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    vi.useRealTimers();
   });
 
   it('requires a visible preview before it can create the local file', async () => {
@@ -64,5 +65,94 @@ describe('SupportBundlePanel', () => {
     expect(createSupportBundle).toHaveBeenCalledTimes(1);
     expect(createSupportBundle).toHaveBeenCalledWith('a'.repeat(43), '/tmp/support.json');
     expect(container.textContent).toContain('/managed/support.json');
+    expect(input.disabled).toBe(false);
+    expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Preview support bundle')).toBe(true);
+  });
+
+  it('lets the user discard a preview and edit the destination without consuming it', async () => {
+    previewSupportBundle.mockResolvedValue({
+      schema: 'SUPPORT_BUNDLE_PREVIEW_V1',
+      previewId: 'b'.repeat(43),
+      expiresAtMs: Date.now() + 60_000,
+      categories: ['BUILD'],
+      counts: { checks: 1, findings: 0, events: 0 },
+      estimatedBytes: 100,
+      maximumBytes: 4 * 1024 * 1024,
+    });
+    await act(async () => root.render(<SupportBundlePanel locale="en" />));
+    const input = container.querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '/tmp/first.json');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      (container.querySelector('button') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    const change = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Change destination / preview again')!;
+    await act(async () => change.click());
+
+    expect(input.disabled).toBe(false);
+    expect(createSupportBundle).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('1 checks');
+  });
+
+  it('expires the visible preview locally and exposes a new preview action', async () => {
+    vi.useFakeTimers();
+    previewSupportBundle.mockResolvedValue({
+      schema: 'SUPPORT_BUNDLE_PREVIEW_V1',
+      previewId: 'c'.repeat(43),
+      expiresAtMs: Date.now() + 1_000,
+      categories: ['BUILD'],
+      counts: { checks: 1, findings: 0, events: 0 },
+      estimatedBytes: 100,
+      maximumBytes: 4 * 1024 * 1024,
+    });
+    await act(async () => root.render(<SupportBundlePanel locale="en" />));
+    const input = container.querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '/tmp/expiring.json');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      (container.querySelector('button') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(input.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(1_000));
+    expect(input.disabled).toBe(false);
+    expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Preview support bundle')).toBe(true);
+  });
+
+  it('clears a submitted token after an unknown failure and never retries it automatically', async () => {
+    previewSupportBundle.mockResolvedValue({
+      schema: 'SUPPORT_BUNDLE_PREVIEW_V1',
+      previewId: 'd'.repeat(43),
+      expiresAtMs: Date.now() + 60_000,
+      categories: ['BUILD'],
+      counts: { checks: 1, findings: 0, events: 0 },
+      estimatedBytes: 100,
+      maximumBytes: 4 * 1024 * 1024,
+    });
+    createSupportBundle.mockRejectedValue(new Error('unknown transport outcome'));
+    await act(async () => root.render(<SupportBundlePanel locale="en" />));
+    const input = container.querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '/tmp/unknown.json');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      (container.querySelector('button') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      (container.querySelector('button') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+
+    expect(createSupportBundle).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('No bundle was created');
+    expect(input.disabled).toBe(false);
+    expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Preview support bundle')).toBe(true);
   });
 });

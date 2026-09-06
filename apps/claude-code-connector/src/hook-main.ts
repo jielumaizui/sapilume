@@ -2,23 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  agentConnectorCapabilityFingerprint,
-  type AgentConnectorPreflightResponse,
-} from '@sapilume/contracts/agent-connector-contract';
-import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/claude-code-connector-extension-contract';
-import {
   AgentConnectorCoreClient,
   CoreClientError,
+  type CredentialReader,
   defaultConnectorDataDir,
   defaultCredentialReader,
   withDesktopCoreAvailability,
-  type CredentialReader,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
 import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
-import { ClaudeCodePayloadInvalid, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata, type DeferredClaudeCodeUserPrompt } from './claude-code-codec.js';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  type AgentConnectorPreflightResponse,
+  agentConnectorAcceptanceIsSuccessful,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
+import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/claude-code-connector-extension-contract';
+import { ClaudeCodePayloadInvalid, type DeferredClaudeCodeUserPrompt, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
 import { ClaudeCodeTranscriptTurnUnavailable, resolveClaudeCodeUserPromptTurn } from './claude-code-transcript-turn.js';
 
 export const CLAUDE_CODE_HOOK_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES;
@@ -243,7 +244,7 @@ export async function evaluateClaudeCodeUserPrompt(
         },
         secret,
       );
-      if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
         recordGapMarker(environment, event.kind, acceptance.outcome);
       }
     }

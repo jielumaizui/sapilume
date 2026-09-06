@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdtemp } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import type { CoreServiceDescriptor } from './core-service.js';
 import { WindowsCoreService } from './windows-core-service.js';
@@ -33,6 +32,21 @@ async function waitForRuntime(path: string): Promise<{ readonly pid: number; rea
 }
 
 describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration', () => {
+  it('metadata-inspects a temporary credential without returning its secret', () => {
+    const credentials = new WindowsCredentialManager();
+    const credentialService = `windows-ci-inspect-${randomUUID()}`;
+    const sentinel = `native-inspect-secret-${randomUUID()}`;
+    try {
+      credentials.create(credentialService, 'installation', sentinel);
+      const observation = credentials.inspect(credentialService, 'installation');
+      expect(observation).toBe(true);
+      expect(JSON.stringify(observation)).not.toContain(sentinel);
+    } finally {
+      credentials.delete(credentialService, 'installation');
+    }
+    expect(credentials.inspect(credentialService, 'installation')).toBe(false);
+  });
+
   it('round-trips a runner credential and installs, attributes, stops, and exactly removes one runner task', async () => {
     const temporaryDir = await mkdtemp(join(tmpdir(), 'sapilume-windows-core-'));
     const nonce = randomUUID();
@@ -63,6 +77,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
     );
     try {
       credentials.create(credentialService, 'installation', 'runner-secret-✓');
+      expect(credentials.inspect(credentialService, 'installation')).toBe(true);
       expect(credentials.read(credentialService, 'installation')).toBe('runner-secret-✓');
       expect(() => credentials.create(credentialService, 'installation', 'replacement')).toThrow('SECURE_CREDENTIAL_ALREADY_EXISTS');
       expect(() => credentials.create(credentialService, 'empty', '')).toThrow('WINDOWS_CREDENTIAL_INVALID');
@@ -98,6 +113,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       await service.uninstall(descriptor);
       expect(service.readInstalledDefinition()).toBeNull();
       credentials.delete(credentialService, 'installation');
+      expect(credentials.inspect(credentialService, 'installation')).toBe(false);
       expect(credentials.read(credentialService, 'installation')).toBeNull();
     } finally {
       await service.uninstall(descriptor).catch(() => undefined);

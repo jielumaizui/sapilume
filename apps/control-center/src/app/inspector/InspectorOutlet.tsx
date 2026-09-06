@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useInspector } from '../../inspector/InspectorProvider';
+import { inspectorDescriptorIdentity } from '../../inspector/inspector-model';
 
 const InspectorPanel = lazy(() => import('./InspectorPanel').then((module) => ({ default: module.InspectorPanel })));
 
@@ -9,7 +10,7 @@ export function InspectorOutlet() {
   if (descriptor === null) return null;
   return (
     <Suspense fallback={null}>
-      <InspectorPanel />
+      <InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />
     </Suspense>
   );
 }

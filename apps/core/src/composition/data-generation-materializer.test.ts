@@ -3,14 +3,25 @@ import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { materializeDataGeneration } from './data-generation-materializer.js';
 import { defaultMigrationsDir } from './paths.js';
 
 const roots: string[] = [];
+const databases: SqliteDatabase[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups('data generation materializer fixture cleanup failed', [
+    ...databases
+      .splice(0)
+      .reverse()
+      .map((database) => () => database.close()),
+    ...roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  ]);
 });
 
 describe('data generation materializer', () => {
@@ -29,17 +40,17 @@ describe('data generation materializer', () => {
       migrationsDir: defaultMigrationsDir,
       platform: 'darwin',
     });
-    expect(result.schemaVersion).toBe(31);
+    expect(result.schemaVersion).toBe(32);
     expect(readdirSync(result.dataDir)).toEqual(['data-generation-owner.scj1', 'sapilume.db']);
     // POSIX attests the exact 0o600; Windows synthesizes 0o666 for an owner-writable file.
     expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(process.platform === 'win32' ? 0o666 : 0o600);
     const database = openDatabase(join(result.dataDir, 'sapilume.db'), 5_000);
+    databases.push(database);
     expect(new SqliteInstallationRepository(database).get()).toMatchObject({
       installationId,
       dataGenerationId,
       activePairBindingId,
       controlCenterPort: 43119,
     });
-    database.close();
   });
 });

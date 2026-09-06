@@ -2,10 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { acquireInstallationLifecycleLock } from '../composition/installation-lifecycle-lock.js';
-import { nativeLockDurability } from '../composition/native-lock-durability.js';
 import { InstallationLifecycleStore } from '../composition/installation-lifecycle-store.js';
 import { attestStableCoreActivation } from '../composition/lifecycle-activation.js';
 import type { LifecycleExternalEffect, LifecycleExternalEffectNativeOwner } from '../composition/lifecycle-external-effects.js';
+import { nativeLockDurability } from '../composition/native-lock-durability.js';
 import { applyStableLauncherTransition } from '../composition/stable-launcher-store.js';
 
 export class CompletingLifecycleService implements CoreServiceController {
@@ -146,5 +146,34 @@ export class TestLifecycleEffectOwner implements LifecycleExternalEffectNativeOw
       objectRef: this.objectRef,
       definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
     });
+  }
+}
+
+export class SecondaryLifecycleEffectOwner implements LifecycleExternalEffectNativeOwner {
+  readonly kind = 'claude-code-hooks' as const;
+  private current: LifecycleExternalEffect | null = null;
+
+  constructor(private readonly objectRef = '/managed/claude/settings.json') {}
+
+  plan(): Promise<LifecycleExternalEffect> {
+    return Promise.resolve({
+      kind: this.kind,
+      objectRef: this.objectRef,
+      definitionDigest: `sha256:${createHash('sha256').update(this.objectRef).digest('hex')}`,
+    });
+  }
+
+  apply(expected: LifecycleExternalEffect): Promise<void> {
+    this.current = expected;
+    return Promise.resolve();
+  }
+
+  query(objectRef: string): Promise<LifecycleExternalEffect | null> {
+    return Promise.resolve(this.current?.objectRef === objectRef ? this.current : null);
+  }
+
+  remove(): Promise<void> {
+    this.current = null;
+    return Promise.resolve();
   }
 }

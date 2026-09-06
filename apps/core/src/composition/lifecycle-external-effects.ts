@@ -6,6 +6,26 @@ export interface LifecycleExternalEffectContext {
   readonly installationId: string;
 }
 
+export type LifecycleExternalEffectCleanupState = 'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT';
+
+export interface LifecycleExternalEffectApplyEntry {
+  readonly effect: LifecycleExternalEffect;
+  readonly disposition: 'REGISTER' | 'PRESERVE';
+}
+
+export class LifecycleExternalEffectApplyFailed extends Error {
+  readonly code = 'LIFECYCLE_EXTERNAL_EFFECT_APPLY_FAILED';
+
+  constructor(
+    readonly primaryError: unknown,
+    readonly createdEffects: readonly LifecycleExternalEffect[],
+    readonly cleanupFailures: readonly unknown[],
+  ) {
+    super(primaryError instanceof Error ? primaryError.message : String(primaryError), { cause: primaryError });
+    this.name = 'LifecycleExternalEffectApplyFailed';
+  }
+}
+
 export const LIFECYCLE_EXTERNAL_EFFECT_KINDS = Object.freeze([
   'codex-marketplace',
   'codex-plugin',
@@ -29,6 +49,8 @@ export interface LifecycleExternalEffectNativeOwner {
   plan(context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffect>;
   apply(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
   query(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffect | null>;
+  /** Distinguishes owned partial residue from absence for exact cleanup. */
+  queryCleanupState?(objectRef: string, context: LifecycleExternalEffectContext): Promise<LifecycleExternalEffectCleanupState>;
   remove(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
   /** Removes one journaled retired effect by its exact native identity without requiring current-version bytes. */
   removeRetired?(expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void>;
@@ -83,33 +105,150 @@ export class LifecycleExternalEffectRegistry {
     return Object.freeze(result);
   }
 
-  async apply(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
-    if (planned.length !== this.owners.length) throw invalid('planned effect denominator differs from the registry');
-    for (let index = 0; index < this.owners.length; index += 1) {
-      const owner = this.owners[index]!;
-      const expected = planned[index]!;
-      validate(expected, owner.kind);
-      await owner.apply(expected, context);
-      const observed = await owner.query(expected.objectRef, context);
-      if (observed === null || !same(observed, expected)) throw invalid(`${owner.kind} did not attest after apply`);
+  private ownersFor(
+    effects: readonly LifecycleExternalEffect[],
+    requireCompleteDenominator: boolean,
+  ): readonly { readonly owner: LifecycleExternalEffectNativeOwner; readonly effect: LifecycleExternalEffect }[] {
+    if (requireCompleteDenominator && effects.length !== this.owners.length) throw invalid('planned effect denominator differs from the registry');
+    if (requireCompleteDenominator && effects.some((effect, index) => effect.kind !== this.owners[index]?.kind)) {
+      throw invalid('planned effect order differs from the registry');
     }
-    return planned;
+    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
+    const seen = new Set<LifecycleExternalEffect['kind']>();
+    return effects.map((effect) => {
+      if (seen.has(effect.kind)) throw invalid('planned effect subset contains a duplicate kind');
+      seen.add(effect.kind);
+      const owner = owners.get(effect.kind);
+      if (owner === undefined) throw invalid(`missing native owner for ${effect.kind}`);
+      validate(effect, owner.kind);
+      return { owner, effect };
+    });
+  }
+
+  private async cleanupState(
+    owner: LifecycleExternalEffectNativeOwner,
+    effect: LifecycleExternalEffect,
+    context: LifecycleExternalEffectContext,
+  ): Promise<LifecycleExternalEffectCleanupState> {
+    if (owner.queryCleanupState !== undefined) {
+      const state = await owner.queryCleanupState(effect.objectRef, context);
+      if (state !== 'EXACT') return state;
+      const observed = await owner.query(effect.objectRef, context);
+      if (observed === null || !same(observed, effect)) throw invalid(`${effect.kind} changed before mutation`);
+      return 'EXACT';
+    }
+    const observed = await owner.query(effect.objectRef, context);
+    if (observed === null) return 'ABSENT';
+    if (!same(observed, effect)) throw invalid(`${effect.kind} changed before mutation`);
+    return 'EXACT';
+  }
+
+  private async prepare(
+    planned: readonly LifecycleExternalEffect[],
+    context: LifecycleExternalEffectContext,
+    requireCompleteDenominator: boolean,
+  ): Promise<readonly LifecycleExternalEffectApplyEntry[]> {
+    const result: LifecycleExternalEffectApplyEntry[] = [];
+    for (const { owner, effect } of this.ownersFor(planned, requireCompleteDenominator)) {
+      const state = await this.cleanupState(owner, effect, context);
+      result.push(Object.freeze({ effect: Object.freeze({ ...effect }), disposition: state === 'EXACT' ? 'PRESERVE' : 'REGISTER' }));
+    }
+    return Object.freeze(result);
+  }
+
+  /** Classifies the complete denominator without mutating any native profile. */
+  prepareApply(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffectApplyEntry[]> {
+    return this.prepare(planned, context, true);
+  }
+
+  prepareApplySubset(
+    planned: readonly LifecycleExternalEffect[],
+    context: LifecycleExternalEffectContext,
+  ): Promise<readonly LifecycleExternalEffectApplyEntry[]> {
+    return this.prepare(planned, context, false);
+  }
+
+  private async removeOne(owner: LifecycleExternalEffectNativeOwner, effect: LifecycleExternalEffect, context: LifecycleExternalEffectContext): Promise<void> {
+    const state = await this.cleanupState(owner, effect, context);
+    if (state !== 'ABSENT') await owner.remove(effect, context);
+    const afterState =
+      owner.queryCleanupState === undefined
+        ? (await owner.query(effect.objectRef, context)) === null
+          ? 'ABSENT'
+          : 'EXACT'
+        : await owner.queryCleanupState(effect.objectRef, context);
+    if (afterState !== 'ABSENT') throw invalid(`${effect.kind} remained after cleanup`);
+  }
+
+  private async removeAll(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly unknown[]> {
+    const failures: unknown[] = [];
+    const steps = this.ownersFor(expected, false);
+    for (const { owner, effect } of [...steps].reverse()) {
+      try {
+        await this.removeOne(owner, effect, context);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return Object.freeze(failures);
+  }
+
+  private async applyPrepared(
+    prepared: readonly LifecycleExternalEffectApplyEntry[],
+    context: LifecycleExternalEffectContext,
+    requireCompleteDenominator: boolean,
+  ): Promise<readonly LifecycleExternalEffect[]> {
+    const steps = this.ownersFor(
+      prepared.map(({ effect }) => effect),
+      requireCompleteDenominator,
+    );
+    if (steps.length !== prepared.length) throw invalid('prepared effect denominator differs');
+    for (let index = 0; index < steps.length; index += 1) {
+      const entry = prepared[index]!;
+      if (entry.disposition !== 'REGISTER' && entry.disposition !== 'PRESERVE') throw invalid('prepared effect disposition is invalid');
+      const state = await this.cleanupState(steps[index]!.owner, entry.effect, context);
+      if (entry.disposition === 'PRESERVE' && state !== 'EXACT') throw invalid(`${entry.effect.kind} changed after apply preflight`);
+    }
+
+    const created: LifecycleExternalEffect[] = [];
+    for (let index = 0; index < steps.length; index += 1) {
+      const { owner, effect } = steps[index]!;
+      if (prepared[index]!.disposition === 'PRESERVE') continue;
+      let applyCompleted = false;
+      try {
+        await owner.apply(effect, context);
+        applyCompleted = true;
+        created.push(effect);
+        const observed = await owner.query(effect.objectRef, context);
+        if (observed === null || !same(observed, effect)) throw invalid(`${owner.kind} did not attest after apply`);
+      } catch (error) {
+        if (!applyCompleted) {
+          try {
+            if ((await this.cleanupState(owner, effect, context)) !== 'ABSENT') created.push(effect);
+          } catch {
+            created.push(effect);
+          }
+        }
+        const cleanupFailures = await this.removeAll(created, context);
+        throw new LifecycleExternalEffectApplyFailed(error, Object.freeze([...created]), cleanupFailures);
+      }
+    }
+    return Object.freeze(prepared.map(({ effect }) => effect));
+  }
+
+  async apply(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
+    return this.applyPrepared(await this.prepareApply(planned, context), context, true);
   }
 
   async applySubset(planned: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<readonly LifecycleExternalEffect[]> {
-    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
-    const seen = new Set<LifecycleExternalEffect['kind']>();
-    for (const expected of planned) {
-      if (seen.has(expected.kind)) throw invalid('planned effect subset contains a duplicate kind');
-      seen.add(expected.kind);
-      const owner = owners.get(expected.kind);
-      if (owner === undefined) throw invalid(`missing native owner for ${expected.kind}`);
-      validate(expected, owner.kind);
-      await owner.apply(expected, context);
-      const observed = await owner.query(expected.objectRef, context);
-      if (observed === null || !same(observed, expected)) throw invalid(`${owner.kind} did not attest after apply`);
-    }
-    return planned;
+    return this.applyPrepared(await this.prepareApplySubset(planned, context), context, false);
+  }
+
+  applyPreparedPlan(
+    prepared: readonly LifecycleExternalEffectApplyEntry[],
+    context: LifecycleExternalEffectContext,
+  ): Promise<readonly LifecycleExternalEffect[]> {
+    return this.applyPrepared(prepared, context, true);
   }
 
   async query(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<boolean> {
@@ -142,16 +281,8 @@ export class LifecycleExternalEffectRegistry {
   }
 
   async remove(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<void> {
-    const owners = new Map(this.owners.map((owner) => [owner.kind, owner]));
-    for (const effect of [...expected].reverse()) {
-      const owner = owners.get(effect.kind);
-      if (owner === undefined) throw invalid(`missing native owner for ${effect.kind}`);
-      validate(effect, owner.kind);
-      const before = await owner.query(effect.objectRef, context);
-      if (before !== null && !same(before, effect)) throw invalid(`${effect.kind} changed before cleanup`);
-      if (before !== null) await owner.remove(effect, context);
-      if ((await owner.query(effect.objectRef, context)) !== null) throw invalid(`${effect.kind} remained after cleanup`);
-    }
+    const failures = await this.removeAll(expected, context);
+    if (failures.length > 0) throw new AggregateError(failures, 'LIFECYCLE_EXTERNAL_EFFECT_CLEANUP_FAILED');
   }
 
   async removeRetired(expected: readonly LifecycleExternalEffect[], context: LifecycleExternalEffectContext): Promise<void> {

@@ -95,12 +95,20 @@ export class WindowsOpenClawPluginInstaller {
   }
 
   private async removeHooks(hooks: WindowsOpenClawPluginState['hooks']): Promise<void> {
-    if (hooks !== null) await this.requireSuccess(['config', 'unset', WINDOWS_OPENCLAW_HOOKS_PATH]);
+    if (hooks?.allowConversationAccess) {
+      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowConversationAccess`]);
+    }
+    if (hooks?.allowPromptInjection) {
+      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowPromptInjection`]);
+    }
   }
 
   async applyRegistration(): Promise<void> {
+    return this.applyRegistrationFrom(await this.state());
+  }
+
+  private async applyRegistrationFrom(before: WindowsOpenClawPluginState): Promise<void> {
     if (!this.files.queryPluginRoot()) throw new OpenClawPluginInstallFailed('exact plugin root is required before registration');
-    const before = await this.state();
     const beforeError = windowsOpenClawPluginStateError(before);
     if (beforeError !== null) {
       if (before.registered) {
@@ -116,13 +124,50 @@ export class WindowsOpenClawPluginInstaller {
   }
 
   async installOrRepair(): Promise<string> {
+    let removeCreatedRoot = false;
+    let removeCreatedIdentity = false;
+    let registrationBefore: WindowsOpenClawPluginState | null = null;
     try {
+      const identityPresent = this.queryInstallationIdentity();
+      const rootPresent = this.queryPluginRoot();
+      const before = await this.state();
+      if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
+      removeCreatedRoot = !rootPresent;
       this.applyPluginRoot();
-      await this.applyRegistration();
+      registrationBefore = before;
+      await this.applyRegistrationFrom(before);
+      removeCreatedIdentity = !identityPresent;
       this.applyInstallationIdentity();
       this.files.residue();
       return this.expectation.installationId;
     } catch (error) {
+      const rollbackFailures: unknown[] = [];
+      if (removeCreatedIdentity) {
+        try {
+          this.removeInstallationIdentity();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (registrationBefore !== null) {
+        try {
+          await this.rollbackRegistration(registrationBefore);
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (removeCreatedRoot) {
+        try {
+          this.removePluginRoot();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (rollbackFailures.length > 0) {
+        throw new OpenClawPluginInstallFailed(
+          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
+        );
+      }
       if (error instanceof OpenClawPluginInstallFailed) throw error;
       throw new OpenClawPluginInstallFailed(error instanceof Error ? error.message : String(error));
     }
@@ -130,6 +175,25 @@ export class WindowsOpenClawPluginInstaller {
 
   async queryRegistration(): Promise<boolean> {
     return windowsOpenClawPluginStateError(await this.state()) === null;
+  }
+
+  private async rollbackRegistration(before: WindowsOpenClawPluginState): Promise<void> {
+    const current = await this.state();
+    if (!before.hooks?.allowConversationAccess && current.hooks?.allowConversationAccess)
+      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowConversationAccess`]);
+    if (!before.hooks?.allowPromptInjection && current.hooks?.allowPromptInjection)
+      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowPromptInjection`]);
+    if (!before.registered && current.registered) await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
+    else if (before.registered && !before.enabled && current.enabled) await this.requireSuccess(['plugins', 'disable', OPENCLAW_PLUGIN_ID]);
+    const restored = await this.state();
+    if (
+      restored.registered !== before.registered ||
+      restored.exactRegistration !== before.exactRegistration ||
+      restored.enabled !== before.enabled ||
+      restored.hooks?.allowConversationAccess !== before.hooks?.allowConversationAccess ||
+      restored.hooks?.allowPromptInjection !== before.hooks?.allowPromptInjection
+    )
+      throw new OpenClawPluginInstallFailed('OpenClaw publication rollback did not restore its preflight state');
   }
 
   async removeRegistration(): Promise<void> {

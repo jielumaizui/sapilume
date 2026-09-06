@@ -1,15 +1,15 @@
 import { z } from 'zod';
-import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
+import { type CognitionModelCallOptions, CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
+import { EVIDENCE_ANSWER_MAX_SPANS, EvidenceAnswerRetrievalModeSchema } from '../../modules/context/evidence-answer-contract.js';
 import {
   EvidenceAnswerModelOutputSchema,
   type EvidenceAnswerModelPort,
   type EvidenceAnswerModelRequest,
   type EvidenceAnswerModelResult,
 } from '../../modules/context/evidence-answer-model-port.js';
-import { EVIDENCE_ANSWER_MAX_SPANS, EvidenceAnswerRetrievalModeSchema } from '../../modules/context/evidence-answer-contract.js';
 import { OPAQUE_MODEL_REQUEST_ALIAS_PATTERN } from '../../modules/context/opaque-model-request-alias.js';
 import type { ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
-import { assertOpenAiCompatibleTransportConfig, postOpenAiCompatibleJson, type ModelTransport } from './openai-compatible-transport.js';
+import { assertOpenAiCompatibleTransportConfig, type ModelTransport, postOpenAiCompatibleJson } from './openai-compatible-transport.js';
 
 const QUESTION_MAX_UTF8_BYTES = 16 * 1024;
 const QUOTE_MAX_UTF8_BYTES = 64 * 1024;
@@ -25,6 +25,16 @@ const EnvelopeSchema = z.object({
     )
     .length(1),
 });
+
+// OpenAI Structured Outputs requires an object at the schema root. Keep the
+// domain discriminated union canonical and project it through one strict wire
+// property only at this provider boundary.
+const EvidenceAnswerWireOutputSchema = z
+  .object({
+    result: EvidenceAnswerModelOutputSchema,
+  })
+  .strict();
+const EVIDENCE_ANSWER_WIRE_JSON_SCHEMA = z.toJSONSchema(EvidenceAnswerWireOutputSchema);
 
 export interface OpenAiCompatibleEvidenceAnswerAdapterConfig {
   readonly endpointUrl: string;
@@ -82,7 +92,7 @@ export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerMode
             json_schema: {
               name: 'sapilume_evidence_answer',
               strict: true,
-              schema: z.toJSONSchema(EvidenceAnswerModelOutputSchema),
+              schema: EVIDENCE_ANSWER_WIRE_JSON_SCHEMA,
             },
           },
         },
@@ -102,13 +112,14 @@ export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerMode
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'evidence answer content was not JSON');
     }
-    const output = EvidenceAnswerModelOutputSchema.safeParse(decoded);
-    if (!output.success) {
+    const wireOutput = EvidenceAnswerWireOutputSchema.safeParse(decoded);
+    if (!wireOutput.success) {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'invalid evidence answer output');
     }
-    this.validateCitations(output.data, request);
+    const output = wireOutput.data.result;
+    this.validateCitations(output, request);
     return {
-      output: output.data,
+      output,
       providerModel: envelope.data.model,
       providerFingerprint: envelope.data.system_fingerprint ?? null,
     };

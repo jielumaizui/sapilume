@@ -32,6 +32,15 @@ const APPLICABILITY_DIMENSIONS = [
   'audiences',
 ] as const satisfies readonly (keyof ApplicabilityProfile)[];
 
+export function applicabilityEquals(left: ApplicabilityProfile, right: ApplicabilityProfile): boolean {
+  return (
+    left.summary === right.summary &&
+    APPLICABILITY_DIMENSIONS.every(
+      (dimension) => left[dimension].length === right[dimension].length && left[dimension].every((value, index) => value === right[dimension][index]),
+    )
+  );
+}
+
 /** True only when every constraint is within the parent and at least one is stricter. */
 export function isStrictApplicabilityNarrowing(candidate: ApplicabilityProfile, parent: ApplicabilityProfile): boolean {
   let stricter = false;
@@ -61,6 +70,7 @@ export class CognitionRelationPolicy {
   verifiedCandidateHead(
     revisionId: string,
     type: CognitionType,
+    applicability: ApplicabilityProfile,
     temporalValidity: TemporalValidity,
   ): {
     readonly head: CognitionRevisionHeadRecord;
@@ -73,6 +83,7 @@ export class CognitionRelationPolicy {
       head.lifecycle !== 'ACTIVE' ||
       head.deleted ||
       head.type !== type ||
+      !applicabilityEquals(head.applicability, applicability) ||
       !temporalValidityEquals(head.temporalValidity, temporalValidity)
     ) {
       return null;
@@ -139,7 +150,12 @@ export class CognitionRelationPolicy {
     if (sameClaims.length > 0) {
       if (sameClaims.length !== claims.length) throw new CognitionStateCorrupt();
       const verifiedParents = sameClaims.map((claim) => {
-        const verified = this.verifiedCandidateHead(claim.revisionId, finalType, admitted.interpretation.temporalValidity);
+        const verified = this.verifiedCandidateHead(
+          claim.revisionId,
+          finalType,
+          admitted.interpretation.applicability,
+          admitted.interpretation.temporalValidity,
+        );
         if (verified === null) throw new CognitionStateCorrupt();
         return verified;
       });
@@ -159,7 +175,12 @@ export class CognitionRelationPolicy {
       type: finalType,
       limit: COGNITION_RELATION_CANDIDATE_LIMIT,
     })) {
-      const verified = this.verifiedCandidateHead(candidate.revisionId, finalType, admitted.interpretation.temporalValidity);
+      const verified = this.verifiedCandidateHead(
+        candidate.revisionId,
+        finalType,
+        admitted.interpretation.applicability,
+        admitted.interpretation.temporalValidity,
+      );
       if (verified === null || digestOfStatement(verified.head.statement) !== statementDigest) continue;
       const decision = this.planReinforcement(verified.head, verified.basisRefs, input, identity, existing);
       batch.byIdentity.set(identity, verified.head.cognitionId);

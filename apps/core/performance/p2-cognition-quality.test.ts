@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SqliteCognitionQualityStore } from '../src/adapters/sqlite/cognition-quality-store.js';
 import { CognitionOrganizationStore } from '../src/adapters/sqlite/cognition-organization-store.js';
+import { SqliteCognitionQualityStore } from '../src/adapters/sqlite/cognition-quality-store.js';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
@@ -18,8 +18,7 @@ import { ReadModelMaintenance } from '../src/support/read-models/read-model-main
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
 import { buildCanonicalHiveCorpus } from './hive-performance-fixture.js';
-import { percentile } from './read-model-performance-harness.js';
-import { startIsolatedCore } from './read-model-performance-harness.js';
+import { percentile, startIsolatedCore, waitForHiveCurrentWithinBudget } from './read-model-performance-harness.js';
 
 const COGNITIONS = 10_000;
 const QUALITY_AND_PROJECTION_BUDGET_MS = 8_000;
@@ -256,20 +255,7 @@ describe('P2-03D quality and global projection performance', () => {
     const core = await startIsolatedCore(hiveDataDir);
     try {
       await core.startLagMeasurement();
-      for (;;) {
-        const response = await fetch(`${core.origin}/api/v1/cognitions?limit=1`, {
-          headers: { origin: core.origin, 'x-sapilume-web-session': core.sessionToken },
-        });
-        expect(response.status).toBe(200);
-        const body = (await response.json()) as { readModel?: { readiness?: string } };
-        if (body.readModel?.readiness === 'CURRENT') break;
-        expect(body.readModel?.readiness).not.toBe('FAILED');
-        const elapsedMs = performance.now() - core.startedAtMs;
-        if (elapsedMs > HIVE_STARTUP_BUDGET_MS) {
-          throw new Error(`quality evaluation starved the Hive reading surface after ${elapsedMs}ms`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      await waitForHiveCurrentWithinBudget(core, HIVE_STARTUP_BUDGET_MS);
       expect(await core.readLagP99Ms()).toBeLessThanOrEqual(HIVE_STARTUP_LAG_P99_BUDGET_MS);
     } finally {
       await core.close();

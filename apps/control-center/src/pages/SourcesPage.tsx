@@ -1,22 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SourceLibraryResponseSchema, type SourceFolder, type SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
-import { sourcesClient } from '../api/sources-client';
+import { type SourceFolder, type SourceLibraryResponse, SourceLibraryResponseSchema } from '@sapilume/core/control-center/sources-contract';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { commandErrorText } from '../api/command-error';
+import { sourcesClient } from '../api/sources-client';
 import { PageHeader } from '../components/PageHeader';
-import { VirtualWindow } from '../components/VirtualWindow';
-import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
-import { DirectorySyncPanel } from '../features/directory-sync/DirectorySyncPanel';
-import { ConversationHistoryPanel } from '../features/conversation-history/ConversationHistoryPanel';
+import primitives from '../components/primitives.module.css';
+import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
+import { globalReadState } from '../display-cache/global-read-state';
+import { cacheResponse, purgeSessionCacheSpace, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
+import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
+import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
+import { ConversationHistoryPanel } from '../features/conversation-history/ConversationHistoryPanel';
+import { DirectorySyncPanel } from '../features/directory-sync/DirectorySyncPanel';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import { cacheResponse, purgeSessionCacheSpace, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
-import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
-import { globalReadState } from '../display-cache/global-read-state';
-import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
+import { mergeDeletedSourceFolder } from './source-folder-state';
 
 export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { refresh, session } = useSession();
@@ -39,9 +40,9 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'sources');
-  const convergenceRevision = useReadModelConvergenceRevision(data?.readModel.readiness ?? null);
   const queryKey = [kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all', receivedAfter || 'start', receivedBefore || 'end'].join(':');
   const resetKey = `${cacheRevision}:${queryKey}`;
+  const convergence = useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey);
   const lastResetKey = useRef<string | null>(null);
   const sourceQuery = useCallback(
     (cursor?: string) => ({
@@ -90,9 +91,10 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     },
     [queryKey, session, sourceQuery],
   );
-  const loadToIndex = async (targetIndex: number): Promise<boolean> => {
+  const loadToIndex = async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
     const epoch = requestEpoch.current;
-    if (data === null || targetIndex < data.rows.length) return true;
+    if (data === null) return { outcome: 'CANCELLED' };
+    if (targetIndex < data.rows.length) return { outcome: 'REACHED' };
     setBusy(true);
     setQueryError(null);
     let current = data;
@@ -102,30 +104,36 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         if (seenCursors.has(current.nextCursor)) throw new Error('SOURCE_CURSOR_LOOP');
         seenCursors.add(current.nextCursor);
         const next = await sourcesClient.sources(sourceQuery(current.nextCursor));
-        if (epoch !== requestEpoch.current) return false;
+        if (epoch !== requestEpoch.current) return { outcome: 'CANCELLED' };
         current = { ...next, rows: [...current.rows, ...next.rows] };
       }
       setData(current);
-      return targetIndex < current.rows.length;
+      return targetIndex < current.rows.length
+        ? { outcome: 'REACHED' }
+        : { outcome: 'END', lastIndex: current.rows.length === 0 ? null : current.rows.length - 1 };
     } catch (failure) {
       if (epoch === requestEpoch.current) setQueryError(failure);
-      return false;
+      throw failure;
     } finally {
       if (epoch === requestEpoch.current) setBusy(false);
     }
   };
 
   useEffect(() => {
-    void convergenceRevision;
+    void convergence.revision;
     requestEpoch.current += 1;
     if (lastResetKey.current !== resetKey) {
       lastResetKey.current = resetKey;
       setData(null);
     }
+    if (!convergence.visible) {
+      setBusy(false);
+      return undefined;
+    }
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [convergenceRevision, loadInitial, resetKey]);
+  }, [convergence.revision, convergence.visible, loadInitial, resetKey]);
   useEffect(() => {
     const controller = new AbortController();
     void sourcesClient
@@ -219,16 +227,12 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     setBusy(true);
     setCommandError(null);
     try {
-      await sourcesClient.deleteSourceFolder({
+      const deleted = await sourcesClient.deleteSourceFolder({
         folderId: selectedFolder.folderId,
         expectedFolderRevision: selectedFolder.folderRevision,
       });
       const parentFolderId = selectedFolder.parentFolderId;
-      setFolders((current) =>
-        current
-          .filter((folder) => folder.folderId !== selectedFolder.folderId)
-          .map((folder) => (folder.parentFolderId === selectedFolder.folderId ? { ...folder, parentFolderId } : folder)),
-      );
+      setFolders((current) => mergeDeletedSourceFolder(current, selectedFolder.folderId, deleted));
       setData((current) =>
         current === null
           ? null

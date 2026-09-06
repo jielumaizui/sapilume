@@ -43,6 +43,13 @@ export interface NormalizedConversationHistoryReaderOptions<TTurn extends Normal
   readonly snapshotCacheMaxBytes?: number | undefined;
 }
 
+interface PreparedConversationHistorySnapshot<TTurn, TSnapshot> {
+  readonly snapshot: TSnapshot;
+  readonly reports: readonly ConversationHistoryRangeReport[];
+  readonly turnByRangeKey: ReadonlyMap<string, TTurn>;
+  readonly byteLength: number;
+}
+
 /**
  * Canonical bounded paging and snapshot pinning for adapters whose native
  * history is a linear sequence of visible turns. Adapters supply only their
@@ -56,7 +63,7 @@ export class NormalizedConversationHistoryReader<
 {
   readonly readerId: string;
   readonly readerVersion: number;
-  private readonly snapshots = new Map<string, { readonly snapshot: TSnapshot; readonly byteLength: number }>();
+  private readonly snapshots = new Map<string, PreparedConversationHistorySnapshot<TTurn, TSnapshot>>();
   private cachedSnapshotBytes = 0;
   private readonly snapshotCacheMaxBytes: number;
 
@@ -82,12 +89,7 @@ export class NormalizedConversationHistoryReader<
     maxBytes: number;
   }): Promise<ConversationHistoryRangePage> {
     const snapshot = await this.snapshot(input, input.cursor === null);
-    const result = this.page(
-      snapshot.turns.map((turn) => this.report(turn)),
-      this.offset(input.cursor),
-      input.maxRanges,
-      input.maxBytes,
-    );
+    const result = this.page(snapshot.reports, this.offset(input.cursor), input.maxRanges, input.maxBytes);
     return { ranges: result.values, nextCursor: result.nextCursor, complete: result.complete };
   }
 
@@ -101,7 +103,7 @@ export class NormalizedConversationHistoryReader<
     maxBytes: number;
   }): Promise<ConversationHistoryEventPage> {
     const snapshot = await this.snapshot(input, false);
-    const turn = snapshot.turns.find((candidate) => this.options.rangeKey(candidate) === input.nativeRangeKey);
+    const turn = snapshot.turnByRangeKey.get(input.nativeRangeKey);
     if (turn === undefined) this.fail('RANGE_UNKNOWN');
     const result = this.page(this.options.events(turn), this.offset(input.cursor), input.maxEvents, input.maxBytes);
     return { events: result.values, nextCursor: result.nextCursor, complete: result.complete };
@@ -144,11 +146,10 @@ export class NormalizedConversationHistoryReader<
     return { values, nextCursor: next === items.length ? null : `offset:${next}`, complete: next === items.length };
   }
 
-  private report(turn: TTurn): ConversationHistoryRangeReport {
-    const events = this.options.events(turn);
+  private report(turn: TTurn, nativeRangeKey: string, events: readonly ConversationHistoryEvent[]): ConversationHistoryRangeReport {
     if (events.length === 0) {
       return {
-        nativeRangeKey: this.options.rangeKey(turn),
+        nativeRangeKey,
         fidelity: 'UNAVAILABLE',
         missingReason: turn.missingReason ?? this.options.unavailableMissingReason(turn),
         compressionSource: null,
@@ -159,7 +160,7 @@ export class NormalizedConversationHistoryReader<
       };
     }
     return {
-      nativeRangeKey: this.options.rangeKey(turn),
+      nativeRangeKey,
       fidelity: turn.missingReason === null ? 'ORIGINAL_COMPLETE' : 'ORIGINAL_PARTIAL',
       missingReason: turn.missingReason,
       compressionSource: null,
@@ -176,7 +177,7 @@ export class NormalizedConversationHistoryReader<
       deadlineAtMs: number;
     },
     refresh: boolean,
-  ): Promise<TSnapshot> {
+  ): Promise<PreparedConversationHistorySnapshot<TTurn, TSnapshot>> {
     if (input.signal.aborted) this.fail('CANCELLED');
     if (Date.now() >= input.deadlineAtMs) this.fail('DEADLINE');
     const cached = refresh ? undefined : this.snapshots.get(input.nativeSessionId);
@@ -184,19 +185,32 @@ export class NormalizedConversationHistoryReader<
       this.snapshots.delete(input.nativeSessionId);
       this.snapshots.set(input.nativeSessionId, cached);
     }
-    const snapshot = cached?.snapshot ?? (await this.source.read(input));
+    if (cached !== undefined) return cached;
+    const snapshot = await this.source.read(input);
     if (snapshot.nativeSessionId !== input.nativeSessionId) this.fail('SESSION_MISMATCH');
-    if (cached === undefined) this.cache(snapshot);
-    return snapshot;
+    return this.cache(snapshot);
   }
 
-  private cache(snapshot: TSnapshot): void {
-    const byteLength = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+  private cache(snapshot: TSnapshot): PreparedConversationHistorySnapshot<TTurn, TSnapshot> {
+    const reports: ConversationHistoryRangeReport[] = [];
+    const turnByRangeKey = new Map<string, TTurn>();
+    let rangeIndexBytes = 0;
+    for (const turn of snapshot.turns) {
+      const nativeRangeKey = this.options.rangeKey(turn);
+      if (!turnByRangeKey.has(nativeRangeKey)) {
+        turnByRangeKey.set(nativeRangeKey, turn);
+        rangeIndexBytes += Buffer.byteLength(nativeRangeKey, 'utf8');
+      }
+      const events = this.options.events(turn);
+      reports.push(this.report(turn, nativeRangeKey, events));
+    }
+    const byteLength = Buffer.byteLength(JSON.stringify(snapshot), 'utf8') + Buffer.byteLength(JSON.stringify(reports), 'utf8') + rangeIndexBytes;
     if (byteLength > this.snapshotCacheMaxBytes) this.fail('SNAPSHOT_TOO_LARGE');
+    const prepared = { snapshot, reports, turnByRangeKey, byteLength };
     const replaced = this.snapshots.get(snapshot.nativeSessionId);
     if (replaced !== undefined) this.cachedSnapshotBytes -= replaced.byteLength;
     this.snapshots.delete(snapshot.nativeSessionId);
-    this.snapshots.set(snapshot.nativeSessionId, { snapshot, byteLength });
+    this.snapshots.set(snapshot.nativeSessionId, prepared);
     this.cachedSnapshotBytes += byteLength;
     while (this.cachedSnapshotBytes > this.snapshotCacheMaxBytes) {
       const oldestKey = this.snapshots.keys().next().value;
@@ -205,6 +219,7 @@ export class NormalizedConversationHistoryReader<
       this.snapshots.delete(oldestKey);
       this.cachedSnapshotBytes -= oldest.byteLength;
     }
+    return prepared;
   }
 
   private fail(code: string): never {

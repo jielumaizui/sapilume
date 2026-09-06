@@ -183,18 +183,27 @@ export abstract class SqliteSourceOrganizationRepository {
     return changed === 1 ? this.findSourceFolder(input.folderId) : null;
   }
 
-  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number; parentFolderId: string | null; updatedAtMs: number }): boolean {
+  deleteSourceFolder(input: {
+    folderId: string;
+    expectedFolderRevision: number;
+    parentFolderId: string | null;
+    updatedAtMs: number;
+  }): SourceFolderRecord[] | null {
     const current = this.findSourceFolder(input.folderId);
-    if (current?.folderRevision !== input.expectedFolderRevision) return false;
+    if (current?.folderRevision !== input.expectedFolderRevision) return null;
     const affectedSourceIds = this.sourceIdsInFolderTree(input.folderId);
-    this.db.run(
-      `UPDATE se_source_folders
-       SET parent_folder_id = ?, folder_revision = folder_revision + 1, updated_at_ms = ?
-       WHERE parent_folder_id = ?`,
-      input.parentFolderId,
-      input.updatedAtMs,
-      input.folderId,
-    );
+    const reparentedFolders = this.db
+      .all<SourceFolderRow>(
+        `UPDATE se_source_folders
+        SET parent_folder_id = ?, folder_revision = folder_revision + 1, updated_at_ms = ?
+        WHERE parent_folder_id = ?
+        RETURNING folder_id, parent_folder_id, display_name, folder_revision,
+                  created_at_ms, updated_at_ms`,
+        input.parentFolderId,
+        input.updatedAtMs,
+        input.folderId,
+      )
+      .map((row) => sourceFolderFromRow(row)!);
     this.db.run(
       `UPDATE se_source_organizations
        SET folder_id = ?, organization_revision = organization_revision + 1, updated_at_ms = ?
@@ -205,8 +214,9 @@ export abstract class SqliteSourceOrganizationRepository {
     );
     const deleted =
       this.db.run(`DELETE FROM se_source_folders WHERE folder_id = ? AND folder_revision = ?`, input.folderId, input.expectedFolderRevision).changes === 1;
-    if (deleted) this.recordSourceChanges(affectedSourceIds, input.updatedAtMs, 0);
-    return deleted;
+    if (!deleted) return null;
+    this.recordSourceChanges(affectedSourceIds, input.updatedAtMs, 0);
+    return reparentedFolders;
   }
 
   protected recordSourceChange(sourceId: string, createdAtMs: number, summaryDelta: number): void {

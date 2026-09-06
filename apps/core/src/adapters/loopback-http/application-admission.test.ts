@@ -110,4 +110,60 @@ describe('application admission transport', () => {
     expect(handled).toBe(false);
     await app.close();
   });
+
+  it('holds an admitted lease after disconnect until the active handler has unwound', async () => {
+    const app = Fastify({ logger: false });
+    const gate = new ApplicationAdmissionGate();
+    const transport = installApplicationAdmissionTransport({ app, admissionGate: gate });
+    const handlerStarted = deferred();
+    const releaseHandler = deferred();
+    const handlerUnwound = deferred();
+    const serverSocketClosed = deferred();
+    let observeRequestSignal!: (signal: AbortSignal) => void;
+    const observedRequestSignal = new Promise<AbortSignal>((resolve) => {
+      observeRequestSignal = resolve;
+    });
+    app.get('/disconnect', async (request, reply) => {
+      observeRequestSignal(transport.requestSignal(request));
+      request.raw.socket.once('close', () => serverSocketClosed.resolve());
+      reply.hijack();
+      reply.raw.writeHead(200, { 'content-type': 'text/plain' });
+      reply.raw.write('prefix');
+      handlerStarted.resolve();
+      await releaseHandler.promise;
+      handlerUnwound.resolve();
+      if (!reply.raw.destroyed) reply.raw.end('tail');
+      return reply;
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const port = (app.server.address() as AddressInfo).port;
+
+    const clientClosed = new Promise<void>((resolve) => {
+      const pending = httpRequest({ host: '127.0.0.1', port, path: '/disconnect', agent: false }, (response) => {
+        response.destroy();
+        resolve();
+      });
+      pending.on('error', () => resolve());
+      pending.end();
+    });
+    await handlerStarted.promise;
+    await clientClosed;
+    await serverSocketClosed.promise;
+    expect((await observedRequestSignal).aborted).toBe(true);
+
+    await gate.enter('restore', 'MUTATION');
+    let exclusiveEntered = false;
+    const exclusive = gate.runExclusive('restore', 'ALL', async () => {
+      exclusiveEntered = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(exclusiveEntered).toBe(false);
+
+    releaseHandler.resolve();
+    await handlerUnwound.promise;
+    await exclusive;
+    expect(exclusiveEntered).toBe(true);
+    gate.leave('restore');
+    await app.close();
+  });
 });

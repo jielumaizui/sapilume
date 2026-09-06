@@ -136,6 +136,24 @@ export const mutations = [
     suite: 'src/features/agents/agent-presentation.test.ts',
   },
   {
+    name: 'Cline SessionShutdown invalid shape is not a silent success',
+    target: 'apps/cline-connector/src/plugin.ts',
+    search:
+      "    gap(environment, 'SESSION_ENDED', new Error('Cline SessionShutdown payload is not an object'), 'CLINE_SESSION_SHUTDOWN_INVALID');\n    return 'GAP_RECORDED';",
+    replacement: "    return 'SESSION_ENDED';",
+    package: '@sapilume/cline-connector',
+    suite: 'src/plugin.test.ts',
+    testNamePattern: 'invalid SessionShutdown shape',
+  },
+  {
+    name: 'Cline SessionShutdown hook propagates its bounded failure outcome',
+    target: 'apps/core/src/adapters/cline/cline-plugin-definition.ts',
+    search: '    \'    if (outcome !== "SESSION_ENDED") process.exitCode = 1;\',',
+    replacement: "    '',",
+    suite: 'src/adapters/cline/cline-plugin-installer.test.ts',
+    testNamePattern: 'owns the exact plugin',
+  },
+  {
     name: 'Agents directory per-owner coverage threshold is active',
     target: 'apps/control-center/vitest.config.ts',
     search: `'src/features/agents/AgentsPage.tsx': {

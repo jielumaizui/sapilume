@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
   ContextPackExplanationResponseSchema,
   EvidenceAnswerQualificationCommandSchema,
   EvidenceAnswerQualificationStatusResponseSchema,
 } from './contracts/context.js';
 import type { VerticalRouteContext } from './route-context.js';
-import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 
 type ContextRouteContext = VerticalRouteContext<'context', 'requireWebSession' | 'requestSignal'>;
 
@@ -30,6 +30,28 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       cognitionId: query.data.cognitionId,
     });
     if (explanation === null) return sendError(reply, 404, 'CONTEXT_EXPLANATION_NOT_FOUND');
+    const decisionResponse = (decision: (typeof explanation.decisions)[number]) => ({
+      cognitionId: decision.cognitionId,
+      cognitiveRevisionId: decision.revisionId,
+      outcome: decision.outcome,
+      reasonCodes: decision.reasonCodes,
+      item:
+        decision.item === null
+          ? null
+          : {
+              cognitionId: decision.item.cognitionId,
+              cognitiveRevisionId: decision.item.revisionId,
+              statement: decision.item.statement,
+              type: decision.item.type,
+              applicabilitySummary: decision.item.applicabilitySummary,
+              allowedInfluence: [...decision.item.allowedInfluence],
+              temporalSummary: decision.item.temporalSummary,
+              uncertainty: decision.item.uncertainty,
+              provenanceHealth: decision.item.provenanceHealth,
+              evidenceState: decision.item.evidenceState,
+              evidenceSpans: decision.item.evidenceSpans,
+            },
+    });
     return ContextPackExplanationResponseSchema.parse({
       packId: explanation.packId,
       packIdentity: explanation.packIdentity,
@@ -40,28 +62,8 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       truncated: explanation.truncated,
       retrievalTrace: explanation.retrievalTrace,
       evidenceAnswer: explanation.evidenceAnswer,
-      decisions: explanation.decisions.map((decision) => ({
-        cognitionId: decision.cognitionId,
-        cognitiveRevisionId: decision.revisionId,
-        outcome: decision.outcome,
-        reasonCodes: decision.reasonCodes,
-        item:
-          decision.item === null
-            ? null
-            : {
-                cognitionId: decision.item.cognitionId,
-                cognitiveRevisionId: decision.item.revisionId,
-                statement: decision.item.statement,
-                type: decision.item.type,
-                applicabilitySummary: decision.item.applicabilitySummary,
-                allowedInfluence: [...decision.item.allowedInfluence],
-                temporalSummary: decision.item.temporalSummary,
-                uncertainty: decision.item.uncertainty,
-                provenanceHealth: decision.item.provenanceHealth,
-                evidenceState: decision.item.evidenceState,
-                evidenceSpans: decision.item.evidenceSpans,
-              },
-      })),
+      selectedDecision: explanation.selectedDecision === null ? null : decisionResponse(explanation.selectedDecision),
+      decisions: explanation.decisions.map(decisionResponse),
     });
   });
 

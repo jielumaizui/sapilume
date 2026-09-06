@@ -1,22 +1,13 @@
 import {
-  FILE_MAX_SIZE_MIB_DEFAULT,
-  FILE_MAX_SIZE_MIB_KEY,
-  FILE_MAX_SIZE_MIB_MAX,
-  FILE_MAX_SIZE_MIB_MIN,
-} from '../modules/source-evidence/source-evidence-contract.js';
-import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import { ConfigurationRevisionConflict, ConfigurationValueInvalid, type ConfigurationRevisionRecord } from './configuration-store.js';
-import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
-import {
   COGNITION_CONFIGURATION_KEY_LIST,
+  COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
   COGNITION_MODEL_CONCURRENCY_KEY,
   COGNITION_MODEL_STRUCTURED_REPAIR_KEY,
   COGNITION_MODEL_TOTAL_ATTEMPTS_KEY,
-  COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
   COGNITION_SEMANTIC_REBASE_MAX_KEY,
-  cognitionConfigurationKeyBounds,
   type CognitionConfiguration,
   type CognitionConfigurationKey,
+  cognitionConfigurationKeyBounds,
 } from '../modules/cognition/cognition-configuration.js';
 import {
   DISTILLATION_CONFIGURATION_KEY_LIST,
@@ -31,9 +22,9 @@ import {
 } from '../modules/cognition/distillation-configuration.js';
 import {
   CONTEXT_CONFIGURATION_KEY_LIST,
-  contextConfigurationKeyBounds,
   type ContextConfiguration,
   type ContextConfigurationKey,
+  contextConfigurationKeyBounds,
 } from '../modules/context/context-configuration.js';
 import {
   CONTEXT_HARD_TIMEOUT_MS_KEY,
@@ -41,6 +32,21 @@ import {
   CONTEXT_OUTPUT_BUDGET_CHARS_KEY,
   CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY,
 } from '../modules/context/context-contract.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import {
+  FILE_MAX_SIZE_MIB_DEFAULT,
+  FILE_MAX_SIZE_MIB_KEY,
+  FILE_MAX_SIZE_MIB_MAX,
+  FILE_MAX_SIZE_MIB_MIN,
+} from '../modules/source-evidence/source-evidence-contract.js';
+import { F1_CONFIGURATION_KEYS } from './configuration-keys.js';
+import {
+  CONFIGURATION_HISTORY_PAGE_DEFAULT,
+  type ConfigurationHistoryPageRequest,
+  ConfigurationRevisionConflict,
+  type ConfigurationRevisionPage,
+  ConfigurationValueInvalid,
+} from './configuration-store.js';
 
 /** The catalog entry as the browser Settings page renders it (design §22.2). */
 export interface ConfigurationCatalogEntryView {
@@ -82,6 +88,11 @@ export interface ConfigurationRevisionView {
   readonly result: 'applied' | 'rejected';
   readonly reasonCode: 'APPLIED' | 'VALUE_INVALID' | 'REVISION_CONFLICT' | 'HISTORICAL_REJECTED_REASON_UNAVAILABLE';
   readonly createdAtMs: number;
+}
+
+export interface ConfigurationHistoryPageView {
+  readonly revisions: readonly ConfigurationRevisionView[];
+  readonly nextCursor: string | null;
 }
 
 export class ConfigurationKeyUnknown extends Error {
@@ -335,21 +346,24 @@ export class ConfigurationCatalog {
   }
 
   /** Content-free change history for one registered key. */
-  history(key: string): ConfigurationRevisionView[] {
+  history(key: string, input: ConfigurationHistoryPageRequest = { cursor: null, limit: CONFIGURATION_HISTORY_PAGE_DEFAULT }): ConfigurationHistoryPageView {
     this.registered(key);
-    const revisions = this.historyFor(key);
-    return revisions.map((revision) => ({
-      revisionId: revision.revisionId,
-      key: revision.key,
-      value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
-      previousValue: revision.previousValueJson === null ? null : (JSON.parse(revision.previousValueJson) as number | null),
-      expectedRevision: revision.expectedRevision,
-      appliedRevision: revision.appliedRevision,
-      applyMode: revision.applyMode,
-      result: revision.result,
-      reasonCode: revision.reasonCode,
-      createdAtMs: revision.createdAtMs,
-    }));
+    const page = this.historyFor(key, input);
+    return {
+      revisions: page.revisions.map((revision) => ({
+        revisionId: revision.revisionId,
+        key: revision.key,
+        value: revision.valueJson === null ? null : (JSON.parse(revision.valueJson) as number),
+        previousValue: revision.previousValueJson === null ? null : (JSON.parse(revision.previousValueJson) as number | null),
+        expectedRevision: revision.expectedRevision,
+        appliedRevision: revision.appliedRevision,
+        applyMode: revision.applyMode,
+        result: revision.result,
+        reasonCode: revision.reasonCode,
+        createdAtMs: revision.createdAtMs,
+      })),
+      nextCursor: page.nextCursor,
+    };
   }
 
   private describeEntry(registered: RegisteredKey): ConfigurationCatalogEntryView {
@@ -394,18 +408,18 @@ export class ConfigurationCatalog {
     throw new ConfigurationKeyUnknown(key);
   }
 
-  private historyFor(key: string): ConfigurationRevisionRecord[] {
+  private historyFor(key: string, input: ConfigurationHistoryPageRequest): ConfigurationRevisionPage {
     if (key === FILE_MAX_SIZE_MIB_KEY) {
-      return this.sourceEvidence.fileMaxSizeRevisionHistory();
+      return this.sourceEvidence.fileMaxSizeRevisionHistory(input);
     }
     if (this.isCognitionKey(key)) {
-      return this.cognitionConfiguration.history(key);
+      return this.cognitionConfiguration.history(key, input);
     }
     if (this.isDistillationKey(key)) {
-      return this.distillationConfiguration.history(key);
+      return this.distillationConfiguration.history(key, input);
     }
     if (this.isContextKey(key)) {
-      return this.contextConfiguration.history(key);
+      return this.contextConfiguration.history(key, input);
     }
     throw new ConfigurationKeyUnknown(key);
   }

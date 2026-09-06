@@ -1,6 +1,6 @@
 import type {
-  ConversationHistoryStreamRecord,
   ConversationHistoryRangeRecord,
+  ConversationHistoryStreamRecord,
   HistoryImportOperationRecord,
   HistoryImportPreviewRecord,
 } from './source-conversation-history-contract.js';
@@ -12,18 +12,18 @@ import type {
   DirectoryScanOperationRecord,
 } from './source-directory-contract.js';
 import type {
+  ConnectorEventIdentity,
   EvidenceRecord,
   EvidenceSpanJoin,
   EvidenceSpanRecord,
   FileImportReceipt,
-  ConnectorEventIdentity,
   SourceConnectorAcceptanceInput,
+  SourceConnectorFailureSummary,
   SourceConnectorInboxClaim,
   SourceConnectorInboxRecord,
   SourceConnectorTurnRecord,
-  SourceConnectorFailureSummary,
-  SourceKind,
   SourceFolderRecord,
+  SourceKind,
   SourceOrganizationRecord,
   SourceRecord,
   SourceRevisionRecord,
@@ -42,6 +42,12 @@ export interface HistoryImportClaim {
   readonly claimToken: string;
   readonly leaseUntilMs: number;
   readonly deadlineAtMs: number;
+}
+
+export interface SourceContentObjectMetadata {
+  readonly contentId: string;
+  readonly sha256: string;
+  readonly byteLength: number;
 }
 
 /** History stream/range/operation/preview persistence seam; se_conversation_history_* and se_history_import_* only. */
@@ -115,6 +121,7 @@ export interface SourceHistoryRepository {
     claimToken: string,
     input: {
       errorCode: string;
+      importedEventCount: number;
       nextRetryAtMs: number | null;
       terminal: boolean;
       failedAtMs: number;
@@ -190,14 +197,28 @@ export interface SourceExactQuoteIndexRepository {
 export interface SourceDirectoryRepository {
   findDirectoryBinding(bindingId: string): DirectoryBindingRecord | null;
   findDirectoryBindingByRoot(userId: string, rootPath: string): DirectoryBindingRecord | null;
-  listDirectoryBindings(userId: string): DirectoryBindingRecord[];
+  listDirectoryBindingsPage(input: {
+    userId: string;
+    after: import('./source-directory-contract.js').DirectoryBindingCursor | null;
+    limit: number;
+  }): DirectoryBindingRecord[];
   countDirectoryEntries(bindingId: string): number;
   countDirectoryActiveSources(bindingId: string): number;
   insertDirectoryBinding(record: DirectoryBindingRecord): void;
   updateDirectoryBindingState(bindingId: string, state: DirectoryBindingRecord['state'], nowMs: number): void;
   bumpDirectoryScanGeneration(bindingId: string, scanGeneration: number, nowMs: number): boolean;
   listDirectoryEntries(bindingId: string): DirectoryEntryRecord[];
-  listDirectoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryEntryRecord[];
+  findDirectoryEntryRelativePath(input: { bindingId: string; rowId: string }): string | null;
+  listDirectoryEntriesPage(input: {
+    bindingId: string;
+    afterRelativePath: string | null;
+    limit: number;
+  }): import('./source-directory-contract.js').DirectoryEntryPageRecord[];
+  listDirectoryReconcileEntriesPage(input: {
+    bindingId: string;
+    afterRelativePath: string | null;
+    limit: number;
+  }): import('./source-directory-contract.js').DirectoryReconcileEntry[];
   upsertDirectoryEntry(entry: DirectoryEntryRecord): void;
   deleteDirectoryEntry(bindingId: string, relativePath: string): void;
   insertDirectoryScanOperation(operation: DirectoryScanOperationRecord): void;
@@ -265,7 +286,12 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     expectedFolderRevision: number;
     updatedAtMs: number;
   }): SourceFolderRecord | null;
-  deleteSourceFolder(input: { folderId: string; expectedFolderRevision: number; parentFolderId: string | null; updatedAtMs: number }): boolean;
+  deleteSourceFolder(input: {
+    folderId: string;
+    expectedFolderRevision: number;
+    parentFolderId: string | null;
+    updatedAtMs: number;
+  }): SourceFolderRecord[] | null;
 
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
@@ -313,6 +339,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     contentId: string | null;
     cwdHint: string | null;
     nativeTurnId: string | null;
+    portableOriginId?: string | null;
     permissionGeneration: number;
     deletionGenerationObserved: number;
     occurredAtMs: number | null;
@@ -321,6 +348,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   }): SourceRevisionRecord;
 
   insertContentObject(sha256: string, payload: Buffer): string;
+  readContentObjectMetadata(contentIds: readonly string[]): SourceContentObjectMetadata[];
   readContentObject(contentId: string): { sha256: string; payload: Buffer } | null;
   removeSourceContent(sourceId: string, removedAtMs: number): void;
 
@@ -351,7 +379,11 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   countSpansForSource(sourceId: string): number;
   findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null;
   findImportByRequestId(importRequestId: string): FileImportReceipt | null;
-  findFileOriginId(sourceId: string): string | null;
+  findFileUpdateProvenance(sourceId: string): {
+    fileOriginId: string;
+    revisionOrigin: 'LIVE' | 'PORTABLE_RESTORE';
+    portableOriginId: string | null;
+  } | null;
   insertImportReceipt(input: {
     importRequestId: string;
     userId: string;

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import {
   discoverRepairOperationArtifact,
   publishRepairOperationArtifact,
@@ -11,9 +12,22 @@ import {
   type RepairArtifactPlan,
 } from './lifecycle-repair-artifact.js';
 
+const roots: string[] = [];
+
+afterEach(() => {
+  runAllCleanups(
+    'lifecycle repair artifact fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
+});
+
 describe('lifecycle repair artifact', () => {
   it('freezes and reconstructs the exact service/effect/credential repair denominator', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-repair-artifact-'));
+    roots.push(root);
     const hostPlatform: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin';
     const payload = lifecyclePayloadFixture(root, 'ACTIVE', {
       platform: hostPlatform,

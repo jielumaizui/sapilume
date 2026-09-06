@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { installationBootstrapCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
@@ -12,6 +12,7 @@ import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { defaultMigrationsDir } from './paths.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { startCore, type RunningCore } from './root.js';
@@ -20,10 +21,58 @@ import { openControlCenter } from './control-center-launcher.js';
 
 const roots: string[] = [];
 const running: RunningCore[] = [];
+const databases: SqliteDatabase[] = [];
+const batons: InstallationLifecycleLockBaton[] = [];
 afterEach(async () => {
-  while (running.length > 0) await running.pop()!.close();
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of running.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const database of databases.splice(0).reverse()) {
+    try {
+      if (database.isOpen) database.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const baton of batons.splice(0).reverse()) {
+    try {
+      if (baton.isHeld()) baton.release();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const root of roots.splice(0).reverse()) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'lifecycle Core startup fixture cleanup failed');
 });
+
+function closeTrackedDatabase(database: SqliteDatabase): void {
+  database.close();
+  const index = databases.indexOf(database);
+  if (index >= 0) databases.splice(index, 1);
+}
+
+async function closeTrackedCore(core: RunningCore): Promise<void> {
+  await core.close();
+  const index = running.indexOf(core);
+  if (index >= 0) running.splice(index, 1);
+}
+
+function releaseTrackedBaton(baton: InstallationLifecycleLockBaton): void {
+  baton.release();
+  const index = batons.indexOf(baton);
+  if (index >= 0) batons.splice(index, 1);
+}
 
 describe('lifecycle-owned Core startup', () => {
   it('opens only the stored data generation and exact SQLite binding under the held control lock', async () => {
@@ -64,6 +113,7 @@ describe('lifecycle-owned Core startup', () => {
       coordinatorPayload: { ...initial.coordinatorPayload, credentialRefs },
     };
     const database = openDatabase(join(pair.dataDir, 'sapilume.db'), 5_000);
+    databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     database.run(
       `INSERT INTO app_installations
@@ -75,9 +125,10 @@ describe('lifecycle-owned Core startup', () => {
       pair.dataGenerationId,
       pair.activePairBindingId,
     );
-    database.close();
+    closeTrackedDatabase(database);
 
     const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
+    batons.push(baton);
     const storePath = join(controlRoot, 'installation-lifecycle.json');
     const lifecycleStore = new InstallationLifecycleStore(storePath);
     lifecycleStore.create(payload, baton);
@@ -119,8 +170,8 @@ describe('lifecycle-owned Core startup', () => {
     const stored = new InstallationLifecycleStore(storePath).read();
     expect(stored?.storeVersion).toBe(3);
     expect(stored?.coordinatorPayload.credentialRefs).toEqual(credentialRefs);
-    await running.pop()!.close();
+    await closeTrackedCore(core);
     expect(baton.isHeld()).toBe(true);
-    baton.release();
+    releaseTrackedBaton(baton);
   });
 });

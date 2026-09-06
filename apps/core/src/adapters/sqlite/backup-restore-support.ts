@@ -318,6 +318,16 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     ...NON_TERMINAL_COGNITION_STATES,
   );
   db.run(
+    `UPDATE cg_explicit_commands
+     SET final_result='REFUSED', final_cognition_id=NULL,
+         final_detail_code='DISCARDED_BY_RESTORE', finalized_at_ms=?
+     WHERE finalized_at_ms IS NULL
+       AND operation_id IN (
+         SELECT operation_id FROM cg_operations WHERE state='discarded_by_restore'
+       )`,
+    now,
+  );
+  db.run(
     `UPDATE dl_lifecycle_operations SET status='FAILED', failed_at_ms=coalesce(failed_at_ms, ?)
     WHERE status IN ('WAITING','PARTIAL')`,
     now,

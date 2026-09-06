@@ -232,17 +232,6 @@ export interface CognitionInterpretationInsert {
 
 export type CognitionInterpretationRecord = CognitionInterpretationInsert;
 
-export type CognitionInterpretationPageCursor =
-  | {
-      readonly mode: 'AFTER_ID';
-      readonly createdAtMs: number;
-      readonly interpretationId: string;
-    }
-  | {
-      readonly mode: 'AT_OR_AFTER_CREATED_AT' | 'AFTER_CREATED_AT';
-      readonly createdAtMs: number;
-    };
-
 export interface CognitionProposalInsert {
   readonly proposalId: string;
   readonly proposalIdentity: string;
@@ -560,7 +549,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   claimDue(nowMs: number, limit: number, leaseMs: number): CognitionOperationClaim[];
   claimSpecific(operationId: string, leaseMs: number): CognitionOperationClaim | null;
   renewClaim(operationId: string, claimToken: string, leaseUntilMs: number): boolean;
-  /** Restart-only recovery; interpreting becomes retry_pending for a redrive. */
+  /** Startup and periodic recovery; interpreting becomes retry_pending for a redrive. */
   recoverExpiredClaims(nowMs: number, errorCode: string): number;
   /** CAS on the held claim token; false means the claim is no longer held. */
   transitionOperation(operationId: string, claimToken: string, transition: CognitionOperationTransition): boolean;
@@ -568,17 +557,9 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   finalizeCommand(commandId: string, finalization: CognitionCommandFinalization): boolean;
   finalizeCommandForOperation(operationId: string, finalization: CognitionCommandFinalization): boolean;
   markCommandNotificationDelivered(commandId: string, deliveredAtMs: number): boolean;
-  /** Non-terminal operations with their resolved target refs (delete sweep). */
-  listNonTerminalOperationTargets(): Array<{
-    operationId: string;
-    targetSpanRefs: readonly CognitionTargetSpanRef[];
-  }>;
-  /** Delete sweep: discard a non-terminal operation and clear any live claim. */
-  discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean;
   insertModelCall(record: CognitionModelCallInsert): void;
   successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null;
   insertInterpretation(record: CognitionInterpretationInsert): void;
-  listInterpretations(operationId: string, limit?: number, cursor?: CognitionInterpretationPageCursor | null): CognitionInterpretationRecord[];
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null;
   insertProposal(record: CognitionProposalInsert): void;
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void;

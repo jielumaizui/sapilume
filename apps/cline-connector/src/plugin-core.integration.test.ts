@@ -1,19 +1,32 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type RunningCore, startCore } from '../../core/src/composition/root.js';
 import { exactDataUseScope } from '../../core/src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CLINE_AGENT_TYPE } from '../../core/src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/src/platform/platform-adapter.js';
 import { freePort } from '../../core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
-import { startCore, type RunningCore } from '../../core/src/composition/root.js';
 import { createSapilumeClinePlugin } from './plugin.js';
 
 const INSTALLATION_ID = '3d788285-9e22-4c51-a87e-86a063d06e3b';
 const roots: string[] = [];
 const running: RunningCore[] = [];
+function diagnostics(dataDir: string): Array<{ readonly eventKind: string; readonly errorCode: string }> {
+  const path = join(dataDir, 'platform-diagnostics.jsonl');
+  return existsSync(path)
+    ? readFileSync(path, 'utf8')
+        .trim()
+        .split('\n')
+        .filter((line) => line.length > 0)
+        .map((line) => {
+          const marker = JSON.parse(line) as { eventKind: string; errorCode: string };
+          return { eventKind: marker.eventKind, errorCode: marker.errorCode };
+        })
+    : [];
+}
 afterEach(async () => {
   while (running.length > 0) await running.pop()!.close();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
@@ -88,6 +101,7 @@ describe('Cline plugin with the real isolated Core', () => {
       },
       finishReason: 'stop',
     });
+    expect(diagnostics(dataDir)).toEqual([]);
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     await vi.waitFor(() =>
       expect(

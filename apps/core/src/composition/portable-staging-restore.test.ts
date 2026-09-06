@@ -1,17 +1,21 @@
 import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it } from 'vitest';
-
-import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
+import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import { portableSourceStableOriginKey } from '../adapters/sqlite/source-evidence-portable-restore-repository.js';
+import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
+import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex, portableTestArchive } from '../test-support/portable-archive-test-support.js';
+import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
-import { baselineReadModelPublication } from './read-model-publication.js';
 import { restorePortableArchiveToStaging } from './portable-staging-restore.js';
+import { baselineReadModelPublication } from './read-model-publication.js';
+import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -31,12 +35,203 @@ function exportRunner(admissionGate: ApplicationAdmissionGate): DurableWorkRunne
 }
 
 describe('portable staging restore', () => {
+  it('continues a restored FILE from canonical Source provenance and re-exports the updated revision chain', async () => {
+    const originalDataDir = temporaryDirectory();
+    const original = databaseAt(join(originalDataDir, 'sapilume.db'));
+    runMigrations(original, defaultMigrationsDir);
+    original.run(`INSERT INTO uc_users VALUES ('archive-user', 'en', 'done', 1, 1)`);
+    const originalSourceEvidence = new SourceEvidence(createSourceEvidencePersistenceComposition(original, new ReadModelStore(original)).repository, {
+      deletionBarrierFor: () => null,
+    });
+    const imported = await commitFileFixture(originalSourceEvidence, {
+      importRequestId: 'native-import-1',
+      fileOriginId: 'native-file-origin-1',
+      userId: 'archive-user',
+      mode: 'IMPORT_ONLY',
+      displayName: 'portable.txt',
+      permissionGeneration: 0,
+      originalBytes: Buffer.from('portable original'),
+      target: null,
+      receivedAtMs: 2,
+    });
+    const firstAdmissionGate = new ApplicationAdmissionGate();
+    const firstExport = new PortableArchiveExportCoordinator({
+      liveDatabase: original,
+      operationStore: new SqlitePortableArchiveOperationRepository(original),
+      admissionGate: firstAdmissionGate,
+      durableWorkRunner: exportRunner(firstAdmissionGate),
+      dataDir: originalDataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: () => 3,
+    });
+    const firstPreview = await firstExport.createPreview({
+      operationId: 'ee89d357-fd76-4c31-aef5-216e80005716',
+      userId: 'archive-user',
+      nowMs: 3,
+      expiresAtMs: 100,
+    });
+    const firstArchivePath = join(temporaryDirectory(), 'first.sappa');
+    await firstExport.export({
+      operationId: firstPreview.operationId,
+      passphrase: 'first portable passphrase',
+      destinationPath: firstArchivePath,
+      nowMs: 4,
+    });
+
+    const restoredDataDir = temporaryDirectory();
+    const restored = databaseAt(join(restoredDataDir, 'sapilume.db'));
+    runMigrations(restored, defaultMigrationsDir);
+    await restorePortableArchiveToStaging({
+      database: restored,
+      readModelPublication: baselineReadModelPublication,
+      chunks: [readFileSync(firstArchivePath)],
+      passphrase: 'first portable passphrase',
+      inventory: new MemoryPortableInventoryJournal(),
+      relationships: new MemoryPortableRelationshipIndex(),
+      restoredAtMs: 5,
+      targetRestoreEpoch: 0,
+      installation: {
+        installationId: 'installation-file-update-1',
+        controlCenterPort: 43119,
+        dataGenerationId: 'data-generation-file-update-1',
+        activePairBindingId: 'binding-file-update-1',
+      },
+    });
+    const restoredSource = restored.get<{ stable_origin_key: Buffer; portable_origin_id: string }>(
+      `SELECT stable_origin_key, portable_origin_id FROM se_sources WHERE source_id = ?`,
+      imported.sourceId,
+    )!;
+    expect(restored.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_import_receipts`)?.count).toBe(0);
+
+    const restoredSourceEvidence = new SourceEvidence(createSourceEvidencePersistenceComposition(restored, new ReadModelStore(restored)).repository, {
+      deletionBarrierFor: () => null,
+    });
+    const updated = await commitFileFixture(restoredSourceEvidence, {
+      importRequestId: 'portable-update-1',
+      fileOriginId: null,
+      userId: 'archive-user',
+      mode: 'IMPORT_ONLY',
+      displayName: 'portable.txt',
+      permissionGeneration: 0,
+      originalBytes: Buffer.from('portable updated'),
+      target: {
+        sourceId: imported.sourceId,
+        expectedSourceRevisionId: imported.sourceRevisionId,
+      },
+      receivedAtMs: 6,
+    });
+    expect(updated.sourceId).toBe(imported.sourceId);
+    expect(restored.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_sources`)?.count).toBe(1);
+    expect(
+      restored.get(
+        `SELECT parent_source_revision_id, revision_seq, origin, portable_origin_id
+         FROM se_source_revisions WHERE source_revision_id = ?`,
+        updated.sourceRevisionId,
+      ),
+    ).toEqual({
+      parent_source_revision_id: imported.sourceRevisionId,
+      revision_seq: 2,
+      origin: 'PORTABLE_RESTORE',
+      portable_origin_id: restoredSource.portable_origin_id,
+    });
+    expect(restored.get(`SELECT source_id, file_origin_id FROM se_import_receipts WHERE import_request_id = 'portable-update-1'`)).toEqual({
+      source_id: imported.sourceId,
+      file_origin_id: `source:${restoredSource.stable_origin_key.toString('base64url')}`,
+    });
+
+    const secondAdmissionGate = new ApplicationAdmissionGate();
+    const secondExport = new PortableArchiveExportCoordinator({
+      liveDatabase: restored,
+      operationStore: new SqlitePortableArchiveOperationRepository(restored),
+      admissionGate: secondAdmissionGate,
+      durableWorkRunner: exportRunner(secondAdmissionGate),
+      dataDir: restoredDataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: () => 7,
+    });
+    const secondPreview = await secondExport.createPreview({
+      operationId: 'f777cb72-f19f-42e3-826e-76f9094df8f0',
+      userId: 'archive-user',
+      nowMs: 7,
+      expiresAtMs: 100,
+    });
+    const secondArchivePath = join(temporaryDirectory(), 'second.sappa');
+    await secondExport.export({
+      operationId: secondPreview.operationId,
+      passphrase: 'second portable passphrase',
+      destinationPath: secondArchivePath,
+      nowMs: 8,
+    });
+
+    const final = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+    runMigrations(final, defaultMigrationsDir);
+    await restorePortableArchiveToStaging({
+      database: final,
+      readModelPublication: baselineReadModelPublication,
+      chunks: [readFileSync(secondArchivePath)],
+      passphrase: 'second portable passphrase',
+      inventory: new MemoryPortableInventoryJournal(),
+      relationships: new MemoryPortableRelationshipIndex(),
+      restoredAtMs: 9,
+      targetRestoreEpoch: 0,
+      installation: {
+        installationId: 'installation-file-update-2',
+        controlCenterPort: 43120,
+        dataGenerationId: 'data-generation-file-update-2',
+        activePairBindingId: 'binding-file-update-2',
+      },
+    });
+    expect(final.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_sources`)?.count).toBe(1);
+    expect(final.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_source_revisions`)?.count).toBe(2);
+    expect(
+      final
+        .get<{ payload: Buffer }>(
+          `SELECT content.payload
+         FROM se_source_revisions AS revision
+         JOIN se_content_objects AS content ON content.content_id = revision.content_id
+         WHERE revision.source_id = ?
+         ORDER BY revision.revision_seq DESC LIMIT 1`,
+          imported.sourceId,
+        )
+        ?.payload.toString(),
+    ).toBe('portable updated');
+  });
+
   it('rejects a relation shape that the canonical database owner cannot store', async () => {
     await expect(
       portableTestArchive('portable restore passphrase', {
         relationTargetRevisionId: 'cognitive-revision-1',
       }),
     ).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_SEMANTIC_INVALID' });
+  });
+
+  it.each([null, '', 'why'])('restores and re-exports the canonical relation explanation value %j unchanged', async (explanation) => {
+    const dataDir = temporaryDirectory();
+    const database = databaseAt(join(dataDir, 'sapilume.db'));
+    runMigrations(database, defaultMigrationsDir);
+
+    const receipt = await restorePortableArchiveToStaging({
+      database,
+      readModelPublication: baselineReadModelPublication,
+      chunks: [await portableTestArchive('portable restore passphrase', { relationExplanation: explanation })],
+      passphrase: 'portable restore passphrase',
+      inventory: new MemoryPortableInventoryJournal(),
+      relationships: new MemoryPortableRelationshipIndex(),
+      restoredAtMs: 10,
+      targetRestoreEpoch: 0,
+      installation: {
+        installationId: `installation-${explanation === null ? 'null' : explanation === '' ? 'empty' : 'text'}`,
+        controlCenterPort: 43119,
+        dataGenerationId: `data-generation-${explanation === null ? 'null' : explanation === '' ? 'empty' : 'text'}`,
+        activePairBindingId: `binding-${explanation === null ? 'null' : explanation === '' ? 'empty' : 'text'}`,
+      },
+    });
+
+    expect(receipt.checks.portableRoundTripCheck).toBe('PASSED');
+    expect(database.get('SELECT explanation FROM cg_relations WHERE relation_id = ?', 'relation-1')).toEqual({ explanation });
+    expect([...new SqliteCognitionPortableExportRepository(database).relations()]).toEqual([
+      expect.objectContaining({ relationId: 'relation-1', explanation }),
+    ]);
   });
 
   it('restores canonical owners transactionally and rebuilds local owner watermarks', async () => {
@@ -144,6 +339,38 @@ describe('portable staging restore', () => {
       created_by_operation_id: null,
     });
   });
+
+  it.each([
+    { archiveEpoch: 9, targetRestoreEpoch: 0, expectedRestoreEpoch: 10 },
+    { archiveEpoch: 99, targetRestoreEpoch: 0, expectedRestoreEpoch: 100 },
+    { archiveEpoch: 9, targetRestoreEpoch: 99, expectedRestoreEpoch: 100 },
+  ])(
+    'compares the canonical round-trip projection when epoch $archiveEpoch advances to $expectedRestoreEpoch',
+    async ({ archiveEpoch, targetRestoreEpoch, expectedRestoreEpoch }) => {
+      const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+      runMigrations(database, defaultMigrationsDir);
+      const receipt = await restorePortableArchiveToStaging({
+        database,
+        readModelPublication: baselineReadModelPublication,
+        chunks: [await portableTestArchive('portable restore passphrase', { restoreEpoch: archiveEpoch })],
+        passphrase: 'portable restore passphrase',
+        inventory: new MemoryPortableInventoryJournal(),
+        relationships: new MemoryPortableRelationshipIndex(),
+        restoredAtMs: 10,
+        targetRestoreEpoch,
+        installation: {
+          installationId: `installation-${archiveEpoch}-${targetRestoreEpoch}`,
+          controlCenterPort: 43119,
+          dataGenerationId: `data-generation-${archiveEpoch}-${targetRestoreEpoch}`,
+          activePairBindingId: `binding-${archiveEpoch}-${targetRestoreEpoch}`,
+        },
+      });
+
+      expect(receipt.restoreEpoch).toBe(expectedRestoreEpoch);
+      expect(receipt.checks.portableRoundTripCheck).toBe('PASSED');
+      expect(database.get(`SELECT restore_epoch FROM sl_schema_metadata`)).toEqual({ restore_epoch: expectedRestoreEpoch });
+    },
+  );
 
   it('rolls back every staging write when archive authentication fails', async () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));

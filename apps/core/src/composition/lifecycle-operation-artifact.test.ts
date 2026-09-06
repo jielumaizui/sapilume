@@ -7,6 +7,7 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import {
   attestLifecycleOperationArtifact,
   discoverLifecycleOperationArtifact,
+  lifecycleOperationArtifactState,
   LifecycleOperationArtifactInvalid,
   publishLifecycleOperationArtifact,
   removeLifecycleOperationArtifact,
@@ -128,9 +129,12 @@ describe('lifecycle operation artifact', () => {
   });
 
   it('continues after entry deletion and after the manifest-last crash edge', () => {
-    const partial = fixture();
-    unlinkSync(join(partial.root, 'facts.scj1'));
-    removeLifecycleOperationArtifact({ ...partial, kind: 'INSTALL' });
+    for (const prefix of [1, 2, 3]) {
+      const partial = fixture();
+      for (const path of ['cleanup.scj1', 'facts.scj1', 'service.bin'].slice(0, prefix)) unlinkSync(join(partial.root, path));
+      expect(lifecycleOperationArtifactState({ ...partial, kind: 'INSTALL' })).toBe('CLEANING');
+      removeLifecycleOperationArtifact({ ...partial, kind: 'INSTALL' });
+    }
 
     const manifestLast = fixture();
     unlinkSync(join(manifestLast.root, 'facts.scj1'));

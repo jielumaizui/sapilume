@@ -1,4 +1,4 @@
-import { DataLifecycleStateCorrupt } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DataLifecycleStateCorrupt, type DataUseGrantHistoryCursor } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   canonicalDataUseScopeJson,
   type DataUseGrant,
@@ -79,8 +79,27 @@ export abstract class SqliteDataUseGrantRepository {
     return generation;
   }
 
-  listGrants(): DataUseGrant[] {
-    return this.db.all<GrantRow>(`${GRANT_SELECT} ORDER BY created_at_ms, permission_id`).map(toGrant);
+  listCurrentGrants(): DataUseGrant[] {
+    return this.db.all<GrantRow>(`${GRANT_SELECT} WHERE state = 'granted' ORDER BY use_kind, created_at_ms, permission_id`).map(toGrant);
+  }
+
+  listRevokedGrantsPage(input: { readonly userId: string; readonly after: DataUseGrantHistoryCursor | null; readonly limit: number }): DataUseGrant[] {
+    const after = input.after;
+    return this.db
+      .all<GrantRow>(
+        `${GRANT_SELECT}
+         WHERE user_id = ? AND state = 'revoked'
+           AND (? IS NULL OR updated_at_ms < ? OR (updated_at_ms = ? AND permission_id < ?))
+         ORDER BY updated_at_ms DESC, permission_id DESC
+         LIMIT ?`,
+        input.userId,
+        after?.updatedAtMs ?? null,
+        after?.updatedAtMs ?? null,
+        after?.updatedAtMs ?? null,
+        after?.permissionId ?? null,
+        input.limit,
+      )
+      .map(toGrant);
   }
 
   findGrantById(permissionId: string): DataUseGrant | null {

@@ -4,14 +4,14 @@ import { removeUtf8RegularFileIfMissingOrExact, sealWindowsOwnerOnlyPath } from 
 import { WINDOWS_SQLITE_SIDECAR_SUFFIXES } from '../adapters/sqlite/windows-sqlite-physical-files.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
-import { removeOwnedArtifactTree } from './artifact-materializer.js';
-import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
+import { removeAuthorizedArtifactTree, removeOwnedArtifactTree, type AuthorizedArtifactTreeDeletionProgress } from './artifact-materializer.js';
+import type { ArtifactFileV1 } from './artifact-tree.js';
+import { developmentExecutableContract } from './development-executable-contract.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1, type RootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { cleanupEmptyPortableScratchRoot } from './portable-scratch-discipline.js';
-import { stableRuntimeContract, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
+import { stableRuntimeContract } from './stable-runtime-contract.js';
 
 const invalid = (detail: string): Error => new Error(`LIFECYCLE_OWNED_ARTIFACT_CLEANUP_INVALID: ${detail}`);
 
@@ -20,16 +20,39 @@ function removeRoot(path: string, parentPath: string): void {
   removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(path, invalid), directoryIdentity(parentPath, invalid));
 }
 
-export function removeLifecycleExecutable(pair: ActivePair, expectedInventory: Uint8Array, layout: Pick<InstallLayout, 'generationsRoot'>): void {
-  if (!existsSync(pair.executableRoot)) return;
-  verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid);
-  const actual = developmentExecutableContract({
+function transientProgress(progress?: AuthorizedArtifactTreeDeletionProgress): AuthorizedArtifactTreeDeletionProgress {
+  return progress ?? { nextOrdinal: 0, checkpoint: () => undefined };
+}
+
+function inventoryFiles(expectedInventory: Uint8Array, expectedSchema: string): readonly ArtifactFileV1[] {
+  const parsed = parseCanonicalJsonScj1(Buffer.from(expectedInventory).toString('utf8'), invalid);
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('artifact inventory is invalid');
+  const value = parsed as Record<string, unknown>;
+  if (value['schema'] !== expectedSchema || !Array.isArray(value['files'])) throw invalid('artifact inventory schema is invalid');
+  return value['files'] as ArtifactFileV1[];
+}
+
+export function removeLifecycleExecutable(
+  pair: ActivePair,
+  expectedInventory: Uint8Array,
+  layout: Pick<InstallLayout, 'generationsRoot'>,
+  progress?: AuthorizedArtifactTreeDeletionProgress,
+): void {
+  const files = inventoryFiles(expectedInventory, 'SAPILUME_EXECUTABLE_GENERATION_V1');
+  const authorized = developmentExecutableContract({
     platform: pair.platform,
     arch: pair.arch,
-    files: walkArtifactFilesV1({ root: pair.executableRoot, invalid, executablePaths: developmentExecutablePaths() }),
+    files,
   }).inventoryBytes;
-  if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('executable inventory drifted before cleanup');
-  removeRoot(pair.executableRoot, join(layout.generationsRoot, 'executable'));
+  if (!Buffer.from(expectedInventory).equals(authorized)) throw invalid('executable deletion inventory is invalid');
+  const root = existsSync(pair.executableRoot)
+    ? (verifyRootIdentityV1(pair.executableRoot, pair.executableRootIdentity, invalid), ownerOnlyDirectoryIdentity(pair.executableRoot, invalid))
+    : {
+        path: pair.executableRoot,
+        dev: BigInt(pair.executableRootIdentity.deviceIdDecimal),
+        ino: BigInt(pair.executableRootIdentity.inodeDecimal),
+      };
+  removeAuthorizedArtifactTree(root, directoryIdentity(join(layout.generationsRoot, 'executable'), invalid), files, transientProgress(progress));
 }
 
 export function removeLifecycleDataGeneration(pair: ActivePair, layout: Pick<InstallLayout, 'generationsRoot'>): void {
@@ -54,36 +77,40 @@ export function removeLifecycleDataGeneration(pair: ActivePair, layout: Pick<Ins
   removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));
 }
 
-export function removeLifecycleStableRuntime(stable: InstallationLifecyclePayload['launcherControl']['stableRuntime'], expectedInventory: Uint8Array): void {
-  if (!existsSync(stable.root)) return;
-  const actual = stableRuntimeContract({
+export function removeLifecycleStableRuntime(
+  stable: InstallationLifecyclePayload['launcherControl']['stableRuntime'],
+  expectedInventory: Uint8Array,
+  progress?: AuthorizedArtifactTreeDeletionProgress,
+): void {
+  const files = inventoryFiles(expectedInventory, 'SAPILUME_RUNTIME_INVENTORY_V1');
+  const authorized = stableRuntimeContract({
     nodeVersion: stable.nodeVersion,
     platform: stable.platform,
     arch: stable.arch,
-    files: walkArtifactFilesV1({ root: stable.root, invalid, executablePaths: stableRuntimeExecutablePaths(stable.platform) }),
+    files,
   }).inventoryBytes;
-  if (!Buffer.from(expectedInventory).equals(actual)) throw invalid('stable runtime inventory drifted before cleanup');
-  removeRoot(stable.root, dirname(stable.root));
+  if (!Buffer.from(expectedInventory).equals(authorized)) throw invalid('stable runtime deletion inventory is invalid');
+  const root = existsSync(stable.root) ? ownerOnlyDirectoryIdentity(stable.root, invalid) : { path: stable.root, dev: 0n, ino: 0n };
+  removeAuthorizedArtifactTree(root, directoryIdentity(dirname(stable.root), invalid), files, transientProgress(progress));
 }
 
 export function removeLifecycleStableLauncher(path: string, expectedBytes: Uint8Array): void {
   removeUtf8RegularFileIfMissingOrExact(path, Buffer.from(expectedBytes).toString('utf8'));
 }
 
-export function removeLifecycleManagedOutputs(layout: InstallLayout, expectedInventory: Uint8Array): void {
-  if (!existsSync(layout.managedOutputRoot)) return;
+export function removeLifecycleManagedOutputs(layout: InstallLayout, expectedInventory: Uint8Array, progress?: AuthorizedArtifactTreeDeletionProgress): void {
   const parsed = parseCanonicalJsonScj1(Buffer.from(expectedInventory).toString('utf8'), invalid);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('managed inventory is invalid');
   const value = parsed as Record<string, unknown>;
-  if (
-    value['schema'] !== 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1' ||
-    !Array.isArray(value['files']) ||
-    canonicalJsonScj1(walkArtifactFilesV1({ root: layout.managedOutputRoot, invalid, maximumTotalBytes: 128 * 1024 ** 3 }), invalid) !==
-      canonicalJsonScj1(value['files'], invalid)
-  ) {
-    throw invalid('managed output inventory drifted before cleanup');
+  if (value['schema'] !== 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1' || !Array.isArray(value['files'])) throw invalid('managed output inventory is invalid');
+  const files = value['files'] as ArtifactFileV1[];
+  if (canonicalJsonScj1({ schema: 'LEGACY_MANAGED_OUTPUT_INVENTORY_V1', files }, invalid) !== Buffer.from(expectedInventory).toString('utf8')) {
+    throw invalid('managed output deletion inventory is invalid');
   }
-  removeRoot(layout.managedOutputRoot, layout.installationRoot);
+  const root = existsSync(layout.managedOutputRoot)
+    ? ownerOnlyDirectoryIdentity(layout.managedOutputRoot, invalid)
+    : { path: layout.managedOutputRoot, dev: 0n, ino: 0n };
+  removeAuthorizedArtifactTree(root, directoryIdentity(layout.installationRoot, invalid), files, transientProgress(progress));
 }
 
 export function assertRootIdentity(path: string, identity: RootIdentityV1): void {

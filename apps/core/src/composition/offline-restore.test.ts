@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '../adapters/sqlite/database.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { MacosPlatformAdapter } from '../platform/macos-platform.js';
@@ -13,24 +13,62 @@ import { defaultMigrationsDir } from './paths.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 const directories: string[] = [];
+const databases: SqliteDatabase[] = [];
+const batons: InstallationLifecycleLockBaton[] = [];
 function temporaryDirectory() {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-offline-global-'));
   directories.push(directory);
   return directory;
 }
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const database of databases.splice(0).reverse()) {
+    try {
+      if (database.isOpen) database.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const baton of batons.splice(0).reverse()) {
+    try {
+      if (baton.isHeld()) baton.release();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of directories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'offline restore fixture cleanup failed');
 });
+
+function closeTrackedDatabase(database: SqliteDatabase): void {
+  database.close();
+  const index = databases.indexOf(database);
+  if (index >= 0) databases.splice(index, 1);
+}
+
+function releaseTrackedBaton(baton: InstallationLifecycleLockBaton): void {
+  baton.release();
+  const index = batons.indexOf(baton);
+  if (index >= 0) batons.splice(index, 1);
+}
 
 describe('offline global restore', () => {
   it('restores to a fresh data directory with default-deny authorization', async () => {
     const credentials = new InMemorySecureCredentialStore();
     const sourceDir = temporaryDirectory();
     const sourceDb = openDatabase(join(sourceDir, 'sapilume.db'), 1_000);
+    databases.push(sourceDb);
     runMigrations(sourceDb, defaultMigrationsDir);
     sourceDb.run(`INSERT INTO app_installations VALUES ('archive-installation',43119,1,NULL,NULL)`);
     sourceDb.run(`INSERT INTO uc_users VALUES ('user-1','zh','done',1,1)`);
@@ -52,7 +90,7 @@ describe('offline global restore', () => {
       },
       sourceDb,
     );
-    sourceDb.close();
+    closeTrackedDatabase(sourceDb);
 
     const targetDir = temporaryDirectory();
     const layout = resolveInstallLayout({ HOME: join(targetDir, 'home') }, targetDir);
@@ -61,8 +99,9 @@ describe('offline global restore', () => {
     mkdirSync(lifecycle.launcherControl.installationState.activePair.dataDir, { recursive: true });
     mkdirSync(layout.controlRoot, { recursive: true });
     const baton = acquireInstallationLifecycleLock(layout.controlRoot, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     new InstallationLifecycleStore(layout.lifecycleStorePath).create(lifecycle, baton);
-    baton.release();
+    releaseTrackedBaton(baton);
     const result = await restoreOfflineBackup({
       layout,
       backupPath: backup.path,
@@ -70,8 +109,9 @@ describe('offline global restore', () => {
     });
     expect(result.mergedCurrentState).toBe(false);
     const restored = openDatabase(join(lifecycle.launcherControl.installationState.activePair.dataDir, 'sapilume.db'), 1_000);
+    databases.push(restored);
     expect(restored.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });
     expect(restored.get('SELECT restore_epoch FROM sl_schema_metadata')).toEqual({ restore_epoch: 1 });
-    restored.close();
+    closeTrackedDatabase(restored);
   });
 });

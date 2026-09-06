@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createPortableArchivePlatformPolicy } from '../composition/portable-archive-platform-policy.js';
 import {
   comparePortableArchiveInventoryEntries,
   type PortableArchiveInventoryEntry,
@@ -8,7 +9,6 @@ import {
   type PortableArchiveRelationshipIndex,
 } from '../composition/portable-archive-semantic.js';
 import { writePortableArchive } from '../composition/portable-archive-writer.js';
-import { createPortableArchivePlatformPolicy } from '../composition/portable-archive-platform-policy.js';
 import { PORTABLE_RECORD_TYPES, type PortableOwnerRecord } from '../composition/portable-owner-records.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
@@ -151,16 +151,21 @@ async function buildPortableTestArchive(
   passphrase = 'portable restore passphrase',
   options: {
     readonly boundedContentBytes?: number;
+    readonly relationExplanation?: string | null;
     readonly relationTargetRevisionId?: string;
+    readonly restoreEpoch?: number;
     readonly sourceCount?: number;
   } = {},
 ): Promise<Buffer> {
   const sourceCount = options.sourceCount ?? 1;
+  const restoreEpoch = options.restoreEpoch ?? 4;
   const boundedContentBytes = options.boundedContentBytes ?? Buffer.byteLength('portable content');
   if (
     !Number.isSafeInteger(sourceCount) ||
     sourceCount < 1 ||
     sourceCount > 1_000 ||
+    !Number.isSafeInteger(restoreEpoch) ||
+    restoreEpoch < 0 ||
     !Number.isSafeInteger(boundedContentBytes) ||
     boundedContentBytes < 1 ||
     boundedContentBytes > 64 * 1024
@@ -225,7 +230,7 @@ async function buildPortableTestArchive(
       recordType: 'RESTORE_EPOCH',
       ordinal: 0,
       tuple: ['singleton'],
-      body: { restoreEpoch: 4 },
+      body: { restoreEpoch },
     }),
     portableOwnerRecord({
       ownerId: 'source-evidence',
@@ -384,7 +389,7 @@ async function buildPortableTestArchive(
       tuple: ['relation-1'],
       body: {
         createdAtMs: 4,
-        explanation: 'Portable revision relation',
+        explanation: options.relationExplanation === undefined ? 'Portable revision relation' : options.relationExplanation,
         fromRevisionId: 'cognitive-revision-1',
         lifecycleState: 'ACTIVE',
         originAlias: cognitionOriginAlias,
@@ -516,8 +521,8 @@ async function buildPortableTestArchive(
         snapshotBytes: 1,
         pinCount: 1,
         pinDigest: portablePinDigest('content-1', contentSha256, contentBytes.length),
-        databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 31 },
-        restoreEpoch: 4,
+        databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
+        restoreEpoch,
       },
       connectorVersion: 14,
     }),
@@ -532,14 +537,18 @@ export async function portableTestArchive(
   passphrase = 'portable restore passphrase',
   options: {
     readonly boundedContentBytes?: number;
+    readonly relationExplanation?: string | null;
     readonly relationTargetRevisionId?: string;
+    readonly restoreEpoch?: number;
     readonly sourceCount?: number;
   } = {},
 ): Promise<Buffer> {
   if (
     passphrase !== 'portable restore passphrase' ||
     options.boundedContentBytes !== undefined ||
+    options.relationExplanation !== undefined ||
     options.relationTargetRevisionId !== undefined ||
+    options.restoreEpoch !== undefined ||
     options.sourceCount !== undefined
   ) {
     return buildPortableTestArchive(passphrase, options);

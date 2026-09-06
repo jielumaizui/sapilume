@@ -1,20 +1,20 @@
+import { type WorkshopResponse, WorkshopResponseSchema } from '@sapilume/core/control-center/workshop-contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { WorkshopResponseSchema, type WorkshopResponse } from '@sapilume/core/control-center/workshop-contract';
-import { workshopClient } from '../api/workshop-client';
 import { commandErrorText } from '../api/command-error';
+import { workshopClient } from '../api/workshop-client';
 import { PageHeader } from '../components/PageHeader';
-import { VirtualWindow } from '../components/VirtualWindow';
+import primitives from '../components/primitives.module.css';
+import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
+import { globalReadState } from '../display-cache/global-read-state';
+import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
+import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
+import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { WorkshopQualityPanel } from '../features/cognition-workshop/WorkshopQualityPanel';
-import space from '../features/cognition-space/cognition-space.module.css';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
-import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
-import primitives from '../components/primitives.module.css';
 import type { PageEntryProps } from './page-entry';
-import { globalReadState } from '../display-cache/global-read-state';
-import { useReadModelConvergenceRevision } from '../display-cache/use-read-model-convergence';
 
 const WORKSHOP_STATE_KEYS = {
   received: 'workshopStateReceived',
@@ -30,6 +30,7 @@ const WORKSHOP_STATE_KEYS = {
   conflict: 'workshopStateConflict',
   failed: 'workshopStateFailed',
   discarded_deleted_generation: 'workshopStateDiscarded',
+  discarded_by_restore: 'workshopStateDiscardedByRestore',
 } as const;
 function stateLabel(state: string, locale: 'zh' | 'en'): string {
   const key = WORKSHOP_STATE_KEYS[state as keyof typeof WORKSHOP_STATE_KEYS];
@@ -46,9 +47,9 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'workshop');
-  const convergenceRevision = useReadModelConvergenceRevision(data?.readModel.readiness ?? null);
   const queryKey = state || 'all';
   const resetKey = `${cacheRevision}:${queryKey}`;
+  const convergence = useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey);
   const lastResetKey = useRef<string | null>(null);
   const loadInitial = useCallback(
     async (signal?: AbortSignal) => {
@@ -74,9 +75,10 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
     },
     [queryKey, session, state],
   );
-  const loadToIndex = async (targetIndex: number): Promise<boolean> => {
+  const loadToIndex = async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
     const epoch = requestEpoch.current;
-    if (data === null || targetIndex < data.rows.length) return true;
+    if (data === null) return { outcome: 'CANCELLED' };
+    if (targetIndex < data.rows.length) return { outcome: 'REACHED' };
     setBusy(true);
     setError(null);
     let current = data;
@@ -89,29 +91,35 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           cursor: current.nextCursor,
           states: state || undefined,
         });
-        if (epoch !== requestEpoch.current) return false;
+        if (epoch !== requestEpoch.current) return { outcome: 'CANCELLED' };
         current = { ...next, rows: [...current.rows, ...next.rows] };
       }
       setData(current);
-      return targetIndex < current.rows.length;
+      return targetIndex < current.rows.length
+        ? { outcome: 'REACHED' }
+        : { outcome: 'END', lastIndex: current.rows.length === 0 ? null : current.rows.length - 1 };
     } catch (failure) {
       if (epoch === requestEpoch.current) setError(failure);
-      return false;
+      throw failure;
     } finally {
       if (epoch === requestEpoch.current) setBusy(false);
     }
   };
   useEffect(() => {
-    void convergenceRevision;
+    void convergence.revision;
     requestEpoch.current += 1;
     if (lastResetKey.current !== resetKey) {
       lastResetKey.current = resetKey;
       setData(null);
     }
+    if (!convergence.visible) {
+      setBusy(false);
+      return undefined;
+    }
     const controller = new AbortController();
     void loadInitial(controller.signal);
     return () => controller.abort();
-  }, [convergenceRevision, loadInitial, resetKey]);
+  }, [convergence.revision, convergence.visible, loadInitial, resetKey]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readState = globalReadState({ data, queryError: error, rowCount: rows.length });
   const readModel = data?.readModel ?? null;

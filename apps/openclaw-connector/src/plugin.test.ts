@@ -1,11 +1,11 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorAcceptance } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-connector-extension-contract';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSapilumeOpenClawPlugin, defaultOpenClawPluginBridgeEnvironment, readOpenClawInstallationId } from './plugin.js';
 
 const INSTALLATION_ID = '550a3c7d-66c2-4f1f-8c4d-9ddb88bf4280';
@@ -25,6 +25,8 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
   let calls: Call[];
   let captureEligible: boolean;
   let contextEligible: boolean;
+  let eventOutcomes: AgentConnectorAcceptance['outcome'][];
+  let rejectBootstrapIdentity: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-plugin-'));
     dataDir = join(root, 'data');
@@ -35,6 +37,8 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     calls = [];
     captureEligible = false;
     contextEligible = false;
+    eventOutcomes = [];
+    rejectBootstrapIdentity = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200).end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
@@ -48,14 +52,25 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
         response.setHeader('content-type', 'application/json');
         if (request.url === '/internal/v2/connector/bootstrap') {
           response.end(
-            JSON.stringify({
-              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'CONNECTED',
-              reasonCode: null,
-              bindingKeychainAccount: 'binding-account',
-              sessionGeneration: 1,
-              preference: 'enabled',
-            }),
+            JSON.stringify(
+              rejectBootstrapIdentity
+                ? {
+                    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                    outcome: 'REBIND_REQUIRED',
+                    reasonCode: 'BINDING_CONFLICT',
+                    bindingKeychainAccount: null,
+                    sessionGeneration: null,
+                    preference: 'enabled',
+                  }
+                : {
+                    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                    outcome: 'CONNECTED',
+                    reasonCode: null,
+                    bindingKeychainAccount: 'binding-account',
+                    sessionGeneration: 1,
+                    preference: 'enabled',
+                  },
+            ),
           );
           return;
         }
@@ -88,11 +103,12 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
+          const outcome = eventOutcomes.shift() ?? 'ACCEPTED';
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'ACCEPTED',
-              inboxId: 'inbox-1',
+              outcome,
+              inboxId: outcome === 'ACCEPTED' ? 'inbox-1' : null,
               stopCycle: null,
             }),
           );
@@ -144,6 +160,12 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
       },
     };
   }
+  function diagnostics(): Record<string, unknown>[] {
+    return readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
 
   it('preflights before reading the native prompt, captures the terminal agent_end, and injects same-turn Context', async () => {
     captureEligible = true;
@@ -193,6 +215,59 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
         }),
       ]),
     );
+  });
+
+  it('records exact content-free gaps for rejected user and assistant events but not successful outcomes', async () => {
+    captureEligible = true;
+    eventOutcomes = ['STALE_AGENT_SESSION', 'CAPTURE_BACKPRESSURE', 'NO_CHANGE_IDEMPOTENT', 'ACCEPTED'];
+    const exercise = async (runId: string): Promise<void> => {
+      const host = api();
+      extension().register(host as never);
+      const context = { sessionKey: 'agent:main:channel', runId } as never;
+      await host.handlers['agent_turn_prepare']?.({ prompt: 'private OpenClaw prompt', sessionKey: 'agent:main:channel', runId } as never, context);
+      await host.handlers['agent_end']?.(
+        {
+          sessionKey: 'agent:main:channel',
+          runId,
+          success: true,
+          messages: [{ role: 'assistant', content: 'private OpenClaw assistant answer' }],
+        } as never,
+        context,
+      );
+    };
+
+    await exercise('run-rejected');
+    await exercise('run-successful');
+
+    const markers = diagnostics();
+    expect(markers).toEqual([
+      expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'STALE_AGENT_SESSION' }),
+      expect.objectContaining({ eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'CAPTURE_BACKPRESSURE' }),
+    ]);
+    expect(JSON.stringify(markers)).not.toMatch(/private OpenClaw|agent:main:channel|run-rejected|run-successful/u);
+  });
+
+  it('rejects a drifted runtime identity before prompt access and records one content-free binding gap', async () => {
+    rejectBootstrapIdentity = true;
+    const host = api();
+    extension().register(host as never);
+    let promptReads = 0;
+    await host.handlers['agent_turn_prepare']?.(
+      {
+        get prompt() {
+          promptReads += 1;
+          return 'private drifted OpenClaw prompt';
+        },
+        sessionKey: 'agent:main:drift',
+        runId: 'run-drift',
+      } as never,
+      { sessionKey: 'agent:main:drift', runId: 'run-drift' } as never,
+    );
+
+    expect(promptReads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'BINDING_CONFLICT' })]);
+    expect(JSON.stringify(diagnostics())).not.toMatch(/private drifted OpenClaw prompt|agent:main:drift|run-drift/u);
   });
 
   it('does not read a denied prompt, does not correlate a mismatched terminal event, and closes only an exact session', async () => {

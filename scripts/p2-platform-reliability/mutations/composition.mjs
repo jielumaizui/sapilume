@@ -173,7 +173,12 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
   },
   {
     order: 116,
-    mutation: ['formal gate child deadline omitted', 'scripts/p2-gate-runtime.mjs', '      timeout: options.timeoutMs ?? P2_GATE_COMMAND_TIMEOUT_MS,\n', ''],
+    mutation: [
+      'Windows formal gate bypasses its Job Object owner',
+      'scripts/p2-gate-runtime.mjs',
+      '        ? windowsOwned(argumentsList, options)\n',
+      '        ? spawnSync(nodeExecutable, argumentsList, commonOptions(options))\n',
+    ],
   },
   {
     order: 117,
@@ -371,6 +376,15 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
       'apps/core/src/adapters/codex/platform/windows-codex-app-server-process-lifecycle.ts',
       'const WINDOWS_CHILD_FORCE_EXIT_MAX_MS = 5_000;',
       'const WINDOWS_CHILD_FORCE_EXIT_MAX_MS = 1_000;',
+    ],
+  },
+  {
+    order: 168,
+    mutation: [
+      'Windows formal gate accepts a nonempty cleanup receipt',
+      'scripts/p2-gate-runtime.mjs',
+      '        receipt.activeAfterCleanup === 0 &&\n',
+      '        receipt.activeAfterCleanup >= 0 &&\n',
     ],
   },
 ]);

@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { acquireCoreInstanceLock, CoreAlreadyRunning, CoreInstanceLockInvalid } from './core-instance-lock.js';
+import { nativeLockDurability } from './native-lock-durability.js';
+import { acquireProcessDirectoryLock, type ProcessDirectoryLock, type ProcessDirectoryLockPolicy } from './process-directory-lock.js';
 
 const tempDirs: string[] = [];
 
@@ -13,8 +15,10 @@ afterEach(() => {
 });
 
 function makeDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'sapilume-core-lock-'));
-  tempDirs.push(dir);
+  const container = mkdtempSync(join(tmpdir(), 'sapilume-core-lock-'));
+  tempDirs.push(container);
+  const dir = join(container, 'data');
+  mkdirSync(dir, { mode: 0o700 });
   return dir;
 }
 
@@ -103,6 +107,57 @@ describe('core instance lock', () => {
 
     const lock = acquireCoreInstanceLock(dataDir);
     lock.release();
+  });
+
+  it.runIf(process.platform === 'win32')('serializes a stale observation against a competing replacement owner', () => {
+    const dataDir = makeDir();
+    const lockPath = join(dataDir, '.sapilume-core.lock');
+    mkdirSync(lockPath, { mode: 0o700 });
+    const ownerPath = join(lockPath, 'owner.json');
+    const deadPid = 16_777_199;
+    writeFileSync(
+      ownerPath,
+      JSON.stringify({
+        pid: deadPid,
+        token: '00000000-0000-4000-8000-000000000003',
+        acquiredAtMs: 1,
+        processIdentity: 'dead-process',
+      }),
+      { mode: 0o600 },
+    );
+    chmodSync(lockPath, 0o700);
+    chmodSync(ownerPath, 0o600);
+    const policy: ProcessDirectoryLockPolicy = {
+      lockDirectoryName: '.sapilume-core.lock',
+      inProgress: (canonicalDataDir, ownerPid) => new CoreAlreadyRunning(canonicalDataDir, ownerPid),
+      invalid: (path, detail, cause) => new CoreInstanceLockInvalid(path, detail, cause),
+    };
+    const interleaving: { contenderFailure?: unknown } = {};
+    let interleaved = false;
+    const delayedObserverDurability = {
+      ...nativeLockDurability,
+      windowsProcessIdentity(pid: number): string | null {
+        const identity = nativeLockDurability.windowsProcessIdentity!(pid);
+        if (pid === deadPid && !interleaved) {
+          interleaved = true;
+          try {
+            acquireProcessDirectoryLock(dataDir, policy, nativeLockDurability);
+          } catch (failure) {
+            interleaving.contenderFailure = failure;
+          }
+        }
+        return identity;
+      },
+    };
+
+    const winner: ProcessDirectoryLock = acquireProcessDirectoryLock(dataDir, policy, delayedObserverDurability);
+    expect(interleaving.contenderFailure).toBeInstanceOf(CoreAlreadyRunning);
+    expect(winner.isHeld()).toBe(true);
+    expect(readdirSync(dataDir).filter((name) => name.includes('.stale-'))).toEqual([]);
+    winner.release();
+
+    const next = acquireCoreInstanceLock(dataDir);
+    next.release();
   });
 
   it('reports unexpected contents on release without blocking a later owner', () => {

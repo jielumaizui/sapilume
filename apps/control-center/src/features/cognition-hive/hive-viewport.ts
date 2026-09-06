@@ -2,6 +2,7 @@ import type { HiveCell } from '@sapilume/core/control-center/hive-contract';
 
 export const HIVE_HEX_RADIUS = 30;
 export const HIVE_TILE_SIZE = 8;
+const HIVE_HEX_HORIZONTAL_RADIUS_RATIO = Math.sqrt(3) / 2;
 
 export interface HiveViewport {
   readonly width: number;
@@ -35,13 +36,22 @@ function axialAt(x: number, y: number, scale: number, pan: HivePan) {
   };
 }
 
-/** The exact visible axial tile bounds; the request stays below the API cell cap. */
+/** Axis-aligned screen footprint of the pointy-top hex used by HiveCanvas. */
+export function hiveHexScreenExtents(scale: number): HivePan {
+  return {
+    x: HIVE_HEX_RADIUS * HIVE_HEX_HORIZONTAL_RADIUS_RATIO * scale,
+    y: HIVE_HEX_RADIUS * scale,
+  };
+}
+
+/** Visible center bounds expanded by the real hex footprint; batching enforces the API cap. */
 export function visibleHiveTileWindow(viewport: HiveViewport, scale: number, pan: HivePan): HiveTileWindow {
+  const margin = hiveHexScreenExtents(scale);
   const corners = [
-    axialAt(0, 0, scale, pan),
-    axialAt(viewport.width, 0, scale, pan),
-    axialAt(0, viewport.height, scale, pan),
-    axialAt(viewport.width, viewport.height, scale, pan),
+    axialAt(-margin.x, -margin.y, scale, pan),
+    axialAt(viewport.width + margin.x, -margin.y, scale, pan),
+    axialAt(-margin.x, viewport.height + margin.y, scale, pan),
+    axialAt(viewport.width + margin.x, viewport.height + margin.y, scale, pan),
   ];
   const q = corners.map((corner) => corner.q);
   const r = corners.map((corner) => corner.r);

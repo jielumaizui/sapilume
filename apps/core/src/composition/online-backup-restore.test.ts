@@ -445,17 +445,27 @@ it('publishes a validated candidate exactly once and registers committed cleanup
 
 it('rejects a concurrent restore and lets the in-flight owner finish once', async () => {
   const harness = createWindowsRestoreHarness();
-  let releasePause!: () => void;
-  harness.old.stop.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        releasePause = resolve;
-      }),
-  );
+  let markPaused!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    markPaused = resolve;
+  });
+  let releasePause: () => void = () => {};
+  harness.old.stop.mockImplementationOnce(() => {
+    markPaused();
+    return new Promise<void>((resolve) => {
+      releasePause = resolve;
+    });
+  });
 
   const first = restore(harness);
-  await expect(restore(harness)).rejects.toMatchObject({ code: 'BACKUP_OPERATION_IN_PROGRESS' });
-  releasePause();
+  void first.catch(() => undefined);
+  try {
+    await paused;
+    await expect(restore(harness)).rejects.toMatchObject({ code: 'BACKUP_OPERATION_IN_PROGRESS' });
+  } finally {
+    releasePause();
+    await first.catch(() => undefined);
+  }
   await expect(first).resolves.toMatchObject({ restored: true });
   expect(harness.publishLiveStack).toHaveBeenCalledOnce();
   expect(harness.routes.status()).toEqual({ state: 'IDLE' });

@@ -1,14 +1,14 @@
 import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
-import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { AgentAdapterDescriptorSchema, type AgentAdapterDescriptor } from '../../modules/user-control/agent-catalog.js';
-import type { UserControl } from '../../modules/user-control/user-control.js';
-import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
-import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
+import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import type { AgentProvider, AgentProviderObservation } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
-import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { type AgentAdapterDescriptor, AgentAdapterDescriptorSchema } from '../../modules/user-control/agent-catalog.js';
+import type { UserControl } from '../../modules/user-control/user-control.js';
+import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
+import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import type { SqliteDatabase } from '../sqlite/database.js';
 import { AgentConnectorService } from './agent-connector-service.js';
 
@@ -60,6 +60,7 @@ export abstract class NativePluginAgentAdapter implements AgentProvider {
       limits: dependencies.limits,
       database: dependencies.database,
       integrationDigest: () => this.requireObservation().definitionDigest,
+      expectedInstallationId: () => this.requireObservation().installationId,
       purgeClosedTurnRuntimeState: (agentRegistrationId) => {
         if (agentRegistrationId === undefined) {
           dependencies.agentRuntime.purgeAllCoordination();

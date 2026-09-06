@@ -507,8 +507,10 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     // The terminal transition and the range release commit atomically: a
     // FAILED operation never leaves its ranges bound to a dead receipt.
     this.repository.transact(() => {
+      const importedEventCount = this.committedImportedEventCount(work.operationId);
       this.repository.failHistoryImportClaim(claim.claimToken, {
         errorCode: failure.errorCode,
+        importedEventCount,
         nextRetryAtMs: terminal ? null : failedAtMs + ports.retryPolicy.delayMs(attempts, work.operationId),
         terminal,
         failedAtMs,
@@ -591,10 +593,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         // confirmation gate. Imported ranges keep their binding as the receipt.
         this.repository.releaseHistoryImportOperationRanges(operationId, Date.now());
       }
-      const importedEventCount = this.repository
-        .listHistoryImportOperationRanges(operationId)
-        .filter((range) => range.importState === 'IMPORTED')
-        .reduce((sum, range) => sum + range.importedEventCount, 0);
+      const importedEventCount = this.committedImportedEventCount(operationId);
       const operation = this.repository.findHistoryImportOperation(operationId);
       if (operation === null) throw new SourceEvidenceStateCorrupt();
       // A reader-reported plan that disagrees with the committed count is
@@ -607,6 +606,15 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
         finishedAtMs: Date.now(),
       });
     });
+  }
+
+  private committedImportedEventCount(operationId: string): number {
+    const importedEventCount = this.repository
+      .listHistoryImportOperationRanges(operationId)
+      .filter((range) => range.importState === 'IMPORTED')
+      .reduce((sum, range) => sum + range.importedEventCount, 0);
+    if (!Number.isSafeInteger(importedEventCount) || importedEventCount < 0) throw new SourceEvidenceStateCorrupt();
+    return importedEventCount;
   }
 
   private requireImportableRanges(stream: ConversationHistoryStreamRecord, historyRangeIds: readonly string[]): ConversationHistoryRangeRecord[] {

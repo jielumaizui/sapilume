@@ -1,20 +1,34 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
+import { afterEach, describe, expect, it } from 'vitest';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { freePort, requireAgentProvider } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
-import { startCore, type RunningCore } from './root.js';
+import { type RunningCore, startCore } from './root.js';
 
 const dataDirs: string[] = [];
 const running: RunningCore[] = [];
 
 afterEach(async () => {
-  while (running.length > 0) await running.pop()!.close();
-  while (dataDirs.length > 0) rmSync(dataDirs.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of running.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const dataDir of dataDirs.splice(0).reverse()) {
+    try {
+      rmSync(dataDir, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'root Agent adapter fixture cleanup failed');
 });
 
 const CLAUDE_CODE_DETECTED_PROBE = {
@@ -99,7 +113,7 @@ const CROSS_AGENT_IDENTITIES = [
   {
     agentType: 'opencode',
     surfaceId: 'tui',
-    connectorInstallationId: 'opencode-cross-agent-installation',
+    connectorInstallationId: '773aaac8-f51e-4c35-ae65-70bc7dfae95a',
     nativeSessionId: 'opencode-cross-agent-session',
   },
 ] as const;
@@ -339,6 +353,17 @@ describe('root Agent adapter composition', () => {
       connector.bootstrap({
         agentType: 'opencode',
         surfaceId: 'tui',
+        connectorInstallationId: '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90',
+        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
+        nativeSessionId: 'opencode-native-session-drift',
+        lifecycleSource: 'STARTUP',
+      }),
+    ).resolves.toMatchObject({ outcome: 'REBIND_REQUIRED', reasonCode: 'BINDING_CONFLICT', bindingKeychainAccount: null, sessionGeneration: null });
+    expect(core.stack.userControl.getActiveLocalAgentBinding(initial.agentRegistrationId)).toBeNull();
+    await expect(
+      connector.bootstrap({
+        agentType: 'opencode',
+        surfaceId: 'tui',
         connectorInstallationId: '773aaac8-f51e-4c35-ae65-70bc7dfae95a',
         capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
         nativeSessionId: 'opencode-native-session-1',
@@ -372,6 +397,17 @@ describe('root Agent adapter composition', () => {
     await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
     const connector = core.stack.agentGateway.connectorFor('hermes');
     if (connector === null) throw new Error('Hermes connector was not registered');
+    await expect(
+      connector.bootstrap({
+        agentType: 'hermes',
+        surfaceId: 'tui',
+        connectorInstallationId: '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90',
+        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'hermes', surfaceId: 'tui' }),
+        nativeSessionId: 'hermes-native-session-drift',
+        lifecycleSource: 'STARTUP',
+      }),
+    ).resolves.toMatchObject({ outcome: 'REBIND_REQUIRED', reasonCode: 'BINDING_CONFLICT', bindingKeychainAccount: null, sessionGeneration: null });
+    expect(core.stack.userControl.getActiveLocalAgentBinding(initial.agentRegistrationId)).toBeNull();
     await expect(
       connector.bootstrap({
         agentType: 'hermes',
@@ -412,6 +448,17 @@ describe('root Agent adapter composition', () => {
       connector.bootstrap({
         agentType: 'cline',
         surfaceId: 'tui',
+        connectorInstallationId: '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90',
+        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'tui' }),
+        nativeSessionId: 'cline-native-session-drift',
+        lifecycleSource: 'STARTUP',
+      }),
+    ).resolves.toMatchObject({ outcome: 'REBIND_REQUIRED', reasonCode: 'BINDING_CONFLICT', bindingKeychainAccount: null, sessionGeneration: null });
+    expect(core.stack.userControl.getActiveLocalAgentBinding(initial.agentRegistrationId)).toBeNull();
+    await expect(
+      connector.bootstrap({
+        agentType: 'cline',
+        surfaceId: 'tui',
         connectorInstallationId: 'ec8a5711-873e-4fd5-9bd1-41a21c31e123',
         capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'tui' }),
         nativeSessionId: 'cline-native-session-1',
@@ -444,6 +491,17 @@ describe('root Agent adapter composition', () => {
     await core.stack.agentGateway.rebindAgent(initial.agentRegistrationId);
     const connector = core.stack.agentGateway.connectorFor('openclaw');
     if (connector === null) throw new Error('OpenClaw connector was not registered');
+    await expect(
+      connector.bootstrap({
+        agentType: 'openclaw',
+        surfaceId: 'im-gateway',
+        connectorInstallationId: '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90',
+        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'openclaw', surfaceId: 'im-gateway' }),
+        nativeSessionId: 'openclaw-native-session-drift',
+        lifecycleSource: 'STARTUP',
+      }),
+    ).resolves.toMatchObject({ outcome: 'REBIND_REQUIRED', reasonCode: 'BINDING_CONFLICT', bindingKeychainAccount: null, sessionGeneration: null });
+    expect(core.stack.userControl.getActiveLocalAgentBinding(initial.agentRegistrationId)).toBeNull();
     await expect(
       connector.bootstrap({
         agentType: 'openclaw',

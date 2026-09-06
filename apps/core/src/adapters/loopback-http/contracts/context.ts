@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX } from '../../../modules/context/context-contract.js';
 import {
-  EvidenceAnswerSchema,
   EvidenceAnswerModelIdentityKindSchema,
+  EvidenceAnswerSchema,
   EvidenceQaQualificationStatusSchema,
   evidenceAnswerRetrievalMode,
 } from '../../../modules/context/evidence-answer-contract.js';
@@ -50,7 +49,7 @@ export const ContextEvidenceSpanResponseSchema = z
       span.endUtf8Byte > span.startUtf8Byte && (span.lineStart === null ? span.lineEnd === null : span.lineEnd !== null && span.lineEnd >= span.lineStart),
   );
 
-export const PackagedContextEvidenceSpansResponseSchema = z.array(ContextEvidenceSpanResponseSchema).min(1).max(CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX);
+export const PackagedContextEvidenceSpansResponseSchema = z.array(ContextEvidenceSpanResponseSchema).min(1);
 
 export const EvidenceAnswerResponseSchema = EvidenceAnswerSchema;
 
@@ -77,6 +76,16 @@ const ContextPackItemResponseSchema = z.discriminatedUnion('evidenceState', [
   }).strict(),
 ]);
 
+const ContextExplanationDecisionResponseSchema = z
+  .object({
+    cognitionId: z.string().min(1).nullable(),
+    cognitiveRevisionId: z.string().min(1).nullable(),
+    outcome: z.enum(['INCLUDED', 'EXCLUDED']),
+    reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
+    item: ContextPackItemResponseSchema.nullable(),
+  })
+  .strict();
+
 export const ContextPackExplanationResponseSchema = z
   .object({
     packId: z.string().min(1),
@@ -88,22 +97,28 @@ export const ContextPackExplanationResponseSchema = z
     truncated: z.boolean(),
     retrievalTrace: RetrievalTraceResponseSchema,
     evidenceAnswer: z.union([EvidenceAnswerResponseSchema, z.object({ kind: z.literal('UNAVAILABLE_HISTORICAL') }).strict()]),
-    decisions: z
-      .array(
-        z
-          .object({
-            cognitionId: z.string().min(1).nullable(),
-            cognitiveRevisionId: z.string().min(1).nullable(),
-            outcome: z.enum(['INCLUDED', 'EXCLUDED']),
-            reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
-            item: ContextPackItemResponseSchema.nullable(),
-          })
-          .strict(),
-      )
-      .max(100),
+    selectedDecision: ContextExplanationDecisionResponseSchema.nullable(),
+    decisions: z.array(ContextExplanationDecisionResponseSchema).max(100),
   })
   .strict()
   .superRefine((explanation, context) => {
+    if (
+      explanation.selectedDecision !== null &&
+      !explanation.decisions.some((decision) => JSON.stringify(decision) === JSON.stringify(explanation.selectedDecision))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['selectedDecision'],
+        message: 'selected decision is absent from the complete frozen Context decisions',
+      });
+    }
+    if (explanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' && explanation.selectedDecision !== null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['selectedDecision'],
+        message: 'historically unavailable decision must not have a selected projection',
+      });
+    }
     if (
       explanation.evidenceAnswer.kind !== 'EVIDENCE_LIST_ONLY' &&
       explanation.evidenceAnswer.kind !== 'UNAVAILABLE_HISTORICAL' &&

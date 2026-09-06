@@ -1,15 +1,16 @@
-import { parseCanonicalJsonScj1, canonicalJsonScj1 } from '../support/canonical-json.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { settleAsyncIterators } from './async-iterator-settlement.js';
 import {
   createOwnerOnlyRegularFileWriter,
   ensureFreeSpace,
-  readOwnerOnlyRegularFileChunks,
-  unlinkRegularFileNoFollow,
   type OwnerOnlyRegularFileWriter,
   type RegularFileIdentity,
+  readOwnerOnlyRegularFileChunks,
+  unlinkRegularFileNoFollow,
 } from './fs-target-discipline.js';
-import type { PortableScratchLeaf } from './portable-scratch-discipline.js';
 import type { PortableArchiveInventoryEntry, PortableArchiveInventoryJournal } from './portable-archive-semantic.js';
 import { PORTABLE_INVENTORY_ENTRY_MAX_BYTES } from './portable-archive-semantic.js';
+import type { PortableScratchLeaf } from './portable-scratch-discipline.js';
 
 const INVENTORY_FILES = ['inventory-owner-0.bin', 'inventory-owner-1.bin', 'inventory-owner-2.bin', 'inventory-content.bin', 'inventory-owner-3.bin'] as const;
 const SORT_BUFFER_MAX_BYTES = 64 * 1024 * 1024;
@@ -291,18 +292,38 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
     }
     await flush();
     const heap: HeapNode[] = [];
-    for (const run of runs) {
-      const iterator = decodedEntries({ identity: run, invalid: this.invalid })[Symbol.asyncIterator]();
-      const next = await iterator.next();
-      if (!next.done) heapPush(heap, { iterator, value: next.value });
-    }
-    while (heap.length > 0) {
-      const node = heapPop(heap);
-      yield node.value.entry;
-      node.value.bytes.fill(0);
-      node.value.order.id.fill(0);
-      const next = await node.iterator.next();
-      if (!next.done) heapPush(heap, { iterator: node.iterator, value: next.value });
+    const iterators: AsyncIterator<EncodedInventoryEntry>[] = [];
+    const primaryFailures: unknown[] = [];
+    let activeNode: HeapNode | null = null;
+    try {
+      for (const run of runs) {
+        const iterator = decodedEntries({ identity: run, invalid: this.invalid })[Symbol.asyncIterator]();
+        iterators.push(iterator);
+        const next = await iterator.next();
+        if (!next.done) heapPush(heap, { iterator, value: next.value });
+      }
+      while (heap.length > 0) {
+        activeNode = heapPop(heap);
+        yield activeNode.value.entry;
+        activeNode.value.bytes.fill(0);
+        activeNode.value.order.id.fill(0);
+        const next = await activeNode.iterator.next();
+        if (!next.done) heapPush(heap, { iterator: activeNode.iterator, value: next.value });
+        activeNode = null;
+      }
+    } catch (error) {
+      primaryFailures.push(error);
+      throw error;
+    } finally {
+      if (activeNode !== null) {
+        activeNode.value.bytes.fill(0);
+        activeNode.value.order.id.fill(0);
+      }
+      for (const node of heap) {
+        node.value.bytes.fill(0);
+        node.value.order.id.fill(0);
+      }
+      await settleAsyncIterators(iterators, primaryFailures);
     }
   }
 

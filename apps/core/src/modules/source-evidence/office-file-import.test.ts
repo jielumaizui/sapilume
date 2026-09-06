@@ -92,10 +92,29 @@ function locatorRows(database: SqliteDatabase) {
 }
 
 afterEach(async () => {
-  await Promise.all(pools.splice(0).map((pool) => pool.close()));
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0)
-    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+  const failures: unknown[] = [];
+  for (const pool of pools.splice(0).reverse()) {
+    try {
+      await pool.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const database of databases.splice(0).reverse()) {
+    try {
+      database.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of directories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'Office file import fixture cleanup failed');
 });
 
 function realWorkerPool(): OfficeParseWorkerPool | WindowsOfficeParseWorkerPool {

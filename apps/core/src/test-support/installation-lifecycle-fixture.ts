@@ -34,7 +34,7 @@ export function lifecyclePayloadFixture(
     platform: host.platform,
     arch: host.arch,
     schemaFamily: 'sapilume-global-v1',
-    schemaVersion: 31,
+    schemaVersion: 32,
     restoreEpoch: 0,
   };
   activePair.executableRoot = join(root, 'generations', 'executable', activePair.executableGenerationId);
@@ -83,7 +83,7 @@ export function lifecyclePayloadFixture(
                 platform: host.platform,
                 arch: host.arch,
                 schemaFamily: 'sapilume-global-v1',
-                schemaVersion: 31,
+                schemaVersion: 32,
                 restoreEpoch: 0,
               },
             },

@@ -38,6 +38,7 @@ describe('installation lifecycle layout', () => {
       {
         USERPROFILE: String.raw`C:\Users\test`,
         LOCALAPPDATA: String.raw`C:\Users\test\AppData\Local`,
+        CLINE_HOME: String.raw`C:\isolated\cline-profile`,
       },
       installationRoot,
     );
@@ -45,6 +46,7 @@ describe('installation lifecycle layout', () => {
     expect(layout.lifecycleStorePath).toBe(String.raw`C:\Users\test\AppData\Local\Sapilume\control\installation-lifecycle.json`);
     expect(layout.stableRuntimeEntrypointPath).toMatch(/\\control\\runtime\\node-24\.19\.0-win32-(?:x64|arm64)\\node\.exe$/u);
     expect(layout.managedExportRoot).toBe(String.raw`C:\Users\test\AppData\Local\Sapilume\managed\exports`);
+    expect(layout.clineHome).toBe(String.raw`C:\isolated\cline-profile`);
   });
 
   it('renders one service target whose bytes do not depend on an active pair', () => {

@@ -1,4 +1,4 @@
-import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
+import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 
 // ---------------------------------------------------------------------------
 // CognitionConfiguration: the F1-05 typed keys plus the F1-07 rebase bound
@@ -59,23 +59,15 @@ export class CognitionConfiguration {
     const store = this.requireStore();
     const bounds = COGNITION_CONFIGURATION_KEYS[key];
     const saved = store.readValue(key);
-    if (saved === null) {
+    if (saved === null || saved.valueJson === null) {
       return {
         savedValue: null,
         effectiveValue: bounds.defaultValue,
-        revision: 0,
-        updatedAtMs: null,
+        revision: saved?.revision ?? 0,
+        updatedAtMs: saved?.updatedAtMs ?? null,
       };
     }
     const parsed: unknown = JSON.parse(saved.valueJson);
-    if (parsed === null) {
-      return {
-        savedValue: null,
-        effectiveValue: bounds.defaultValue,
-        revision: saved.revision,
-        updatedAtMs: saved.updatedAtMs,
-      };
-    }
     if (!Number.isInteger(parsed)) {
       throw new ConfigurationValueInvalid(key, 'stored value is not an integer');
     }
@@ -122,8 +114,8 @@ export class CognitionConfiguration {
   }
 
   /** Content-free revision history of one registered key. */
-  history(key: CognitionConfigurationKey) {
-    return this.requireStore().listRevisions(key);
+  history(key: CognitionConfigurationKey, input: ConfigurationHistoryPageRequest) {
+    return this.requireStore().listRevisions(key, input);
   }
 
   private requireStore(): ConfigurationStore {

@@ -37,8 +37,8 @@ import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { coreStackServerOptions } from './control-center-stack-binding.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { rotateCoreLogs } from './core-log-rotation.js';
+import { type CoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor } from './core-runtime-platform-policy.js';
 import { buildCoreStack, type CoreStack } from './core-stack.js';
-import { coreRuntimePlatformPolicyFor, type CoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
 import { ensureOwnedBootstrapCredential, requireOwnedBootstrapCredential } from './credential-ownership.js';
 import { sweepExportStagingDirectories } from './export-composer.js';
 import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
@@ -517,6 +517,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         port,
         runtimeId,
         installationId,
+        platform: {
+          kind: platform.kind,
+          credentialStoreLabel: platform.credentialStoreLabel,
+        },
         canonicalHostname,
         ...coreStackServerOptions(live.stack),
         synchronizeAgentCatalog,

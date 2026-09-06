@@ -11,6 +11,7 @@ import { canonicalModelDestinationJson, freezeModelDestination } from '../module
 import { HIVE_VIEWPORT_EDGES_SQL } from '../support/read-models/cognition-hive-read-model.js';
 import { GARDEN_SUMMARY_SQL } from '../support/read-models/garden-summary-read-model.js';
 import { READ_MODEL_CLAIM_DUE_SQL, READ_MODEL_FIRST_UNFINISHED_SQL, ReadModelStore } from '../support/read-models/read-model-store.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 
 export function createGlobalSchemaTestHarness() {
   const directories: string[] = [];
@@ -57,8 +58,16 @@ export function createGlobalSchemaTestHarness() {
     );
   };
   const cleanup = (): void => {
-    while (databases.length > 0) databases.pop()?.close();
-    while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+    runAllCleanups('global schema fixture cleanup failed', [
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((database) => () => database.close()),
+      ...directories
+        .splice(0)
+        .reverse()
+        .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+    ]);
   };
   return {
     cleanup,

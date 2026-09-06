@@ -4,8 +4,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
@@ -66,11 +66,11 @@ const childSource = `
         port,
         path,
         method: 'GET',
-        headers: { host: canonical.host },
+        headers: { host: canonical.host, accept: 'text/html' },
       }, (incoming) => {
         const chunks = [];
         incoming.on('data', (chunk) => chunks.push(chunk));
-        incoming.on('end', () => resolve({ status: incoming.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+        incoming.on('end', () => resolve({ status: incoming.statusCode, headers: incoming.headers, body: Buffer.concat(chunks).toString('utf8') }));
       });
       outgoing.on('error', reject);
       outgoing.end();
@@ -80,7 +80,17 @@ const childSource = `
     stage('health-complete');
     const ui = await get('/');
     stage('ui-complete');
-    if (health.status !== 200 || ui.status !== 200 || !ui.body.includes('<div id="root"></div>')) throw new Error('health or UI smoke failed');
+    if (health.status !== 200 || ui.status !== 200 || !ui.body.includes('<div id="root"></div>')) {
+      throw new Error(
+        'health or UI smoke failed: ' +
+          JSON.stringify({
+            healthStatus: health.status,
+            uiStatus: ui.status,
+            uiHeaders: ui.headers,
+            uiBody: ui.body.slice(0, 256),
+          }),
+      );
+    }
     process.stdout.write(JSON.stringify({ schema: 'DEVELOPMENT_EXECUTABLE_SMOKE_V1', health: health.status, ui: ui.status }));
   } finally {
     stage('core-close-start');
@@ -113,6 +123,7 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
   try {
     const copiedRoot = join(sandbox, 'generation');
     const dataDir = join(sandbox, 'data');
+    const coreLockArbitrationPath = join(sandbox, '.data.sapilume-core-lock.arbitration');
     const profilesRoot = join(sandbox, 'profiles');
     const temporaryRoot = join(dataDir, 'tmp');
     cpSync(sourceRoot, copiedRoot, { recursive: true, dereference: false, verbatimSymlinks: true });
@@ -164,8 +175,10 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
         '--permission',
         `--allow-fs-read=${copiedRoot}`,
         `--allow-fs-read=${dataDir}`,
+        `--allow-fs-read=${coreLockArbitrationPath}`,
         `--allow-fs-read=${profilesRoot}`,
         `--allow-fs-write=${dataDir}`,
+        `--allow-fs-write=${coreLockArbitrationPath}`,
         '--allow-child-process',
         '--allow-addons',
         ...networkPermission,

@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { afterEach, describe, expect, it } from 'vitest';
 import { hermesPluginEntrySource } from './hermes-plugin-definition.js';
-import { HermesPluginInstallFailed, HermesPluginInstaller } from './hermes-plugin-installer.js';
+import { HermesPluginInstaller, HermesPluginInstallFailed } from './hermes-plugin-installer.js';
 
 const directories: string[] = [];
 const expectation = {
@@ -20,12 +20,28 @@ function directory(): string {
   return value;
 }
 function runner(calls: string[]) {
+  let enabled = false;
   return {
     run: async ({ args }: { readonly args: readonly string[] }) => {
       calls.push(args.join(' '));
+      if (args[1] === 'list') {
+        return {
+          output: JSON.stringify(enabled ? [{ name: 'sapilume', status: 'enabled', version: '1.0.0', description: 'Sapilume', source: 'user' }] : []),
+          error: null,
+        };
+      }
+      if (args[1] === 'enable') enabled = true;
+      if (args[1] === 'disable') enabled = false;
       return { output: 'ok', error: null };
     },
   };
+}
+
+class FailingIdentityHermesPluginInstaller extends HermesPluginInstaller {
+  override applyInstallationIdentity(): void {
+    super.applyInstallationIdentity();
+    throw new Error('injected post-publication failure');
+  }
 }
 afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
@@ -47,7 +63,7 @@ describe('HermesPluginInstaller', () => {
     expect(installer.residue()).toEqual([]);
     expect(existsSync(installer.entryPath())).toBe(false);
     expect(readFileSync(join(installer.pluginDir(), 'user-note.txt'), 'utf8')).toBe('leave me');
-    expect(calls).toEqual(['plugins enable sapilume --no-allow-tool-override', 'plugins disable sapilume']);
+    expect(calls).toEqual(['plugins list --enabled --user --json', 'plugins enable sapilume --no-allow-tool-override', 'plugins disable sapilume']);
   });
 
   it('refuses a foreign plugin, invalid runtime path, or symlink without mutating another owner', async () => {
@@ -113,5 +129,53 @@ describe('HermesPluginInstaller', () => {
         installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
       }),
     ).toContain('BRIDGE_MAIN_PATH');
+  });
+
+  it('preflights a foreign identity before enabling and rolls back only files and enablement created by the failed operation', async () => {
+    const foreignHome = directory();
+    const foreignPluginDir = join(foreignHome, 'plugins', 'sapilume');
+    mkdirSync(foreignPluginDir, { recursive: true });
+    const foreignIdentity = join(foreignPluginDir, HERMES_INSTALLATION_ID_FILENAME);
+    writeFileSync(foreignIdentity, '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90\n');
+    const foreignCalls: string[] = [];
+    await expect(
+      new HermesPluginInstaller(foreignHome, { ...expectation, installationIdPath: foreignIdentity }, { runner: runner(foreignCalls) }).installOrRepair(),
+    ).rejects.toBeInstanceOf(HermesPluginInstallFailed);
+    expect(foreignCalls).toEqual([]);
+    expect(existsSync(join(foreignPluginDir, '__init__.py'))).toBe(false);
+
+    const failedHome = directory();
+    const failedIdentity = join(failedHome, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME);
+    const failedCalls: string[] = [];
+    const failing = new FailingIdentityHermesPluginInstaller(
+      failedHome,
+      { ...expectation, installationIdPath: failedIdentity },
+      { runner: runner(failedCalls) },
+    );
+    await expect(failing.installOrRepair()).rejects.toBeInstanceOf(HermesPluginInstallFailed);
+    expect(failedCalls).toEqual(['plugins list --enabled --user --json', 'plugins enable sapilume --no-allow-tool-override', 'plugins disable sapilume']);
+    expect(existsSync(failing.entryPath())).toBe(false);
+    expect(existsSync(failing.manifestPath())).toBe(false);
+    expect(existsSync(failing.installationIdPath())).toBe(false);
+
+    const retainedHome = directory();
+    const retainedIdentity = join(retainedHome, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME);
+    const retainedCalls: string[] = [];
+    const retainedRunner = runner(retainedCalls);
+    const retained = new HermesPluginInstaller(retainedHome, { ...expectation, installationIdPath: retainedIdentity }, { runner: retainedRunner });
+    await retained.installOrRepair();
+    retained.removeInstallationIdentity();
+    const retainedEntry = readFileSync(retained.entryPath(), 'utf8');
+    const beforeRetryCalls = retainedCalls.length;
+    await expect(
+      new FailingIdentityHermesPluginInstaller(
+        retainedHome,
+        { ...expectation, installationIdPath: retainedIdentity },
+        { runner: retainedRunner },
+      ).installOrRepair(),
+    ).rejects.toBeInstanceOf(HermesPluginInstallFailed);
+    expect(readFileSync(retained.entryPath(), 'utf8')).toBe(retainedEntry);
+    expect(existsSync(retainedIdentity)).toBe(false);
+    expect(retainedCalls.slice(beforeRetryCalls)).not.toContain('plugins disable sapilume');
   });
 });

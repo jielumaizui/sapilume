@@ -89,4 +89,33 @@ describe('conversation stream coverage projection', () => {
     const invalid = read([revision({ id: 'stop-1', sourceId: 'source-1', turnId: 'turn-1', kind: 'ASSISTANT_STOP_OBSERVED', seq: 1 })], 1);
     expect(invalid.turns[0]?.integrity).toBe('INVALID_ORDER');
   });
+
+  it('places an interleaved open tail before a complete turn that crosses its acceptance sequence', () => {
+    const blocked = read(
+      [
+        revision({ id: 'prompt-a', sourceId: 'source-a', turnId: 'turn-a', kind: 'USER_PROMPT_SUBMITTED', seq: 1 }),
+        revision({ id: 'prompt-b', sourceId: 'source-b', turnId: 'turn-b', kind: 'USER_PROMPT_SUBMITTED', seq: 2 }),
+        revision({ id: 'stop-a', sourceId: 'source-a', turnId: 'turn-a', kind: 'ASSISTANT_STOP_OBSERVED', seq: 3 }),
+      ],
+      3,
+    );
+    expect(blocked.turns.map((turn) => [turn.sourceId, turn.integrity, turn.lastAcceptanceSeq])).toEqual([
+      ['source-b', 'OPEN_TAIL', 2],
+      ['source-a', 'COMPLETE', 3],
+    ]);
+
+    const closed = read(
+      [
+        revision({ id: 'prompt-a', sourceId: 'source-a', turnId: 'turn-a', kind: 'USER_PROMPT_SUBMITTED', seq: 1 }),
+        revision({ id: 'prompt-b', sourceId: 'source-b', turnId: 'turn-b', kind: 'USER_PROMPT_SUBMITTED', seq: 2 }),
+        revision({ id: 'stop-a', sourceId: 'source-a', turnId: 'turn-a', kind: 'ASSISTANT_STOP_OBSERVED', seq: 3 }),
+        revision({ id: 'stop-b', sourceId: 'source-b', turnId: 'turn-b', kind: 'ASSISTANT_STOP_OBSERVED', seq: 4 }),
+      ],
+      4,
+    );
+    expect(closed.turns.map((turn) => [turn.sourceId, turn.integrity, turn.lastAcceptanceSeq])).toEqual([
+      ['source-a', 'COMPLETE', 3],
+      ['source-b', 'COMPLETE', 4],
+    ]);
+  });
 });

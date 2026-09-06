@@ -1,27 +1,27 @@
-import { mkdtempSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
-  DataUseScopeSchema,
-  GrantDataUseCommandSchema,
   canonicalDataUseScopeJson,
+  DataUseScopeSchema,
   dataUseScopeAllAny,
   exactDataUseScope,
+  GrantDataUseCommandSchema,
   parseDataUseScopeJson,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
-import { runMigrations } from './migrations.js';
-import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
-import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from './database.js';
+import { runMigrations } from './migrations.js';
+import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -114,6 +114,50 @@ afterEach(() => {
 });
 
 describe('global DataLifecycle owner', () => {
+  it('separates the current overview from stable bounded revoked-grant history', () => {
+    const { dataLifecycle, dataLifecycleRepository } = harness();
+    dataLifecycleRepository.insertGrant({
+      permissionId: 'active-grant',
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      userId: 'user-1',
+      scope: dataUseScopeAllAny(),
+      state: 'granted',
+      generation: 1,
+      retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    });
+    for (let index = 0; index < 250; index += 1) {
+      dataLifecycleRepository.insertGrant({
+        permissionId: `revoked-${String(index).padStart(3, '0')}`,
+        useKind: 'NEW_CONVERSATION_CAPTURE',
+        userId: 'user-1',
+        scope: dataUseScopeAllAny(),
+        state: 'revoked',
+        generation: index + 2,
+        retentionPolicy: 'KEEP_UNTIL_USER_DELETES',
+        createdAtMs: index + 2,
+        updatedAtMs: Math.floor(index / 3) + 2,
+      });
+    }
+
+    expect(dataLifecycle.listUseOverviews().find(({ useKind }) => useKind === 'NEW_CONVERSATION_CAPTURE')?.grants).toEqual([
+      expect.objectContaining({ permissionId: 'active-grant', state: 'granted' }),
+    ]);
+    const observed: string[] = [];
+    let after = null;
+    do {
+      const page = dataLifecycle.listGrantHistoryPage({ userId: 'user-1', after, limit: 37 });
+      expect(page.grants.length).toBeLessThanOrEqual(37);
+      observed.push(...page.grants.map(({ permissionId }) => permissionId));
+      after = page.nextCursor;
+    } while (after !== null);
+    expect(observed).toHaveLength(250);
+    expect(new Set(observed).size).toBe(250);
+    expect(observed[0]).toBe('revoked-249');
+    expect(observed.at(-1)).toBe('revoked-000');
+  });
+
   it('matches Project-free grants and revokes them through one permission epoch', () => {
     const { database, dataLifecycle } = harness();
     expect(
@@ -341,7 +385,7 @@ describe('global DataLifecycle owner', () => {
     database.run(legacyInsert, 'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([
@@ -670,6 +714,41 @@ describe('global DataLifecycle owner', () => {
     });
     expect(first).toMatchObject({ completed: false, status: 'pending' });
     expect(cleanupAttempts()).toBe(1);
+    expect(database.get<{ payload: Buffer }>('SELECT payload FROM se_content_objects WHERE payload IS NOT NULL')?.payload.toString('utf8')).toBe(text);
+    const pendingDetail = sourceEvidence.inspectSource(imported.sourceId)!;
+    expect(pendingDetail.source.lifecycleState).toBe('DELETE_PENDING');
+    expect(pendingDetail.spans).toHaveLength(1);
+    expect(pendingDetail.spans.every((span) => span.quote === '' && !span.eligibleForCognition && !span.eligibleForContext)).toBe(true);
+    for (const bundle of [
+      sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        purpose: 'USER_INSPECTION',
+        evidenceSpanIds: [imported.evidenceSpanId],
+      }),
+      sourceEvidence.read({
+        mode: 'AROUND_REVISION',
+        purpose: 'LOCAL_CONTEXT',
+        sourceRevisionId: imported.sourceRevisionId,
+        window: 0,
+      }),
+      sourceEvidence.read({
+        mode: 'AFTER_COVERAGE',
+        purpose: 'AUTOMATIC_COVERAGE',
+        sourceId: imported.sourceId,
+        afterRevisionSeq: 0,
+        limit: 10,
+      }),
+    ]) {
+      expect(bundle.spans).toHaveLength(1);
+      expect(bundle.spans[0]).toMatchObject({ quote: '', eligibleForCognition: false, eligibleForContext: false });
+    }
+    expect(sourceEvidence.readFileDistillationWindow(imported.sourceRevisionId)).toBeNull();
+    expect(sourceEvidence.ensureParagraphSpans(imported.sourceRevisionId)).toEqual([]);
+    expect(
+      sourceEvidence.exportEvidenceSpans({
+        refs: [{ evidenceSpanId: imported.evidenceSpanId, sourceRevisionId: imported.sourceRevisionId }],
+      }),
+    ).toEqual({ spans: [], omittedCount: 1 });
 
     const restartedLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
     const restartedSourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)), restartedLifecycle);
@@ -686,6 +765,7 @@ describe('global DataLifecycle owner', () => {
       status: 'completed',
     });
     expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_content_objects WHERE payload IS NOT NULL`)?.count).toBe(0);
+    expect(restartedSourceEvidence.inspectSource(imported.sourceId)?.spans).toEqual(pendingDetail.spans);
   });
 
   it('reports terminal deletion failure and its explicit retry resolution', async () => {

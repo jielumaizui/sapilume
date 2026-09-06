@@ -352,7 +352,6 @@ describe('trusted package upgrade crash recovery', () => {
     rmSync(scenario.previousDataDir, { recursive: true });
     rmSync(scenario.previousExecutableRoot, { recursive: true });
     rmSync(join(scenario.input.backupRoot, interruptedOperation.phasePayload.backupReceipt.backupRelative));
-    rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'facts.scj1'));
     rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'executable-inventory.scj1'));
     expect(
       lifecycleOperationArtifactState({
@@ -362,6 +361,7 @@ describe('trusted package upgrade crash recovery', () => {
         operationsRoot: interrupted.coordinatorPayload.roots.operationsRoot,
       }),
     ).toBe('CLEANING');
+    rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'facts.scj1'));
     await attestStableCoreActivation({
       storePath: scenario.store.path,
       generationsRoot: join(scenario.installationRoot, 'generations'),
@@ -456,7 +456,6 @@ describe('trusted package upgrade crash recovery', () => {
     rmSync(prepared.targetPair.dataDir, { recursive: true });
     rmSync(prepared.targetPair.executableRoot, { recursive: true });
     rmSync(join(scenario.input.backupRoot, interruptedOperation.phasePayload.backupReceipt.backupRelative));
-    rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'facts.scj1'));
     rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'executable-inventory.scj1'));
     expect(
       lifecycleOperationArtifactState({
@@ -466,6 +465,7 @@ describe('trusted package upgrade crash recovery', () => {
         operationsRoot: interrupted.coordinatorPayload.roots.operationsRoot,
       }),
     ).toBe('CLEANING');
+    rmSync(join(interruptedOperation.phasePayload.operationArtifact.root, 'facts.scj1'));
     await attestStableCoreActivation({
       storePath: scenario.store.path,
       generationsRoot: join(scenario.installationRoot, 'generations'),

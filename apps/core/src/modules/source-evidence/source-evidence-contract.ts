@@ -271,7 +271,7 @@ export const EvidenceReadRequestSchema = z.discriminatedUnion('mode', [
     .object({
       mode: z.literal('EXACT_SPANS'),
       purpose: z.enum(['EXPLICIT_COMMAND', 'USER_INSPECTION', 'AUTOMATIC_COVERAGE', 'COGNITION_CONSOLIDATION', 'CONTEXT_ELIGIBILITY', 'CONTEXT_PACKAGING']),
-      evidenceSpanIds: z.array(z.string().min(1)).min(1).max(EVIDENCE_READ_MAX_SPANS),
+      evidenceSpanIds: z.array(z.string().min(1)).min(1),
     })
     .strict(),
   z

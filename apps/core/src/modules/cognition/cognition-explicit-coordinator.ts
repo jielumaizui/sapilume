@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { scheduler } from 'node:timers/promises';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import {
@@ -333,6 +334,7 @@ export class CognitionExplicitCoordinator {
       lastErrorCode: null,
     });
     const startedAtMs = Date.now();
+    const startedAtMonotonicMs = performance.now();
     const deadlineMs = startedAtMs + model.timeoutMs;
     // Extend the exact claim through the model deadline and settlement transaction.
     const settlementLeaseMs = Math.max(1, claim.leaseUntilMs - startedAtMs);
@@ -345,7 +347,7 @@ export class CognitionExplicitCoordinator {
       if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, permittedOperation))) return;
       if (operation.operationKind === 'CONSOLIDATION' && !this.consolidation.cutFenceStillValid(operation, claim.claimToken)) return;
       const batch = this.admission.validateModelBatch(result.batch, request, result.httpAttempts);
-      const latencyMs = Date.now() - startedAtMs;
+      const latencyMs = Math.trunc(performance.now() - startedAtMonotonicMs);
       const modelCallId = randomUUID();
       // A mid-call delete/claim loss rolls back the whole post-call owner transaction.
       this.dependencies.repository.transact(() => {
@@ -405,7 +407,7 @@ export class CognitionExplicitCoordinator {
       if (error instanceof ClaimLostDuringModelCall) {
         return;
       }
-      const latencyMs = Date.now() - startedAtMs;
+      const latencyMs = Math.trunc(performance.now() - startedAtMonotonicMs);
       if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelCallAborted) {
         const aborted = error instanceof CognitionModelCallAborted;
         this.dependencies.repository.transact(() => {

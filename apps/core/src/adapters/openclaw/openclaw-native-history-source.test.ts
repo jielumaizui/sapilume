@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenClawNativeHistorySource } from './openclaw-native-history-source.js';
 
 const roots: string[] = [];
@@ -55,5 +55,30 @@ describe('OpenClaw native history source', () => {
       JSON.stringify({ 'agent:main:channel': { sessionId: 'transcript-1', sessionFile: join(root, 'outside.jsonl') } }),
     );
     await expect(new OpenClawNativeHistorySource({ sessionsDir }).listSessions(live)).rejects.toThrow('OPENCLAW_SESSIONS_INDEX_INVALID');
+  });
+
+  it('propagates the same deadline through file reading into graph parsing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-history-deadline-'));
+    roots.push(root);
+    const sessionsDir = join(root, 'sessions');
+    mkdirSync(sessionsDir);
+    writeFileSync(join(sessionsDir, 'transcript.jsonl'), JSON.stringify({ id: 'record', type: 'event' }));
+    writeFileSync(join(sessionsDir, 'sessions.json'), JSON.stringify({ 'agent:main:channel': { sessionId: 'transcript-1', sessionFile: 'transcript.jsonl' } }));
+    let clockReads = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+      clockReads += 1;
+      return clockReads <= 3 ? 0 : 2;
+    });
+    try {
+      await expect(
+        new OpenClawNativeHistorySource({ sessionsDir }).read({
+          nativeSessionId: 'agent:main:channel',
+          signal: new AbortController().signal,
+          deadlineAtMs: 1,
+        }),
+      ).rejects.toThrow('OPENCLAW_HISTORY_DEADLINE');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

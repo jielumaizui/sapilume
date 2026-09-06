@@ -42,17 +42,26 @@ export function conversationStreamWindow(input: {
       revisions: [...(current?.revisions ?? []), streamRevision],
     });
   }
-  const turns = [...groups.values()].map((turn): ConversationStreamWindowTurn => {
-    const kinds = turn.revisions.map((revision) => revision.revisionKind);
-    const sameSource = new Set(turn.revisions.map((revision) => revision.sourceId)).size === 1;
-    const integrity =
-      sameSource && kinds.length === 2 && kinds[0] === 'USER_PROMPT_SUBMITTED' && kinds[1] === 'ASSISTANT_STOP_OBSERVED'
-        ? 'COMPLETE'
-        : sameSource && kinds.length === 1 && kinds[0] === 'USER_PROMPT_SUBMITTED'
-          ? 'OPEN_TAIL'
-          : 'INVALID_ORDER';
-    return { ...turn, complete: integrity === 'COMPLETE', integrity };
-  });
+  const turns = [...groups.values()]
+    .map((turn): ConversationStreamWindowTurn => {
+      const kinds = turn.revisions.map((revision) => revision.revisionKind);
+      const sameSource = new Set(turn.revisions.map((revision) => revision.sourceId)).size === 1;
+      const integrity =
+        sameSource && kinds.length === 2 && kinds[0] === 'USER_PROMPT_SUBMITTED' && kinds[1] === 'ASSISTANT_STOP_OBSERVED'
+          ? 'COMPLETE'
+          : sameSource && kinds.length === 1 && kinds[0] === 'USER_PROMPT_SUBMITTED'
+            ? 'OPEN_TAIL'
+            : 'INVALID_ORDER';
+      return { ...turn, complete: integrity === 'COMPLETE', integrity };
+    })
+    .sort((left, right) => {
+      // A complete turn is safe only after its Stop; an incomplete turn blocks
+      // at its first revision. Ordering by that boundary prevents A1,B2,A3
+      // from advancing coverage through A3 while B2 is still an open tail.
+      const leftBoundary = left.complete ? left.lastAcceptanceSeq : left.firstAcceptanceSeq;
+      const rightBoundary = right.complete ? right.lastAcceptanceSeq : right.firstAcceptanceSeq;
+      return leftBoundary - rightBoundary || left.firstAcceptanceSeq - right.firstAcceptanceSeq;
+    });
   const boundary = revisions[input.limit - 1]?.acceptanceSeq ?? Number.MAX_SAFE_INTEGER;
   const visibleTurns = turns.filter((turn) => turn.firstAcceptanceSeq <= boundary);
   const latest = input.repository.findLatestStreamRevision(query);

@@ -43,7 +43,6 @@ export interface OperationRow {
   expires_at_ms: number;
   updated_at_ms: number;
   completed_at_ms: number | null;
-  pin_count: number;
 }
 
 export interface PinRow {
@@ -261,7 +260,12 @@ export function toView(row: OperationRow): PortableArchiveOperationView {
     ((row.state === 'CLEANUP_PENDING' || row.state === 'COMPLETED') && publishedFile === null) ||
     (row.state === 'COMPLETED' && row.cleanup_state !== 'RELEASED') ||
     ((row.state === 'CLEANUP_PENDING' || row.state === 'COMPLETED') && row.cleanup_state === 'PENDING') ||
-    (row.cleanup_state === 'CLEANUP_PENDING' && row.state !== 'PUBLISHING' && row.state !== 'CANCELLED' && row.state !== 'FAILED' && row.state !== 'EXPIRED') ||
+    (row.cleanup_state === 'CLEANUP_PENDING' &&
+      row.state !== 'PUBLISHING' &&
+      row.state !== 'CLEANUP_PENDING' &&
+      row.state !== 'CANCELLED' &&
+      row.state !== 'FAILED' &&
+      row.state !== 'EXPIRED') ||
     (row.failure_reason !== null && (!/^[A-Z0-9_]{1,128}$/u.test(row.failure_reason) || row.state !== 'FAILED')) ||
     (row.state === 'FAILED' && row.failure_reason === null) ||
     (row.completed_at_ms === null) === isTerminal

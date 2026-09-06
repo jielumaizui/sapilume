@@ -90,7 +90,8 @@ export type DirectoryBindingMutationResponse = z.infer<typeof DirectoryBindingMu
 
 export const DirectoryBindingsResponseSchema = z
   .object({
-    bindings: z.array(DirectoryBindingViewSchema).max(500),
+    bindings: z.array(DirectoryBindingViewSchema).max(100),
+    nextCursor: z.string().min(1).max(4_096).nullable(),
   })
   .strict();
 export type DirectoryBindingsResponse = z.infer<typeof DirectoryBindingsResponseSchema>;
@@ -137,6 +138,7 @@ export type DirectoryEntryView = z.infer<typeof DirectoryEntryViewSchema>;
 export const DirectoryBindingDetailResponseSchema = z
   .object({
     binding: DirectoryBindingViewSchema,
+    cursorState: z.enum(['CURRENT', 'STALE_RESTARTED']),
     entries: z.array(DirectoryEntryViewSchema).max(200),
     totalEntries: z.number().int().nonnegative(),
     nextCursor: z.string().min(1).nullable(),

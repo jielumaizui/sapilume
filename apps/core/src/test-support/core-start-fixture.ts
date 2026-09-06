@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import type { RequestOptions } from 'node:http';
+import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { hasAgentProvider, type AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
@@ -11,7 +11,35 @@ export interface TestHttpResult {
   readonly body: string;
 }
 
-interface LoopbackHttpInput {
+export const TEST_HTTP_DEADLINE_MS = 30_000;
+export const TEST_HTTP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+export type TestHttpErrorCode =
+  | 'TEST_HTTP_ABORTED'
+  | 'TEST_HTTP_DEADLINE_EXCEEDED'
+  | 'TEST_HTTP_REQUEST_FAILED'
+  | 'TEST_HTTP_RESPONSE_ABORTED'
+  | 'TEST_HTTP_RESPONSE_FAILED'
+  | 'TEST_HTTP_RESPONSE_TOO_LARGE';
+
+export class TestHttpError extends Error {
+  constructor(
+    readonly code: TestHttpErrorCode,
+    cause?: unknown,
+  ) {
+    super(code);
+    this.name = 'TestHttpError';
+    if (cause !== undefined) this.cause = cause;
+  }
+}
+
+export interface TestHttpControls {
+  readonly signal?: AbortSignal;
+  readonly deadlineMs?: number;
+  readonly maximumResponseBytes?: number;
+}
+
+interface LoopbackHttpInput extends TestHttpControls {
   readonly port: number;
   readonly path: string;
   readonly method?: string;
@@ -41,22 +69,76 @@ export function freePort(): Promise<number> {
   });
 }
 
-function executeHttp(target: RequestOptions, body?: string | Buffer): Promise<TestHttpResult> {
+function executeHttp(target: RequestOptions, body?: string | Buffer, controls: TestHttpControls = {}): Promise<TestHttpResult> {
+  const deadlineMs = controls.deadlineMs ?? TEST_HTTP_DEADLINE_MS;
+  const maximumResponseBytes = controls.maximumResponseBytes ?? TEST_HTTP_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= 0 || !Number.isSafeInteger(maximumResponseBytes) || maximumResponseBytes <= 0) {
+    return Promise.reject(new TestHttpError('TEST_HTTP_REQUEST_FAILED'));
+  }
+  if (controls.signal?.aborted === true) return Promise.reject(new TestHttpError('TEST_HTTP_ABORTED', controls.signal.reason));
+
   return new Promise((resolve, reject) => {
-    const pending = request(target, (response) => {
+    let settled = false;
+    let response: IncomingMessage | null = null;
+    let pending: ClientRequest;
+    let deadline: NodeJS.Timeout;
+    const cleanup = (): void => {
+      clearTimeout(deadline);
+      controls.signal?.removeEventListener('abort', abort);
+    };
+    const fail = (error: TestHttpError): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      response?.destroy();
+      pending.destroy();
+      reject(error);
+    };
+    const abort = (): void => fail(new TestHttpError('TEST_HTTP_ABORTED', controls.signal?.reason));
+
+    pending = request(target, (incoming) => {
+      response = incoming;
       const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer) => chunks.push(chunk));
-      response.on('end', () =>
+      let bytes = 0;
+      incoming.on('data', (chunk: Buffer | string) => {
+        if (settled) return;
+        const buffered = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bytes += buffered.length;
+        if (bytes > maximumResponseBytes) {
+          fail(new TestHttpError('TEST_HTTP_RESPONSE_TOO_LARGE'));
+          return;
+        }
+        chunks.push(buffered);
+      });
+      incoming.on('error', (error) => fail(new TestHttpError('TEST_HTTP_RESPONSE_FAILED', error)));
+      incoming.on('aborted', () => fail(new TestHttpError('TEST_HTTP_RESPONSE_ABORTED')));
+      incoming.on('close', () => {
+        if (!settled && !incoming.complete) fail(new TestHttpError('TEST_HTTP_RESPONSE_ABORTED'));
+      });
+      incoming.on('end', () => {
+        if (settled) return;
+        if (!incoming.complete) {
+          fail(new TestHttpError('TEST_HTTP_RESPONSE_ABORTED'));
+          return;
+        }
+        settled = true;
+        cleanup();
         resolve({
-          status: response.statusCode ?? 0,
-          headers: response.headers,
+          status: incoming.statusCode ?? 0,
+          headers: incoming.headers,
           body: Buffer.concat(chunks).toString('utf8'),
-        }),
-      );
+        });
+      });
     });
-    pending.on('error', reject);
-    if (body !== undefined) pending.write(body);
-    pending.end();
+    pending.on('error', (error) => fail(new TestHttpError('TEST_HTTP_REQUEST_FAILED', error)));
+    deadline = setTimeout(() => fail(new TestHttpError('TEST_HTTP_DEADLINE_EXCEEDED')), deadlineMs);
+    controls.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      if (body !== undefined) pending.write(body);
+      pending.end();
+    } catch (error) {
+      fail(new TestHttpError('TEST_HTTP_REQUEST_FAILED', error));
+    }
   });
 }
 
@@ -71,10 +153,17 @@ export function loopbackHttp(input: LoopbackHttpInput): Promise<TestHttpResult> 
       agent: false,
     },
     input.body,
+    input,
   );
 }
 
-export function urlHttp(method: string, url: string, headers: Record<string, string> = {}, body?: string | Buffer): Promise<TestHttpResult> {
+export function urlHttp(
+  method: string,
+  url: string,
+  headers: Record<string, string> = {},
+  body?: string | Buffer,
+  controls: TestHttpControls = {},
+): Promise<TestHttpResult> {
   const target = new URL(url);
   return executeHttp(
     {
@@ -87,5 +176,6 @@ export function urlHttp(method: string, url: string, headers: Record<string, str
       path: `${target.pathname}${target.search}`,
     },
     body,
+    controls,
   );
 }

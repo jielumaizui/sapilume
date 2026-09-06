@@ -3,9 +3,29 @@ import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
-import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
+import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile, ModelDestinationPolicy } from '../user-control/user-control-contract.js';
+import { type LiveRetrievalTrace, type PackagedContextCandidate, retrievalExecutionReceiptsAreConsistent } from './context-contract.js';
+import {
+  EVIDENCE_ANSWER_MAX_SPANS,
+  EVIDENCE_ANSWER_PACKAGING_VERSION,
+  EVIDENCE_ANSWER_RENDERER_VERSION,
+  EVIDENCE_ANSWER_SERIALIZER_VERSION,
+  EVIDENCE_ANSWER_VALIDATOR_VERSION,
+  EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
+  EVIDENCE_QA_BENCHMARK_VERSION,
+  EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS,
+  type EvidenceAnswer,
+  type EvidenceAnswerModelIdentityKind,
+  type EvidenceAnswerRetrievalMode,
+  type EvidenceAnswerVectorBinding,
+  type EvidenceQaQualificationReceipt,
+  type EvidenceQaQualificationRepository,
+  type EvidenceQaQualificationStatus,
+  evidenceAnswerRetrievalMode,
+  executableEvidenceAnswerRetrievalModes,
+} from './evidence-answer-contract.js';
 import {
   EVIDENCE_ANSWER_ADAPTER_VERSION,
   EVIDENCE_ANSWER_MODEL_PURPOSE,
@@ -14,25 +34,6 @@ import {
   type EvidenceAnswerModelPort,
 } from './evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
-import { retrievalExecutionReceiptsAreConsistent, type LiveRetrievalTrace, type PackagedContextCandidate } from './context-contract.js';
-import {
-  EVIDENCE_ANSWER_PACKAGING_VERSION,
-  EVIDENCE_ANSWER_MAX_SPANS,
-  EVIDENCE_ANSWER_RENDERER_VERSION,
-  EVIDENCE_ANSWER_SERIALIZER_VERSION,
-  EVIDENCE_ANSWER_VALIDATOR_VERSION,
-  EVIDENCE_QA_BENCHMARK_VERSION,
-  EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
-  EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS,
-  evidenceAnswerRetrievalMode,
-  type EvidenceAnswer,
-  type EvidenceAnswerModelIdentityKind,
-  type EvidenceAnswerRetrievalMode,
-  type EvidenceAnswerVectorBinding,
-  type EvidenceQaQualificationReceipt,
-  type EvidenceQaQualificationRepository,
-  type EvidenceQaQualificationStatus,
-} from './evidence-answer-contract.js';
 
 export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v1';
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
@@ -387,14 +388,7 @@ export class EvidenceAnswerStage {
   }
 
   private executableModes(binding: EvidenceAnswerBindingSnapshot): readonly EvidenceAnswerRetrievalMode[] {
-    const vector = binding.vector === null ? ([0] as const) : ([0, 1] as const);
-    const reranker = binding.reranker === null ? ([0] as const) : ([0, 1] as const);
-    return [
-      'L0V0N0R0' as const,
-      ...vector.flatMap((vectorUsed) =>
-        [0, 1].flatMap((relation) => reranker.map((rerank) => `L1V${vectorUsed}N${relation}R${rerank}` as EvidenceAnswerRetrievalMode)),
-      ),
-    ];
+    return executableEvidenceAnswerRetrievalModes({ vectorAvailable: binding.vector !== null, rerankerAvailable: binding.reranker !== null });
   }
 
   private qualificationBindingIsCurrent(expected: EvidenceAnswerBindingSnapshot, modes: readonly EvidenceAnswerRetrievalMode[]): boolean {

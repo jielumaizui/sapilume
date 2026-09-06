@@ -1,5 +1,5 @@
-import type { ControlCenterSession, NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
 import type { ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
+import type { ControlCenterSession, NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
 
 /** Serializable, non-sensitive identity carried in browser history. */
 export type InspectorDescriptor =
@@ -65,6 +65,11 @@ export function writeInspectorDescriptor(search: URLSearchParams, descriptor: In
     next.set('evidenceSpanId', descriptor.evidenceSpanId);
   }
   return next;
+}
+
+/** The exact identity boundary for all Inspector-local state and asynchronous work. */
+export function inspectorDescriptorIdentity(descriptor: InspectorDescriptor): string {
+  return writeInspectorDescriptor(new URLSearchParams(), descriptor).toString();
 }
 
 export function resolveInspectorEntity(

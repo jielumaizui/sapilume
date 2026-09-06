@@ -40,6 +40,7 @@ export const CognitionOperationStateSchema = z.enum([
   'conflict',
   'failed',
   'discarded_deleted_generation',
+  'discarded_by_restore',
 ]);
 export type CognitionOperationState = z.infer<typeof CognitionOperationStateSchema>;
 
@@ -51,6 +52,7 @@ export const COGNITION_TERMINAL_STATES = [
   'conflict',
   'failed',
   'discarded_deleted_generation',
+  'discarded_by_restore',
 ] as const;
 export type CognitionTerminalState = (typeof COGNITION_TERMINAL_STATES)[number];
 
@@ -75,6 +77,7 @@ export const TERMINAL_STATE_TO_FINAL_RESULT = {
   blocked_permission: 'MODEL_PERMISSION_REQUIRED',
   conflict: 'CONFLICT_RETRY_REQUIRED',
   discarded_deleted_generation: 'REFUSED',
+  discarded_by_restore: 'REFUSED',
   failed: 'FAILED',
 } as const satisfies Record<Exclude<CognitionTerminalState, 'completed'>, ExplicitCommandResult>;
 

@@ -1,19 +1,18 @@
-import { readFileSync } from 'node:fs';
-import { corePackageJsonUrl } from '../composition/paths.js';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { RootIdentityV1 } from '../composition/fs-target-discipline.js';
+import { corePackageJsonUrl } from '../composition/paths.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
 import type { ActivityLog } from './activity-log.js';
-import type { ReadModelStatusReader } from './read-models/read-model-status.js';
-import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import type { RootIdentityV1 } from '../composition/fs-target-discipline.js';
-import { DIAGNOSTIC_REGISTRY_VERSION, type DiagnosticRunReceipt } from './diagnostic-check.js';
-import { diagnosticRegistry, type DiagnosticCatalogContext } from './diagnostic-catalog.js';
+import { type DiagnosticCatalogContext, diagnosticRegistry } from './diagnostic-catalog.js';
+import { DIAGNOSTIC_REGISTRY_VERSION, type DiagnosticCheckReceipt, type DiagnosticRunReceipt } from './diagnostic-check.js';
+import { type DiagnosticsSummaryFacts, type OnlineSummaryFacts, OnlineSummaryFactsSchema } from './diagnostic-facts.js';
 import { runDiagnosticChecks, runDiagnosticChecksSync, runDiagnosticSqliteChild } from './diagnostic-runner.js';
 import type { DiagnosticSqliteCheckId } from './diagnostic-sqlite-child.js';
-import { OnlineSummaryFactsSchema, type DiagnosticsSummaryFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
+import { READ_MODEL_SCHEMA_VERSION } from './read-models/read-model-contract.js';
+import type { ReadModelStatusReader } from './read-models/read-model-status.js';
 
 export type DiagnosticsSummary = DiagnosticsSummaryFacts;
 export type F1DiagnosticsSummary = OnlineSummaryFacts;
@@ -49,6 +48,37 @@ export interface OnlineDiagnosticsFullReceipt extends DiagnosticRunReceipt {
   readonly stale: boolean;
 }
 
+export const DIAGNOSTIC_FULL_RUN_DEADLINE_MS = 50_000;
+export const DIAGNOSTIC_FULL_RUN_MAXIMUM_CALLERS = 8;
+
+export class DiagnosticsFullRunBusy extends Error {
+  readonly code = 'DIAGNOSTIC_RUN_BUSY';
+
+  constructor() {
+    super('DIAGNOSTIC_RUN_BUSY');
+    this.name = 'DiagnosticsFullRunBusy';
+  }
+}
+
+export class DiagnosticsFullRunCancelled extends Error {
+  readonly code = 'DIAGNOSTIC_RUN_CANCELLED';
+
+  constructor() {
+    super('DIAGNOSTIC_RUN_CANCELLED');
+    this.name = 'DiagnosticsFullRunCancelled';
+  }
+}
+
+interface ActiveFullRecheck {
+  readonly controller: AbortController;
+  readonly callers: Set<symbol>;
+  readonly promise: Promise<OnlineDiagnosticsFullReceipt>;
+}
+
+function signalAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true;
+}
+
 interface OnlineFullCheckContext {
   readonly lifecycle: OnlineDiagnosticLifecycle;
   readonly cut: OnlineDiagnosticCut;
@@ -64,6 +94,22 @@ export class CoreVersionUnavailable extends Error {
     this.name = 'CoreVersionUnavailable';
   }
 }
+
+export const DIAGNOSTIC_OPERATION_COUNTS_SQL = `SELECT
+  COALESCE(SUM(CASE
+    WHEN state IN ('received', 'waiting_for_evidence', 'retry_pending', 'applying')
+      AND claim_token IS NULL THEN 1 ELSE 0 END), 0) AS pending,
+  COALESCE(SUM(CASE
+    WHEN state IN ('received', 'waiting_for_evidence', 'target_resolved',
+                   'interpreting', 'retry_pending', 'applying')
+      AND claim_token IS NOT NULL THEN 1 ELSE 0 END), 0) AS processing,
+  COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+  COALESCE(SUM(CASE WHEN state = 'conflict' THEN 1 ELSE 0 END), 0) AS conflict
+FROM cg_operations
+WHERE state IN (
+  'received', 'waiting_for_evidence', 'target_resolved', 'interpreting',
+  'retry_pending', 'applying', 'failed', 'conflict'
+)`;
 
 export function readInstalledCoreVersion(packageUrl: URL = corePackageJsonUrl): string {
   try {
@@ -86,6 +132,7 @@ export function readInstalledCoreVersion(packageUrl: URL = corePackageJsonUrl): 
  */
 export class DiagnosticsReadModel {
   private readonly coreVersion: string;
+  private activeFullRecheck: ActiveFullRecheck | null = null;
   constructor(
     private readonly db: SqliteDatabase,
     private readonly activityLog: ActivityLog,
@@ -97,26 +144,14 @@ export class DiagnosticsReadModel {
 
   private readSummaryFacts(): DiagnosticsSummary {
     // These four values are shown together and all come from cg_operations.
-    // Aggregate them in one owner-table scan so a large completed history
+    // Aggregate them in one owner-table attention-index scan so completed history
     // cannot make every Control Center session reload re-scan the same rows.
     const operationCounts = this.db.get<{
       pending: number;
       processing: number;
       failed: number;
       conflict: number;
-    }>(
-      `SELECT
-         COALESCE(SUM(CASE
-           WHEN state IN ('received', 'waiting_for_evidence', 'retry_pending', 'applying')
-             AND claim_token IS NULL THEN 1 ELSE 0 END), 0) AS pending,
-         COALESCE(SUM(CASE
-           WHEN state IN ('received', 'waiting_for_evidence', 'target_resolved',
-                          'interpreting', 'retry_pending', 'applying')
-             AND claim_token IS NOT NULL THEN 1 ELSE 0 END), 0) AS processing,
-         COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
-         COALESCE(SUM(CASE WHEN state = 'conflict' THEN 1 ELSE 0 END), 0) AS conflict
-      FROM cg_operations`,
-    ) ?? { pending: 0, processing: 0, failed: 0, conflict: 0 };
+    }>(DIAGNOSTIC_OPERATION_COUNTS_SQL) ?? { pending: 0, processing: 0, failed: 0, conflict: 0 };
     const lexicalStatus = this.db.get<{
       pending_count: number;
       failed_count: number;
@@ -188,7 +223,7 @@ export class DiagnosticsReadModel {
             trustHighwaterPresent: lifecycle.trustHighwaterPresent,
           };
         },
-        runSqlite: async (checkId: DiagnosticSqliteCheckId, budget) => {
+        runSqlite: async (checkId: DiagnosticSqliteCheckId, budget, signal) => {
           if (full === undefined) throw new Error('DIAGNOSTIC_FULL_CONTEXT_REQUIRED');
           const response = await runDiagnosticSqliteChild({
             request: {
@@ -209,6 +244,7 @@ export class DiagnosticsReadModel {
             executableRoot: full.lifecycle.executableRoot,
             isolatedTempRoot: full.temporaryRoot,
             deadlineMs: budget.deadlineMs,
+            signal,
           });
           return {
             status: response.status,
@@ -238,59 +274,58 @@ export class DiagnosticsReadModel {
     return summary;
   }
 
-  /** Explicit full checks run only in the lifecycle-bound installed mode. */
-  async fullRecheck(): Promise<OnlineDiagnosticsFullReceipt> {
-    if (this.lifecycle === undefined) {
-      const now = Date.now();
-      const summary = runDiagnosticChecksSync({
-        registry: diagnosticRegistry,
-        context: this.catalogContext(),
-        mode: 'ONLINE',
-        cost: 'SUMMARY',
-        nowMs: () => now,
-      });
-      return {
-        schema: 'DIAGNOSTIC_RUN_RECEIPT_V1',
-        registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
-        mode: 'ONLINE',
-        cost: 'FULL',
-        status: 'WARN',
-        startedAtMs: now,
-        completedAtMs: now,
-        checks: [
-          ...summary.checks,
-          {
-            checkId: 'ACTIVE_PAIR_REQUIRED',
-            area: 'INSTALLATION',
-            status: 'SKIPPED',
-            reasonCode: 'ACTIVE_PAIR_REQUIRED',
-            recoveryAction: 'NONE',
-            durationMs: 0,
-            facts: {},
-          },
-        ],
-        cut: {
-          storeRevision: 0,
-          activePairRevision: 0,
-          activePairBindingId: 'UNAVAILABLE',
-          ownerWatermark: this.ownerWatermark(),
-        },
-        stale: false,
-      };
-    }
-    const before = this.lifecycle.readCut();
+  private unavailableFullReceipt(): OnlineDiagnosticsFullReceipt {
+    const now = Date.now();
+    const summary = runDiagnosticChecksSync({
+      registry: diagnosticRegistry,
+      context: this.catalogContext(),
+      mode: 'ONLINE',
+      cost: 'SUMMARY',
+      nowMs: () => now,
+    });
+    const unavailable: DiagnosticCheckReceipt = Object.freeze({
+      checkId: 'ACTIVE_PAIR_REQUIRED',
+      area: 'INSTALLATION',
+      status: 'SKIPPED',
+      reasonCode: 'ACTIVE_PAIR_REQUIRED',
+      recoveryAction: 'NONE',
+      durationMs: 0,
+      facts: Object.freeze({}),
+    });
+    return Object.freeze({
+      schema: 'DIAGNOSTIC_RUN_RECEIPT_V1',
+      registryVersion: DIAGNOSTIC_REGISTRY_VERSION,
+      mode: 'ONLINE',
+      cost: 'FULL',
+      status: 'WARN',
+      startedAtMs: now,
+      completedAtMs: now,
+      checks: Object.freeze([...summary.checks, unavailable]),
+      cut: {
+        storeRevision: 0,
+        activePairRevision: 0,
+        activePairBindingId: 'UNAVAILABLE',
+        ownerWatermark: this.ownerWatermark(),
+      },
+      stale: false,
+    });
+  }
+
+  private async executeInstalledFullRecheck(lifecycle: OnlineDiagnosticLifecycle, signal: AbortSignal): Promise<OnlineDiagnosticsFullReceipt> {
+    const before = lifecycle.readCut();
     const ownerWatermark = this.ownerWatermark();
-    mkdirSync(this.lifecycle.temporaryRoot, { recursive: true, mode: 0o700 });
-    const temporary = realpathSync.native(mkdtempSync(join(this.lifecycle.temporaryRoot, 'run-')));
+    mkdirSync(lifecycle.temporaryRoot, { recursive: true, mode: 0o700 });
+    const temporary = realpathSync.native(mkdtempSync(join(lifecycle.temporaryRoot, 'run-')));
     try {
-      const full = { lifecycle: this.lifecycle, cut: before, ownerWatermark, temporaryRoot: temporary };
+      const full = { lifecycle, cut: before, ownerWatermark, temporaryRoot: temporary };
       const run = await runDiagnosticChecks({
         registry: diagnosticRegistry,
         context: this.catalogContext(full),
         mode: 'ONLINE',
         cost: 'FULL',
+        signal,
       });
-      const after = this.lifecycle.readCut();
+      const after = lifecycle.readCut();
       const stale =
         after.storeRevision !== before.storeRevision ||
         after.activePairRevision !== before.activePairRevision ||
@@ -324,6 +359,57 @@ export class DiagnosticsReadModel {
       };
     } finally {
       rmSync(temporary, { recursive: true, force: true });
+    }
+  }
+
+  private startFullRecheck(lifecycle: OnlineDiagnosticLifecycle): ActiveFullRecheck {
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(new Error('DIAGNOSTIC_RUN_DEADLINE_EXCEEDED')), DIAGNOSTIC_FULL_RUN_DEADLINE_MS);
+    const active: ActiveFullRecheck = {
+      controller,
+      callers: new Set(),
+      promise: this.executeInstalledFullRecheck(lifecycle, controller.signal).finally(() => {
+        clearTimeout(deadline);
+        if (this.activeFullRecheck === active) this.activeFullRecheck = null;
+      }),
+    };
+    this.activeFullRecheck = active;
+    return active;
+  }
+
+  /** Explicit full checks share one bounded installed run across every caller. */
+  async fullRecheck(signal?: AbortSignal): Promise<OnlineDiagnosticsFullReceipt> {
+    if (signalAborted(signal)) throw new DiagnosticsFullRunCancelled();
+    const lifecycle = this.lifecycle;
+    if (lifecycle === undefined) return this.unavailableFullReceipt();
+    const active = this.activeFullRecheck ?? this.startFullRecheck(lifecycle);
+    if (active.callers.size >= DIAGNOSTIC_FULL_RUN_MAXIMUM_CALLERS) throw new DiagnosticsFullRunBusy();
+    const caller = Symbol('diagnostic-full-run-caller');
+    let cancelled = false;
+    let rejectDetached!: (error: DiagnosticsFullRunCancelled) => void;
+    const detached = new Promise<never>((_resolve, reject) => {
+      rejectDetached = reject;
+    });
+    const cancel = (): void => {
+      if (cancelled) return;
+      cancelled = true;
+      active.callers.delete(caller);
+      if (active.callers.size === 0 && this.activeFullRecheck === active && !active.controller.signal.aborted) {
+        active.controller.abort(new DiagnosticsFullRunCancelled());
+      } else {
+        rejectDetached(new DiagnosticsFullRunCancelled());
+      }
+    };
+    active.callers.add(caller);
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signalAborted(signal)) cancel();
+    try {
+      const receipt = await Promise.race([active.promise, detached]);
+      if (cancelled) throw new DiagnosticsFullRunCancelled();
+      return receipt;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      active.callers.delete(caller);
     }
   }
 

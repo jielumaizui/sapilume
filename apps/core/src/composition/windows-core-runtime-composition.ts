@@ -2,10 +2,6 @@ import type { BackupRestoreRoutes } from '../adapters/loopback-http/server.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { supportErrorCode } from '../support/error-code.js';
-import { WindowsCoreRuntimeRetirement } from './windows-core-runtime-retirement.js';
-import { retireUnattachedWindowsDatabase, retireWindowsCoreStackDatabase, type WindowsDatabaseRetirementReceipt } from './windows-core-stack-lifecycle.js';
-import { cleanupRetiredWindowsDatabaseArtifact } from './windows-database-switch.js';
-import { createWindowsOnlineBackupRestore, windowsOnlineRestoreSwitchPort } from './windows-online-backup-restore.js';
 import type {
   CoreRuntimeComposition,
   CoreRuntimeCompositionInput,
@@ -14,6 +10,10 @@ import type {
   RunningCore,
   SerializationOwner,
 } from './running-core-lifecycle.js';
+import { WindowsCoreRuntimeRetirement } from './windows-core-runtime-retirement.js';
+import { retireUnattachedWindowsDatabase, retireWindowsCoreStackDatabase, type WindowsDatabaseRetirementReceipt } from './windows-core-stack-lifecycle.js';
+import { cleanupRetiredWindowsDatabaseArtifact } from './windows-database-switch.js';
+import { createWindowsOnlineBackupRestore, windowsOnlineRestoreSwitchPort } from './windows-online-backup-restore.js';
 
 interface WindowsRunningCoreShutdownPort {
   readonly closed: Promise<void>;
@@ -190,8 +190,10 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
               terminalError = error;
             }
           }
-          if (retirement.state().terminalSafe) rejectClosed(terminalError);
-          else process.stderr.write(`[sapilume] graceful shutdown remains fail-closed (${supportErrorCode(terminalError)})\n`);
+          if (!retirement.state().terminalSafe) {
+            process.stderr.write(`[sapilume] graceful shutdown remains fail-closed (${supportErrorCode(terminalError)})\n`);
+          }
+          rejectClosed(terminalError);
         })();
       });
     };

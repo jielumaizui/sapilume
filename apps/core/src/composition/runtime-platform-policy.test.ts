@@ -120,12 +120,20 @@ it('routes pre-composition Windows startup retirement through the canonical unat
 it('keeps native durability and prepared transitions inside the stable launcher platform owner', () => {
   const syncDirectory = vi.fn();
   const syncRegularFile = vi.fn();
+  const lockRegularFile = vi.fn(() => 1);
+  const createFileIfMissingOrExact = vi.fn(() => true);
   const windowsProcessIdentity = vi.fn(() => 'identity');
-  const loaded: Partial<ProcessDirectoryLockDurability> = { syncDirectory, syncRegularFile, windowsProcessIdentity };
+  const loaded: Partial<ProcessDirectoryLockDurability> = {
+    createFileIfMissingOrExact,
+    lockRegularFile,
+    syncDirectory,
+    syncRegularFile,
+    windowsProcessIdentity,
+  };
 
   expect(baselineStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity).toBeUndefined();
   expect(windowsStableLauncherPlatformPolicy.nativeDurability(loaded).windowsProcessIdentity?.(1)).toBe('identity');
-  expect(() => windowsStableLauncherPlatformPolicy.nativeDurability({ syncDirectory, syncRegularFile })).toThrow(
+  expect(() => windowsStableLauncherPlatformPolicy.nativeDurability({ createFileIfMissingOrExact, lockRegularFile, syncDirectory, syncRegularFile })).toThrow(
     'STABLE_LAUNCHER_WINDOWS_PROCESS_IDENTITY_INVALID',
   );
 

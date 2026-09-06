@@ -3,19 +3,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
-import { seedCognitionFixture } from '../../test-support/cognition-fixture.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
-import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { type CognitionFixtureRecord, seedCognitionFixture, seedCognitionFixtures } from '../../test-support/cognition-fixture.mjs';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { SqliteCognitionRepository } from '../sqlite/cognition-repository.js';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
 
 afterEach(async () => {
-  while (runningCores.length > 0) await runningCores.pop()?.close();
-  while (tempDirectories.length > 0) rmSync(tempDirectories.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of runningCores.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of tempDirectories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'export HTTP fixture cleanup failed');
 });
 
 async function fixture() {
@@ -64,10 +80,13 @@ async function fixture() {
   const destinationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-export-destination-')));
   tempDirectories.push(destinationRoot);
 
-  // The fixture commits through the Cognition owner's canonical commit seam.
-  const seedCognition = (cognitionId: string, statement: string): void => seedCognitionFixture({ database: core.stack.db, cognitionId, statement });
+  const cognitionRepository = new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db));
+  const seedCognitions = (cognitions: readonly CognitionFixtureRecord[]): void =>
+    seedCognitionFixtures({ database: core.stack.db, repository: cognitionRepository, cognitions });
+  const seedCognition = (cognitionId: string, statement: string): void =>
+    seedCognitionFixture({ database: core.stack.db, repository: cognitionRepository, cognitionId, statement });
 
-  return { core, readHeaders, commandHeaders, destinationRoot, seedCognition };
+  return { core, readHeaders, commandHeaders, destinationRoot, seedCognition, seedCognitions };
 }
 
 async function postJson(
@@ -177,7 +196,7 @@ describe('human-readable export routes', () => {
   });
 
   it('publishes evidence files when includeEvidence is requested', async () => {
-    const { core, readHeaders, commandHeaders, destinationRoot } = await fixture();
+    const { core, readHeaders, commandHeaders, destinationRoot, seedCognitions } = await fixture();
     const file = await commitFileFixture(core.stack.sourceEvidence, {
       importRequestId: 'import-alpha',
       fileOriginId: 'origin-alpha',
@@ -189,18 +208,19 @@ describe('human-readable export routes', () => {
       target: null,
       receivedAtMs: 5,
     });
-    seedCognitionFixture({
-      database: core.stack.db,
-      cognitionId: 'cognition-grounded',
-      statement: 'grounded by evidence',
-      basisSpanRefs: [
-        {
-          evidenceSpanId: file.evidenceSpanId,
-          sourceRevisionId: file.sourceRevisionId,
-          sourceId: file.sourceId,
-        },
-      ],
-    });
+    seedCognitions([
+      {
+        cognitionId: 'cognition-grounded',
+        statement: 'grounded by evidence',
+        basisSpanRefs: [
+          {
+            evidenceSpanId: file.evidenceSpanId,
+            sourceRevisionId: file.sourceRevisionId,
+            sourceId: file.sourceId,
+          },
+        ],
+      },
+    ]);
 
     const preview = await postJson(core, commandHeaders, '/api/v1/exports/preview', {
       requestId: 'request-evidence',
@@ -282,12 +302,13 @@ describe('human-readable export routes', () => {
   });
 
   it('cancels an in-flight export and publishes nothing', async () => {
-    const { core, readHeaders, commandHeaders, destinationRoot, seedCognition } = await fixture();
-    core.stack.db.transaction(() => {
-      for (let index = 0; index < 3_000; index += 1) {
-        seedCognition(`cognition-${index}`, `cancel fixture statement ${index} ${'x'.repeat(128)}`);
-      }
-    });
+    const { core, readHeaders, commandHeaders, destinationRoot, seedCognitions } = await fixture();
+    seedCognitions(
+      Array.from({ length: 3_000 }, (_, index) => ({
+        cognitionId: `cognition-${index}`,
+        statement: `cancel fixture statement ${index} ${'x'.repeat(128)}`,
+      })),
+    );
     const preview = await postJson(core, commandHeaders, '/api/v1/exports/preview', {
       requestId: 'request-cancel',
       includeEvidence: false,

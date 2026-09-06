@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CognitionOrganizationStore } from '../../adapters/sqlite/cognition-organization-store.js';
 import { SqliteCognitionQualityStore } from '../../adapters/sqlite/cognition-quality-store.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
-import { CognitionOrganizationStore } from '../../adapters/sqlite/cognition-organization-store.js';
-import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
+import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import {
   canonicalDataUseScopeJson,
+  type DataUseScope,
   dataUseGrantCovers,
   dataUseScopeAllAny,
   exactDataUseScope,
-  type DataUseScope,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { createGlobalReadModelsTestHarness } from '../../test-support/global-read-models-test-support.js';
+import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { DELIVERY_GRANT_EXISTS } from './garden-summary-read-model.js';
 import { READ_MODEL_RECEIPT_BATCH_LIMITS, type ReadModelMaintenance } from './read-model-maintenance.js';
-import { ReadModelStore } from './read-model-store.js';
 import { ReadModelStatusReader } from './read-model-status.js';
-import { createGlobalReadModelsTestHarness } from '../../test-support/global-read-models-test-support.js';
+import { ReadModelStore } from './read-model-store.js';
 
 const harness = createGlobalReadModelsTestHarness();
 const { setup, drainReadModels } = harness;
@@ -28,6 +29,7 @@ describe('global Support read models', () => {
   it('rejects a foreign-owner claim at the ReadModel maintenance boundary', async () => {
     const { database, maintenance } = await setup();
     const claim = maintenance.claimDue(20, 1)[0]!;
+    const batch = (claim as typeof claim & { batch: { receipts: readonly unknown[] } }).batch;
     const foreign = { ...claim, ownerId: 'cognition-quality' };
 
     expect(() => maintenance.renewClaim(foreign, 2_000)).toThrow('not held by this owner');
@@ -38,7 +40,7 @@ describe('global Support read models', () => {
         `SELECT COUNT(*) AS count
        FROM app_projection_work_receipts WHERE status='processing'`,
       ),
-    ).toEqual({ count: 1 });
+    ).toEqual({ count: batch.receipts.length });
     await maintenance.executeClaim(claim, new AbortController().signal);
   });
 
@@ -230,10 +232,10 @@ describe('global Support read models', () => {
         `SELECT COUNT(*) AS count, MAX(owner_watermark) AS maximum
        FROM app_projection_work_receipts WHERE projection_kind = 'SOURCES'`,
       ),
-    ).toEqual({ count: batchSize + 1, maximum: batchSize + 1 });
+    ).toEqual({ count: batchSize + 2, maximum: batchSize + 2 });
     expect(readModelStatus.status('sources')).toMatchObject({
       readiness: 'UPDATING',
-      backlogCount: batchSize + 1,
+      backlogCount: batchSize + 2,
     });
   });
   it('holds one projection batch at a time while a runner quantum drains the owner', async () => {
@@ -279,7 +281,7 @@ describe('global Support read models', () => {
   });
   it('projects all four global surfaces from owner identities without request-side writes', async () => {
     const { database, imported, store, sources, workshop, hive, garden, maintenance } = await setup();
-    expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
+    expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 2 });
     expect(store.status('workshop')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('hive')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
     expect(store.status('garden')).toMatchObject({ readiness: 'UPDATING', backlogCount: 2 });
@@ -322,7 +324,7 @@ describe('global Support read models', () => {
       deliverableInfluences: 0,
     });
     for (const receipt of [
-      { space: 'sources' as const, ownerObjectId: imported.sourceId, ownerWatermark: 1 },
+      { space: 'sources' as const, ownerObjectId: imported.sourceId, ownerWatermark: 2 },
       { space: 'workshop' as const, ownerObjectId: 'operation-1', ownerWatermark: 1 },
       { space: 'hive' as const, ownerObjectId: 'cognition-1', ownerWatermark: 1 },
       { space: 'garden' as const, ownerObjectId: 'cognition-1', ownerWatermark: 2 },
@@ -357,6 +359,217 @@ describe('global Support read models', () => {
     hive.tile({ minTileQ: -1, maxTileQ: 1, minTileR: -1, maxTileR: 1, limit: 10 });
     garden.read();
     expect(database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes).toBe(beforeReads);
+  });
+
+  it('reprojects Sources after a real operation is created and completed without duplicate terminal deltas', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(20);
+    const { database, cognition, sourceEvidence, store, sources, maintenance } = await setup();
+    await drainReadModels(maintenance, 20);
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'operation-source-complete-import',
+      fileOriginId: 'operation-source-complete-origin',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'operation-source-complete.md',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from('operation source complete'),
+      target: null,
+      receivedAtMs: 30,
+    });
+    await drainReadModels(maintenance, 30);
+    expect(sources.row(imported.sourceId)).toMatchObject({ referencedOperationCount: 0, coverageState: 'WAITING' });
+    const initialStatus = store.status('sources');
+
+    cognition.insertTrigger({
+      triggerId: 'operation-source-complete-trigger',
+      kind: 'EXPLICIT_COMMAND',
+      sourceRevisionId: imported.sourceRevisionId,
+      observedDeletionGeneration: 0,
+      processorVersion: 'test-v1',
+      priority: 1,
+      createdAtMs: 40,
+      requestIdFingerprint: null,
+      subjectKey: null,
+    });
+    cognition.insertOperation({
+      operationId: 'operation-source-complete-operation',
+      operationKind: 'INTERPRETATION',
+      triggerId: 'operation-source-complete-trigger',
+      state: 'applying',
+      inputDigest: 'operation-source-complete-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: 40,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'operation-source-complete-claim',
+      claimedAtMs: 40,
+      leaseUntilMs: 1_040,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 40,
+      updatedAtMs: 40,
+      terminalAtMs: null,
+    });
+    expect(store.status('sources')).toMatchObject({
+      readiness: 'UPDATING',
+      latestWrittenOwnerWatermark: initialStatus.latestWrittenOwnerWatermark + 1,
+      displayCacheGeneration: initialStatus.displayCacheGeneration + 1,
+    });
+    await drainReadModels(maintenance, 40);
+    expect(sources.row(imported.sourceId)).toMatchObject({ referencedOperationCount: 1, coverageState: 'WAITING' });
+    expect(database.get<{ row_updated_at_ms: number }>('SELECT row_updated_at_ms FROM app_source_library_rows WHERE source_id=?', imported.sourceId)).toEqual({
+      row_updated_at_ms: 40,
+    });
+
+    vi.setSystemTime(50);
+    expect(
+      cognition.transitionOperation('operation-source-complete-operation', 'operation-source-complete-claim', {
+        state: 'completed',
+        terminalAtMs: 50,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    const transitionStatus = store.status('sources');
+    expect(transitionStatus).toMatchObject({
+      readiness: 'UPDATING',
+      latestWrittenOwnerWatermark: initialStatus.latestWrittenOwnerWatermark + 2,
+      displayCacheGeneration: initialStatus.displayCacheGeneration + 2,
+    });
+    await drainReadModels(maintenance, 60);
+    expect(sources.row(imported.sourceId)).toMatchObject({ referencedOperationCount: 1, coverageState: 'PROCESSED' });
+    expect(database.get<{ row_updated_at_ms: number }>('SELECT row_updated_at_ms FROM app_source_library_rows WHERE source_id=?', imported.sourceId)).toEqual({
+      row_updated_at_ms: 60,
+    });
+
+    expect(
+      cognition.transitionOperation('operation-source-complete-operation', 'operation-source-complete-claim', {
+        state: 'completed',
+        terminalAtMs: 50,
+        releaseClaim: true,
+      }),
+    ).toBe(false);
+    expect(store.status('sources')).toEqual({
+      ...transitionStatus,
+      ownerWatermark: transitionStatus.latestWrittenOwnerWatermark,
+      readiness: 'CURRENT',
+      backlogCount: 0,
+    });
+  });
+
+  it('reprojects Sources after a real operation fails', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(20);
+    const { cognition, sourceEvidence, store, sources, maintenance } = await setup();
+    await drainReadModels(maintenance, 20);
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'operation-source-failed-import',
+      fileOriginId: 'operation-source-failed-origin',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'operation-source-failed.md',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from('operation source failed'),
+      target: null,
+      receivedAtMs: 30,
+    });
+    await drainReadModels(maintenance, 30);
+    cognition.insertTrigger({
+      triggerId: 'operation-source-failed-trigger',
+      kind: 'EXPLICIT_COMMAND',
+      sourceRevisionId: imported.sourceRevisionId,
+      observedDeletionGeneration: 0,
+      processorVersion: 'test-v1',
+      priority: 1,
+      createdAtMs: 40,
+      requestIdFingerprint: null,
+      subjectKey: null,
+    });
+    cognition.insertOperation({
+      operationId: 'operation-source-failed-operation',
+      operationKind: 'INTERPRETATION',
+      triggerId: 'operation-source-failed-trigger',
+      state: 'applying',
+      inputDigest: 'operation-source-failed-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: 40,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'operation-source-failed-claim',
+      claimedAtMs: 40,
+      leaseUntilMs: 1_040,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 40,
+      updatedAtMs: 40,
+      terminalAtMs: null,
+    });
+    await drainReadModels(maintenance, 40);
+    vi.setSystemTime(50);
+    expect(
+      cognition.transitionOperation('operation-source-failed-operation', 'operation-source-failed-claim', {
+        state: 'failed',
+        failureCode: 'MODEL_OUTPUT_INVALID',
+        terminalAtMs: 50,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    expect(store.status('sources')).toMatchObject({ readiness: 'UPDATING', backlogCount: 1 });
+    await drainReadModels(maintenance, 60);
+    expect(sources.row(imported.sourceId)).toMatchObject({ referencedOperationCount: 1, coverageState: 'FAILED' });
+  });
+
+  it('rolls back operation creation when its Sources projection receipt cannot commit', async () => {
+    const { database, cognition, imported, maintenance } = await setup();
+    await drainReadModels(maintenance);
+    cognition.insertTrigger({
+      triggerId: 'operation-source-rollback-trigger',
+      kind: 'EXPLICIT_COMMAND',
+      sourceRevisionId: imported.sourceRevisionId,
+      observedDeletionGeneration: 0,
+      processorVersion: 'test-v1',
+      priority: 1,
+      createdAtMs: 40,
+      requestIdFingerprint: null,
+      subjectKey: null,
+    });
+    const receiptsBefore = database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_projection_work_receipts')!.count;
+    database.exec(
+      `CREATE TRIGGER reject_operation_source_receipt
+       BEFORE INSERT ON app_projection_work_receipts
+       WHEN NEW.projection_kind='SOURCES' AND NEW.owner_object_id='${imported.sourceId}'
+       BEGIN SELECT RAISE(ABORT, 'synthetic Sources receipt failure'); END`,
+    );
+
+    expect(() =>
+      cognition.insertOperation({
+        operationId: 'operation-source-rollback-operation',
+        operationKind: 'INTERPRETATION',
+        triggerId: 'operation-source-rollback-trigger',
+        state: 'received',
+        inputDigest: 'operation-source-rollback-input',
+        permissionSnapshot: null,
+        interpretationRounds: 0,
+        retryCount: 0,
+        nextRunAtMs: 40,
+        waitingDeadlineMs: null,
+        lastErrorCode: null,
+        claimToken: null,
+        claimedAtMs: null,
+        leaseUntilMs: null,
+        resultRevisionId: null,
+        failureCode: null,
+        createdAtMs: 40,
+        updatedAtMs: 40,
+        terminalAtMs: null,
+      }),
+    ).toThrow('synthetic Sources receipt failure');
+    expect(cognition.getOperation('operation-source-rollback-operation')).toBeNull();
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_projection_work_receipts')).toEqual({ count: receiptsBefore });
   });
 
   it('expands a cognition operation receipt from immutable revisions for Hive and Garden', async () => {
@@ -565,13 +778,13 @@ describe('global Support read models', () => {
         `SELECT summary_delta FROM app_projection_work_receipts
        WHERE projection_kind = 'SOURCES' ORDER BY owner_watermark`,
       ),
-    ).toEqual([{ summary_delta: 1 }, { summary_delta: -1 }, { summary_delta: 0 }]);
+    ).toEqual([{ summary_delta: 1 }, { summary_delta: 0 }, { summary_delta: -1 }, { summary_delta: 0 }]);
   });
 
   it('composes cache descriptors from Support and live DataLifecycle generations', async () => {
     const { database, store, readModelStatus } = await setup();
     expect(readModelStatus.status('sources')).toMatchObject({
-      displayCacheGeneration: 2,
+      displayCacheGeneration: 3,
       permissionGeneration: 0,
       deletionGeneration: 0,
     });
@@ -748,7 +961,7 @@ describe('global Support read models', () => {
   it('does not advance a projection cursor across an unfinished lower watermark', async () => {
     const { store, maintenance } = await setup();
     await drainReadModels(maintenance);
-    expect(store.status('sources').ownerWatermark).toBe(1);
+    expect(store.status('sources').ownerWatermark).toBe(2);
     store.recordOwnerChange({
       space: 'sources',
       ownerKind: 'SOURCE',
@@ -770,9 +983,9 @@ describe('global Support read models', () => {
     const higher = store.claimDue(20, singleReceiptLimits, 1_000)!;
     store.completeBatch(higher, 21, () => undefined);
 
-    expect(store.status('sources')).toMatchObject({ ownerWatermark: 1, backlogCount: 1 });
+    expect(store.status('sources')).toMatchObject({ ownerWatermark: 2, backlogCount: 1 });
     store.completeBatch(lower, 22, () => undefined);
-    expect(store.status('sources')).toMatchObject({ ownerWatermark: 3, backlogCount: 0 });
+    expect(store.status('sources')).toMatchObject({ ownerWatermark: 4, backlogCount: 0 });
   });
 
   it('rebuilds nested folder paths after ancestor rename and delete-reparent', async () => {

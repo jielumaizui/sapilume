@@ -1,4 +1,4 @@
-import { ConfigurationValueInvalid, type ConfigurationStore } from '../../application/configuration-store.js';
+import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 import {
   CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
   CONTEXT_HARD_TIMEOUT_MS_KEY,
@@ -113,7 +113,7 @@ export class ContextConfiguration {
     });
   }
 
-  history(key: ContextConfigurationKey) {
-    return this.store.listRevisions(key);
+  history(key: ContextConfigurationKey, input: ConfigurationHistoryPageRequest) {
+    return this.store.listRevisions(key, input);
   }
 }

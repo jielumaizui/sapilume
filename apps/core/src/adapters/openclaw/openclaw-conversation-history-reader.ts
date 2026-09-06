@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HISTORY_EVENT_PAGE_MAX_BYTES, type ConversationHistoryEvent } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { type ConversationHistoryEvent, HISTORY_EVENT_PAGE_MAX_BYTES } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   NormalizedConversationHistoryReader,
   type NormalizedConversationHistorySession,
@@ -13,6 +13,21 @@ export const OPENCLAW_HISTORY_READER_VERSION = 2026070102;
 const MAX_JSONL_RECORDS = 40_000;
 const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - 8 * 1024;
 const BOOTSTRAP_MARKER = 'openclaw:bootstrap-context:full';
+const LIVENESS_BATCH_RECORDS = 256;
+
+export interface OpenClawHistoryReadControl {
+  readonly signal: AbortSignal;
+  readonly deadlineAtMs: number;
+}
+
+export function assertOpenClawHistoryLive(control: OpenClawHistoryReadControl): void {
+  if (control.signal.aborted) throw new Error('OPENCLAW_HISTORY_CANCELLED');
+  if (Date.now() >= control.deadlineAtMs) throw new Error('OPENCLAW_HISTORY_DEADLINE');
+}
+
+function assertBatchLive(control: OpenClawHistoryReadControl, ordinal: number): void {
+  if (ordinal % LIVENESS_BATCH_RECORDS === 0) assertOpenClawHistoryLive(control);
+}
 
 export interface OpenClawHistoryTurn extends NormalizedConversationHistoryTurn {
   readonly role: 'USER' | 'ASSISTANT';
@@ -106,11 +121,19 @@ function marker(record: Record<string, unknown>, transcriptSessionId: string): s
 }
 
 /** Parses OpenClaw 2026.7.1-2's public marker/parent graph without text matching. */
-export function openClawTurnsFromJsonl(_nativeSessionId: string, transcriptSessionId: string, raw: string): readonly OpenClawHistoryTurn[] {
+export function openClawTurnsFromJsonl(
+  _nativeSessionId: string,
+  transcriptSessionId: string,
+  raw: string,
+  control: OpenClawHistoryReadControl,
+): readonly OpenClawHistoryTurn[] {
+  assertOpenClawHistoryLive(control);
   const records = raw.split(/\r?\n/u).filter((line) => line.length > 0);
   if (records.length > MAX_JSONL_RECORDS) throw new Error('OPENCLAW_JSONL_RECORD_LIMIT');
   const byId = new Map<string, z.infer<typeof RecordSchema>>();
-  for (const line of records) {
+  for (let ordinal = 0; ordinal < records.length; ordinal += 1) {
+    assertBatchLive(control, ordinal);
+    const line = records[ordinal]!;
     let value: unknown;
     try {
       value = JSON.parse(line) as unknown;
@@ -123,22 +146,43 @@ export function openClawTurnsFromJsonl(_nativeSessionId: string, transcriptSessi
   }
   const turns: OpenClawHistoryTurn[] = [];
   const seenRuns = new Set<string>();
-  for (const record of byId.values()) {
-    const runId = marker(record, transcriptSessionId);
-    if (runId === null || seenRuns.has(runId)) continue;
-    const assistant = typeof record.parentId === 'string' ? byId.get(record.parentId) : undefined;
-    if (assistant === undefined || role(assistant) !== 'assistant') continue;
-    let cursor: z.infer<typeof RecordSchema> | undefined = assistant;
-    let user: z.infer<typeof RecordSchema> | undefined;
+  const lineageUsers = new Map<string, z.infer<typeof RecordSchema> | undefined>();
+  let lineageSteps = 0;
+  const nearestUser = (start: z.infer<typeof RecordSchema>): z.infer<typeof RecordSchema> | undefined => {
+    if (lineageUsers.has(start.id)) return lineageUsers.get(start.id);
+    const path: string[] = [];
     const lineage = new Set<string>();
-    while (cursor !== undefined && !lineage.has(cursor.id)) {
+    let cursor: z.infer<typeof RecordSchema> | undefined = start;
+    let user: z.infer<typeof RecordSchema> | undefined;
+    while (cursor !== undefined) {
+      assertOpenClawHistoryLive(control);
+      if (lineageUsers.has(cursor.id)) {
+        user = lineageUsers.get(cursor.id);
+        break;
+      }
+      if (lineage.has(cursor.id)) break;
       lineage.add(cursor.id);
+      path.push(cursor.id);
+      lineageSteps += 1;
+      if (lineageSteps > byId.size) throw new Error('OPENCLAW_JSONL_LINEAGE_LIMIT');
       if (role(cursor) === 'user') {
         user = cursor;
         break;
       }
       cursor = typeof cursor.parentId === 'string' ? byId.get(cursor.parentId) : undefined;
     }
+    for (const id of path) lineageUsers.set(id, user);
+    return user;
+  };
+  let recordOrdinal = 0;
+  for (const record of byId.values()) {
+    assertBatchLive(control, recordOrdinal);
+    recordOrdinal += 1;
+    const runId = marker(record, transcriptSessionId);
+    if (runId === null || seenRuns.has(runId)) continue;
+    const assistant = typeof record.parentId === 'string' ? byId.get(record.parentId) : undefined;
+    if (assistant === undefined || role(assistant) !== 'assistant') continue;
+    const user = nearestUser(assistant);
     if (user === undefined) continue;
     seenRuns.add(runId);
     const userText = recordText(user);

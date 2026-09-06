@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { type ArtifactMaterializerFile, materializeArtifactRoot, removeOwnedArtifactTree } from './artifact-materializer.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import {
+  type ArtifactMaterializerFile,
+  materializeArtifactRoot,
+  removeAuthorizedArtifactTree,
+  type AuthorizedArtifactTreeDeletionProgress,
+} from './artifact-materializer.js';
 import { canonicalArtifactSecurityPlatformPolicy } from './artifact-security-platform-policy.js';
-import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { type ArtifactFileV1, walkArtifactFilesV1 } from './artifact-tree.js';
 import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, parseArtifactPathV1, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
@@ -75,20 +80,35 @@ export function attestExternalAssets(descriptor: ExternalAssets, layout: Install
 }
 
 /** Idempotent cleanup of the one store-bound asset root and its exact inventory. */
-export function removeExternalAssets(descriptor: ExternalAssets, layout: InstallLayout): void {
+export function removeExternalAssets(descriptor: ExternalAssets, layout: InstallLayout, progress?: AuthorizedArtifactTreeDeletionProgress): void {
   if (!existsSync(descriptor.root) && !existsSync(descriptor.inventoryPath)) return;
-  let expected: Buffer;
-  if (existsSync(descriptor.root)) {
-    expected = attestExternalAssets(descriptor, layout);
-    const root = ownerOnlyDirectoryIdentity(descriptor.root, invalid);
-    removeOwnedArtifactTree(root, directoryIdentity(layout.controlRoot, invalid));
-  } else {
-    const stored = readUtf8RegularFileNoFollow(descriptor.inventoryPath, descriptor.inventoryBytes);
-    expected = Buffer.from(stored.content, 'utf8');
-    if (createHash('sha256').update(expected).digest('hex') !== descriptor.inventoryDigest) {
-      throw invalid('remaining inventory differs after root cleanup');
-    }
+  if (descriptor.root !== layout.externalAssetsRoot || descriptor.inventoryPath !== layout.externalAssetsInventoryPath) {
+    throw invalid('descriptor paths differ from the lifecycle layout');
   }
+  const stored = readUtf8RegularFileNoFollow(descriptor.inventoryPath, descriptor.inventoryBytes);
+  const expected = Buffer.from(stored.content, 'utf8');
+  if (expected.length !== descriptor.inventoryBytes || createHash('sha256').update(expected).digest('hex') !== descriptor.inventoryDigest) {
+    throw invalid('remaining inventory differs from the lifecycle descriptor');
+  }
+  const parsed = parseCanonicalJsonScj1(expected.toString('utf8'), invalid);
+  if (
+    parsed === null ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    (parsed as Record<string, unknown>)['schema'] !== 'EXTERNAL_ASSET_INVENTORY_V1' ||
+    !Array.isArray((parsed as Record<string, unknown>)['files'])
+  ) {
+    throw invalid('stored inventory is invalid');
+  }
+  const root = existsSync(descriptor.root)
+    ? (verifyRootIdentityV1(descriptor.root, descriptor.rootIdentity, invalid), ownerOnlyDirectoryIdentity(descriptor.root, invalid))
+    : { path: descriptor.root, dev: BigInt(descriptor.rootIdentity.deviceIdDecimal), ino: BigInt(descriptor.rootIdentity.inodeDecimal) };
+  removeAuthorizedArtifactTree(
+    root,
+    directoryIdentity(layout.controlRoot, invalid),
+    (parsed as { files: ArtifactFileV1[] }).files,
+    progress ?? { nextOrdinal: 0, checkpoint: () => undefined },
+  );
   removeUtf8RegularFileIfExact(descriptor.inventoryPath, expected.toString('utf8'));
   fsyncDirectory(layout.controlRoot);
   if (existsSync(descriptor.root) || existsSync(descriptor.inventoryPath)) throw invalid('external assets remained after cleanup');

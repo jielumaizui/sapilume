@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoreServiceController } from '@sapilume/agent-connector-bridge/core-service';
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { walkArtifactFilesV1, type ArtifactFileV1 } from './artifact-tree.js';
-import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
+import { directoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { CurrentInstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
@@ -18,7 +18,8 @@ import {
   removeLifecycleOperationArtifact,
 } from './lifecycle-operation-artifact.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
-import { removeOwnedArtifactTree } from './artifact-materializer.js';
+import { removeAuthorizedArtifactTree } from './artifact-materializer.js';
+import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 const invalid = (detail: string): Error => new Error(`INSTALLATION_LIFECYCLE_DELETE_DATA_INVALID: ${detail}`);
@@ -134,7 +135,8 @@ export class InstallationLifecycleDeleteData {
         throw invalid('authorization digest differs from the durable operation');
       }
       if (operation.phasePayload.phase === 'DELETE_AUTHORIZED') {
-        this.removePlannedData(current, operation);
+        current = this.removePlannedData(current, operation, baton);
+        operation = this.operation(current);
         current = this.advance(current, baton, 'DATA_DELETED', (value) => ({
           ...value,
           launcherControl: {
@@ -291,7 +293,7 @@ export class InstallationLifecycleDeleteData {
     }));
   }
 
-  private removePlannedData(current: Payload, operation: DeleteOperation): void {
+  private removePlannedData(current: Payload, operation: DeleteOperation, baton: ReturnType<typeof acquireInstallationLifecycleLock>): Payload {
     const artifact = operation.phasePayload.operationArtifact;
     if (artifact === null) throw invalid('delete-data artifact is absent');
     const facts = readLifecycleOperationFacts({
@@ -322,17 +324,32 @@ export class InstallationLifecycleDeleteData {
     ) {
       throw invalid('retained source changed after authorization');
     }
-    if (!existsSync(action.objectRef)) return;
-    verifyRootIdentityV1(action.objectRef, state.retainedDataGeneration.dataDirIdentity, invalid);
     const expected = parseCanonicalJsonScj1(Buffer.from(action.before).toString('utf8'), invalid);
-    const actual = {
-      schema: 'DATA_GENERATION_DELETE_INVENTORY_V1',
-      files: walkArtifactFilesV1({ root: action.objectRef, invalid }),
-    };
-    if (canonicalJsonScj1(expected, invalid) !== canonicalJsonScj1(actual, invalid)) {
-      throw invalid('data generation changed after authorization');
+    if (
+      expected === null ||
+      typeof expected !== 'object' ||
+      Array.isArray(expected) ||
+      (expected as Record<string, unknown>)['schema'] !== 'DATA_GENERATION_DELETE_INVENTORY_V1' ||
+      !Array.isArray((expected as Record<string, unknown>)['files'])
+    ) {
+      throw invalid('data generation deletion inventory is invalid');
     }
-    removeOwnedArtifactTree(ownerOnlyDirectoryIdentity(action.objectRef, invalid), directoryIdentity(join(this.layout.generationsRoot, 'data'), invalid));
+    const files = (expected as { files: ArtifactFileV1[] }).files;
+    const expectedBytes = Buffer.from(action.before);
+    if (!expectedBytes.equals(inventoryBytes(files))) throw invalid('data generation deletion inventory is not canonical');
+    const persistedRoot = state.retainedDataGeneration.dataDirIdentity;
+    const root = existsSync(action.objectRef)
+      ? (verifyRootIdentityV1(action.objectRef, persistedRoot, invalid), directoryIdentity(action.objectRef, invalid))
+      : { path: action.objectRef, dev: BigInt(persistedRoot.deviceIdDecimal), ino: BigInt(persistedRoot.inodeDecimal) };
+    return runArtifactDeletionWithProgress({
+      store: this.store,
+      current,
+      baton,
+      kind: 'UNINSTALL',
+      objectRef: action.objectRef,
+      inventoryBytes: expectedBytes,
+      remove: (progress) => removeAuthorizedArtifactTree(root, directoryIdentity(join(this.layout.generationsRoot, 'data'), invalid), files, progress),
+    });
   }
 
   private operation(current: Payload): DeleteOperation {

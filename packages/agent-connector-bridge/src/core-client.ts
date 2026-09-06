@@ -47,6 +47,12 @@ export class CoreClientError extends Error {
   }
 }
 
+/** Turns a Core-observed plugin identity conflict into a content-free bridge failure. */
+export function requireConnectorInstallationIdentity(response: AgentConnectorBootstrapResponse): void {
+  if (response.outcome !== 'REBIND_REQUIRED') return;
+  throw new CoreClientError(response.reasonCode ?? 'BINDING_CONFLICT', 'The connector installation identity no longer matches Core observation');
+}
+
 /** The bridge's secure-store seam; concrete platform adapters provide it. */
 export type CredentialReader = (service: string, account: string) => Promise<string | null>;
 
@@ -493,14 +499,19 @@ async function withExistingCoreActivation<T>(
     );
   }
   const deadline = Date.now() + KICKSTART_WAIT_TIMEOUT_MS;
+  let freshRuntimeAvailable = false;
   while (Date.now() < deadline) {
     await sleep(KICKSTART_POLL_INTERVAL_MS);
     try {
-      if (readConnectorRuntimeDescriptor(options.dataDir).runtimeId !== previousRuntimeId) return await operation();
+      if (readConnectorRuntimeDescriptor(options.dataDir).runtimeId !== previousRuntimeId) {
+        freshRuntimeAvailable = true;
+        break;
+      }
     } catch (error) {
       if (!(error instanceof CoreClientError)) throw error;
     }
   }
+  if (freshRuntimeAvailable) return operation();
   throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core did not come up after one bounded service activation');
 }
 

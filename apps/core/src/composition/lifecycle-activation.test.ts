@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import {
   InstallationLifecyclePayloadSchema,
@@ -21,8 +22,16 @@ import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-
 const roots: string[] = [];
 const batons: InstallationLifecycleLockBaton[] = [];
 afterEach(() => {
-  while (batons.length > 0) batons.pop()!.release();
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups('lifecycle activation fixture cleanup failed', [
+    ...batons
+      .splice(0)
+      .reverse()
+      .map((baton) => () => baton.release()),
+    ...roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  ]);
 });
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value, 'utf8')).digest('hex');

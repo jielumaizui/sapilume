@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import {
   assertWindowsCiContract,
   assertWindowsCiSuiteCommands,
+  resolveWindowsCiSuiteTestFiles,
+  verifyWindowsCiSuiteTestFilterReceipt,
   WINDOWS_AGENT_SUITES,
   WINDOWS_CI_CELLS,
   WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS,
@@ -14,14 +19,20 @@ import {
   WINDOWS_CODEX_REAL_APP_SERVER_TEST,
   WINDOWS_CORE_COVERAGE_COMMAND,
   WINDOWS_CORE_COVERAGE_SUITES,
+  writeWindowsCiSuiteTestFilterReceipt,
 } from './p2-windows-ci-contract.mjs';
 
-const capture = (action) =>
-  assert.throws(() =>
+const capture = (action) => {
+  try {
     action((message) => {
       throw new Error(message);
-    }),
-  );
+    });
+  } catch (error) {
+    assert.ok(error instanceof Error);
+    return error;
+  }
+  assert.fail('expected the Windows CI contract to reject the fixture');
+};
 
 test('owns the exact Windows 1+7 denominator and every suite has real commands', () => {
   assert.deepEqual(WINDOWS_CI_CELLS, ['shared-preflight', 'claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode']);
@@ -31,6 +42,11 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
   for (const suite of WINDOWS_CI_SUITES) assert.ok(WINDOWS_CI_SUITE_COMMANDS[suite].length > 0);
   assert.equal(WINDOWS_CI_SUITE_COMMANDS.codex.flat().filter((argument) => argument === 'src/adapters/codex/codex-platform-policy.test.ts').length, 1);
   assert.equal(WINDOWS_CI_SUITE_COMMANDS.codex.flat().filter((argument) => argument === WINDOWS_CODEX_REAL_APP_SERVER_TEST).length, 1);
+  const codexTestFiles = resolveWindowsCiSuiteTestFiles('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail);
+  assert.equal(new Set(codexTestFiles).size, codexTestFiles.length);
+  assert.ok(codexTestFiles.includes('apps/core/src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
+  assert.ok(codexTestFiles.includes('apps/core/src/adapters/loopback-http/agent-connector-routes.test.ts'));
+  assert.ok(!codexTestFiles.some((path) => /codex-agent-adapter(?:-handshake)?\.test\.ts$/u.test(path)));
   assert.deepEqual(WINDOWS_CORE_COVERAGE_COMMAND, [
     '--filter',
     '@sapilume/core',
@@ -77,6 +93,64 @@ test('hard-fails an empty suite or an empty command instead of reporting a build
       codex: WINDOWS_CI_SUITE_COMMANDS.codex.map((command) => command.filter((argument) => argument !== WINDOWS_CODEX_REAL_APP_SERVER_TEST)),
     }),
   );
+  const missingFilter = 'src/adapters/codex/renamed-codex-platform-policy.test.ts';
+  const missing = capture((fail) =>
+    assertWindowsCiContract(fail, {
+      ...WINDOWS_CI_SUITE_COMMANDS,
+      codex: WINDOWS_CI_SUITE_COMMANDS.codex.map((command) =>
+        command.map((argument) => (argument === 'src/adapters/codex/codex-platform-policy.test.ts' ? missingFilter : argument)),
+      ),
+    }),
+  );
+  assert.match(missing.message, /test filter is missing: apps\/core\/src\/adapters\/codex\/renamed-codex-platform-policy\.test\.ts/u);
+
+  const duplicated = capture((fail) =>
+    assertWindowsCiContract(fail, {
+      ...WINDOWS_CI_SUITE_COMMANDS,
+      codex: WINDOWS_CI_SUITE_COMMANDS.codex.map((command) =>
+        command.includes(WINDOWS_CODEX_REAL_APP_SERVER_TEST) ? [...command, WINDOWS_CODEX_REAL_APP_SERVER_TEST] : command,
+      ),
+    }),
+  );
+  assert.match(duplicated.message, /test filter is duplicated: apps\/core\/src\/adapters\/codex\/codex-app-server-real\.integration\.test\.ts/u);
+});
+
+test('writes the resolved test-filter denominator once and rejects receipt drift', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-windows-filter-receipt-'));
+  try {
+    const written = writeWindowsCiSuiteTestFilterReceipt('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail, root);
+    const verified = verifyWindowsCiSuiteTestFilterReceipt('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail, root);
+    assert.equal(verified.fileCount, written.files.length);
+    assert.match(verified.inventorySha256, /^[a-f0-9]{64}$/u);
+    assert.throws(() => writeWindowsCiSuiteTestFilterReceipt('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail, root), /EEXIST/u);
+
+    const receipt = JSON.parse(readFileSync(written.path, 'utf8'));
+    writeFileSync(written.path, `${JSON.stringify({ ...receipt, files: receipt.files.slice(1) })}\n`);
+    assert.throws(
+      () => verifyWindowsCiSuiteTestFilterReceipt('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail, root),
+      /differs from the canonical command denominator/u,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects an existing but untracked explicit test filter before dispatch', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-windows-filter-tracked-'));
+  try {
+    const testRoot = join(root, 'apps', 'core', 'src');
+    mkdirSync(testRoot, { recursive: true });
+    writeFileSync(join(testRoot, 'tracked.test.ts'), 'export {};\n');
+    writeFileSync(join(testRoot, 'untracked.test.ts'), 'export {};\n');
+    assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: root }).status, 0);
+    assert.equal(spawnSync('git', ['add', '--', 'apps/core/src/tracked.test.ts'], { cwd: root }).status, 0);
+    const commands = [['--filter', '@sapilume/core', 'exec', 'vitest', 'run', 'src/tracked.test.ts', 'src/untracked.test.ts']];
+
+    const error = capture((fail) => resolveWindowsCiSuiteTestFiles('codex', commands, fail, root, true));
+    assert.match(error.message, /test filter is not tracked: apps\/core\/src\/untracked\.test\.ts/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('binds the formal Codex app-server test to the exact cell command without removing local opt-in', () => {
@@ -98,6 +172,7 @@ test('uses one atomic Job Object owner and gates the formal receipt behind alway
   const finalizer = readFileSync(new URL('p2-windows-cell-process-finalizer.mjs', import.meta.url), 'utf8');
   const workflow = readFileSync(new URL('../.github/workflows/p2-windows-reusable.yml', import.meta.url), 'utf8');
   const receipt = readFileSync(new URL('p2-windows-ci-receipt.mjs', import.meta.url), 'utf8');
+  const suiteRunner = readFileSync(new URL('p2-windows-ci-suite.mjs', import.meta.url), 'utf8');
 
   assert.match(jobBridge, /CreateJobObject/u);
   assert.match(jobBridge, /CREATE_SUSPENDED/u);
@@ -136,5 +211,10 @@ test('uses one atomic Job Object owner and gates the formal receipt behind alway
   assert.match(workflow, /--process-owner-evidence-directory/u);
   assert.doesNotMatch(workflow, /p2-windows-cell-settlement|managed process-tree settlement/u);
   assert.match(receipt, /verifyWindowsCellProcessCleanupReceipt/u);
-  assert.match(receipt, /schema: 'P2_WINDOWS_CI_RECEIPT_V7'/u);
+  assert.match(suiteRunner, /writeWindowsCiSuiteTestFilterReceipt/u);
+  assert.ok(suiteRunner.indexOf('writeWindowsCiSuiteTestFilterReceipt(') < suiteRunner.indexOf('createP2GateRuntime({'));
+  assert.match(receipt, /verifyWindowsCiSuiteTestFilterReceipt/u);
+  assert.match(receipt, /schema: 'P2_WINDOWS_CI_RECEIPT_V8'/u);
+  assert.match(receipt, /testFilterFileCount: testFilters\?\.fileCount \?\? null/u);
+  assert.match(receipt, /testFilterFilesSha256: testFilters\?\.inventorySha256 \?\? null/u);
 });

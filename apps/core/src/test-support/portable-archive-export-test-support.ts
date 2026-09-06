@@ -3,18 +3,53 @@ import { openWindowsDatabase, type WindowsSqliteDatabase } from '../adapters/sql
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
+import { PortableArchiveExportCoordinator } from '../composition/portable-archive-export.js';
+import { createOwnerOnlyRegularFileWriter, type OwnerOnlyRegularFileWriter } from '../composition/fs-target-discipline.js';
 import { createGlobalSchemaTestHarness } from './global-schema-test-support.js';
 
 export function usePortableArchiveExportTestSupport() {
   const harness = createGlobalSchemaTestHarness();
   const windowsDatabases: WindowsSqliteDatabase[] = [];
+  const coordinators: PortableArchiveExportCoordinator[] = [];
+  const writers: OwnerOnlyRegularFileWriter[] = [];
 
-  afterEach(() => {
-    while (windowsDatabases.length > 0) windowsDatabases.pop()?.close();
-    harness.cleanup();
+  afterEach(async () => {
+    const failures: unknown[] = [];
+    for (const writer of writers.splice(0).reverse()) {
+      try {
+        writer.discard();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const coordinator of coordinators.splice(0).reverse()) {
+      try {
+        await coordinator.stop();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const database of windowsDatabases.splice(0).reverse()) {
+      try {
+        database.close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    try {
+      harness.cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'portable archive export fixture cleanup failed');
   });
 
   return {
+    coordinator(input: ConstructorParameters<typeof PortableArchiveExportCoordinator>[0]): PortableArchiveExportCoordinator {
+      const coordinator = new PortableArchiveExportCoordinator(input);
+      coordinators.push(coordinator);
+      return coordinator;
+    },
     databaseAt: harness.databaseAt,
     temporaryDirectory: harness.temporaryDirectory,
     windowsDatabaseAt(path: string): WindowsSqliteDatabase {
@@ -33,6 +68,11 @@ export function usePortableArchiveExportTestSupport() {
         },
         onUnexpectedFailure: () => undefined,
       });
+    },
+    writer(input: Parameters<typeof createOwnerOnlyRegularFileWriter>[0]): OwnerOnlyRegularFileWriter {
+      const writer = createOwnerOnlyRegularFileWriter(input);
+      writers.push(writer);
+      return writer;
     },
   };
 }

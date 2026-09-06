@@ -32,6 +32,7 @@ function participant(input: {
   return {
     participantId: input.id,
     lane: input.lane,
+    recoverExpiredClaims: () => 0,
     claimDue: (_nowMs, limit) => {
       const selected = work.slice(next, next + limit);
       next += selected.length;
@@ -61,6 +62,37 @@ function runner(
 afterEach(() => vi.useRealTimers());
 
 describe('DurableWorkRunner scheduling only', () => {
+  it('recovers claims that expire after restart before asking the owner for due work', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_100);
+    let held = true;
+    let executed = 0;
+    const work = participant({
+      id: 'restarted-owner',
+      lane: 'MODEL',
+      work: [],
+      execute: async () => {
+        executed += 1;
+      },
+    });
+    work.recoverExpiredClaims = (nowMs) => {
+      if (!held || nowMs < 2_000) return 0;
+      held = false;
+      return 1;
+    };
+    work.claimDue = () => (held || executed > 0 ? [] : [claim('restarted-owner', 'expired-work')]);
+    const scheduler = runner([work]);
+    scheduler.start(1_000, { lanes: ['MODEL'] });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(executed).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(executed).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(executed).toBe(1);
+    await scheduler.stop();
+  });
+
   it('runs only the requested owner lane and never creates a generic work truth', async () => {
     const trace: string[] = [];
     const work = runner([
@@ -238,6 +270,7 @@ describe('DurableWorkRunner scheduling only', () => {
       return {
         participantId: id,
         lane: 'MAINTENANCE',
+        recoverExpiredClaims: () => 0,
         claimDue: (_nowMs, limit) => {
           trace.push(`claim:${id}:${limit}`);
           const claims = Array.from({ length: Math.min(limit, 3 - next) }, () => claim(id, `${id}-${next++}`));
@@ -285,6 +318,7 @@ describe('DurableWorkRunner scheduling only', () => {
     const backlog: OwnerWorkParticipant = {
       participantId: 'backlog',
       lane: 'MAINTENANCE',
+      recoverExpiredClaims: () => 0,
       claimDue: (_nowMs, limit) => Array.from({ length: Math.min(limit, 201 - next) }, () => claim('backlog', String(next++))),
       renewClaim: () => true,
       executeClaim: async () => {
@@ -456,6 +490,7 @@ describe('DurableWorkRunner scheduling only', () => {
     const broken: OwnerWorkParticipant = {
       participantId: 'broken',
       lane: 'CAPTURE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => {
         throw Object.assign(new Error('broken'), { code: 'BROKEN_OWNER' });
       },
@@ -516,6 +551,7 @@ describe('DurableWorkRunner scheduling only', () => {
     const broken: OwnerWorkParticipant = {
       participantId: 'broken-capture',
       lane: 'CAPTURE',
+      recoverExpiredClaims: () => 0,
       claimDue: () => {
         throw Object.assign(new Error('broken'), { code: 'CAPTURE_BROKEN' });
       },

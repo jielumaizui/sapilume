@@ -1,12 +1,11 @@
 import type { ContextCandidateSelection, ContextCandidateSelectorPort, LiveRetrievalVectorState } from './context-contract.js';
+import type { ContextWorkerPool, RetrievalWorkerSelectionInput } from './context-worker-pool.js';
 import type { EmbeddingQueryStage } from './embedding-query-stage.js';
-import type { ContextWorkerPool } from './context-worker-pool.js';
-import type { RetrievalWorkerSelectionInput } from './context-worker-pool.js';
+import { evidenceAnswerRetrievalMode } from './evidence-answer-contract.js';
 import type { RerankerStage } from './reranker-stage.js';
+import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
 
 const QUERY_CHILD_RESERVE_MS = 250;
-const MAX_QUERY_CHARS = 1200;
-const MAX_QUERY_TERMS = 12;
 
 export interface GlobalSearchSelection {
   readonly selection: ContextCandidateSelection;
@@ -55,7 +54,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
   }): Promise<ContextCandidateSelection> {
-    const queryText = input.queryText.slice(0, MAX_QUERY_CHARS);
+    const queryText = input.queryText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
     const vector = await this.prepareVector(queryText, input.deadlineMs, input.signal);
     const workerInput = {
       consumer: 'GLOBAL_SEARCH',
@@ -89,13 +88,13 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     });
   }
 
-  private rerank(
+  private async rerank(
     workerInput: RetrievalWorkerSelectionInput,
     selection: Parameters<RerankerPort['rerank']>[0]['selection'],
     queryText: string,
     signal: AbortSignal,
   ): ReturnType<RerankerPort['rerank']> {
-    return this.dependencies.reranker.rerank({
+    const reranked = await this.dependencies.reranker.rerank({
       selection,
       queryText,
       deadlineMs: workerInput.deadlineMs,
@@ -119,16 +118,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
               deadlineMs: workerInput.deadlineMs,
             }),
     });
+    evidenceAnswerRetrievalMode(reranked.retrievalTrace);
+    return reranked;
   }
-}
-
-export function extractRetrievalTerms(text: string): string[] {
-  return [
-    ...new Set(
-      text
-        .normalize('NFC')
-        .toLocaleLowerCase()
-        .match(/[\p{L}\p{N}_-]{2,}/gu) ?? [],
-    ),
-  ].slice(0, MAX_QUERY_TERMS);
 }

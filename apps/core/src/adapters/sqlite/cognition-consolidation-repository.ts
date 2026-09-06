@@ -5,9 +5,9 @@ import {
   COGNITION_CONSOLIDATION_MAX_HEADS,
   COGNITION_CONSOLIDATION_MAX_SPANS,
   COGNITION_CONSOLIDATION_MIN_HEADS,
-  ConsolidationCutJsonSchema,
   type CognitionConsolidationCutPlan,
   type CognitionConsolidationCutRecord,
+  ConsolidationCutJsonSchema,
 } from '../../modules/cognition/cognition-consolidation-contract.js';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import { AllowedInfluenceSchema } from '../../modules/cognition/cognition-domain-contract.js';
@@ -40,7 +40,6 @@ export class CognitionConsolidationRepository {
 
   planCuts(episodeId: string, subjectKey: string): readonly CognitionConsolidationCutPlan[] {
     const heads = this.candidateHeads(episodeId, subjectKey);
-    const deniedAgents = this.deniedAgentsByCognition(heads.map((head) => head.cognitionId));
     const chunks: CandidateHead[][] = [];
     let chunk: CandidateHead[] = [];
     let spanIds = new Set<string>();
@@ -57,6 +56,7 @@ export class CognitionConsolidationRepository {
       for (const ref of head.evidenceSpanRefs) spanIds.add(ref.evidenceSpanId);
     }
     if (chunks.length < COGNITION_CONSOLIDATION_MAX_CUTS_PER_EPISODE && chunk.length >= COGNITION_CONSOLIDATION_MIN_HEADS) chunks.push(chunk);
+    const deniedAgents = this.deniedAgentsByCognition(chunks.flatMap((items) => items.map((item) => item.cognitionId)));
     const plans = chunks.flatMap((items) => {
       const influence = this.intersectInfluence(items);
       if (influence.length === 0) return [];

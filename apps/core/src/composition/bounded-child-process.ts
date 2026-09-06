@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 
+type ChildStreamName = 'stdin' | 'stdout' | 'stderr';
+
 export type BoundedChildProcessResult =
   | Readonly<{
       status: 'COMPLETED';
@@ -18,8 +20,18 @@ export type BoundedChildProcessResult =
       terminationConfirmed: boolean;
     }>
   | Readonly<{
+      status: 'ABORTED';
+      terminationConfirmed: boolean;
+    }>
+  | Readonly<{
+      status: 'STREAM_FAILED';
+      stream: ChildStreamName;
+      reason: string;
+      terminationConfirmed: boolean;
+    }>
+  | Readonly<{
       status: 'TERMINATION_UNCONFIRMED';
-      reason: 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT';
+      reason: TerminationReason;
       pid: number;
     }>
   | Readonly<{
@@ -37,9 +49,15 @@ export interface BoundedChildProcessInput {
   readonly stdoutLimitBytes: number;
   readonly stderrLimitBytes: number;
   readonly terminationConfirmationMs: number;
+  readonly signal?: AbortSignal | undefined;
 }
 
-type TerminationReason = 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT';
+type StreamTerminationReason = 'STDIN_ERROR' | 'STDOUT_ERROR' | 'STDERR_ERROR';
+type TerminationReason = 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT' | 'ABORT' | StreamTerminationReason;
+export interface BoundedChildProcessDependencies {
+  readonly spawn: typeof spawn;
+}
+const productionDependencies: BoundedChildProcessDependencies = { spawn };
 const unconfirmedPids = new Set<number>();
 
 /** Content-free observer projection shared with diagnostics; close events retire PIDs automatically. */
@@ -52,15 +70,19 @@ function positiveSafe(value: number, field: string): void {
 }
 
 /** Sole low-level deadline, stream-cap and forceful-termination owner for F and G children. */
-export function runBoundedChildProcess(input: BoundedChildProcessInput): Promise<BoundedChildProcessResult> {
+export function runBoundedChildProcess(
+  input: BoundedChildProcessInput,
+  dependencies: BoundedChildProcessDependencies = productionDependencies,
+): Promise<BoundedChildProcessResult> {
   positiveSafe(input.deadlineMs, 'deadlineMs');
   positiveSafe(input.stdoutLimitBytes, 'stdoutLimitBytes');
   positiveSafe(input.stderrLimitBytes, 'stderrLimitBytes');
   positiveSafe(input.terminationConfirmationMs, 'terminationConfirmationMs');
   if (input.command.length < 1) throw new Error('BOUNDED_CHILD_INVALID: command');
+  if (input.signal?.aborted) return Promise.resolve(Object.freeze({ status: 'ABORTED', terminationConfirmed: true }));
 
   return new Promise((resolve) => {
-    const child = spawn(input.command, [...input.arguments], {
+    const child = dependencies.spawn(input.command, [...input.arguments], {
       cwd: input.cwd,
       env: { ...input.environment },
       shell: false,
@@ -76,6 +98,7 @@ export function runBoundedChildProcess(input: BoundedChildProcessInput): Promise
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let termination: TerminationReason | null = null;
+    let streamFailure: Readonly<{ stream: ChildStreamName; reason: string }> | null = null;
     let exitSeen = false;
     let closeSeen = false;
     let settled = false;
@@ -88,11 +111,14 @@ export function runBoundedChildProcess(input: BoundedChildProcessInput): Promise
       settled = true;
       clearTimeout(deadlineTimer);
       if (confirmationTimer !== null) clearTimeout(confirmationTimer);
+      input.signal?.removeEventListener('abort', onAbort);
       resolve(Object.freeze(result));
     };
     const finishTerminationIfConfirmed = (): void => {
       if (termination === null || !exitSeen || !closeSeen) return;
       if (termination === 'TIMEOUT') finish({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
+      else if (termination === 'ABORT') finish({ status: 'ABORTED', terminationConfirmed: true });
+      else if (streamFailure !== null) finish({ status: 'STREAM_FAILED', ...streamFailure, terminationConfirmed: true });
       else
         finish({
           status: 'OUTPUT_LIMIT_TERMINATED',
@@ -118,35 +144,68 @@ export function runBoundedChildProcess(input: BoundedChildProcessInput): Promise
       }, input.terminationConfirmationMs);
       finishTerminationIfConfirmed();
     };
+    const onAbort = (): void => terminate('ABORT');
     const deadlineTimer = setTimeout(() => terminate('TIMEOUT'), input.deadlineMs);
+    input.signal?.addEventListener('abort', onAbort, { once: true });
+    if (input.signal?.aborted) onAbort();
 
-    childStdout.on('data', (chunk: Buffer) => {
+    const onStdoutData = (chunk: Buffer): void => {
       if (termination !== null || settled) return;
       stdoutBytes += chunk.length;
       if (stdoutBytes > input.stdoutLimitBytes) terminate('STDOUT_LIMIT');
       else stdout.push(Buffer.from(chunk));
-    });
-    childStderr.on('data', (chunk: Buffer) => {
+    };
+    const onStderrData = (chunk: Buffer): void => {
       if (termination !== null || settled) return;
       stderrBytes += chunk.length;
       if (stderrBytes > input.stderrLimitBytes) terminate('STDERR_LIMIT');
       else stderr.push(Buffer.from(chunk));
-    });
-    child.once('error', (error) => {
+    };
+    const streamError =
+      (stream: ChildStreamName, reason: StreamTerminationReason) =>
+      (error: Error): void => {
+        if (termination !== null || settled) return;
+        streamFailure = { stream, reason: error.message };
+        terminate(reason);
+      };
+    const onStdinError = streamError('stdin', 'STDIN_ERROR');
+    const onStdoutError = streamError('stdout', 'STDOUT_ERROR');
+    const onStderrError = streamError('stderr', 'STDERR_ERROR');
+    function cleanupListeners(): void {
+      child.stdin?.removeListener('error', onStdinError);
+      childStdout.removeListener('data', onStdoutData);
+      childStdout.removeListener('error', onStdoutError);
+      childStderr.removeListener('data', onStderrData);
+      childStderr.removeListener('error', onStderrError);
+      child.removeListener('error', onChildError);
+      child.removeListener('exit', onChildExit);
+      child.removeListener('close', onChildClose);
+    }
+    function onChildError(error: Error): void {
       if (termination === null) finish({ status: 'SPAWN_FAILED', reason: error.message });
-    });
-    child.once('exit', (code, foundSignal) => {
+    }
+    function onChildExit(code: number | null, foundSignal: NodeJS.Signals | null): void {
       exitSeen = true;
       exitCode = code;
       signal = foundSignal;
       finishTerminationIfConfirmed();
-    });
-    child.once('close', () => {
+    }
+    function onChildClose(): void {
       if (childPid !== undefined) unconfirmedPids.delete(childPid);
       closeSeen = true;
+      cleanupListeners();
       if (termination !== null) finishTerminationIfConfirmed();
       else finish({ status: 'COMPLETED', exitCode, signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
-    });
+    }
+
+    childStdout.on('data', onStdoutData);
+    childStderr.on('data', onStderrData);
+    child.stdin?.on('error', onStdinError);
+    childStdout.on('error', onStdoutError);
+    childStderr.on('error', onStderrError);
+    child.once('error', onChildError);
+    child.once('exit', onChildExit);
+    child.once('close', onChildClose);
     if (input.stdin !== null) child.stdin!.end(input.stdin);
   });
 }

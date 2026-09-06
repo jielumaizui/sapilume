@@ -1,19 +1,20 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { type Browser, expect, type Page, test } from '@playwright/test';
+import { credentialSocketPathFor } from './credential-socket-path';
 import {
   freePort,
+  type ProcessMessage,
   runE2ECleanup,
+  shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
-  type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
-import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * F1-02 E2E: real manual file import, scoped grant separation and Settings
@@ -56,11 +57,7 @@ async function stopCoreInstance(): Promise<void> {
     return;
   }
   coreProcess = null;
-  const stopped = waitForProcessMessage(child, 'core-stopped');
-  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
-  child.send?.({ type: 'stop' });
-  await stopped;
-  await exited;
+  await shutdownCoreProcess(child);
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
@@ -419,7 +416,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({ br
   await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
   await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('set');
   const secret = 'sk-e2e-synthetic-secret-9f8e7d6c';
-  await card.getByRole('textbox', { name: 'New credential (stored in Keychain only)', exact: true }).fill(secret);
+  await card.getByRole('textbox', { name: 'New credential (stored in isolated E2E credential broker only)', exact: true }).fill(secret);
   await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
   await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();

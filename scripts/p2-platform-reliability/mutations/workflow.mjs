@@ -274,4 +274,49 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
       '',
     ],
   },
+  {
+    order: 149,
+    mutation: [
+      'Windows Codex suite accepts a missing explicit test filter',
+      'scripts/p2-windows-ci-contract.mjs',
+      "      'src/adapters/codex/codex-platform-policy.test.ts',",
+      "      'src/adapters/codex/renamed-codex-platform-policy.test.ts',",
+    ],
+  },
+  {
+    order: 150,
+    mutation: [
+      'Windows Codex suite accepts a duplicated explicit test filter',
+      'scripts/p2-windows-ci-contract.mjs',
+      "      'src/adapters/codex/codex-platform-policy.test.ts',",
+      "      'src/adapters/codex/codex-platform-policy.test.ts',\n      'src/adapters/codex/codex-platform-policy.test.ts',",
+    ],
+  },
+  {
+    order: 151,
+    mutation: [
+      'Windows suite dispatch omits the resolved test-filter receipt',
+      'scripts/p2-windows-ci-suite.mjs',
+      "writeWindowsCiSuiteTestFilterReceipt(suite, commands, fail, join(runnerTemp, 'sapilume-cell-evidence'));",
+      'void commands;',
+    ],
+  },
+  {
+    order: 152,
+    mutation: [
+      'Windows formal receipt stops verifying the dispatched test-filter denominator',
+      'scripts/p2-windows-ci-receipt.mjs',
+      'verifyWindowsCiSuiteTestFilterReceipt(input.suite, WINDOWS_CI_SUITE_COMMANDS[input.suite], fail, input.processOwnerEvidenceDirectory)',
+      'bypassWindowsCiSuiteTestFilterReceipt(input.suite, WINDOWS_CI_SUITE_COMMANDS[input.suite], fail, input.processOwnerEvidenceDirectory)',
+    ],
+  },
+  {
+    order: 153,
+    mutation: [
+      'Windows suite dispatch accepts an untracked explicit test filter',
+      'scripts/p2-windows-ci-contract.mjs',
+      'if (requireTracked && files.length > 0)',
+      'if (false && files.length > 0)',
+    ],
+  },
 ]);

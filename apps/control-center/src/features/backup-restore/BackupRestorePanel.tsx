@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import type { BackupOperationProgress, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import type { BackupOperationProgress } from '@sapilume/core/control-center/system-contract';
-import { ApiCommandError } from '../../api/transport';
-import { systemClient } from '../../api/system-client';
+import { useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
+import { systemClient } from '../../api/system-client';
+import { ApiCommandError } from '../../api/transport';
 import { Dialog } from '../../components/Dialog';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
+import { platformCopy } from '../../i18n/platform-copy';
 import styles from './backup-restore.module.css';
 
 type BackupFailureKey =
@@ -39,12 +40,13 @@ function backupFailureKeyOf(error: unknown): BackupFailureKey | null {
   return mapped[error.code] ?? null;
 }
 
-function backupFailureText(error: unknown, locale: Locale): string {
+function backupFailureText(error: unknown, locale: Locale, platform: ControlCenterSession['platform']): string {
   const key = backupFailureKeyOf(error);
-  return key === null ? commandErrorText(error, locale) : t(key, locale);
+  if (key === null) return commandErrorText(error, locale);
+  return key === 'backupFailedKeyMissing' || key === 'backupFailedKeyInvalid' ? platformCopy(key, locale, platform) : t(key, locale);
 }
 
-export function BackupRestorePanel({ locale }: { locale: Locale }) {
+export function BackupRestorePanel({ locale, platform }: { locale: Locale; platform: ControlCenterSession['platform'] }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BackupOperationProgress>({ state: 'IDLE' });
   const [createdPath, setCreatedPath] = useState<string | null>(null);
@@ -178,9 +180,9 @@ export function BackupRestorePanel({ locale }: { locale: Locale }) {
         </button>
       </form>
       {failure === null ? null : (
-        <p role="alert">{failure.kind === 'reload' ? t('backupRestoredReloadFailed', locale) : backupFailureText(failure.error, locale)}</p>
+        <p role="alert">{failure.kind === 'reload' ? t('backupRestoredReloadFailed', locale) : backupFailureText(failure.error, locale, platform)}</p>
       )}
-      <p className={primitives.hint}>{t('backupHint', locale)}</p>
+      <p className={primitives.hint}>{platformCopy('backupHint', locale, platform)}</p>
 
       <Dialog open={confirming} title={t('backupRestoreDialogTitle', locale)} closeLabel={t('dialogClose', locale)} onClose={closeConfirmation}>
         <p role="alert">{t('backupRestoreConfirm', locale)}</p>

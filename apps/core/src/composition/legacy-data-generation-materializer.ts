@@ -16,6 +16,12 @@ const invalid = (detail: string): Error => new Error(`LEGACY_DATA_GENERATION_INV
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+function databaseRestoreEpoch(database: ReturnType<typeof openProductionDatabase>): number {
+  const row = database.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1');
+  if (row === undefined || !Number.isSafeInteger(row.restore_epoch) || row.restore_epoch < 0) throw invalid('database restore epoch is invalid');
+  return row.restore_epoch;
+}
+
 /** Online-backs up and validates the one legacy SQLite payload before the store owns its binding intent. */
 export async function materializeLegacyDataGeneration(input: {
   readonly generationsRoot: string;
@@ -42,6 +48,7 @@ export async function materializeLegacyDataGeneration(input: {
       throw invalid('existing data generation has a foreign file denominator');
     }
     const database = databasePolicy.openDatabase(join(existing.path, 'sapilume.db'), 5_000);
+    let restoreEpoch: number;
     try {
       if (database.pragmaValue<string>('quick_check') !== 'ok' || database.all('PRAGMA foreign_key_check').length !== 0) {
         throw invalid('existing data generation integrity checks failed');
@@ -57,6 +64,7 @@ export async function materializeLegacyDataGeneration(input: {
       ) {
         throw invalid('existing data generation binding differs');
       }
+      restoreEpoch = databaseRestoreEpoch(database);
     } finally {
       database.close();
     }
@@ -65,7 +73,7 @@ export async function materializeLegacyDataGeneration(input: {
       dataDirIdentity: rootIdentityV1(existing.path, invalid, input.platform),
       schemaFamily: 'sapilume-global-v1',
       schemaVersion: highestAvailableMigrationVersion(input.migrationsDir),
-      restoreEpoch: 0,
+      restoreEpoch,
     });
   }
   const stagingLeaf = `staging-${input.dataGenerationId}`;
@@ -105,6 +113,7 @@ export async function materializeLegacyDataGeneration(input: {
     if (input.platform === 'win32') sealWindowsOwnerOnlyPath(databasePath, false);
     verifyLegacySnapshotEntry(input.legacyDatabase);
     const target = databasePolicy.openDatabase(databasePath, 5_000);
+    let restoreEpoch: number;
     try {
       runMigrations(target, input.migrationsDir);
       if (target.pragmaValue<string>('quick_check') !== 'ok' || target.all('PRAGMA foreign_key_check').length !== 0)
@@ -112,6 +121,7 @@ export async function materializeLegacyDataGeneration(input: {
       const installation = new SqliteInstallationRepository(target).get();
       if (installation === null || installation.installationId !== input.installationId || installation.controlCenterPort !== input.controlCenterPort)
         throw invalid('copied database installation identity differs');
+      restoreEpoch = databaseRestoreEpoch(target);
       target.checkpointWriteAheadLog();
     } finally {
       target.close();
@@ -134,6 +144,7 @@ export async function materializeLegacyDataGeneration(input: {
       ) {
         throw invalid('published database is not the exact unbound legacy projection');
       }
+      if (databaseRestoreEpoch(reopened) !== restoreEpoch) throw invalid('published database restore epoch changed');
     } finally {
       reopened.close();
     }
@@ -142,7 +153,7 @@ export async function materializeLegacyDataGeneration(input: {
       dataDirIdentity: rootIdentityV1(publishedRoot.path, invalid, input.platform),
       schemaFamily: 'sapilume-global-v1',
       schemaVersion: highestAvailableMigrationVersion(input.migrationsDir),
-      restoreEpoch: 0,
+      restoreEpoch,
     });
   } finally {
     if (!published && !cleanupRetainedByDatabase) removeOwnedArtifactTree(staging, parent, cleanup);

@@ -817,7 +817,7 @@ describe('conversation history audit hardening', () => {
     expect(revisionFacts(database)).toHaveLength(2);
   });
 
-  it('fails terminally on a same-identity payload conflict without rewriting the turn', async () => {
+  it('reports committed ranges when a later range fails terminally on a payload conflict', async () => {
     const { database, history, sourceEvidence, drainer, readers } = harness();
     const live = acceptLiveTurn(sourceEvidence, drainer, {
       nativeTurnId: 'turn-1',
@@ -837,34 +837,37 @@ describe('conversation history audit hardening', () => {
     const reader = new SyntheticHistoryReader();
     readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
     const stream = registerSyntheticStream(history, reader);
+    reader.setEvents('range-a', [historyEvent('turn-a', 'USER_PROMPT_SUBMITTED', 'committed history')]);
     // Same turn identity, different payload: a conflict, never a silent skip.
-    reader.setEvents('rollout-0', [historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'tampered prompt')]);
+    reader.setEvents('range-b', [historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'tampered prompt')]);
     reader.pushPage({
-      ranges: [rangeReport('rollout-0', 'ORIGINAL_COMPLETE', 1)],
+      ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1), rangeReport('range-b', 'ORIGINAL_COMPLETE', 1)],
       nextCursor: null,
       complete: true,
     });
     await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
-    const [range] = history.listHistoryRanges(stream.historyStreamId);
+    const [rangeA, rangeB] = history.listHistoryRanges(stream.historyStreamId);
     const operation = history.requestHistoryImport({
       userId: 'user-1',
       historyStreamId: stream.historyStreamId,
-      historyRangeIds: [range!.historyRangeId],
+      historyRangeIds: [rangeA!.historyRangeId, rangeB!.historyRangeId],
     });
     await driveHistoryImport(history);
 
     const failed = history.historyImportOperation(operation.operationId);
     // Exactly maxAttempts executions, then a content-free terminal failure.
-    expect(reader.readCalls).toHaveLength(3);
+    expect(reader.readCalls.filter(({ nativeRangeKey }) => nativeRangeKey === 'range-a')).toHaveLength(1);
+    expect(reader.readCalls.filter(({ nativeRangeKey }) => nativeRangeKey === 'range-b')).toHaveLength(3);
     expect(failed).toMatchObject({
       state: 'FAILED',
       attemptCount: 3,
       lastErrorCode: 'SOURCE_EVENT_CONFLICT',
-      importedEventCount: 0,
+      importedEventCount: 1,
     });
-    // The committed turn and its revision are untouched.
-    expect(revisionFacts(database)).toHaveLength(1);
+    // The committed live turn and the first imported range remain untouched.
+    expect(revisionFacts(database)).toHaveLength(2);
     expect(revisionFacts(database)[0]).toMatchObject({ origin: 'LIVE' });
+    expect(revisionFacts(database)[1]).toMatchObject({ origin: 'HISTORY_BACKFILL', native_turn_id: 'turn-a' });
     expect(
       sourceEvidence.connectorCapture.findEvent({
         agentRegistrationId: 'agent-1',
@@ -874,13 +877,14 @@ describe('conversation history audit hardening', () => {
         eventKind: 'USER_PROMPT_SUBMITTED',
       })?.sourceRevisionId,
     ).toBe(committedTurn!.sourceRevisionId!);
-    // The terminal failure released the range; it is requestable again.
-    const released = history.listHistoryRanges(stream.historyStreamId)[0]!;
-    expect(released).toMatchObject({ importState: 'PENDING', importOperationId: null });
+    // Only the failed range is released; the committed range remains the durable receipt.
+    const [committed, released] = history.listHistoryRanges(stream.historyStreamId);
+    expect(committed).toMatchObject({ importState: 'IMPORTED', importOperationId: operation.operationId, importedEventCount: 1 });
+    expect(released).toMatchObject({ importState: 'PENDING', importOperationId: null, importedEventCount: 0 });
     const reRequested = history.requestHistoryImport({
       userId: 'user-1',
       historyStreamId: stream.historyStreamId,
-      historyRangeIds: [range!.historyRangeId],
+      historyRangeIds: [rangeB!.historyRangeId],
     });
     expect(reRequested.state).toBe('PENDING');
   });

@@ -110,13 +110,13 @@ describe('Windows process-tree termination state machine', () => {
     expect(taskkill.listenerCount('close')).toBe(0);
   });
 
-  it.skipIf(process.platform !== 'win32')('is idempotent when the owned process already exited', async () => {
+  it.skipIf(process.platform !== 'win32')('does not treat a missing parent as proof that its descendants exited', async () => {
     const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore', windowsHide: true });
     if (child.pid === undefined) throw new Error('test child pid is unavailable');
     const pid = child.pid;
     await waitForClose(once(child, 'close'), 1_000);
 
-    await expect(terminateWindowsProcessTree(pid, true)).resolves.toBeUndefined();
+    await expect(terminateWindowsProcessTree(pid, true)).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_FAILED');
   });
 
   it.skipIf(process.platform !== 'win32')('terminates a live owned process tree', async () => {

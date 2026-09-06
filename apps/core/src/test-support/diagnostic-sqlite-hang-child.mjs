@@ -19,14 +19,14 @@ async function readRequest() {
     chunks.push(chunk);
   }
   const value = parseCanonicalJsonScj1(Buffer.concat(chunks), Error, { maximumBytes: MAX_REQUEST_BYTES });
-  if (value === null || typeof value !== 'object' || value.checkId !== 'TEST_NATIVE_HANG') {
+  if (value === null || typeof value !== 'object' || !['QUICK_CHECK', 'TEST_NATIVE_HANG'].includes(value.checkId)) {
     throw new Error('TEST_REQUEST_INVALID');
   }
-  return DiagnosticSqliteCheckRequestSchema.parse({ ...value, checkId: 'QUICK_CHECK' });
+  return DiagnosticSqliteCheckRequestSchema.parse(value.checkId === 'TEST_NATIVE_HANG' ? { ...value, checkId: 'QUICK_CHECK' } : value);
 }
 
 const request = await readRequest();
-const point = HangPointSchema.parse(process.env['SAPILUME_DIAGNOSTIC_TEST_HANG_POINT']);
+const point = HangPointSchema.parse(process.env['SAPILUME_DIAGNOSTIC_TEST_HANG_POINT'] ?? 'BEFORE_OUTPUT');
 verifyRootIdentityV1(request.dataRoot, request.dataRootIdentity, Error);
 const dataRoot = realpathSync.native(request.dataRoot);
 if (dataRoot !== request.dataRoot) throw new Error('TEST_DATA_ROOT_INVALID');

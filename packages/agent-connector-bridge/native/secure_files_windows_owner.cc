@@ -445,6 +445,10 @@ napi_value windows_open_owner_only_regular_file(napi_env env, napi_callback_info
   if (!windows_snapshot(env, file.get(), path, &snapshot) ||
       !expected_windows_regular_identity(env, snapshot, args[1], args[2], args[3], args[4], args[5], path))
     return nullptr;
+  if (require_single_link && snapshot.links != 1) {
+    throw_error(env, "CONNECTOR_PATH_OWNER_ONLY_INVALID", "regular file has an unexpected hard link: " + path);
+    return nullptr;
+  }
   napi_value result;
   if (!windows_native_descriptor(env, &file, path, &result))
     return nullptr;

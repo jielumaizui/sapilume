@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
 import type { HiveCell, HiveEdge } from '@sapilume/core/control-center/hive-contract';
-import space from '../cognition-space/cognition-space.module.css';
+import { useEffect, useRef, useState } from 'react';
 import type { ResolvedTheme } from '../../preferences/ui-preferences';
-import { HIVE_HEX_RADIUS, hivePosition, type HivePan, type HiveViewport } from './hive-viewport';
+import space from '../cognition-space/cognition-space.module.css';
+import { hiveCellAt, hiveHexVertices } from './hive-geometry';
+import { HIVE_HEX_RADIUS, type HivePan, type HiveViewport, hiveHexScreenExtents, hivePosition } from './hive-viewport';
 
 function hex(context: CanvasRenderingContext2D, x: number, y: number, radius: number) {
   context.beginPath();
-  for (let index = 0; index < 6; index += 1) {
-    const angle = (Math.PI / 180) * (60 * index - 30);
-    const nextX = x + radius * Math.cos(angle);
-    const nextY = y + radius * Math.sin(angle);
-    if (index === 0) context.moveTo(nextX, nextY);
-    else context.lineTo(nextX, nextY);
+  for (const [index, vertex] of hiveHexVertices({ x, y }, radius).entries()) {
+    if (index === 0) context.moveTo(vertex.x, vertex.y);
+    else context.lineTo(vertex.x, vertex.y);
   }
   context.closePath();
 }
@@ -74,7 +72,7 @@ export function HiveCanvas({
   // this value, so the first request must use ResizeObserver's real canvas
   // dimensions rather than a key that immediately becomes stale.
   const [size, setSize] = useState<HiveViewport | null>(null);
-  const drag = useRef<{ x: number; y: number; pan: HivePan } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; pan: HivePan } | null>(null);
 
   useEffect(() => {
     const element = canvas.current;
@@ -86,8 +84,23 @@ export function HiveCanvas({
       }),
     );
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      drag.current = null;
+      observer.disconnect();
+    };
   }, []);
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (element === null) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      onZoom(event.deltaY < 0 ? 0.12 : -0.12);
+    };
+    element.addEventListener('wheel', handleWheel, { passive: false });
+    return () => element.removeEventListener('wheel', handleWheel);
+  }, [onZoom]);
 
   useEffect(() => {
     if (size !== null) onViewportChange(size);
@@ -141,10 +154,12 @@ export function HiveCanvas({
         context.stroke();
       }
     }
+    const hexExtents = hiveHexScreenExtents(scale);
     for (const cell of cells) {
       const position = hivePosition(cell, scale, pan);
       const radius = HIVE_HEX_RADIUS * scale;
-      if (position.x < -radius || position.y < -radius || position.x > size.width + radius || position.y > size.height + radius) continue;
+      if (position.x < -hexExtents.x || position.y < -hexExtents.y || position.x > size.width + hexExtents.x || position.y > size.height + hexExtents.y)
+        continue;
       hex(context, position.x, position.y, radius);
       const selected = cell.cognitionId === selectedId;
       context.fillStyle = selected ? palette.surfaceFocus : palette.surface;
@@ -169,11 +184,19 @@ export function HiveCanvas({
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
-    const candidate = cells
-      .map((cell) => ({ cell, position: hivePosition(cell, scale, pan) }))
-      .filter(({ position }) => Math.hypot(position.x - x, position.y - y) <= HIVE_HEX_RADIUS * scale)
-      .sort((left, right) => left.cell.cognitionId.localeCompare(right.cell.cognitionId))[0];
-    if (candidate !== undefined) onSelect(candidate.cell.cognitionId, event.currentTarget);
+    const candidate = hiveCellAt(cells, { x, y }, scale, pan);
+    if (candidate !== undefined) onSelect(candidate.cognitionId, event.currentTarget);
+  };
+
+  const takeActiveDrag = (pointerId: number) => {
+    if (drag.current?.pointerId !== pointerId) return null;
+    const active = drag.current;
+    drag.current = null;
+    return active;
+  };
+
+  const releaseActiveCapture = (element: HTMLCanvasElement, pointerId: number) => {
+    if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
   };
 
   return (
@@ -182,27 +205,31 @@ export function HiveCanvas({
       className={space.hiveCanvas}
       aria-label={ariaLabel}
       aria-busy={busy}
-      onWheel={(event) => {
-        if (!event.ctrlKey && !event.metaKey) return;
-        event.preventDefault();
-        onZoom(event.deltaY < 0 ? 0.12 : -0.12);
-      }}
       onPointerDown={(event) => {
-        drag.current = { x: event.clientX, y: event.clientY, pan };
+        if (drag.current !== null) return;
+        drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, pan };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
-        if (drag.current === null) return;
+        if (drag.current?.pointerId !== event.pointerId) return;
         onPan({
           x: drag.current.pan.x + event.clientX - drag.current.x,
           y: drag.current.pan.y + event.clientY - drag.current.y,
         });
       }}
       onPointerUp={(event) => {
-        const moved = drag.current !== null && Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y) > 5;
-        drag.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
+        const active = takeActiveDrag(event.pointerId);
+        if (active === null) return;
+        const moved = Math.hypot(event.clientX - active.x, event.clientY - active.y) > 5;
+        releaseActiveCapture(event.currentTarget, event.pointerId);
         if (!moved) selectAt(event);
+      }}
+      onPointerCancel={(event) => {
+        if (takeActiveDrag(event.pointerId) === null) return;
+        releaseActiveCapture(event.currentTarget, event.pointerId);
+      }}
+      onLostPointerCapture={(event) => {
+        takeActiveDrag(event.pointerId);
       }}
     />
   );

@@ -101,23 +101,29 @@ export const COGNITION_RELATION_JUDGMENT_KINDS = CognitionRelationJudgmentKindSc
 const UTF8_ENCODER = new TextEncoder();
 export const utf8ByteLength = (value: string): number => UTF8_ENCODER.encode(value).byteLength;
 
+/** Canonical relation explanation semantics: null means absent, while an empty string is a present empty explanation. */
+export const CognitionRelationExplanationSchema = z
+  .string()
+  .max(1024)
+  .nullable()
+  .superRefine((explanation, context) => {
+    if (explanation !== null && utf8ByteLength(explanation) > 1024) {
+      context.addIssue({
+        code: 'custom',
+        message: 'relation explanation exceeds 1024 UTF-8 bytes',
+      });
+    }
+  });
+export type CognitionRelationExplanation = z.infer<typeof CognitionRelationExplanationSchema>;
+
 export const CognitionRelationJudgmentSchema = z
   .object({
     revisionId: z.string().min(1),
     kind: CognitionRelationJudgmentKindSchema,
     confidence: z.number().min(0).max(1),
-    explanation: z.string().max(1024).nullable(),
+    explanation: CognitionRelationExplanationSchema,
   })
-  .strict()
-  .superRefine((relation, context) => {
-    if (relation.explanation !== null && utf8ByteLength(relation.explanation) > 1024) {
-      context.addIssue({
-        code: 'custom',
-        path: ['explanation'],
-        message: 'relation explanation exceeds 1024 UTF-8 bytes',
-      });
-    }
-  });
+  .strict();
 export type CognitionRelationJudgment = z.infer<typeof CognitionRelationJudgmentSchema>;
 
 export const CognitionAdmissionReasonCodeSchema = z.enum([

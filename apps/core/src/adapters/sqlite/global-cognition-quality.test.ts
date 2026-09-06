@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cognitionFreshness } from '../../modules/cognition/cognition-quality-contract.js';
 import { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
+import { cognitionFreshness } from '../../modules/cognition/cognition-quality-contract.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { CognitionHiveReadModel } from '../../support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../../support/read-models/cognition-moc-read-model.js';
@@ -10,9 +11,9 @@ import { GardenSummaryReadModel } from '../../support/read-models/garden-summary
 import { ReadModelMaintenance } from '../../support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../../support/read-models/source-library-read-model.js';
+import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
 import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 import { SqliteCognitionQualityStore } from './cognition-quality-store.js';
-import { canonicalJson } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
 
 const harness = createGlobalCognitionTestHarness();
@@ -32,11 +33,31 @@ async function drainQuality(quality: CognitionQuality, evaluatedAtMs: number): P
   throw new Error('quality sweep exceeded its bounded test batches');
 }
 
-async function drainReadModels(maintenance: ReadModelMaintenance, nowMs: number): Promise<void> {
-  for (;;) {
-    const claim = maintenance.claimDue(nowMs, 1)[0];
-    if (claim === undefined) return;
-    await maintenance.executeClaim(claim, new AbortController().signal);
+function dueReadModelReceiptCount(database: SqliteDatabase, nowMs: number): number {
+  return (
+    database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM app_projection_work_receipts
+       WHERE status IN ('pending', 'scheduled') AND due_at_ms <= ?`,
+      nowMs,
+    )?.count ?? 0
+  );
+}
+
+async function drainReadModels(database: SqliteDatabase, maintenance: ReadModelMaintenance, nowMs: number): Promise<void> {
+  const fixtureReceiptCount = dueReadModelReceiptCount(database, nowMs);
+  const driver = createFixtureBoundedDriver({ label: 'read-model drain', fixtureItemCount: fixtureReceiptCount, batchSize: 1 });
+  try {
+    for (;;) {
+      const claim = maintenance.claimDue(nowMs, 1)[0];
+      if (claim === undefined) {
+        driver.assertWorkComplete();
+        return;
+      }
+      await maintenance.executeClaim(claim, driver.signal);
+      driver.recordRemainingWork(dueReadModelReceiptCount(database, nowMs));
+    }
+  } finally {
+    driver.dispose();
   }
 }
 
@@ -68,11 +89,43 @@ describe('P2-03D Cognition quality owner', () => {
     expect(() => canonicalJson({ invalid: undefined })).toThrow();
   });
 
-  it('restarts a multi-claim sweep before resolution when an owner watermark drifts', () => {
+  it('restarts a multi-claim sweep when a consolidation transition invalidates its input', () => {
     const { database, repository } = setup();
     for (let index = 0; index < 129; index += 1) {
       insertFinalRevision(repository, `drift-cognition-${index}`, `drift-r-${index}`, 'WorldClaim');
     }
+    repository.insertTrigger({
+      triggerId: 'drift-consolidation-trigger',
+      kind: 'AUTOMATIC_WINDOW',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'quality-v1',
+      priority: 1,
+      createdAtMs: 500,
+      requestIdFingerprint: null,
+      subjectKey: null,
+    });
+    repository.insertOperation({
+      operationId: 'drift-consolidation',
+      operationKind: 'CONSOLIDATION',
+      triggerId: 'drift-consolidation-trigger',
+      state: 'applying',
+      inputDigest: 'drift-consolidation-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'drift-consolidation-claim',
+      claimedAtMs: 500,
+      leaseUntilMs: 2_000,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 500,
+      updatedAtMs: 500,
+      terminalAtMs: null,
+    });
     database.run(
       `UPDATE cg_revisions SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=500
        WHERE cognitive_revision_id LIKE 'drift-r-%'`,
@@ -92,7 +145,16 @@ describe('P2-03D Cognition quality owner', () => {
     expect(first.sweep_token).toBeTypeOf('string');
     expect(first.sweep_stage).not.toBe('IDLE');
 
-    database.run('UPDATE cg_owner_state SET watermark=watermark+1 WHERE owner_id=1');
+    const ownerWatermark = database.get<{ watermark: number }>('SELECT watermark FROM cg_owner_state WHERE owner_id=1');
+    expect(
+      repository.transitionOperation('drift-consolidation', 'drift-consolidation-claim', {
+        state: 'failed',
+        failureCode: 'QUALITY_DRIFT_FAILURE',
+        terminalAtMs: 1_000,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    expect(database.get<{ watermark: number }>('SELECT watermark FROM cg_owner_state WHERE owner_id=1')).toEqual(ownerWatermark);
     const secondClaim = store.claimDue(1_000, 10_000)!;
     store.reconcile(secondClaim.claimToken, 1_000);
     const restarted = database.get<{ sweep_token: string; finding_versions: number }>(
@@ -105,6 +167,256 @@ describe('P2-03D Cognition quality owner', () => {
     expect(
       database.get<{ stale_seen: number }>(`SELECT COUNT(*) AS stale_seen FROM cg_quality_evaluation_seen WHERE sweep_token=?`, first.sweep_token),
     ).toEqual({ stale_seen: 0 });
+  });
+
+  it('opens and resolves a consolidation failure after only real operation transitions change', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'operation-quality-cognition-1', 'operation-quality-r1', 'WorldClaim');
+    insertFinalRevision(repository, 'operation-quality-cognition-2', 'operation-quality-r2', 'WorldClaim');
+    database.exec(
+      `INSERT INTO cg_distillation_states (
+         subject_key, subject_kind, source_revision_id,
+         contiguous_covered_through_seq, partial_covered_through_ordinal,
+         processor_version, created_at_ms, updated_at_ms
+       ) VALUES ('operation-quality-subject', 'FILE', 'source-revision-1', 0, 0, 'quality-v1', 500, 500);
+       INSERT INTO cg_conversation_episodes (
+         episode_id, subject_key, episode_seq, status, start_seq, end_seq,
+         boundary_reason_code, open_claim_span_refs_json, processor_version,
+         created_at_ms, updated_at_ms, closed_at_ms
+       ) VALUES ('operation-quality-episode', 'operation-quality-subject', 1, 'CLOSED', 1, 2,
+                 'FIXTURE_BOUNDARY', '[]', 'quality-v1', 500, 500, 500);`,
+    );
+    repository.insertTrigger({
+      triggerId: 'operation-quality-failure-trigger',
+      kind: 'AUTOMATIC_WINDOW',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'quality-v1',
+      priority: 1,
+      createdAtMs: 600,
+      requestIdFingerprint: null,
+      subjectKey: 'operation-quality-subject',
+    });
+    repository.insertOperation({
+      operationId: 'operation-quality-failure',
+      operationKind: 'CONSOLIDATION',
+      triggerId: 'operation-quality-failure-trigger',
+      state: 'applying',
+      inputDigest: 'operation-quality-failure-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'operation-quality-failure-claim',
+      claimedAtMs: 600,
+      leaseUntilMs: 2_000,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 600,
+      updatedAtMs: 600,
+      terminalAtMs: null,
+    });
+    repository.insertConsolidationCut({
+      cutId: 'operation-quality-failure-cut',
+      operationId: 'operation-quality-failure',
+      episodeId: 'operation-quality-episode',
+      subjectKey: 'operation-quality-subject',
+      cutSeq: 1,
+      cutDigest: 'operation-quality-failure-cut-digest',
+      inputRevisionIds: ['operation-quality-r1', 'operation-quality-r2'],
+      evidenceSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }],
+      allowedInfluence: ['RETRIEVAL'],
+      deniedAgentIds: [],
+      createdAtMs: 600,
+    });
+    const { quality } = qualityRuntime(database);
+    await drainQuality(quality, 1_000);
+    const inputWatermarks = () =>
+      database.get<{ cognition: number; source: number }>(
+        `SELECT
+           (SELECT watermark FROM cg_owner_state WHERE owner_id=1) AS cognition,
+           (SELECT latest_written_owner_watermark FROM app_projection_watermarks WHERE projection_kind='SOURCES') AS source`,
+      );
+    const settledWatermarks = inputWatermarks();
+
+    vi.setSystemTime(2_000);
+    expect(
+      repository.transitionOperation('operation-quality-failure', 'operation-quality-failure-claim', {
+        state: 'failed',
+        failureCode: 'CONSOLIDATION_MODEL_FAILED',
+        terminalAtMs: 2_000,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    expect(inputWatermarks()).toEqual(settledWatermarks);
+    await drainQuality(quality, 2_000);
+    const opened = database.get<{ finding_key: string; finding_version: number; status: string }>(
+      `SELECT finding.finding_key, finding.finding_version, finding.status
+       FROM cg_quality_finding_heads AS head
+       JOIN cg_quality_finding_versions AS finding USING (finding_key, finding_version)
+       WHERE finding.finding_kind='CONSOLIDATION_FAILURE'
+         AND finding.object_id='operation-quality-failure'`,
+    );
+    expect(opened).toMatchObject({ finding_version: 1, status: 'OPEN' });
+
+    repository.insertTrigger({
+      triggerId: 'operation-quality-repair-trigger',
+      kind: 'AUTOMATIC_WINDOW',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'quality-v1',
+      priority: 1,
+      createdAtMs: 2_500,
+      requestIdFingerprint: null,
+      subjectKey: 'operation-quality-subject',
+    });
+    repository.insertOperation({
+      operationId: 'operation-quality-repair',
+      operationKind: 'CONSOLIDATION',
+      triggerId: 'operation-quality-repair-trigger',
+      state: 'applying',
+      inputDigest: 'operation-quality-repair-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'operation-quality-repair-claim',
+      claimedAtMs: 2_500,
+      leaseUntilMs: 4_000,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 2_500,
+      updatedAtMs: 2_500,
+      terminalAtMs: null,
+    });
+    repository.insertConsolidationCut({
+      cutId: 'operation-quality-repair-cut',
+      operationId: 'operation-quality-repair',
+      episodeId: 'operation-quality-episode',
+      subjectKey: 'operation-quality-subject',
+      cutSeq: 2,
+      cutDigest: 'operation-quality-repair-cut-digest',
+      inputRevisionIds: ['operation-quality-r1', 'operation-quality-r2'],
+      evidenceSpanRefs: [{ evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }],
+      allowedInfluence: ['RETRIEVAL'],
+      deniedAgentIds: [],
+      createdAtMs: 2_500,
+    });
+
+    vi.setSystemTime(3_000);
+    expect(
+      repository.transitionOperation('operation-quality-repair', 'operation-quality-repair-claim', {
+        state: 'completed',
+        terminalAtMs: 3_000,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    expect(inputWatermarks()).toEqual(settledWatermarks);
+    await drainQuality(quality, 3_000);
+    expect(
+      database.get<{ finding_key: string; finding_version: number; status: string }>(
+        `SELECT finding.finding_key, finding.finding_version, finding.status
+         FROM cg_quality_finding_heads AS head
+         JOIN cg_quality_finding_versions AS finding USING (finding_key, finding_version)
+         WHERE finding.finding_kind='CONSOLIDATION_FAILURE'
+           AND finding.object_id='operation-quality-failure'`,
+      ),
+    ).toEqual({ finding_key: opened!.finding_key, finding_version: 2, status: 'RESOLVED' });
+  });
+
+  it('does not invalidate Quality for an ordinary interpretation transition', async () => {
+    vi.useFakeTimers();
+    const { database, repository } = setup();
+    const { quality } = qualityRuntime(database);
+    await drainQuality(quality, 1_000);
+    const settled = database.get(
+      `SELECT due_at_ms, sweep_stage, last_cognition_watermark, last_source_watermark
+       FROM cg_quality_evaluation_state WHERE state_id=1`,
+    );
+
+    vi.setSystemTime(2_000);
+    expect(
+      repository.transitionOperation('operation-1', 'claim-1', {
+        state: 'completed',
+        terminalAtMs: 2_000,
+        releaseClaim: true,
+      }),
+    ).toBe(true);
+    expect(
+      database.get(
+        `SELECT due_at_ms, sweep_stage, last_cognition_watermark, last_source_watermark
+         FROM cg_quality_evaluation_state WHERE state_id=1`,
+      ),
+    ).toEqual(settled);
+  });
+
+  it('rolls back a consolidation transition when its Quality invalidation cannot commit', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(2_000);
+    const { database, repository } = setup();
+    repository.insertTrigger({
+      triggerId: 'quality-rollback-trigger',
+      kind: 'AUTOMATIC_WINDOW',
+      sourceRevisionId: null,
+      observedDeletionGeneration: 0,
+      processorVersion: 'quality-v1',
+      priority: 1,
+      createdAtMs: 1_000,
+      requestIdFingerprint: null,
+      subjectKey: null,
+    });
+    repository.insertOperation({
+      operationId: 'quality-rollback-operation',
+      operationKind: 'CONSOLIDATION',
+      triggerId: 'quality-rollback-trigger',
+      state: 'applying',
+      inputDigest: 'quality-rollback-input',
+      permissionSnapshot: null,
+      interpretationRounds: 1,
+      retryCount: 0,
+      nextRunAtMs: null,
+      waitingDeadlineMs: null,
+      lastErrorCode: null,
+      claimToken: 'quality-rollback-claim',
+      claimedAtMs: 1_000,
+      leaseUntilMs: 3_000,
+      resultRevisionId: null,
+      failureCode: null,
+      createdAtMs: 1_000,
+      updatedAtMs: 1_000,
+      terminalAtMs: null,
+    });
+    const beforeReceipts = database.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM app_projection_work_receipts
+       WHERE owner_kind='OPERATION' AND owner_object_id='quality-rollback-operation'`,
+    );
+    database.exec(
+      `CREATE TRIGGER reject_quality_transition_invalidation
+       BEFORE UPDATE ON cg_quality_evaluation_state
+       BEGIN SELECT RAISE(ABORT, 'quality invalidation rejected'); END`,
+    );
+
+    expect(() =>
+      repository.transitionOperation('quality-rollback-operation', 'quality-rollback-claim', {
+        state: 'failed',
+        failureCode: 'QUALITY_ROLLBACK_FAILURE',
+        terminalAtMs: 2_000,
+        releaseClaim: true,
+      }),
+    ).toThrow(/quality invalidation rejected/u);
+    expect(repository.getOperation('quality-rollback-operation')).toMatchObject({ state: 'applying', claimToken: 'quality-rollback-claim' });
+    expect(
+      database.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM app_projection_work_receipts
+         WHERE owner_kind='OPERATION' AND owner_object_id='quality-rollback-operation'`,
+      ),
+    ).toEqual(beforeReceipts);
   });
 
   it('versions every typed finding, schedules future attention, and rebuilds consumers', async () => {
@@ -228,7 +540,7 @@ describe('P2-03D Cognition quality owner', () => {
 
     const { attention, workshop, hive, quality, maintenance } = qualityRuntime(database);
     await drainQuality(quality, 1_000);
-    await drainReadModels(maintenance, 1_000);
+    await drainReadModels(database, maintenance, 1_000);
     const projected = workshop.listQualityFindings({
       limit: 20,
       highSequence: workshop.qualityHighSequence(),
@@ -275,7 +587,7 @@ describe('P2-03D Cognition quality owner', () => {
     const conflictIssue = attention.pageOpen({ limit: 50 }).issues.find((issue) => issue.objectKey === conflict.findingKey)!;
     expect(attention.dismiss(conflictIssue.issueId)).toBe(true);
     await drainQuality(quality, 1_000);
-    await drainReadModels(maintenance, 1_000);
+    await drainReadModels(database, maintenance, 1_000);
     expect(attention.pageOpen({ limit: 50 }).issues.some((issue) => issue.objectKey === conflict.findingKey)).toBe(false);
     expect(
       workshop.listQualityFindings({
@@ -308,7 +620,7 @@ describe('P2-03D Cognition quality owner', () => {
     );
     database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=1500 WHERE state_id=1`);
     await drainQuality(quality, 1_500);
-    await drainReadModels(maintenance, 1_500);
+    await drainReadModels(database, maintenance, 1_500);
     expect(
       workshop
         .listQualityFindings({
@@ -344,7 +656,7 @@ describe('P2-03D Cognition quality owner', () => {
        WHERE owner_id=1`,
     );
     await drainQuality(quality, 61_500);
-    await drainReadModels(maintenance, 61_500);
+    await drainReadModels(database, maintenance, 61_500);
     expect(
       workshop
         .listQualityFindings({
@@ -396,7 +708,7 @@ describe('P2-03D Cognition quality owner', () => {
     );
     database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=61650 WHERE state_id=1`);
     await drainQuality(quality, 61_650);
-    await drainReadModels(maintenance, 61_650);
+    await drainReadModels(database, maintenance, 61_650);
     expect(
       workshop
         .listQualityFindings({
@@ -442,7 +754,7 @@ describe('P2-03D Cognition quality owner', () => {
     );
     database.run(`UPDATE cg_quality_evaluation_state SET due_at_ms=62000 WHERE state_id=1`);
     await drainQuality(quality, 62_000);
-    await drainReadModels(maintenance, 62_000);
+    await drainReadModels(database, maintenance, 62_000);
     expect(
       workshop
         .listQualityFindings({
@@ -515,7 +827,7 @@ describe('P2-03D Cognition quality owner', () => {
     );
     const { workshop, quality, maintenance } = qualityRuntime(database);
     await drainQuality(quality, 1_000);
-    await drainReadModels(maintenance, 1_000);
+    await drainReadModels(database, maintenance, 1_000);
     expect(
       workshop.listQualityFindings({
         limit: 10,
@@ -548,7 +860,7 @@ describe('P2-03D Cognition quality owner', () => {
        WHERE owner_id=1`,
     );
     await drainQuality(quality, 61_000);
-    await drainReadModels(maintenance, 61_000);
+    await drainReadModels(database, maintenance, 61_000);
     expect(
       workshop.listQualityFindings({
         limit: 10,

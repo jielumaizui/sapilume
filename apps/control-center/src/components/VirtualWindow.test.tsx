@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
-import { VirtualWindow, virtualNavigationIndex } from './VirtualWindow';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VirtualWindow, virtualNavigationIndex, type VirtualLoadToIndexResult } from './VirtualWindow';
 
 describe('VirtualWindow', () => {
   afterEach(() => {
@@ -74,6 +74,61 @@ describe('VirtualWindow', () => {
       await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
     });
     expect(document.activeElement?.getAttribute('data-virtual-index')).toBe('999');
+    await act(async () => root.unmount());
+  });
+
+  it('clears a rejected load for retry and focuses the last reachable row at an early end', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const targets: number[] = [];
+    const failed = new Error('PAGE_FAILED');
+    const load = vi.fn(async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
+      targets.push(targetIndex);
+      if (targets.length === 1) throw failed;
+      return { outcome: 'END', lastIndex: 2 };
+    });
+    function Harness() {
+      const [items, setItems] = useState(['row-0']);
+      return (
+        <VirtualWindow
+          items={items}
+          totalCount={5_000}
+          rowHeight={80}
+          viewportHeight={480}
+          loadToIndex={async (targetIndex) => {
+            const result = await load(targetIndex);
+            if (result.outcome === 'END') setItems(['row-0', 'row-1', 'row-2']);
+            return result;
+          }}
+          itemKey={(row) => row}
+          renderRow={(row, _index, focus) => (
+            <button {...focus} type="button">
+              {row}
+            </button>
+          )}
+        />
+      );
+    }
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Harness />));
+    const first = container.querySelector<HTMLElement>('[data-virtual-index="0"]')!;
+    first.focus();
+
+    await act(async () => {
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[role="list"]')?.getAttribute('aria-busy')).toBe('false');
+
+    await act(async () => {
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+      await Promise.resolve();
+      await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    });
+    expect(targets).toEqual([4_999, 4_999]);
+    expect(document.activeElement?.getAttribute('data-virtual-index')).toBe('2');
+    expect(container.querySelectorAll('[data-virtual-index]').length).toBeLessThanOrEqual(10);
     await act(async () => root.unmount());
   });
 });

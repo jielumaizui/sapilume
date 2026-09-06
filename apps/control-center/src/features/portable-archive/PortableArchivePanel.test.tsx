@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
+import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
-import { PortableArchivePanel } from './PortableArchivePanel';
 import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
+import { PortableArchivePanel } from './PortableArchivePanel';
 
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
@@ -306,6 +306,40 @@ describe('PortableArchivePanel', () => {
     expect(receipt?.textContent).toContain('Local model artifacts: absent by design');
     expect(receipt?.querySelector('time')?.dateTime).toBe(new Date(preview.cutCreatedAtMs + 1).toISOString());
     expect(container.textContent).toContain('c'.repeat(64));
+  });
+
+  it('keeps a timed-out CUT_READY operation observable and follows a late transition to encryption without resubmitting the secret', async () => {
+    mocks.start.mockRejectedValue(new ApiRequestTimeout(`/api/v1/portable-archives/${operationId}/start`, true));
+    mocks.status.mockResolvedValueOnce({ status: status('CUT_READY') }).mockResolvedValueOnce({ status: status('ENCRYPTING') });
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const waiting = container.querySelector('[data-testid="portable-archive-waiting"]');
+    expect(waiting?.textContent).toContain('Waiting for confirmation');
+    expect(waiting?.textContent).toContain('Check archive status');
+    expect(waiting?.textContent).toContain('Cancel archive');
+    expect(container.querySelector('#portable-archive-passphrase')).toBeNull();
+    expect(container.textContent).not.toContain('Create encrypted archive');
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      buttonWithText(container, 'Check archive status').click();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="portable-archive-waiting"]')).toBeNull();
+    expect(container.querySelector('[data-testid="portable-archive-progress"]')?.textContent).toContain('Encrypting');
+    expect(mocks.start).toHaveBeenCalledTimes(1);
   });
 
   it('reconciles a transient active-status read instead of abandoning the durable operation', async () => {

@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ModelProfileGenerationConflict, ModelProfileService } from '../../application/model-profiles.js';
 import { ModelCredentialCleanup } from '../../application/model-credential-cleanup.js';
+import { ModelProfileGenerationConflict, ModelProfileService } from '../../application/model-profiles.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
 import { UserControl } from '../../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteModelProfileRepository } from './model-profile-repository.js';
@@ -89,8 +90,16 @@ function setupHarness(): {
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups('global model credential fixture cleanup failed', [
+    ...databases
+      .splice(0)
+      .reverse()
+      .map((database) => () => database.close()),
+    ...directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 describe('global model credential switch', () => {
@@ -179,9 +188,15 @@ describe('global model credential switch', () => {
         action: 'set',
         secret: `blocked-${winnerAction.action}`,
       });
-      await barrier.started;
-      const winner = await edit(profile.profileId, `winner-${winnerAction.action}`, winnerAction);
-      barrier.release();
+      void staleSet.catch(() => undefined);
+      let winner!: Awaited<ReturnType<typeof edit>>;
+      try {
+        await barrier.started;
+        winner = await edit(profile.profileId, `winner-${winnerAction.action}`, winnerAction);
+      } finally {
+        barrier.release();
+        await staleSet.catch(() => undefined);
+      }
       await expect(staleSet).rejects.toBeInstanceOf(ModelProfileGenerationConflict);
 
       const stored = userControl.listCognitionModelProfiles().find((candidate) => candidate.profileId === profile.profileId)!;

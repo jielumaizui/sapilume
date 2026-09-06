@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
   isWindowsOfficeSandboxRollbackFailure,
   secureNativeFiles,
+  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
 } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultWindowsOfficeSandboxLauncherPath } from '../../composition/paths.js';
@@ -376,7 +376,7 @@ describe('Office parse worker pool', () => {
     expect(staged(pool, tempDir)).toEqual([]);
   });
 
-  it('denies network and every filesystem path outside the child capability root', async () => {
+  it('requires attributable denials for socket and filesystem capabilities and records DNS independently', async () => {
     const { pool, tempDir } = createPool();
     pool.start();
     const outsideSecret = join(tempDir, 'outside-secret');
@@ -439,14 +439,18 @@ describe('Office parse worker pool', () => {
     if (process.platform === 'darwin') expect(launch.execArgv.join('\u0000')).toContain('(deny network*)');
     const denialPattern = new RegExp(
       [
-        'tcp=denied;listen=denied;udp=denied;',
-        'dns=(?:denied|error:(?:ENOTFOUND|EAI_AGAIN|EAI_FAIL));',
-        'read=denied;write=denied;repository=denied;',
-        'symlink=denied;junction=denied;hardlink=denied;child=denied',
+        'tcp=DENIED;listen=DENIED;udp=DENIED;',
+        'dns=(?<dns>[^;]+);',
+        'read=DENIED;write=DENIED;repository=DENIED;',
+        'symlink=DENIED;junction=DENIED;hardlink=DENIED;child=DENIED',
       ].join(''),
       'u',
     );
-    expect((failure as Error).message).toMatch(denialPattern);
+    const capabilityResult = denialPattern.exec((failure as Error).message);
+    expect(capabilityResult).not.toBeNull();
+    // DNS is diagnostic rather than part of the denial proof: UNKNOWN stays
+    // explicit and can never satisfy the attributable socket-denial fields.
+    expect(capabilityResult?.groups?.dns).toMatch(/^(?:DENIED|UNKNOWN\((?:ERROR:[^)]+|TIMEOUT)\))$/u);
     expect(connections).toBe(0);
     expect(datagrams).toBe(0);
     expect(existsSync(outsideWrite)).toBe(false);

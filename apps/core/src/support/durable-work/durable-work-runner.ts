@@ -246,10 +246,12 @@ export class DurableWorkRunner {
         break;
       }
       try {
+        const nowMs = Date.now();
+        participant.recoverExpiredClaims(nowMs);
         attempted +=
           lane === 'MAINTENANCE'
             ? await this.runMaintenanceQuantum(participant, signal, config.claimLimit, inheritedExclusive)
-            : await this.executeClaims(participant, this.claimDue(participant, Date.now(), config.claimLimit), signal, config.concurrency, inheritedExclusive);
+            : await this.executeClaims(participant, this.claimDue(participant, nowMs, config.claimLimit), signal, config.concurrency, inheritedExclusive);
       } catch (error) {
         // A structurally broken participant is contained to its own claim
         // batch: the lane reports it once per streak and the other

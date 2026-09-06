@@ -15,15 +15,6 @@ export interface WindowsProcessTreeTerminationOptions {
   readonly launchTaskkill?: ((args: readonly string[], complete: (error: Error | null) => void) => WindowsTaskkillProcess) | undefined;
 }
 
-function processIsGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH';
-  }
-}
-
 function launchTaskkill(args: readonly string[], complete: (error: Error | null) => void): WindowsTaskkillProcess {
   return execFile('taskkill.exe', [...args], { windowsHide: true }, (error) => complete(error)) as WindowsTaskkillProcess;
 }
@@ -53,15 +44,11 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
       if (helperCloseDeadline !== undefined) clearTimeout(helperCloseDeadline);
       taskkill?.off('close', helperClosed);
     };
-    const finish = (error: Error | null, failureCode = 'WINDOWS_PROCESS_TREE_TERMINATION_FAILED', allowGone = true): void => {
+    const finish = (error: Error | null, failureCode = 'WINDOWS_PROCESS_TREE_TERMINATION_FAILED'): void => {
       if (settled) return;
       settled = true;
       cleanup();
       if (error === null) {
-        resolve();
-        return;
-      }
-      if (allowGone && processIsGone(pid)) {
         resolve();
         return;
       }
@@ -92,7 +79,7 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
       }
       helperCloseDeadline = setTimeout(() => {
         const unreaped = new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED', { cause: deadlineFailure });
-        finish(unreaped, unreaped.message, false);
+        finish(unreaped, unreaped.message);
       }, WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS);
     }, deadlineMs);
     try {

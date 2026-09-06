@@ -203,7 +203,8 @@ describe('global backup restore reconciliation', () => {
        'sha256:${'d'.repeat(64)}','["cognition-revision-1","other-revision"]',
        '[{"evidenceSpanId":"restore-span","sourceRevisionId":"revision-1","sourceId":"source-1"}]',
        '["RETRIEVAL"]','[]',1)`);
-    new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db)).insertCognitionWithFirstRevision({
+    const archiveCognition = new SqliteCognitionRepository(archive.db, new ReadModelStore(archive.db));
+    archiveCognition.insertCognitionWithFirstRevision({
       cognitionId: 'cognition-1',
       revisionId: 'cognition-revision-1',
       statement: 'Restored temporal cognition',
@@ -227,6 +228,27 @@ describe('global backup restore reconciliation', () => {
       createdByOperationId: 'operation-1',
       basisSpanRefs: [],
       createdAtMs: 2,
+    });
+    archiveCognition.insertExplicitCommand({
+      commandId: 'restore-command',
+      operationId: 'operation-1',
+      channel: 'BROWSER',
+      kind: 'CORRECT',
+      commandText: 'correct the restored cognition',
+      callerIdempotencyKey: 'restore-command-key',
+      agentRegistrationId: null,
+      targetHint: {
+        kind: 'COGNITION_ID',
+        cognitionId: 'cognition-1',
+        expectedRevisionId: 'cognition-revision-1',
+      },
+      targetCognitionId: 'cognition-1',
+      finalResult: null,
+      finalCognitionId: null,
+      finalDetailCode: null,
+      notificationDeliveredAtMs: null,
+      createdAtMs: 2,
+      finalizedAtMs: null,
     });
     const qualityKey = 'e'.repeat(64);
     archive.db.run(
@@ -348,6 +370,18 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    const restoredCognition = new SqliteCognitionRepository(staged.stagingDb, new ReadModelStore(staged.stagingDb));
+    expect(restoredCognition.getOperation('operation-1')).toMatchObject({
+      state: 'discarded_by_restore',
+      lastErrorCode: 'DISCARDED_BY_RESTORE',
+    });
+    expect(restoredCognition.findCommandByIdempotency('BROWSER', 'restore-command-key')).toMatchObject({
+      finalResult: 'REFUSED',
+      finalCognitionId: null,
+      finalDetailCode: 'DISCARDED_BY_RESTORE',
+      finalizedAtMs: expect.any(Number),
+    });
+    expect(restoredCognition.findActiveCommandByTarget('cognition-1')).toBeNull();
     expect(staged.stagingDb.get('SELECT 1 FROM dl_portable_archive_operations')).toBeUndefined();
     expect(staged.stagingDb.get(`SELECT cut_id AS cutId, operation_id AS operationId FROM cg_consolidation_cuts`)).toEqual({
       cutId: 'restore-cut',
@@ -450,6 +484,11 @@ describe('global backup restore reconciliation', () => {
       },
     ]);
     const restored = await drainRestoredReadModels(staged.stagingDb, Date.now() + 1_000);
+    expect(restored.workshop.row('operation-1')).toMatchObject({
+      state: 'discarded_by_restore',
+      finalResult: 'REFUSED',
+      detailCode: 'DISCARDED_BY_RESTORE',
+    });
     expect(
       restored.workshop.listQualityFindings({
         limit: 10,

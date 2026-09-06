@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import { installationAgentBindingCredentialAccountV2 } from '@sapilume/contracts/credential-account';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
@@ -8,7 +9,6 @@ import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapte
 import { ClaudeCodeInstallationProbe as NativeClaudeCodeInstallationProbe } from '../adapters/claude-code/platform/claude-code-probe.js';
 import { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
-import { defaultClinePluginDir } from '../adapters/cline/cline-paths.js';
 import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
 import { ClineInstallationProbe as NativeClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
 import { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';

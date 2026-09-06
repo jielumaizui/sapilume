@@ -270,6 +270,36 @@ describe('portable archive operation repository', () => {
     });
   });
 
+  it('round-trips a published cleanup retry through find, recovery listing and repository restart', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'portable-operation-cleanup-retry.db'));
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('portable-user', 'en', 'done', 1, 1)`);
+    const subject = new SqlitePortableArchiveOperationRepository(database);
+
+    subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 10, expiresAtMs: 20 });
+    expect(subject.beginPreparingCut(operationId, operationId, 11)).toBe(true);
+    expect(subject.recordSnapshotIdentity(operationId, snapshotIdentity(), 12)).toBe(true);
+    expect(markCutReady(subject, { totalItems: 1, totalBytes: 7, nowMs: 13 })).toBe(true);
+    expect(subject.beginEncrypting(operationId, 14)).toBe(true);
+    expect(subject.recordTargetBinding(operationId, targetBinding(), 15)).toBe(true);
+    expect(subject.recordStagingIdentity(operationId, createdStagingIdentity(), 15)).toBe(true);
+    expect(subject.beginVerifying(operationId, 16)).toBe(true);
+    expect(subject.recordPublishIntent(operationId, publishIntent(), 17)).toBe(true);
+    expect(subject.beginPublishing(operationId, 18)).toBe(true);
+    expect(subject.recordPublishedFile(operationId, publishedFile(), 19)).toBe(true);
+    expect(subject.markCleanupPending(operationId, 20)).toBe(true);
+    expect(subject.find(operationId)).toMatchObject({ state: 'CLEANUP_PENDING', cleanupState: 'CLEANUP_PENDING' });
+    expect(subject.listRecoveryCandidates({ nowMs: 20, limit: 128 })).toMatchObject([
+      { operationId, state: 'CLEANUP_PENDING', cleanupState: 'CLEANUP_PENDING' },
+    ]);
+
+    const restarted = new SqlitePortableArchiveOperationRepository(database);
+    expect(restarted.find(operationId)).toMatchObject({ state: 'CLEANUP_PENDING', cleanupState: 'CLEANUP_PENDING' });
+    expect(restarted.markResourcesReleased(operationId, 21)).toBe(true);
+    expect(restarted.complete(operationId, 22)).toBe(true);
+    expect(restarted.find(operationId)).toMatchObject({ state: 'COMPLETED', cleanupState: 'RELEASED' });
+  });
+
   it('never upgrades a post-create staging identity to a different inode at publication intent', () => {
     const subject = repository();
     subject.createRequested({ operationId, userId: 'portable-user', createdAtMs: 10, expiresAtMs: 20 });

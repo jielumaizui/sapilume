@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { attestInstalledArtifacts } from './installed-artifact-attestation.js';
 import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
@@ -15,10 +16,22 @@ const host = {
   platform: process.platform === 'win32' ? ('win32' as const) : ('darwin' as const),
   arch: process.arch === 'x64' ? ('x64' as const) : ('arm64' as const),
 };
+const roots: string[] = [];
+
+afterEach(() => {
+  runAllCleanups(
+    'installed artifact attestation fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
+});
 
 describe('installed artifact attestation', () => {
   it('reconstructs both immutable inventories and rejects later byte drift', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-installed-attestation-'));
+    roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, join(root, 'installation'));
     mkdirSync(join(layout.stableLauncherPath, '..'), { recursive: true });
     writeFileSync(layout.stableLauncherPath, 'launcher', { mode: 0o600 });

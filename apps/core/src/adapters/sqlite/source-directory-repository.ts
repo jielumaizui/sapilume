@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import {
   DIRECTORY_ENTRY_IDENTITY_QUALITIES,
   DIRECTORY_RECONCILIATION_OUTCOMES,
+  type DirectoryBindingCursor,
   type DirectoryBindingRecord,
-  type DirectoryEntryRecord,
   type DirectoryEntryIdentityQuality,
+  type DirectoryEntryPageRecord,
+  type DirectoryEntryRecord,
+  type DirectoryReconcileEntry,
   type DirectoryReconciliationOutcome,
   type DirectoryScanClaim,
   type DirectoryScanCounts,
@@ -40,6 +43,14 @@ interface EntryRow {
   last_outcome: string | null;
   last_scan_generation: number;
   updated_at_ms: number;
+}
+
+interface EntryPageRow extends EntryRow {
+  entry_row_id: string;
+}
+
+interface ReconcileEntryRow extends EntryRow {
+  active_source_generation: number | null;
 }
 
 interface ScanRow {
@@ -172,13 +183,27 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
     );
   }
 
-  listDirectoryBindings(userId: string): DirectoryBindingRecord[] {
-    // Bounded at the wire contract's 500-row page.
+  listDirectoryBindingsPage(input: { userId: string; after: DirectoryBindingCursor | null; limit: number }): DirectoryBindingRecord[] {
+    const stateRank = `CASE state WHEN 'ACTIVE' THEN 0 WHEN 'SUSPENDED' THEN 1 ELSE 2 END`;
+    const after = input.after;
     return this.db
       .all<BindingRow>(
         `SELECT ${BINDING_COLUMNS} FROM se_directory_bindings
-       WHERE user_id = ? ORDER BY created_at_ms, binding_id LIMIT 500`,
-        userId,
+         WHERE user_id = ?
+           AND (? IS NULL OR ${stateRank} > ?
+             OR (${stateRank} = ? AND created_at_ms > ?)
+             OR (${stateRank} = ? AND created_at_ms = ? AND binding_id COLLATE BINARY > ?))
+         ORDER BY ${stateRank}, created_at_ms, binding_id COLLATE BINARY
+         LIMIT ?`,
+        input.userId,
+        after?.bindingId ?? null,
+        after?.stateRank ?? 0,
+        after?.stateRank ?? 0,
+        after?.createdAtMs ?? 0,
+        after?.stateRank ?? 0,
+        after?.createdAtMs ?? 0,
+        after?.bindingId ?? '',
+        input.limit,
       )
       .map((row) => {
         const binding = bindingFromRow(row);
@@ -253,10 +278,21 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
       .map(entryFromRow);
   }
 
-  listDirectoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryEntryRecord[] {
+  findDirectoryEntryRelativePath(input: { bindingId: string; rowId: string }): string | null {
+    return (
+      this.db.get<{ relative_path: string }>(
+        `SELECT relative_path FROM se_directory_entries
+         WHERE binding_id = ? AND rowid = ?`,
+        input.bindingId,
+        input.rowId,
+      )?.relative_path ?? null
+    );
+  }
+
+  listDirectoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryEntryPageRecord[] {
     return this.db
-      .all<EntryRow>(
-        `SELECT ${ENTRY_COLUMNS} FROM se_directory_entries
+      .all<EntryPageRow>(
+        `SELECT CAST(rowid AS TEXT) AS entry_row_id, ${ENTRY_COLUMNS} FROM se_directory_entries
        WHERE binding_id = ? AND (? IS NULL OR relative_path > ?)
        ORDER BY relative_path LIMIT ?`,
         input.bindingId,
@@ -264,7 +300,28 @@ export abstract class SqliteSourceDirectoryRepository extends SqliteSourceOrgani
         input.afterRelativePath,
         input.limit,
       )
-      .map(entryFromRow);
+      .map((row) => ({ ...entryFromRow(row), rowId: row.entry_row_id }));
+  }
+
+  listDirectoryReconcileEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): DirectoryReconcileEntry[] {
+    return this.db
+      .all<ReconcileEntryRow>(
+        `SELECT entry.binding_id, entry.relative_path, entry.identity_quality,
+                entry.entry_dev, entry.entry_ino, entry.byte_length, entry.mtime_ns,
+                entry.content_sha256, entry.source_id, entry.last_outcome,
+                entry.last_scan_generation, entry.updated_at_ms,
+                source.source_generation AS active_source_generation
+         FROM se_directory_entries AS entry
+         LEFT JOIN se_sources AS source
+           ON source.source_id = entry.source_id AND source.lifecycle_state = 'ACTIVE'
+         WHERE entry.binding_id = ? AND (? IS NULL OR entry.relative_path > ?)
+         ORDER BY entry.relative_path LIMIT ?`,
+        input.bindingId,
+        input.afterRelativePath,
+        input.afterRelativePath,
+        input.limit,
+      )
+      .map((row) => ({ ...entryFromRow(row), activeSourceGeneration: row.active_source_generation }));
   }
 
   upsertDirectoryEntry(entry: DirectoryEntryRecord): void {

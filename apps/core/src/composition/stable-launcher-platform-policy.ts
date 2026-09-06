@@ -7,10 +7,17 @@ type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type PortableRestoreActivationPhase = 'PREPARED' | 'ACTIVATING' | 'RESTART_VERIFYING';
 
 function baselineDurability(loaded: Partial<ProcessDirectoryLockDurability>): ProcessDirectoryLockDurability {
-  if (typeof loaded.syncDirectory !== 'function' || typeof loaded.syncRegularFile !== 'function') {
+  if (
+    typeof loaded.createFileIfMissingOrExact !== 'function' ||
+    typeof loaded.lockRegularFile !== 'function' ||
+    typeof loaded.syncDirectory !== 'function' ||
+    typeof loaded.syncRegularFile !== 'function'
+  ) {
     throw new Error('STABLE_LAUNCHER_NATIVE_DURABILITY_INVALID');
   }
   return {
+    createFileIfMissingOrExact: (path, content) => loaded.createFileIfMissingOrExact!(path, content),
+    lockRegularFile: (path, expectedContent) => loaded.lockRegularFile!(path, expectedContent),
     syncDirectory: (path) => loaded.syncDirectory!(path),
     syncRegularFile: (path) => loaded.syncRegularFile!(path),
   };

@@ -1,26 +1,174 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
+import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
+import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
+import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
+import { CognitionRelationPolicy } from '../../modules/cognition/cognition-relation-policy.js';
+import { CognitionSourceProvenancePolicy } from '../../modules/cognition/cognition-source-provenance-policy.js';
+import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
 import {
-  createGlobalCognitionTestHarness,
+  type AdmittedInterpretation,
   broadApplicability,
   COGNITION_RELATION_TYPES,
   COGNITION_TYPES,
-  createHash,
   CognitionAdmissionPolicy,
-  digestOfStatement,
-  insertFinalRevision,
-  type AdmittedInterpretation,
   type CognitionDependencies,
   type CognitionOrchestrationOwnerPort,
-  type CognitionSourceProvenancePolicy,
+  CognitionStateCorrupt,
+  createGlobalCognitionTestHarness,
+  createHash,
+  digestOfStatement,
+  insertFinalRevision,
 } from '../../test-support/global-cognition-test-support.js';
-import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
-import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('global Cognition owner', () => {
+  it('keeps 99, 100 and 101 unique BASIS refs readable, reinforceable and packageable through the real owners', () => {
+    const { database, repository } = setup();
+    const payload = Buffer.from(`test${'a'.repeat(100)}`);
+    database.run(
+      `UPDATE se_content_objects SET sha256 = ?, byte_length = ?, payload = ? WHERE content_id = 'content-1'`,
+      createHash('sha256').update(payload).digest('hex'),
+      payload.byteLength,
+      payload,
+    );
+    for (let index = 2; index <= 101; index += 1) {
+      database.run(
+        `INSERT INTO se_evidence_spans (
+           evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
+           quote_sha256, created_at_ms
+         ) VALUES (?, 'evidence-1', ?, ?, ?, 1)`,
+        `span-${index}`,
+        index + 2,
+        index + 3,
+        createHash('sha256').update('a').digest('hex'),
+      );
+    }
+    const sourcePersistence = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database), 'win32');
+    const sourceEvidence = new SourceEvidence(sourcePersistence.repository, { deletionBarrierFor: () => null });
+    let currentRevisionId: string | null = null;
+    let cognitionId: string | null = null;
+    const owner = {
+      ensureSubject: () => {
+        throw new Error('not used');
+      },
+      insertAutomaticOperation: () => {
+        throw new Error('not used');
+      },
+      scheduleConsolidation: () => [],
+      readLexicalProjection: () => null,
+      renewClaim: () => false,
+    } satisfies CognitionOrchestrationOwnerPort;
+    const dependencies = {
+      repository,
+      sourceEvidence,
+      dataLifecycle: { deletionBarrierFor: () => null },
+      relationCandidates: {
+        relationCandidates: () => (currentRevisionId === null || cognitionId === null ? [] : [{ revisionId: currentRevisionId, cognitionId }]),
+      },
+      lexicalReceipts: { recordProjectionWork: () => undefined },
+    } as unknown as CognitionDependencies;
+    const provenance = new CognitionSourceProvenancePolicy(dependencies);
+    const relations = new CognitionRelationPolicy(dependencies, owner, provenance);
+    const admission = new CognitionAdmissionPolicy(dependencies, owner, provenance);
+    const reader = new CognitionContextReadFacade({ repository, sourceEvidence });
+    const packager = new ContextEvidencePackager({ cognition: reader, sourceEvidence });
+    const operation = repository.getOperation('operation-1')!;
+
+    for (let index = 1; index <= 101; index += 1) {
+      const evidenceSpanId = index === 1 ? 'span-1' : `span-${index}`;
+      const admitted: AdmittedInterpretation = {
+        interpretation: {
+          interpretationId: `reinforcement-${index}`,
+          operationId: operation.operationId,
+          modelCallId: `model-call-${index}`,
+          roundNo: index,
+          statement: 'One repeatedly reinforced fact.',
+          proposedType: 'WorldClaim',
+          applicability: broadApplicability,
+          proposedAllowedInfluence: ['RETRIEVAL'],
+          temporalValidity: { kind: 'STANDING' },
+          uncertainty: 0.1,
+          assertionStatus: 'AUTO_DERIVED',
+          rationaleSummary: 'reinforcement boundary test',
+          targetSpanIds: [evidenceSpanId],
+          sourceRevisionIds: ['source-revision-1'],
+          relationJudgments: [],
+          createdAtMs: index + 2,
+        },
+        citedSpanIds: [evidenceSpanId],
+        citedRevisionIds: ['source-revision-1'],
+        influence: ['RETRIEVAL'],
+      };
+      repository.insertModelCall({
+        modelCallId: admitted.interpretation.modelCallId,
+        operationId: operation.operationId,
+        roundNo: index,
+        httpAttempts: 1,
+        repairUsed: 0,
+        latencyMs: 1,
+        status: 'SUCCEEDED',
+        errorCode: null,
+        callKind: 'INTERPRETATION',
+        modelProfileFingerprint: null,
+        inputTokenCount: null,
+        outputTokenCount: null,
+        costMicrounits: null,
+        windowContentResult: null,
+        windowBoundaryReview: null,
+        consolidationJudgment: null,
+        createdAtMs: index + 2,
+      });
+      repository.insertInterpretation(admitted.interpretation);
+      const decision = relations.decideProposalCommit(
+        {
+          operation,
+          admitted,
+          assertion: 'AUTO_DERIVED',
+          refsById: new Map([[evidenceSpanId, { evidenceSpanId, sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }]]),
+        },
+        { byIdentity: new Map(), byDigest: new Map() },
+      );
+      currentRevisionId = admission.applyProposalDecision(operation, decision, index + 2, { spent: 0, max: 1 });
+      cognitionId = decision.cognitionId;
+
+      if (index === 99 || index === 100 || index === 101) {
+        expect(currentRevisionId).not.toBeNull();
+        const current = reader.readCurrent([currentRevisionId!]);
+        expect(current).toHaveLength(1);
+        expect(current[0]).toMatchObject({ provenanceHealth: 'HEALTHY' });
+        expect(current[0]!.evidenceRefs).toHaveLength(index);
+        const packaged = packager.package([{ revisionId: currentRevisionId!, cognitionId }]);
+        expect(packaged[0]!.evidenceSpans).toHaveLength(index);
+        expect(packaged[0]!.evidenceContents).toHaveLength(index);
+      }
+    }
+  });
+
+  it('reclaims target-resolved work after lease expiry and rejects the old token', () => {
+    const { repository } = setup();
+    const first = repository.getOperation('operation-1')!;
+    if (first.claimToken === null || first.leaseUntilMs === null) throw new Error('fixture operation must start claimed');
+    expect(
+      repository.transitionOperation(first.operationId, first.claimToken, {
+        state: 'target_resolved',
+        nextRunAtMs: null,
+      }),
+    ).toBe(true);
+
+    expect(repository.recoverExpiredClaims(first.leaseUntilMs, 'COGNITION_OPERATION_LEASE_EXPIRED')).toBe(1);
+    expect(repository.renewClaim(first.operationId, first.claimToken, first.leaseUntilMs + 1_000)).toBe(false);
+    const reclaimed = repository.claimDue(first.leaseUntilMs, 1, 1_000)[0]!;
+    expect(reclaimed.operationId).toBe(first.operationId);
+    expect(reclaimed.claimToken).not.toBe(first.claimToken);
+  });
+
   it('admits only one non-terminal direct command per cognition target', () => {
     const { repository } = setup();
     insertFinalRevision(repository, 'target-cognition', 'target-r1', 'UserDirective');
@@ -344,6 +492,82 @@ describe('global Cognition owner', () => {
     ).toThrow();
   });
 
+  it('never reinforces an equal statement across different applicability', () => {
+    const { database, repository } = setup();
+    const windowsApplicability = { ...broadApplicability, summary: 'Windows only', environments: ['Windows'] };
+    const linuxApplicability = { ...broadApplicability, summary: 'Linux only', environments: ['Linux'] };
+    insertFinalRevision(repository, 'applicability-cognition', 'applicability-r1', 'WorldClaim');
+    database.run(`UPDATE cg_revisions SET applicability_json = ? WHERE cognitive_revision_id = 'applicability-r1'`, JSON.stringify(windowsApplicability));
+    const owner = {
+      ensureSubject: () => {
+        throw new Error('not used');
+      },
+      insertAutomaticOperation: () => {
+        throw new Error('not used');
+      },
+      scheduleConsolidation: () => [],
+      readLexicalProjection: () => null,
+      renewClaim: () => false,
+    } satisfies CognitionOrchestrationOwnerPort;
+    const provenance = {
+      resolve: (links: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[]) =>
+        links.map((link) => ({ ...link, sourceId: 'source-1' })),
+      barrierTripped: () => false,
+    } as unknown as CognitionSourceProvenancePolicy;
+    const policy = new CognitionRelationPolicy(
+      {
+        repository,
+        relationCandidates: {
+          relationCandidates: () => [{ revisionId: 'applicability-r1', cognitionId: 'applicability-cognition' }],
+        },
+      } as unknown as CognitionDependencies,
+      owner,
+      provenance,
+    );
+    const admitted = (
+      applicability: typeof windowsApplicability,
+      relationJudgments: AdmittedInterpretation['interpretation']['relationJudgments'] = [],
+    ): AdmittedInterpretation => ({
+      interpretation: {
+        interpretationId: 'applicability-interpretation',
+        operationId: 'operation-1',
+        modelCallId: 'applicability-model-call',
+        roundNo: 1,
+        statement: 'WorldClaim statement',
+        proposedType: 'WorldClaim',
+        applicability,
+        proposedAllowedInfluence: ['RETRIEVAL'],
+        temporalValidity: { kind: 'STANDING' },
+        uncertainty: 0.1,
+        assertionStatus: 'AUTO_DERIVED',
+        rationaleSummary: 'applicability test',
+        targetSpanIds: ['span-1'],
+        sourceRevisionIds: ['source-revision-1'],
+        relationJudgments,
+        createdAtMs: 3,
+      },
+      citedSpanIds: ['span-1'],
+      citedRevisionIds: ['source-revision-1'],
+      influence: ['RETRIEVAL'],
+    });
+    const input = (candidate: AdmittedInterpretation) => ({
+      operation: repository.getOperation('operation-1')!,
+      admitted: candidate,
+      assertion: 'AUTO_DERIVED' as const,
+      refsById: new Map([['span-1', { evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }]]),
+    });
+    const batch = (): Parameters<CognitionRelationPolicy['decideProposalCommit']>[1] => ({ byIdentity: new Map(), byDigest: new Map() });
+
+    expect(policy.decideProposalCommit(input(admitted(linuxApplicability)), batch()).outcome).toBe('COMMITTED_NEW');
+    expect(policy.decideProposalCommit(input(admitted(windowsApplicability)), batch()).outcome).toBe('REINFORCED');
+    expect(() =>
+      policy.decideProposalCommit(
+        input(admitted(linuxApplicability, [{ revisionId: 'applicability-r1', kind: 'SAME', confidence: 0.9, explanation: null }])),
+        batch(),
+      ),
+    ).toThrow(CognitionStateCorrupt);
+  });
+
   it('admits exactly six final types and keeps ProcedureHypothesis out of final truth', () => {
     const { database, repository } = setup();
     COGNITION_TYPES.forEach((type, index) => {
@@ -541,61 +765,74 @@ describe('global Cognition owner', () => {
       createdAtMs: 2,
     });
     const artifactIds: string[] = [];
+    const paginationDriver = createFixtureBoundedDriver({
+      label: 'workshop process pagination',
+      fixtureItemCount: 21,
+      batchSize: 2,
+    });
     let cursor = null;
     let appendedDuringPagination = false;
-    do {
-      const process = workshopRepository.readWorkshopProcess('operation-1', cursor, 2);
-      expect(process).not.toBeNull();
-      artifactIds.push(
-        ...process!.artifacts.map((artifact) => {
-          switch (artifact.kind) {
-            case 'EPISODE':
-              return artifact.record.episodeId;
-            case 'COVERAGE_WINDOW':
-              return artifact.record.segmentId;
-            case 'CONSOLIDATION_CUT':
-              return artifact.record.cutId;
-            case 'MODEL_CALL':
-              return artifact.record.modelCallId;
-            case 'INTERPRETATION':
-              return artifact.record.interpretationId;
-            case 'PROPOSAL':
-              return artifact.record.proposalId;
-            case 'RELATION_CANDIDATE':
-              return artifact.record.candidateId;
-            case 'ADMISSION':
-              return artifact.record.admissionId;
-          }
-        }),
-      );
-      const proposal = process!.artifacts.find((artifact) => artifact.kind === 'PROPOSAL');
-      if (proposal?.kind === 'PROPOSAL') {
-        expect(proposal.record.evidenceSpans).toEqual([{ evidenceSpanId: 'span-1', sourceId: 'source-1' }]);
-      }
-      cursor = process!.nextCursor;
-      if (cursor !== null && !appendedDuringPagination) {
-        appendedDuringPagination = true;
-        repository.insertModelCall({
-          modelCallId: 'model-call-00',
-          operationId: 'operation-1',
-          roundNo: 18,
-          httpAttempts: 1,
-          repairUsed: 0,
-          latencyMs: 1,
-          status: 'SUCCEEDED',
-          errorCode: null,
-          callKind: 'INTERPRETATION',
-          modelProfileFingerprint: 'f'.repeat(64),
-          inputTokenCount: 1,
-          outputTokenCount: 1,
-          costMicrounits: null,
-          windowContentResult: null,
-          windowBoundaryReview: null,
-          consolidationJudgment: null,
-          createdAtMs: 1,
+    try {
+      do {
+        const process = workshopRepository.readWorkshopProcess('operation-1', cursor, 2);
+        expect(process).not.toBeNull();
+        paginationDriver.recordPage({
+          itemCount: process!.artifacts.length,
+          nextCursor: process!.nextCursor === null ? null : JSON.stringify(process!.nextCursor),
         });
-      }
-    } while (cursor !== null);
+        artifactIds.push(
+          ...process!.artifacts.map((artifact) => {
+            switch (artifact.kind) {
+              case 'EPISODE':
+                return artifact.record.episodeId;
+              case 'COVERAGE_WINDOW':
+                return artifact.record.segmentId;
+              case 'CONSOLIDATION_CUT':
+                return artifact.record.cutId;
+              case 'MODEL_CALL':
+                return artifact.record.modelCallId;
+              case 'INTERPRETATION':
+                return artifact.record.interpretationId;
+              case 'PROPOSAL':
+                return artifact.record.proposalId;
+              case 'RELATION_CANDIDATE':
+                return artifact.record.candidateId;
+              case 'ADMISSION':
+                return artifact.record.admissionId;
+            }
+          }),
+        );
+        const proposal = process!.artifacts.find((artifact) => artifact.kind === 'PROPOSAL');
+        if (proposal?.kind === 'PROPOSAL') {
+          expect(proposal.record.evidenceSpans).toEqual([{ evidenceSpanId: 'span-1', sourceId: 'source-1' }]);
+        }
+        cursor = process!.nextCursor;
+        if (cursor !== null && !appendedDuringPagination) {
+          appendedDuringPagination = true;
+          repository.insertModelCall({
+            modelCallId: 'model-call-00',
+            operationId: 'operation-1',
+            roundNo: 18,
+            httpAttempts: 1,
+            repairUsed: 0,
+            latencyMs: 1,
+            status: 'SUCCEEDED',
+            errorCode: null,
+            callKind: 'INTERPRETATION',
+            modelProfileFingerprint: 'f'.repeat(64),
+            inputTokenCount: 1,
+            outputTokenCount: 1,
+            costMicrounits: null,
+            windowContentResult: null,
+            windowBoundaryReview: null,
+            consolidationJudgment: null,
+            createdAtMs: 1,
+          });
+        }
+      } while (cursor !== null);
+    } finally {
+      paginationDriver.dispose();
+    }
 
     const expectedIds = Array.from({ length: 17 }, (_, index) => `model-call-${String(index + 1).padStart(2, '0')}`);
     expectedIds.splice(2, 0, 'interpretation-01', 'proposal-01', 'candidate-01', 'admission-01');

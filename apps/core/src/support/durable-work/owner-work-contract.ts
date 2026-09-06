@@ -28,7 +28,7 @@ export interface OwnerWorkFailure {
  * One owner's claimable work. `executeClaim` must commit the business result
  * and the complete/retry/terminal owner state in one transaction; returning
  * successfully while the claim is still running is an invariant failure.
- * The runner only ever calls these four methods and reports errors through
+ * The runner only ever calls these five methods and reports errors through
  * `failClaim` with the original claim token; it never writes owner tables.
  * A foreign or expired token must not renew, complete or fail another claim.
  * Implementations must observe an aborted signal and settle promptly so Core
@@ -37,6 +37,7 @@ export interface OwnerWorkFailure {
 export interface OwnerWorkParticipant {
   readonly participantId: string;
   readonly lane: OwnerWorkLane;
+  recoverExpiredClaims(nowMs: number): number;
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[];
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
   executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void>;

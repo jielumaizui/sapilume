@@ -1,9 +1,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, replaceUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ClaudeCodeHookInstaller, ClaudeCodeHookInstallFailed, type ClaudeCodeSettingsFiles } from './claude-code-hook-installer.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
-import { ClaudeCodeHookInstallFailed, ClaudeCodeHookInstaller } from './claude-code-hook-installer.js';
 
 const expectation = {
   nodePath: '/opt/Sapilume/node',
@@ -18,11 +19,57 @@ function directory(): string {
   return value;
 }
 
+function settingsFilesWithConcurrentMutation(mutate: (path: string) => void): ClaudeCodeSettingsFiles {
+  return {
+    read(path, maxBytes) {
+      try {
+        return readUtf8RegularFileNoFollow(path, maxBytes).content;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    replace(path, expectedContent, content) {
+      mutate(path);
+      if (expectedContent === null) {
+        if (!createUtf8RegularFileIfMissingOrExact(path, content)) throw new Error('settings changed');
+      } else {
+        replaceUtf8RegularFileIfExact(path, expectedContent, content);
+      }
+    },
+  };
+}
+
 afterEach(() => {
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
 describe('ClaudeCodeHookInstaller', () => {
+  it('rejects concurrent settings changes during install and uninstall without overwriting user keys', async () => {
+    const claudeDir = directory();
+    const settingsPath = join(claudeDir, 'settings.json');
+    writeFileSync(settingsPath, JSON.stringify({ theme: 'dark' }));
+    const installRace = settingsFilesWithConcurrentMutation((path) => {
+      const current = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...current, userDuringInstall: true }));
+    });
+
+    await expect(new ClaudeCodeHookInstaller(claudeDir, expectation, installRace).installOrRepair()).rejects.toBeInstanceOf(ClaudeCodeHookInstallFailed);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ theme: 'dark', userDuringInstall: true });
+    expect(existsSync(join(claudeDir, 'sapilume-installation-id'))).toBe(false);
+
+    await new ClaudeCodeHookInstaller(claudeDir, expectation).installOrRepair();
+    const uninstallRace = settingsFilesWithConcurrentMutation((path) => {
+      const current = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...current, userDuringUninstall: true }));
+    });
+    expect(() => new ClaudeCodeHookInstaller(claudeDir, expectation, uninstallRace).uninstall()).toThrow(ClaudeCodeHookInstallFailed);
+    const retained = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
+    expect(retained).toMatchObject({ theme: 'dark', userDuringInstall: true, userDuringUninstall: true });
+    expect(retained['hooks']).toBeDefined();
+    expect(existsSync(join(claudeDir, 'sapilume-installation-id'))).toBe(true);
+  });
+
   it('installs one exact Hook per official event, preserves unrelated settings, and keeps identity stable on repair', async () => {
     const claudeDir = directory();
     writeFileSync(
@@ -45,8 +92,29 @@ describe('ClaudeCodeHookInstaller', () => {
     await expect(new FileClaudeCodeHookProbe(claudeDir, expectation).probeClaudeCodeHooks()).resolves.toMatchObject({
       configured: true,
       definitionDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/u),
+      ownership: 'EXACT',
       error: null,
     });
+  });
+
+  it('distinguishes absent, exact, and owned partial-conflict while preserving foreign hooks on removal', async () => {
+    const claudeDir = directory();
+    const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
+    await expect(installer.queryHooks()).resolves.toBe('ABSENT');
+    await installer.applyHooks();
+    await expect(installer.queryHooks()).resolves.toBe('EXACT');
+
+    const settingsPath = join(claudeDir, 'settings.json');
+    const settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as { hooks: Record<string, unknown[]> };
+    delete settings.hooks['UserPromptSubmit'];
+    settings.hooks['SessionEnd']!.push({ hooks: [{ type: 'command', command: 'foreign-hook' }] });
+    writeFileSync(settingsPath, JSON.stringify(settings));
+
+    await expect(installer.queryHooks()).resolves.toBe('PARTIAL_CONFLICT');
+    installer.removeHooks();
+    await expect(installer.queryHooks()).resolves.toBe('ABSENT');
+    const retained = JSON.parse(readFileSync(settingsPath, 'utf8')) as { hooks: Record<string, unknown[]> };
+    expect(retained.hooks['SessionEnd']).toEqual([{ hooks: [{ type: 'command', command: 'foreign-hook' }] }]);
   });
 
   it('repairs duplicate and drifted owned entries rather than retaining compatibility residue', async () => {
@@ -62,6 +130,7 @@ describe('ClaudeCodeHookInstaller', () => {
     );
     const installer = new ClaudeCodeHookInstaller(claudeDir, expectation);
 
+    await expect(installer.queryHooks()).resolves.toBe('PARTIAL_CONFLICT');
     await installer.installOrRepair();
 
     const settings = JSON.parse(readFileSync(join(claudeDir, 'settings.json'), 'utf8')) as {

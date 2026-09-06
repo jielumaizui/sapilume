@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DiagnosticsSummaryFactsSchema } from './diagnostics-summary-facts.js';
-export { DiagnosticsSummaryFactsSchema, type DiagnosticsSummaryFacts } from './diagnostics-summary-facts.js';
+
+export { type DiagnosticsSummaryFacts, DiagnosticsSummaryFactsSchema } from './diagnostics-summary-facts.js';
 
 const ReadModelFactsSchema = z
   .object({
@@ -33,6 +34,8 @@ export const OnlineSummaryFactsSchema = z
 export type OnlineSummaryFacts = z.infer<typeof OnlineSummaryFactsSchema>;
 
 const nullableNonnegative = z.number().int().nonnegative().nullable();
+export const MAXIMUM_RENDERABLE_UTC_EPOCH_MS = 8_640_000_000_000_000;
+export const RenderableUtcEpochMillisecondsSchema = z.number().int().nonnegative().max(MAXIMUM_RENDERABLE_UTC_EPOCH_MS);
 export const OfflineReportFactsSchema = z
   .object({
     build: z
@@ -80,7 +83,7 @@ export const OfflineReportFactsSchema = z
       .array(
         z
           .object({
-            atMs: z.number().int().nonnegative(),
+            atMs: RenderableUtcEpochMillisecondsSchema,
             eventKind: z.string().min(1).max(128),
             errorCode: z.string().min(1).max(128),
           })

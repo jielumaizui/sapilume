@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 
+import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
+import { ApiRequestTimeout } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { ModelProfileCard } from './ModelProfileCard';
+
+const WINDOWS_PLATFORM = { kind: 'windows', credentialStoreLabel: 'Credential Manager' } as const;
 
 const ACTIVE_PROFILE: ModelProfileView = {
   profileId: 'llm-primary',
@@ -139,7 +142,7 @@ describe('ModelProfileCard', () => {
   });
 
   it('renders every persisted non-secret field from the initial profile', () => {
-    const markup = renderToStaticMarkup(<ModelProfileCard locale="en" role="LLM" initialProfile={ACTIVE_PROFILE} />);
+    const markup = renderToStaticMarkup(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />);
 
     expect(markup).toContain('value="https://models.example.com/v1/chat/completions"');
     expect(markup).toContain('value="qwen3-production"');
@@ -152,12 +155,12 @@ describe('ModelProfileCard', () => {
 
   it('saves the edited candidate including the write-only credential action', async () => {
     const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
-    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={null} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={null} />));
 
     await change(control(container, 'Endpoint URL'), ACTIVE_PROFILE.endpointUrl);
     await change(control(container, 'Model ID'), ACTIVE_PROFILE.modelId);
     await change(control(container, 'Credential action'), 'set');
-    await change(control(container, 'New credential (stored in Keychain only)'), 'fixture-secret');
+    await change(control(container, 'New credential (stored in Credential Manager only)'), 'fixture-secret');
     await change(control(container, 'Input budget (tokens)'), '8192');
     await change(control(container, 'Output budget (tokens)'), '1536');
     await change(control(container, 'Timeout per call (ms)'), '45000');
@@ -176,6 +179,131 @@ describe('ModelProfileCard', () => {
     expect(container.innerHTML).not.toContain('fixture-secret');
   });
 
+  it.each([
+    { role: 'LLM' as const, profile: ACTIVE_PROFILE },
+    { role: 'EMBEDDING' as const, profile: EMBEDDING_PROFILE },
+    { role: 'RERANKER' as const, profile: RERANKER_PROFILE },
+  ])('keeps edits made after a $role save submission and advances its CAS generation', async ({ role, profile }) => {
+    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+    const firstSave = deferred<ModelProfileView>();
+    const saved = { ...profile, state: 'candidate' as const, generation: profile.generation + 1, modelId: 'submitted-model' };
+    const save = vi
+      .spyOn(userControlClient, 'saveModelProfile')
+      .mockReturnValueOnce(firstSave.promise)
+      .mockResolvedValueOnce({
+        ...saved,
+        generation: saved.generation + 1,
+        modelId: 'newer-local-draft',
+      });
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role={role} initialProfile={profile} />));
+
+    await change(control(container, 'Model ID'), 'submitted-model');
+    await click(button(container, 'Save candidate'));
+    await change(control(container, 'Model ID'), 'newer-local-draft');
+    await act(async () => firstSave.resolve(saved));
+
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('newer-local-draft');
+    await click(button(container, 'Save candidate'));
+    expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ role, expectedGeneration: saved.generation, modelId: 'newer-local-draft' }));
+  });
+
+  it('keeps a post-submission draft when a smoke result advances the profile generation', async () => {
+    const smokeResult = deferred<ModelProfileView>();
+    vi.spyOn(userControlClient, 'smokeModelProfile').mockReturnValue(smokeResult.promise);
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...VERIFIED_PROFILE, generation: 4, modelId: 'newer-after-smoke' });
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
+
+    await click(button(container, 'Test with synthetic input'));
+    await change(control(container, 'Model ID'), 'newer-after-smoke');
+    await act(async () => smokeResult.resolve(VERIFIED_PROFILE));
+
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('newer-after-smoke');
+    await click(button(container, 'Save candidate'));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedGeneration: VERIFIED_PROFILE.generation, modelId: 'newer-after-smoke' }));
+  });
+
+  it('keeps a post-submission draft when activation advances the profile generation', async () => {
+    const activationResult = deferred<ModelProfileView>();
+    vi.spyOn(userControlClient, 'activateModelProfile').mockReturnValue(activationResult.promise);
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...ACTIVE_PROFILE, generation: 5, modelId: 'newer-after-activation' });
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={VERIFIED_PROFILE} />));
+
+    await click(button(container, 'Activate'));
+    await change(control(container, 'Model ID'), 'newer-after-activation');
+    await act(async () => activationResult.resolve(ACTIVE_PROFILE));
+
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('newer-after-activation');
+    await click(button(container, 'Save candidate'));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedGeneration: ACTIVE_PROFILE.generation, modelId: 'newer-after-activation' }));
+  });
+
+  it('rejects a late LLM save result after the card identity changes to Reranker', async () => {
+    const obsoleteSave = deferred<ModelProfileView>();
+    vi.spyOn(userControlClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
+    await change(control(container, 'Model ID'), 'obsolete-llm-edit');
+    await click(button(container, 'Save candidate'));
+
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="RERANKER" initialProfile={RERANKER_PROFILE} />));
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('rerank-v1');
+    await act(async () => obsoleteSave.resolve({ ...CANDIDATE_PROFILE, generation: CANDIDATE_PROFILE.generation + 1, modelId: 'obsolete-llm-edit' }));
+
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('rerank-v1');
+    expect(container.textContent).not.toContain('Candidate saved.');
+  });
+
+  it('rejects a late save result after a newer external generation arrives for the same role', async () => {
+    const obsoleteSave = deferred<ModelProfileView>();
+    const save = vi
+      .spyOn(userControlClient, 'saveModelProfile')
+      .mockReturnValueOnce(obsoleteSave.promise)
+      .mockResolvedValueOnce({ ...CANDIDATE_PROFILE, generation: 5, modelId: 'local-draft' });
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
+    await change(control(container, 'Model ID'), 'local-draft');
+    await click(button(container, 'Save candidate'));
+
+    await act(async () =>
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="LLM"
+          initialProfile={{ ...ACTIVE_PROFILE, generation: ACTIVE_PROFILE.generation + 2, modelId: 'external-profile' }}
+        />,
+      ),
+    );
+    await act(async () => obsoleteSave.resolve({ ...CANDIDATE_PROFILE, generation: ACTIVE_PROFILE.generation + 1, modelId: 'local-draft' }));
+
+    expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('local-draft');
+    expect(container.textContent).not.toContain('Candidate saved.');
+    await click(button(container, 'Save candidate'));
+    expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedGeneration: ACTIVE_PROFILE.generation, modelId: 'local-draft' }));
+  });
+
+  it('keeps the newer profile command result when save and smoke return in reverse order', async () => {
+    const obsoleteSave = deferred<ModelProfileView>();
+    const newerSmoke = deferred<ModelProfileView>();
+    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockReturnValue(newerSmoke.promise);
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
+
+    await act(async () => {
+      button(container, 'Save candidate').click();
+      button(container, 'Test with synthetic input').click();
+      await Promise.resolve();
+    });
+    expect(save).toHaveBeenCalledOnce();
+    expect(smoke).toHaveBeenCalledOnce();
+
+    await act(async () => newerSmoke.resolve(VERIFIED_PROFILE));
+    expect(container.textContent).toContain('Synthetic smoke passed; ready to activate.');
+    await act(async () => obsoleteSave.resolve({ ...CANDIDATE_PROFILE, generation: VERIFIED_PROFILE.generation }));
+
+    expect(container.textContent).toContain('Synthetic smoke passed; ready to activate.');
+    expect(container.textContent).not.toContain('Candidate saved.');
+    expect(container.querySelector('[data-testid="model-profile-state"]')?.textContent).toContain('Verified');
+  });
+
   it('runs candidate smoke, activation and exact remote grant as one stateful workflow', async () => {
     const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockResolvedValue(VERIFIED_PROFILE);
     const activate = vi.spyOn(userControlClient, 'activateModelProfile').mockResolvedValue(ACTIVE_PROFILE);
@@ -191,7 +319,7 @@ describe('ModelProfileCard', () => {
         remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION'],
       })
       .mockResolvedValueOnce(GRANTED_PROFILE);
-    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
     expect(smoke).toHaveBeenCalledWith('LLM', { profileId: 'llm-primary', expectedGeneration: 2 });
@@ -232,6 +360,54 @@ describe('ModelProfileCard', () => {
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
+  it.each([
+    {
+      role: 'LLM',
+      label: 'Grant interpretation',
+      initial: { ...GRANTED_PROFILE, remoteProcessingGrants: ['COGNITION_CONSOLIDATION', 'EVIDENCE_ANSWER'] },
+      refreshed: GRANTED_PROFILE,
+    },
+    {
+      role: 'EMBEDDING',
+      label: 'Grant index processing',
+      initial: { ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_QUERY'] },
+      refreshed: EMBEDDING_PROFILE,
+    },
+    {
+      role: 'RERANKER',
+      label: 'Grant remote reranking',
+      initial: RERANKER_PROFILE,
+      refreshed: { ...RERANKER_PROFILE, remoteProcessingGrants: ['RERANK'] },
+    },
+  ] satisfies readonly { role: ModelProfileView['role']; label: string; initial: ModelProfileView; refreshed: ModelProfileView }[])(
+    'keeps a newer $role draft while hydrating the granted profile',
+    async ({ role, label, initial, refreshed }) => {
+      vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+      const grantResult = deferred<Awaited<ReturnType<typeof dataLifecycleClient.grantDataUse>>>();
+      vi.spyOn(dataLifecycleClient, 'grantDataUse').mockReturnValue(grantResult.promise);
+      vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue(refreshed);
+      const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({
+        ...refreshed,
+        state: 'candidate',
+        generation: refreshed.generation + 1,
+        modelId: 'newer-after-grant',
+      });
+      await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role={role} initialProfile={initial} />));
+
+      await click(button(container, label));
+      await change(control(container, 'Model ID'), 'newer-after-grant');
+      await act(async () => {
+        grantResult.resolve([]);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(control<HTMLInputElement>(container, 'Model ID').value).toBe('newer-after-grant');
+      await click(button(container, 'Save candidate'));
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ role, expectedGeneration: refreshed.generation, modelId: 'newer-after-grant' }));
+    },
+  );
+
   it('keeps synthetic qualification separate from real-content permission', async () => {
     const qualify = vi
       .spyOn(userControlClient, 'qualifyEvidenceAnswer')
@@ -249,7 +425,7 @@ describe('ModelProfileCard', () => {
         modelIdentityKind: 'MUTABLE_ALIAS',
         expiresAtMs: Date.UTC(2026, 7, 17),
       });
-    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={GRANTED_PROFILE} />));
     await act(async () => Promise.resolve());
 
     expect(container.querySelector('[data-testid="evidence-answer-qualification"]')).not.toBeNull();
@@ -265,9 +441,16 @@ describe('ModelProfileCard', () => {
     const oldStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
     const currentStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
     vi.mocked(userControlClient.evidenceAnswerQualificationStatus).mockReturnValueOnce(oldStatus.promise).mockReturnValueOnce(currentStatus.promise);
-    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={GRANTED_PROFILE} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={GRANTED_PROFILE} />));
     await act(async () =>
-      root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }} />),
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="LLM"
+          initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }}
+        />,
+      ),
     );
     await act(async () =>
       currentStatus.resolve({
@@ -293,14 +476,64 @@ describe('ModelProfileCard', () => {
     expect(container.textContent).not.toContain('qualification expired');
   });
 
+  it('does not let an obsolete qualification command overwrite a newer profile qualification read', async () => {
+    vi.mocked(userControlClient.evidenceAnswerQualificationStatus)
+      .mockResolvedValueOnce({
+        state: 'UNQUALIFIED',
+        qualifiedModes: 0,
+        executableModes: 3,
+        modelIdentityKind: null,
+        expiresAtMs: null,
+      })
+      .mockResolvedValueOnce({
+        state: 'QUALIFIED',
+        qualifiedModes: 3,
+        executableModes: 3,
+        modelIdentityKind: 'IMMUTABLE_REVISION',
+        expiresAtMs: null,
+      });
+    const obsoleteCommand = deferred<Awaited<ReturnType<typeof userControlClient.qualifyEvidenceAnswer>>>();
+    vi.spyOn(userControlClient, 'qualifyEvidenceAnswer').mockReturnValue(obsoleteCommand.promise);
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={GRANTED_PROFILE} />);
+      await Promise.resolve();
+    });
+
+    await click(button(container, 'Qualify immutable revision'));
+    await act(async () => {
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="LLM"
+          initialProfile={{ ...GRANTED_PROFILE, generation: GRANTED_PROFILE.generation + 1 }}
+        />,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Qualified for 3/3');
+
+    await act(async () =>
+      obsoleteCommand.resolve({
+        state: 'EXPIRED',
+        qualifiedModes: 0,
+        executableModes: 3,
+        modelIdentityKind: 'MUTABLE_ALIAS',
+        expiresAtMs: 1,
+      }),
+    );
+    expect(container.textContent).toContain('Qualified for 3/3');
+    expect(container.textContent).not.toContain('qualification expired');
+  });
+
   it('keeps a failed command visible and permits clearing an existing credential', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockRejectedValue(new Error('synthetic failure'));
+    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockRejectedValue(new ApiRequestTimeout('/api/v1/model-profiles/llm/smoke', true));
     const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
-    await act(async () => root.render(<ModelProfileCard locale="en" role="LLM" initialProfile={CANDIDATE_PROFILE} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
     expect(smoke).toHaveBeenCalledOnce();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The change was not saved.');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('command outcome is unknown');
 
     await change(control(container, 'Credential action'), 'clear');
     await click(button(container, 'Save candidate'));
@@ -327,12 +560,129 @@ describe('ModelProfileCard', () => {
       building: null,
       failed: null,
     });
-    await act(async () => root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />));
     expect(control<HTMLInputElement>(container, 'Vector dimension').value).toBe('1536');
     expect(container.querySelector('[aria-label="Input budget (tokens)"]')).toBeNull();
     await click(button(container, 'Rebuild vectors'));
     expect(rebuild).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('BUILDING');
+  });
+
+  it('adopts only the newest vector read when profile generations return in reverse order', async () => {
+    const older = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const newer = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="EMBEDDING"
+          initialProfile={{ ...EMBEDDING_PROFILE, generation: EMBEDDING_PROFILE.generation + 1 }}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(status.mock.calls[0]?.[0]?.aborted).toBe(true);
+    await act(async () => newer.resolve({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null }));
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('UNAVAILABLE');
+    await act(async () => older.resolve({ readiness: 'CURRENT', active: null, building: null, failed: null }));
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('UNAVAILABLE');
+  });
+
+  it('does not let a pre-rebuild vector read roll BUILDING back to an older status', async () => {
+    const older = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValue(older.promise);
+    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      await Promise.resolve();
+    });
+
+    await click(button(container, 'Rebuild vectors'));
+    expect(status.mock.calls[0]?.[0]?.aborted).toBe(true);
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('BUILDING');
+    await act(async () => older.resolve({ readiness: 'CURRENT', active: null, building: null, failed: null }));
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('BUILDING');
+  });
+
+  it('does not let an obsolete rebuild result overwrite a newer profile generation status', async () => {
+    const obsoleteRebuild = deferred<Awaited<ReturnType<typeof userControlClient.rebuildVectorIndex>>>();
+    const status = vi
+      .spyOn(userControlClient, 'vectorIndexStatus')
+      .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null })
+      .mockResolvedValueOnce({ readiness: 'CURRENT', active: null, building: null, failed: null });
+    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockReturnValue(obsoleteRebuild.promise);
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      await Promise.resolve();
+    });
+    await click(button(container, 'Rebuild vectors'));
+
+    await act(async () => {
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="EMBEDDING"
+          initialProfile={{ ...EMBEDDING_PROFILE, generation: EMBEDDING_PROFILE.generation + 1 }}
+        />,
+      );
+      await Promise.resolve();
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('CURRENT');
+
+    await act(async () => obsoleteRebuild.resolve({ readiness: 'BUILDING', active: null, building: null, failed: null }));
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('CURRENT');
+  });
+
+  it('does not let an in-flight vector poll overwrite a newer rebuild result', async () => {
+    vi.useFakeTimers();
+    const obsoletePoll = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const status = vi
+      .spyOn(userControlClient, 'vectorIndexStatus')
+      .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
+      .mockReturnValueOnce(obsoletePoll.promise);
+    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      button(container, 'Rebuild vectors').click();
+      await Promise.resolve();
+    });
+    expect(status.mock.calls[1]?.[0]?.aborted).toBe(true);
+    await act(async () => obsoletePoll.resolve({ readiness: 'CURRENT', active: null, building: null, failed: null }));
+    expect(container.querySelector('[data-testid="vector-index-status"]')?.textContent).toContain('BUILDING');
+  });
+
+  it('aborts an in-flight vector read and ignores its late result after unmount', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValue(pending.promise);
+    await act(async () => {
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      await Promise.resolve();
+    });
+
+    await act(async () => root.unmount());
+    expect(status.mock.calls[0]?.[0]?.aborted).toBe(true);
+    await act(async () => pending.resolve({ readiness: 'CURRENT', active: null, building: null, failed: null }));
+    expect(container.textContent).toBe('');
+    root = createRoot(container);
   });
 
   it('keeps Embedding Index and Query as two explicit exact grants', async () => {
@@ -346,7 +696,11 @@ describe('ModelProfileCard', () => {
     vi.spyOn(userControlClient, 'modelProfile')
       .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
       .mockResolvedValueOnce(EMBEDDING_PROFILE);
-    await act(async () => root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={{ ...EMBEDDING_PROFILE, remoteProcessingGrants: [] }} />));
+    await act(async () =>
+      root.render(
+        <ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={{ ...EMBEDDING_PROFILE, remoteProcessingGrants: [] }} />,
+      ),
+    );
 
     await click(button(container, 'Grant index processing'));
     expect(grant).toHaveBeenNthCalledWith(
@@ -374,9 +728,10 @@ describe('ModelProfileCard', () => {
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({
       ...RERANKER_PROFILE,
+      generation: RERANKER_PROFILE.generation + 1,
       remoteProcessingGrants: ['RERANK'],
     });
-    await act(async () => root.render(<ModelProfileCard locale="en" role="RERANKER" initialProfile={{ ...RERANKER_PROFILE }} />));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="RERANKER" initialProfile={{ ...RERANKER_PROFILE }} />));
 
     expect(control<HTMLInputElement>(container, 'Candidate limit').value).toBe('50');
     expect(container.querySelector('[aria-label="Vector dimension"]')).toBeNull();
@@ -389,7 +744,16 @@ describe('ModelProfileCard', () => {
       }),
     );
 
-    await act(async () => root.render(<ModelProfileCard locale="en" role="RERANKER" initialProfile={RERANKER_PROFILE} />));
+    await act(async () =>
+      root.render(
+        <ModelProfileCard
+          locale="en"
+          platform={WINDOWS_PLATFORM}
+          role="RERANKER"
+          initialProfile={{ ...RERANKER_PROFILE, generation: RERANKER_PROFILE.generation + 1 }}
+        />,
+      ),
+    );
     await click(button(container, 'Grant remote reranking'));
     expect(grant).toHaveBeenCalledWith(
       'MODEL_PROCESSING',
@@ -419,7 +783,7 @@ describe('ModelProfileCard', () => {
       .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
       .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed });
     await act(async () => {
-      root.render(<ModelProfileCard locale="en" role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
     });
     await act(async () => {

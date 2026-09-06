@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { CognitionRelationTypeSchema, CognitionTypeSchema } from '../../../modules/cognition/cognition-domain-contract.js';
-import { COGNITION_MOC_CURSOR_MAX_CHARS, COGNITION_MOC_PAGE_LIMIT_MAX, HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
-import { EvidenceCoordinatesSchema } from './sources.js';
-import { ReadModelMetaSchema } from './read-model.js';
 import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
+import { COGNITION_MOC_CURSOR_MAX_CHARS, COGNITION_MOC_PAGE_LIMIT_MAX, HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
+import { ReadModelMetaSchema } from './read-model.js';
+import { EvidenceCoordinatesSchema } from './sources.js';
+
+export const COGNITION_LIST_ROUTE = '/api/v1/cognitions' as const;
+export const COGNITION_HIVE_TILE_ROUTE = '/api/v1/cognition-hive/tiles' as const;
 
 export const HiveCellSchema = z
   .object({

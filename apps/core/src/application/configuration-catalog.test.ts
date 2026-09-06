@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteSourceEvidenceRepository } from '../adapters/sqlite/source-evidence-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
+import { type ActiveModelBudgets, DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
-import { DistillationConfiguration, type ActiveModelBudgets } from '../modules/cognition/distillation-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
@@ -109,8 +109,8 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     });
     expect(sourceEvidence.currentFileMaxSizeMiB()).toBe(5);
     const history = catalog.history('file.max_size_mib');
-    expect(history).toHaveLength(1);
-    expect(history[0]).toMatchObject({
+    expect(history.revisions).toHaveLength(1);
+    expect(history.revisions[0]).toMatchObject({
       key: 'file.max_size_mib',
       value: 5,
       expectedRevision: 0,
@@ -132,13 +132,66 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       revision: 1,
     });
     const history = catalog.history('file.max_size_mib');
-    expect(history).toHaveLength(2);
-    expect(history[1]).toMatchObject({
+    expect(history.revisions).toHaveLength(2);
+    expect(history.revisions[0]).toMatchObject({
       value: null,
       expectedRevision: 0,
       appliedRevision: 1,
       result: 'rejected',
     });
+  });
+
+  it('pages 10,001 revisions through one stable snapshot while concurrent appends occur', () => {
+    const key = 'file.max_size_mib';
+    const insertRevisions = (rows: readonly { readonly id: string; readonly createdAtMs: number }[]) => {
+      db.transaction(() =>
+        db.runMany(
+          `INSERT INTO app_configuration_revisions
+             (revision_id, key, value_json, expected_revision, applied_revision,
+              apply_mode, result, created_at_ms, previous_value_json, reason_code)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          rows.map((row, index) => [row.id, key, String((index % 63) + 1), index, index + 1, 'HOT', 'applied', row.createdAtMs, null, 'APPLIED']),
+        ),
+      );
+    };
+    const baselineRows = Array.from({ length: 10_001 }, (_, index) => ({
+      id: `baseline-${String(index + 1).padStart(5, '0')}`,
+      createdAtMs: 1_000 + Math.floor(index / 4),
+    }));
+    insertRevisions(baselineRows);
+
+    const observed: string[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    let pageNumber = 0;
+    do {
+      const page = catalog.history(key, { cursor, limit: 100 });
+      pageNumber += 1;
+      expect(page.revisions.length).toBeLessThanOrEqual(100);
+      observed.push(...page.revisions.map((revision) => revision.revisionId));
+      if (pageNumber === 1) insertRevisions([{ id: 'concurrent-first', createdAtMs: 99_999 }]);
+      if (pageNumber === 50) insertRevisions([{ id: 'concurrent-middle', createdAtMs: 1_500 }]);
+      if (page.nextCursor === null) insertRevisions([{ id: 'concurrent-tail', createdAtMs: 0 }]);
+      cursor = page.nextCursor;
+      if (cursor !== null) {
+        expect(seenCursors.has(cursor)).toBe(false);
+        seenCursors.add(cursor);
+      }
+    } while (cursor !== null);
+
+    expect(pageNumber).toBe(101);
+    expect(observed).toEqual(baselineRows.map((row) => row.id).reverse());
+    expect(new Set(observed).size).toBe(10_001);
+
+    const freshObserved: string[] = [];
+    cursor = null;
+    do {
+      const page = catalog.history(key, { cursor, limit: 100 });
+      freshObserved.push(...page.revisions.map((revision) => revision.revisionId));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    expect(new Set(freshObserved).size).toBe(10_004);
+    expect(freshObserved).toEqual(expect.arrayContaining(['concurrent-first', 'concurrent-middle', 'concurrent-tail']));
   });
 
   it('rejects out-of-range values with the hard boundary', () => {
@@ -173,7 +226,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     const entries = catalog.reset({ key: 'file.max_size_mib', expectedRevision: 1 });
     expect(entries[0]).toMatchObject({ savedValue: null, effectiveValue: 10, revision: 2 });
     expect(sourceEvidence.currentFileMaxSizeMiB()).toBe(10);
-    expect(catalog.history('file.max_size_mib')).toHaveLength(2);
+    expect(catalog.history('file.max_size_mib').revisions).toHaveLength(2);
 
     expect(() => catalog.reset({ key: 'file.max_size_mib', expectedRevision: 1 })).toThrowError(
       expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }),
@@ -191,7 +244,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       }),
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_KEY_UNKNOWN' }));
     expect(catalog.describe()[0]).toMatchObject({ savedValue: null, effectiveValue: 10, revision: 0 });
-    expect(catalog.history('file.max_size_mib')).toHaveLength(0);
+    expect(catalog.history('file.max_size_mib').revisions).toHaveLength(0);
   });
 
   it('persists saved values across reloads', () => {
@@ -228,7 +281,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       savedValue: null,
       revision: 0,
     });
-    expect(catalog.history('file.max_size_mib')).toHaveLength(0);
+    expect(catalog.history('file.max_size_mib').revisions).toHaveLength(0);
   });
 
   it('serves the four F1-05 cognition.* entries with their fixed defaults and bounds', () => {
@@ -275,7 +328,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     });
     const changed = entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds');
     expect(changed).toMatchObject({ savedValue: 1, effectiveValue: 1, revision: 1 });
-    expect(catalog.history('cognition.interpretation.max_rounds')).toHaveLength(1);
+    expect(catalog.history('cognition.interpretation.max_rounds').revisions).toHaveLength(1);
 
     expect(() =>
       catalog.change({
@@ -289,7 +342,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }));
     // The failed attempts kept the old effective value and left rejected receipts.
     expect(entries.find((entry) => entry.key === 'cognition.interpretation.max_rounds')?.effectiveValue).toBe(1);
-    expect(catalog.history('cognition.interpretation.max_rounds')).toHaveLength(3);
+    expect(catalog.history('cognition.interpretation.max_rounds').revisions).toHaveLength(3);
 
     const reset = catalog.reset({ key: 'cognition.interpretation.max_rounds', expectedRevision: 1 });
     expect(reset.find((entry) => entry.key === 'cognition.interpretation.max_rounds')).toMatchObject({
@@ -429,6 +482,92 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     });
   });
 
+  it('rejects a target change that would invalidate an already-saved overlap', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 8192 };
+    catalog.change({
+      changes: [{ key: 'distillation.overlap_tokens', value: 256, expectedRevision: 0 }],
+    });
+
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.target_input_tokens', value: 512, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID', key: 'distillation.target_input_tokens' }));
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.target_input_tokens')).toMatchObject({
+      savedValue: null,
+      revision: 0,
+    });
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.overlap_tokens')).toMatchObject({
+      savedValue: 256,
+      revision: 1,
+    });
+  });
+
+  it('rejects a reserve change that would invalidate an already-saved target', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 8192 };
+    catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 5120, expectedRevision: 0 }],
+    });
+
+    expect(() =>
+      catalog.change({
+        changes: [{ key: 'distillation.system_reserve_tokens', value: 4096, expectedRevision: 0 }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID', key: 'distillation.system_reserve_tokens' }));
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.target_input_tokens')).toMatchObject({
+      savedValue: 5120,
+      revision: 1,
+    });
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.system_reserve_tokens')).toMatchObject({
+      savedValue: null,
+      revision: 0,
+    });
+  });
+
+  it('accepts reverse-order and boundary-valid distillation changes', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 8192 };
+    catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 512, expectedRevision: 0 }],
+    });
+    catalog.change({
+      changes: [{ key: 'distillation.overlap_tokens', value: 128, expectedRevision: 0 }],
+    });
+
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.target_input_tokens')).toMatchObject({ savedValue: 512 });
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.overlap_tokens')).toMatchObject({ savedValue: 128 });
+  });
+
+  it('accepts reserve-first changes at the resulting target capability boundary', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 8192 };
+    catalog.change({
+      changes: [{ key: 'distillation.system_reserve_tokens', value: 4096, expectedRevision: 0 }],
+    });
+    catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 2048, expectedRevision: 0 }],
+    });
+
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.system_reserve_tokens')).toMatchObject({ savedValue: 4096 });
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.target_input_tokens')).toMatchObject({ savedValue: 2048 });
+  });
+
+  it('rejects a reset whose AUTO value would invalidate another saved field', () => {
+    activeBudgets = { inputBudgetTokens: 8192, outputBudgetTokens: 8192 };
+    catalog.change({
+      changes: [{ key: 'distillation.system_reserve_tokens', value: 256, expectedRevision: 0 }],
+    });
+    catalog.change({
+      changes: [{ key: 'distillation.target_input_tokens', value: 5888, expectedRevision: 0 }],
+    });
+
+    expect(() => catalog.reset({ key: 'distillation.system_reserve_tokens', expectedRevision: 1 })).toThrowError(
+      expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID', key: 'distillation.system_reserve_tokens' }),
+    );
+    expect(catalog.describe().find((entry) => entry.key === 'distillation.system_reserve_tokens')).toMatchObject({
+      savedValue: 256,
+      revision: 1,
+    });
+  });
+
   it('registers and consumes all four Context keys with their fixed bounds and apply modes', () => {
     const byKey = new Map(catalog.describe().map((entry) => [entry.key, entry]));
     expect(byKey.get('context.hard_timeout_ms')).toMatchObject({
@@ -472,5 +611,57 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
     expect(catalog.effectiveContextOutputBudgetChars()).toBe(256);
     expect(catalog.effectiveContextMaxItems()).toBe(1);
     expect(catalog.effectiveContextPackReceiptRetentionDays()).toBe(1);
+  });
+
+  it('persists reset epochs for every Context key across database reopen', () => {
+    const cases = [
+      { key: 'context.hard_timeout_ms', override: 250, defaultValue: 1500 },
+      { key: 'context.output_budget_chars', override: 256, defaultValue: 2200 },
+      { key: 'context.max_items', override: 1, defaultValue: 20 },
+      { key: 'context.pack_receipt_retention_days', override: 1, defaultValue: 30 },
+    ] as const;
+
+    for (const item of cases) {
+      const resetNeverSet = catalog.reset({ key: item.key, expectedRevision: 0 });
+      expect(resetNeverSet.find((entry) => entry.key === item.key)).toMatchObject({
+        savedValue: null,
+        effectiveValue: item.defaultValue,
+        revision: 1,
+      });
+      catalog.change({ changes: [{ key: item.key, value: item.override, expectedRevision: 1 }] });
+      const resetOverride = catalog.reset({ key: item.key, expectedRevision: 2 });
+      expect(resetOverride.find((entry) => entry.key === item.key)).toMatchObject({
+        savedValue: null,
+        effectiveValue: item.defaultValue,
+        revision: 3,
+      });
+    }
+
+    db.close();
+    db = openDatabase(join(dir, 'test.db'), 5000);
+    const configurationStore = new SqliteConfigurationRepository(db);
+    const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
+    sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle, configurationStore);
+    catalog = new ConfigurationCatalog(
+      sourceEvidence,
+      new CognitionConfiguration(configurationStore),
+      new DistillationConfiguration({ configurationStore, activeModelBudgets: () => activeBudgets }),
+      new ContextConfiguration(configurationStore),
+    );
+
+    for (const item of cases) {
+      expect(catalog.describe().find((entry) => entry.key === item.key)).toMatchObject({
+        savedValue: null,
+        effectiveValue: item.defaultValue,
+        revision: 3,
+      });
+      expect(catalog.history(item.key).revisions.slice(0, 3)).toMatchObject([
+        { value: null, expectedRevision: 2, appliedRevision: 3, result: 'applied' },
+        { value: item.override, expectedRevision: 1, appliedRevision: 2, result: 'applied' },
+        { value: null, expectedRevision: 0, appliedRevision: 1, result: 'applied' },
+      ]);
+      expect(() => catalog.reset({ key: item.key, expectedRevision: 2 })).toThrowError(expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }));
+      expect(catalog.describe().find((entry) => entry.key === item.key)).toMatchObject({ revision: 3 });
+    }
   });
 });

@@ -44,8 +44,26 @@ function acquirePublicationLock(destination) {
   }
 }
 
-/** Preserves the last complete generated directory until replacement is published. */
-export function replaceGeneratedDirectory(staging, destination, backup) {
+export class GeneratedDirectoryPublicationRecoveryRequiredError extends AggregateError {
+  constructor({ publishError, restoreError, destination, backup }) {
+    super([publishError, restoreError], 'GENERATED_DIRECTORY_PUBLICATION_RECOVERY_REQUIRED', { cause: publishError });
+    this.name = 'GeneratedDirectoryPublicationRecoveryRequiredError';
+    this.code = 'GENERATED_DIRECTORY_PUBLICATION_RECOVERY_REQUIRED';
+    this.recovery = Object.freeze({
+      owner: 'GENERATED_DIRECTORY_PUBLICATION_RECOVERY',
+      destination,
+      backup,
+    });
+  }
+}
+
+/**
+ * Preserves the last complete generated directory until replacement is published.
+ * A recovery-required error transfers backup ownership to error.recovery; callers
+ * must not remove that path.
+ */
+export function replaceGeneratedDirectory(staging, destination, backup, operations = {}) {
+  const rename = operations.rename ?? renameSync;
   if (metadata(staging)?.isDirectory() !== true || metadata(backup) !== null) {
     throw new Error('GENERATED_DIRECTORY_PUBLICATION_PRECONDITION_FAILED');
   }
@@ -54,13 +72,24 @@ export function replaceGeneratedDirectory(staging, destination, backup) {
     const previous = metadata(destination);
     if (previous !== null) {
       if (!previous.isDirectory() || previous.isSymbolicLink()) throw new Error('GENERATED_DIRECTORY_DESTINATION_INVALID');
-      renameSync(destination, backup);
+      rename(destination, backup);
     }
     try {
-      renameSync(staging, destination);
-    } catch (error) {
-      if (previous !== null && metadata(destination) === null) renameSync(backup, destination);
-      throw error;
+      rename(staging, destination);
+    } catch (publishError) {
+      if (previous !== null && metadata(destination) === null) {
+        try {
+          rename(backup, destination);
+        } catch (restoreError) {
+          throw new GeneratedDirectoryPublicationRecoveryRequiredError({
+            publishError,
+            restoreError,
+            destination,
+            backup,
+          });
+        }
+      }
+      throw publishError;
     }
     if (previous !== null) rmSync(backup, { recursive: true });
   } finally {

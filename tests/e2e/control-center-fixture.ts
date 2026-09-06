@@ -1,24 +1,25 @@
-import { chromium, expect, test as base, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import AxeBuilder from '@axe-core/playwright';
+import { test as base, chromium, expect, type Page } from '@playwright/test';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
-import { expectInspectorGeometry, expectFixedGardenHeroLines, expectLayoutIntegrity, expectResponsiveColumns } from './layout-audit';
 import { routeFetchViaPage } from './browser-fetch';
+import { credentialSocketPathFor } from './credential-socket-path';
+import { expectFixedGardenHeroLines, expectInspectorGeometry, expectLayoutIntegrity, expectResponsiveColumns } from './layout-audit';
 import {
   freePort,
-  runE2ECleanup,
+  type ProcessMessage,
+  runE2EWithCleanup,
+  shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
-  type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
-import { credentialSocketPathFor } from './credential-socket-path';
 
 export let dataDir: string;
 export let canonicalUrl: string;
@@ -70,11 +71,7 @@ export async function stopCoreInstance(): Promise<void> {
     return;
   }
   coreProcess = null;
-  const stopped = waitForProcessMessage(child, 'core-stopped');
-  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
-  child.send?.({ type: 'stop' });
-  await stopped;
-  await exited;
+  await shutdownCoreProcess(child);
 }
 
 export async function openControlCenter(
@@ -241,38 +238,38 @@ export const test = base.extend<{ controlCenterLifecycle: void }>({
       processOwner = new TestProcessResourceOwner();
       installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
       credentialSocketPath = credentialSocketPathFor(installationRoot);
-      try {
+      await runE2EWithCleanup('Control Center fixture', async () => {
         credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
           stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
         });
         await waitForProcessMessage(credentialBroker, 'credential-broker-ready');
         await startCoreInstance(await freePort());
         await use();
-      } finally {
-        const broker = credentialBroker;
-        credentialBroker = null;
-        await runE2ECleanup('Control Center fixture', [
-          stopCoreInstance,
-          () => shutdownCredentialBroker(broker),
-          () => processOwner.close(),
-          () => rmSync(installationRoot, { recursive: true, force: true }),
-        ]);
-      }
+      }, [
+        stopCoreInstance,
+        () => {
+          const broker = credentialBroker;
+          credentialBroker = null;
+          return shutdownCredentialBroker(broker);
+        },
+        () => processOwner.close(),
+        () => rmSync(installationRoot, { recursive: true, force: true }),
+      ]);
     },
     { auto: true },
   ],
 });
 
+export type { Browser, Page } from '@playwright/test';
 export {
   appendGapMarker,
   chromium,
   createHttpServer,
   expect,
-  freePort,
   expectFixedGardenHeroLines,
   expectInspectorGeometry,
   expectLayoutIntegrity,
   expectResponsiveColumns,
+  freePort,
   routeFetchViaPage,
 };
-export type { Browser, Page } from '@playwright/test';

@@ -1,23 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
-import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
-import { previewDirectoryTree } from './source-directory-scan-fs.js';
-import { runDirectoryReconcile } from './source-directory-scan-reconcile.js';
-import { directoryParserFingerprint, SOURCE_IMPORT_FORMATS } from './source-import-formats.js';
 import {
+  DIRECTORY_BINDING_PAGE_SIZE,
+  type DirectoryBindingCursor,
   DirectoryBindingInvalid,
-  DirectoryBindingSuspended,
-  DirectoryBindingUnknown,
-  DirectorySyncNotAuthorized,
+  type DirectoryBindingPage,
   type DirectoryBindingPreview,
   type DirectoryBindingRecord,
+  DirectoryBindingSuspended,
+  DirectoryBindingUnknown,
+  type DirectoryEntryCursor,
+  type DirectoryEntryPage,
   type DirectoryEntryRecord,
   type DirectoryFileCommitPort,
   type DirectoryScanOperationRecord,
+  DirectorySyncNotAuthorized,
   type DirectorySyncPorts,
 } from './source-directory-contract.js';
+import { previewDirectoryTree } from './source-directory-scan-fs.js';
+import { runDirectoryReconcile } from './source-directory-scan-reconcile.js';
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from './source-evidence-values.js';
+import { directoryParserFingerprint, SOURCE_IMPORT_FORMATS } from './source-import-formats.js';
 
 /** One scan must finish inside this bounded window from its request time. */
 const DIRECTORY_SCAN_DEADLINE_MS = 5 * 60 * 1000;
@@ -171,16 +176,57 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
     return this.repository.findDirectoryBinding(bindingId);
   }
 
-  listDirectoryBindings(userId: string): readonly DirectoryBindingRecord[] {
-    return this.repository.listDirectoryBindings(userId);
+  directoryBindingsPage(input: { userId: string; after: DirectoryBindingCursor | null }): DirectoryBindingPage {
+    const rows = this.repository.listDirectoryBindingsPage({
+      userId: input.userId,
+      after: input.after,
+      limit: DIRECTORY_BINDING_PAGE_SIZE + 1,
+    });
+    const bindings = rows.slice(0, DIRECTORY_BINDING_PAGE_SIZE);
+    const last = bindings.at(-1);
+    if (rows.length <= DIRECTORY_BINDING_PAGE_SIZE || last === undefined) return { bindings, nextCursor: null };
+    return {
+      bindings,
+      nextCursor: {
+        stateRank: last.state === 'ACTIVE' ? 0 : last.state === 'SUSPENDED' ? 1 : 2,
+        createdAtMs: last.createdAtMs,
+        bindingId: last.bindingId,
+      },
+    };
   }
 
   directoryEntries(bindingId: string): readonly DirectoryEntryRecord[] {
     return this.repository.listDirectoryEntries(bindingId);
   }
 
-  directoryEntriesPage(input: { bindingId: string; afterRelativePath: string | null; limit: number }): readonly DirectoryEntryRecord[] {
-    return this.repository.listDirectoryEntriesPage(input);
+  directoryEntriesPage(input: { bindingId: string; scanGeneration: number; after: DirectoryEntryCursor | null; limit: number }): DirectoryEntryPage {
+    let cursorState: DirectoryEntryPage['cursorState'] = 'CURRENT';
+    let afterRelativePath: string | null = null;
+    if (input.after !== null) {
+      afterRelativePath =
+        input.after.scanGeneration === input.scanGeneration
+          ? this.repository.findDirectoryEntryRelativePath({ bindingId: input.bindingId, rowId: input.after.rowId })
+          : null;
+      if (afterRelativePath === null) cursorState = 'STALE_RESTARTED';
+    }
+    const rows = this.repository.listDirectoryEntriesPage({
+      bindingId: input.bindingId,
+      afterRelativePath,
+      limit: input.limit + 1,
+    });
+    const entries = rows.slice(0, input.limit);
+    const last = entries.at(-1);
+    return {
+      cursorState,
+      entries,
+      nextCursor:
+        rows.length > input.limit && last !== undefined
+          ? {
+              scanGeneration: input.scanGeneration,
+              rowId: last.rowId,
+            }
+          : null,
+    };
   }
 
   /** Entries whose Source is still ACTIVE: the retire/authorization denominator. */

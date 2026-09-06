@@ -1,5 +1,42 @@
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { ConfigurationKeyUnknown } from '../../application/configuration-catalog.js';
+import {
+  CONFIGURATION_HISTORY_PAGE_DEFAULT,
+  CONFIGURATION_HISTORY_PAGE_MAX,
+  ConfigurationHistoryCursorInvalid,
+  ConfigurationRevisionConflict,
+  ConfigurationValueInvalid,
+} from '../../application/configuration-store.js';
+import {
+  ModelContextCapabilityInsufficient,
+  ModelCredentialMissing,
+  ModelCredentialUnknown,
+  ModelProfileGenerationConflict,
+  type ModelProfileService,
+  ModelProfileStateInvalid,
+  ModelProfileVerificationStale,
+} from '../../application/model-profiles.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
+import { VectorGenerationStale, VectorGenerationUnavailable, VectorRebuildInProgress } from '../../modules/context/cognition-vector-generation.js';
+import {
+  AgentRegistrationUnknown,
+  ModelProfileEndpointInvalid,
+  ModelProfileUnknown,
+  type UserControlState,
+  UserControlStateCorrupt,
+  UserControlTransitionInvalid,
+} from '../../modules/user-control/user-control.js';
+import {
+  AgentPreferenceCommandSchema,
+  AgentRebindCommandSchema,
+  type ModelRole,
+  UserControlCommandResponseSchema,
+  UserControlEmptyCommandSchema,
+  UserControlLocaleCommandSchema,
+} from '../../modules/user-control/user-control-contract.js';
+import { recordActivityAfterCommit, recordActivityWithAttention } from '../../support/activity-log-support.js';
+import { AgentsCommandResponseSchema } from './contracts/system.js';
 import {
   ConfigurationCatalogResponseSchema,
   ConfigurationChangesCommandSchema,
@@ -9,43 +46,12 @@ import {
   ModelProfileActivateCommandSchema,
   ModelProfilePutCommandSchema,
   ModelProfileResponseSchema,
-  ModelProfilesOverviewResponseSchema,
   ModelProfileSmokeCommandSchema,
+  ModelProfilesOverviewResponseSchema,
   RerankerModelProfilePutCommandSchema,
   VectorIndexStatusResponseSchema,
 } from './contracts/user-control.js';
-import { AgentsCommandResponseSchema } from './contracts/system.js';
 import type { SendError, VerticalRouteContext } from './route-context.js';
-import { ConfigurationKeyUnknown } from '../../application/configuration-catalog.js';
-import {
-  ModelCredentialMissing,
-  ModelCredentialUnknown,
-  ModelContextCapabilityInsufficient,
-  ModelProfileGenerationConflict,
-  ModelProfileStateInvalid,
-  ModelProfileVerificationStale,
-  type ModelProfileService,
-} from '../../application/model-profiles.js';
-import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
-import { ConfigurationRevisionConflict, ConfigurationValueInvalid } from '../../application/configuration-store.js';
-import {
-  AgentRegistrationUnknown,
-  ModelProfileEndpointInvalid,
-  ModelProfileUnknown,
-  UserControlStateCorrupt,
-  UserControlTransitionInvalid,
-  type UserControlState,
-} from '../../modules/user-control/user-control.js';
-import {
-  AgentPreferenceCommandSchema,
-  AgentRebindCommandSchema,
-  UserControlCommandResponseSchema,
-  UserControlEmptyCommandSchema,
-  UserControlLocaleCommandSchema,
-  type ModelRole,
-} from '../../modules/user-control/user-control-contract.js';
-import { VectorGenerationStale, VectorGenerationUnavailable, VectorRebuildInProgress } from '../../modules/context/cognition-vector-generation.js';
-import { recordActivityAfterCommit, recordActivityWithAttention } from '../../support/activity-log-support.js';
 
 function userControlResponse(reply: FastifyReply, operation: () => UserControlState, sendError: SendError) {
   try {
@@ -196,16 +202,24 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
   app.get('/api/v1/configuration/history', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const parsed = z
-      .object({ key: z.string().min(1) })
+      .object({
+        key: z.string().min(1),
+        cursor: z.string().min(1).max(4_096).optional(),
+        limit: z.coerce.number().int().min(1).max(CONFIGURATION_HISTORY_PAGE_MAX).default(CONFIGURATION_HISTORY_PAGE_DEFAULT),
+      })
       .strict()
       .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'CONFIGURATION_KEY_UNKNOWN');
     try {
-      return ConfigurationHistoryResponseSchema.parse({
-        revisions: options.configurationCatalog.history(parsed.data.key),
-      });
+      return ConfigurationHistoryResponseSchema.parse(
+        options.configurationCatalog.history(parsed.data.key, {
+          cursor: parsed.data.cursor ?? null,
+          limit: parsed.data.limit,
+        }),
+      );
     } catch (error) {
       if (error instanceof ConfigurationKeyUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof ConfigurationHistoryCursorInvalid) return sendError(reply, 400, error.code);
       throw error;
     }
   });

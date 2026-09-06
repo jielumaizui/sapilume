@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { diagnosticResultSchema, type DiagnosticCheck, type DiagnosticCheckResult } from './diagnostic-check.js';
+import { type DiagnosticCheck, type DiagnosticCheckResult, diagnosticResultSchema } from './diagnostic-check.js';
+import { type OfflineReportFacts, OfflineReportFactsSchema, type OnlineSummaryFacts, OnlineSummaryFactsSchema } from './diagnostic-facts.js';
 import { DiagnosticRegistry } from './diagnostic-registry.js';
-import { OfflineReportFactsSchema, OnlineSummaryFactsSchema, type OfflineReportFacts, type OnlineSummaryFacts } from './diagnostic-facts.js';
 import {
   DiagnosticForeignKeyFactsSchema,
   DiagnosticOwnerFactsSchema,
@@ -31,7 +31,7 @@ export interface DiagnosticCatalogContext {
   readonly online?: {
     readSummary(): OnlineSummaryFacts;
     readLifecycle(): z.infer<typeof lifecycleFactsSchema>;
-    runSqlite(checkId: DiagnosticSqliteCheckId, budget: DiagnosticCheck<unknown>['budget']): Promise<DiagnosticCheckResult>;
+    runSqlite(checkId: DiagnosticSqliteCheckId, budget: DiagnosticCheck<unknown>['budget'], signal: AbortSignal): Promise<DiagnosticCheckResult>;
   };
 }
 
@@ -55,7 +55,7 @@ function sqliteCheck(checkId: DiagnosticSqliteCheckId): DiagnosticCheck<Diagnost
     executionKind: 'SQLITE_CHILD',
     budget,
     resultSchema: diagnosticResultSchema(sqliteFactsSchemas[checkId]) as DiagnosticCheck<DiagnosticCatalogContext>['resultSchema'],
-    run: (context) => online(context).runSqlite(checkId, budget),
+    run: (context, signal) => online(context).runSqlite(checkId, budget, signal),
   };
 }
 

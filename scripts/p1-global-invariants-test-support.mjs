@@ -1,4 +1,5 @@
-import { analyzeRepository, INVARIANT_COMMAND, validateAnalysis, validateGovernance } from './p1-global-invariants-lib.mjs';
+import { INVARIANT_COMMAND } from './p1-global-invariants-baseline.mjs';
+import { analyzeRepository, validateAnalysis, validateGovernance } from './p1-global-invariants-lib.mjs';
 
 export function packageJson(name, exports = undefined) {
   return JSON.stringify({ name, type: 'module', exports });

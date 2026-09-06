@@ -3,22 +3,23 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AGENT_BINDING_CREDENTIAL_SERVICE,
-  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  agentConnectorCapabilityFingerprint,
-  type AgentConnectorPreflightResponse,
-} from '@sapilume/contracts/agent-connector-contract';
-import type { CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
-import { CodexPayloadInvalid, deferCodexHookContent, parseCodexHookMetadata, type CodexHookMetadata, type DeferredCodexContentHook } from './codex-codec.js';
-import {
   AgentConnectorCoreClient,
   CoreClientError,
-  defaultCredentialReader,
-  defaultConnectorDataDir,
-  withDesktopCoreAvailability,
   type CredentialReader,
+  defaultConnectorDataDir,
+  defaultCredentialReader,
+  withDesktopCoreAvailability,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  type AgentConnectorPreflightResponse,
+  agentConnectorAcceptanceIsSuccessful,
+  agentConnectorCapabilityFingerprint,
+} from '@sapilume/contracts/agent-connector-contract';
+import type { CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
+import { type CodexHookMetadata, CodexPayloadInvalid, type DeferredCodexContentHook, deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 import { CodexExtensionClient } from './codex-extension-client.js';
 import { readCodexHostProcessIdentity } from './codex-host-process.js';
 
@@ -371,7 +372,7 @@ export async function evaluateUserPrompt(
         );
         // A non-acceptance after an eligible preflight is a visible gap, not
         // a silent loss (marker stays content-free).
-        if (acceptance.outcome !== 'ACCEPTED' && acceptance.outcome !== 'NO_CHANGE_IDEMPOTENT') {
+        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
           recordGapMarker(environment, event.kind, acceptance.outcome);
         }
       }

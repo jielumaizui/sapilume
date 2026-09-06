@@ -1,11 +1,12 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { opendir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ConnectorPathRejected,
   assertNonSymlinkDirectory,
-  readUtf8RegularFileNoFollow,
+  ConnectorPathRejected,
   type RegularFileSnapshot,
+  readUtf8RegularFileNoFollow,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import type {
   ClaudeCodeHistorySession,
@@ -15,7 +16,8 @@ import type {
 } from './claude-code-conversation-history-reader.js';
 
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
-const MAX_DISCOVERY_FILES = 20_000;
+const MAX_DISCOVERY_ENTRIES = 20_000;
+const MAX_PENDING_DIRECTORIES = 2_048;
 const MAX_DISCOVERY_BYTES = 256 * 1024 * 1024;
 
 interface FileIdentity extends RegularFileSnapshot {
@@ -136,30 +138,40 @@ function readSnapshot(
   return { nativeSessionId, source: 'TRANSCRIPT_JSONL', turns };
 }
 
-function transcriptFiles(root: string, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): string[] {
+async function transcriptFiles(root: string, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): Promise<readonly string[]> {
   assertNonSymlinkDirectory(root);
   const files: string[] = [];
   const directories = [root];
+  let visitedEntries = 0;
   while (directories.length > 0) {
     assertLive(input);
     const directory = directories.pop()!;
     assertNonSymlinkDirectory(directory);
-    let entries: import('node:fs').Dirent[];
+    let entries: Awaited<ReturnType<typeof opendir>>;
     try {
-      entries = readdirSync(directory, { withFileTypes: true });
+      entries = await opendir(directory);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw error;
     }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        directories.push(path);
-      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-        files.push(path);
-        if (files.length > MAX_DISCOVERY_FILES) throw new Error('CLAUDE_CODE_HISTORY_DISCOVERY_FILE_LIMIT');
+    try {
+      for (;;) {
+        assertLive(input);
+        const entry = await entries.read();
+        if (entry === null) break;
+        visitedEntries += 1;
+        if (visitedEntries > MAX_DISCOVERY_ENTRIES) throw new Error('CLAUDE_CODE_HISTORY_DISCOVERY_ENTRY_LIMIT');
+        if (entry.isSymbolicLink()) continue;
+        const path = join(directory, entry.name);
+        if (entry.isDirectory()) {
+          directories.push(path);
+          if (directories.length > MAX_PENDING_DIRECTORIES) throw new Error('CLAUDE_CODE_HISTORY_DISCOVERY_STACK_LIMIT');
+        } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+          files.push(path);
+        }
       }
+    } finally {
+      await entries.close();
     }
   }
   return files;
@@ -177,7 +189,7 @@ export class ClaudeCodeNativeHistorySource implements ClaudeCodeHistorySource {
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly ClaudeCodeHistorySession[]> {
     const discovered = new Map<string, FileIdentity>();
     let bytes = 0;
-    for (const path of transcriptFiles(this.transcriptRoot, input)) {
+    for (const path of await transcriptFiles(this.transcriptRoot, input)) {
       assertLive(input);
       const identity = fileIdentity(path);
       bytes += identity.size;

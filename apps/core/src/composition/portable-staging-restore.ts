@@ -36,7 +36,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 31, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 32, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   for (const table of [
@@ -87,13 +87,14 @@ function assertPortableRoundTrip(
       cryptoPolicy,
     });
     for (const [ordinal, codec] of codecs.entries()) {
-      const actual = codec.estimate(sources, origins);
-      const expected = archive.owners[ordinal]?.estimate;
+      const actual = codec.roundTripEstimate(sources, origins);
+      const expected = archive.roundTripEstimates[ordinal];
       if (
         expected === undefined ||
         actual.recordCount !== expected.recordCount ||
         actual.contentRefCount !== expected.contentRefCount ||
         actual.logicalBytes !== expected.logicalBytes ||
+        (codec.ownerId === 'data-lifecycle' && actual.recordsDigest !== expected.recordsDigest) ||
         actual.recordTypes.join('\0') !== expected.recordTypes.join('\0')
       ) {
         throw new Error('PORTABLE_STAGING_ROUND_TRIP_INVALID');
@@ -201,7 +202,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 31) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 32) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

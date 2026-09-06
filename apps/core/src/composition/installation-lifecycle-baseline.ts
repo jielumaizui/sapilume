@@ -8,24 +8,29 @@ import {
   removeUtf8RegularFileIfMissingOrExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { openDatabase } from './database-platform-policy.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { inspectBackupArchive, readBackupKey } from './backup-archive.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
+import { openDatabase } from './database-platform-policy.js';
 import { removeExternalAssets } from './external-asset-inventory.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import type { InstallationArtifactMaterializer } from './installation-artifact-materializer.js';
 import {
+  acquireBaselineLegacyLockPair,
+  completeBaselineAdoptionPayload,
   derivedUuid,
   digest,
+  finishResourceScope,
   invalid,
   legacyServiceDescriptor,
   pairDigest,
   recoverLegacyPreSwitchState,
+  releaseHeldResources,
+  runBaselineDatabaseScope,
   waitFor,
 } from './installation-lifecycle-baseline-support.js';
 import {
@@ -56,7 +61,6 @@ import {
   removeLifecycleStableLauncher,
   removeLifecycleStableRuntime,
 } from './lifecycle-owned-artifact-cleanup.js';
-import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
 /** External-only one-time legacy adopter; it is invoked solely by InstallationLifecycleCoordinator. */
@@ -135,14 +139,17 @@ export class InstallationLifecycleBaselineEngine {
       condition: async () => (await this.dependencies.launcher.loadedPid()) === null,
     });
 
-    const legacyCoreLock = acquireCoreInstanceLock(this.layout.dataDir);
-    const legacyInstallerLock = acquireInstallerOperationLock(this.layout.dataDir);
+    let legacyCoreLock: ReturnType<typeof acquireCoreInstanceLock> | null = null;
+    let legacyInstallerLock: ReturnType<typeof acquireInstallerOperationLock> | null = null;
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
     let failure: { readonly error: unknown } | null = null;
     let externalMutationStarted = false;
     let permissionSnapshot: LegacyInstallationSnapshot | null = null;
     let restoreLegacyDatabaseMode: (() => void) | null = null;
     try {
+      const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
+      legacyCoreLock = legacyLocks.core;
+      legacyInstallerLock = legacyLocks.installer;
       const classified = classifySettledLegacyInstallationRoot(this.layout.dataDir, existing !== null);
       if (classified === null) throw invalid('legacy root is empty');
       const { snapshot, restoreDatabaseMode } = classified;
@@ -157,21 +164,19 @@ export class InstallationLifecycleBaselineEngine {
       const identityBytes = readFileSync(identityEntry.path);
       const inventoryBytes = readFileSync(inventoryEntry.path);
       const legacyDatabase = openDatabase(snapshot.database.path, 5_000);
-      const hasBackups =
-        snapshot.entries.some(({ name }) => name === 'backups') && readdirSync(join(snapshot.root, 'backups')).some((name) => name.endsWith('.sapbk'));
-      let census: Awaited<ReturnType<typeof censusLegacyCredentials>>;
-      try {
+      const { census, hasBackups } = await runBaselineDatabaseScope(legacyDatabase, async () => {
+        const hasBackups =
+          snapshot.entries.some(({ name }) => name === 'backups') && readdirSync(join(snapshot.root, 'backups')).some((name) => name.endsWith('.sapbk'));
         new SqlitePortableArchiveOperationRepository(legacyDatabase).assertInstallationLifecycleHandoffReady();
-        census = await censusLegacyCredentials({
+        const census = await censusLegacyCredentials({
           dataDir: snapshot.root,
           identityPath: identityEntry.path,
           database: legacyDatabase,
           credentials: this.dependencies.credentials,
           hasBackupArchives: hasBackups,
         });
-      } finally {
-        legacyDatabase.close();
-      }
+        return { census, hasBackups };
+      });
 
       controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
       const operationId = existingOperation?.operationId ?? randomUUID();
@@ -498,21 +503,24 @@ export class InstallationLifecycleBaselineEngine {
       await this.dependencies.launcher.kickstart();
     } catch (error) {
       failure = { error };
-      throw error;
     } finally {
-      if (controlLock?.isHeld()) controlLock.release();
-      if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
-      if (legacyCoreLock.isHeld()) legacyCoreLock.release();
+      const cleanupFailures = releaseHeldResources([controlLock, legacyInstallerLock, legacyCoreLock]);
       if (failure !== null && !externalMutationStarted) {
-        await recoverLegacyPreSwitchState({
-          primaryFailure: failure.error,
-          permissionSnapshot,
-          restoreLegacyDatabaseMode,
-          launcher: this.dependencies.launcher,
-          oldDescriptor,
-          oldDefinition,
-        });
+        try {
+          await recoverLegacyPreSwitchState({
+            primaryFailure: failure.error,
+            permissionSnapshot,
+            restoreLegacyDatabaseMode,
+            launcher: this.dependencies.launcher,
+            oldDescriptor,
+            oldDefinition,
+          });
+        } catch (error) {
+          if (error instanceof AggregateError && error.errors[0] === failure.error) cleanupFailures.push(...error.errors.slice(1));
+          else cleanupFailures.push(error);
+        }
       }
+      finishResourceScope(failure, cleanupFailures, 'baseline adoption and resource cleanup both failed');
     }
   }
 
@@ -529,13 +537,15 @@ export class InstallationLifecycleBaselineEngine {
     let legacyCoreLock: ReturnType<typeof acquireCoreInstanceLock> | null = null;
     let legacyInstallerLock: ReturnType<typeof acquireInstallerOperationLock> | null = null;
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
+    let failure: { readonly error: unknown } | null = null;
     try {
       let current = initial;
       const operation = current.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'BASELINE_ADOPT') throw invalid('baseline retirement operation disappeared');
       if (operation.phasePayload.phase === 'LEGACY_RETIRING') {
-        legacyCoreLock = acquireCoreInstanceLock(this.layout.dataDir);
-        legacyInstallerLock = acquireInstallerOperationLock(this.layout.dataDir);
+        const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
+        legacyCoreLock = legacyLocks.core;
+        legacyInstallerLock = legacyLocks.installer;
         controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
         current = this.store.read()!;
         const facts = readBaselineRetirementFacts(this.layout, current);
@@ -563,10 +573,14 @@ export class InstallationLifecycleBaselineEngine {
       controlLock.release();
       controlLock = null;
       await this.dependencies.launcher.kickstart();
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (controlLock?.isHeld()) controlLock.release();
-      if (legacyInstallerLock?.isHeld()) legacyInstallerLock.release();
-      if (legacyCoreLock?.isHeld()) legacyCoreLock.release();
+      finishResourceScope(
+        failure,
+        releaseHeldResources([controlLock, legacyInstallerLock, legacyCoreLock]),
+        'baseline retirement and resource cleanup both failed',
+      );
     }
   }
 
@@ -586,11 +600,15 @@ export class InstallationLifecycleBaselineEngine {
         condition: async () => (await this.dependencies.launcher.loadedPid()) === null,
       });
     }
-    const legacyCoreLock = acquireCoreInstanceLock(this.layout.dataDir);
-    const legacyInstallerLock = acquireInstallerOperationLock(this.layout.dataDir);
+    let legacyCoreLock: ReturnType<typeof acquireCoreInstanceLock> | null = null;
+    let legacyInstallerLock: ReturnType<typeof acquireInstallerOperationLock> | null = null;
     let controlLock: ReturnType<typeof acquireInstallationLifecycleLock> | null = null;
     let restartLegacy = false;
+    let failure: { readonly error: unknown } | null = null;
     try {
+      const legacyLocks = acquireBaselineLegacyLockPair(this.layout.dataDir);
+      legacyCoreLock = legacyLocks.core;
+      legacyInstallerLock = legacyLocks.installer;
       controlLock = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
       let current = this.store.read();
       const operation = current?.coordinatorPayload.currentOperation;
@@ -707,10 +725,14 @@ export class InstallationLifecycleBaselineEngine {
       });
       this.store.removeExact(current.launcherControl.storeRevision, controlLock);
       restartLegacy = true;
+    } catch (error) {
+      failure = { error };
     } finally {
-      if (controlLock?.isHeld()) controlLock.release();
-      if (legacyInstallerLock.isHeld()) legacyInstallerLock.release();
-      if (legacyCoreLock.isHeld()) legacyCoreLock.release();
+      finishResourceScope(
+        failure,
+        releaseHeldResources([controlLock, legacyInstallerLock, legacyCoreLock]),
+        'baseline rollback and resource cleanup both failed',
+      );
     }
     if (restartLegacy) await this.dependencies.launcher.kickstart();
   }
@@ -725,38 +747,9 @@ export class InstallationLifecycleBaselineEngine {
       kind: 'BASELINE_ADOPT',
       operationsRoot: join(this.layout.controlRoot, 'operations'),
     });
-    this.store.compareAndSwap(current.launcherControl.storeRevision, controlLock, (value) => {
-      const finalStoreRevision = value.launcherControl.storeRevision + 1;
-      return {
-        ...value,
-        launcherControl: {
-          ...value.launcherControl,
-          storeRevision: finalStoreRevision,
-          applicationBarrier: {
-            mode: 'OPEN',
-            revision: value.launcherControl.applicationBarrier.revision + 1,
-            reason: 'BASELINE_ADOPTED',
-            sinceMs: Date.now(),
-          },
-          operationControl: null,
-          operationalHealth: 'HEALTHY',
-          launcherView: null,
-        },
-        coordinatorPayload: {
-          ...value.coordinatorPayload,
-          currentOperation: null,
-          terminalReceipts: appendLifecycleTerminalReceipt(value.coordinatorPayload.terminalReceipts, {
-            schema: 'LIFECYCLE_TERMINAL_RECEIPT_V1',
-            operationId: operation.operationId,
-            kind: 'BASELINE_ADOPT',
-            outcome: 'COMPLETED',
-            completedAtMs: Date.now(),
-            finalStoreRevision,
-            summaryCode: 'BASELINE_ADOPTED',
-          }),
-        },
-      };
-    });
+    this.store.compareAndSwap(current.launcherControl.storeRevision, controlLock, (value) =>
+      completeBaselineAdoptionPayload(value, operation.operationId, Date.now(), Date.now()),
+    );
   }
 
   private advance(

@@ -1,8 +1,8 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual, type KeyObject } from 'node:crypto';
-
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, type KeyObject, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { PORTABLE_ARCHIVE_MAX_BYTES } from '../modules/data-lifecycle/portable-archive-limits.js';
 import { isPortableArchivePassphrase } from '../modules/data-lifecycle/portable-archive-passphrase.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { settleAsyncIterators } from './async-iterator-settlement.js';
 
 export type PortableArchiveCryptoKey = Buffer | KeyObject;
 
@@ -563,96 +563,105 @@ export async function readPortableArchiveFrames(input: {
   readonly cryptoPolicy?: PortableArchiveCryptoPolicy | undefined;
 }): Promise<PortableArchiveReadReceipt> {
   throwIfAborted(input.signal);
-  const reader = new ArchiveByteReader(asByteChunks(input.chunks)[Symbol.asyncIterator]());
-  const magic = await reader.readExact(MAGIC.length);
-  if (!magic!.equals(MAGIC)) invalid();
-  const headerLengthBytes = await reader.readExact(4);
-  const headerLength = headerLengthBytes!.readUInt32BE(0);
-  if (headerLength === 0 || headerLength > PUBLIC_HEADER_MAX_BYTES) invalid();
-  const parsedHeader = headerFromBytes((await reader.readExact(headerLength))!);
-  const salt = exactBase64url(parsedHeader.header.salt, 32);
-  const archiveId = exactBase64url(parsedHeader.header.archiveId, 16);
-  const passphrase = passphraseBytes(input.passphrase);
-  let masterKey: Buffer;
+  const chunkIterator = asByteChunks(input.chunks)[Symbol.asyncIterator]();
+  const reader = new ArchiveByteReader(chunkIterator);
+  const primaryFailures: unknown[] = [];
   try {
-    masterKey = await deriveMasterKey(passphrase, salt);
-  } finally {
-    passphrase.fill(0);
-  }
-  const domainSequences = new Map<string, number>();
-  const order = new FrameOrder();
-  let frameCount = 0;
-  const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, parsedHeader.digest, input.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy);
-  try {
-    while (true) {
-      throwIfAborted(input.signal);
-      const header = await reader.readExact(40, true);
-      if (header === undefined) break;
-      if (frameCount >= FRAME_MAX_COUNT) invalid();
-      const kind = FRAME_KIND_BY_ID.get(header.readUInt8(0));
-      const flags = header.readUInt8(1);
-      const ownerOrdinal = header.readUInt16BE(2);
-      const globalSequence = header.readBigUInt64BE(4);
-      const domainSequence = header.readBigUInt64BE(12);
-      const plaintextLength = header.readUInt32BE(20);
-      const ciphertextLength = header.readUInt32BE(24);
-      const nonce = header.subarray(28, 40);
-      if (
-        kind === undefined ||
-        flags !== 0 ||
-        globalSequence !== BigInt(frameCount) ||
-        domainSequence > BigInt(Number.MAX_SAFE_INTEGER) ||
-        plaintextLength > FRAME_PLAINTEXT_MAX_BYTES ||
-        ciphertextLength !== plaintextLength
-      )
-        invalid();
-      const domain = frameDomain(kind, ownerOrdinal);
-      const expectedDomainSequence = domainSequences.get(domain) ?? 0;
-      if (domainSequence !== BigInt(expectedDomainSequence)) invalid();
-      domainSequences.set(domain, expectedDomainSequence + 1);
-      const expected = expectedNonce(keyMaterial.nonceKey(domain), archiveId, domain, expectedDomainSequence);
-      if (!timingSafeEqual(nonce, expected)) invalid();
-      const ciphertext = (await reader.readExact(ciphertextLength))!;
-      const tag = (await reader.readExact(16))!;
-      let plaintext: Buffer;
-      try {
-        const decipher = createDecipheriv('aes-256-gcm', keyMaterial.frameKey(kind, ownerOrdinal), nonce, {
-          authTagLength: 16,
-        });
-        decipher.setAAD(Buffer.concat([header, parsedHeader.digest]));
-        decipher.setAuthTag(tag);
-        plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-      } catch {
-        invalid();
-      }
-      try {
-        if (plaintext!.length !== plaintextLength) invalid();
-        const frame: PortableArchiveFrame = { kind, ownerOrdinal, plaintext: plaintext! };
-        try {
-          assertScj1Frame(kind, plaintext!);
-          order.accept(frame);
-          await input.onPhysicalFrame?.({ frame, globalSequence: frameCount, header, ciphertext, tag });
-          throwIfAborted(input.signal);
-          await input.onFrame(frame);
-        } finally {
-          plaintext!.fill(0);
-        }
-      } finally {
-        ciphertext.fill(0);
-        tag.fill(0);
-      }
-      frameCount += 1;
-      await yieldToApplication(input.signal);
+    const magic = await reader.readExact(MAGIC.length);
+    if (!magic!.equals(MAGIC)) invalid();
+    const headerLengthBytes = await reader.readExact(4);
+    const headerLength = headerLengthBytes!.readUInt32BE(0);
+    if (headerLength === 0 || headerLength > PUBLIC_HEADER_MAX_BYTES) invalid();
+    const parsedHeader = headerFromBytes((await reader.readExact(headerLength))!);
+    const salt = exactBase64url(parsedHeader.header.salt, 32);
+    const archiveId = exactBase64url(parsedHeader.header.archiveId, 16);
+    const passphrase = passphraseBytes(input.passphrase);
+    let masterKey: Buffer;
+    try {
+      masterKey = await deriveMasterKey(passphrase, salt);
+    } finally {
+      passphrase.fill(0);
     }
-    order.finish();
-    return {
-      publicHeader: parsedHeader.header,
-      publicHeaderDigest: parsedHeader.digest.toString('hex'),
-      frameCount,
-      bytesRead: reader.bytesRead,
-    };
+    const domainSequences = new Map<string, number>();
+    const order = new FrameOrder();
+    let frameCount = 0;
+    const keyMaterial = new ArchiveFrameKeyMaterial(masterKey, parsedHeader.digest, input.cryptoPolicy ?? baselinePortableArchiveCryptoPolicy);
+    try {
+      while (true) {
+        throwIfAborted(input.signal);
+        const header = await reader.readExact(40, true);
+        if (header === undefined) break;
+        if (frameCount >= FRAME_MAX_COUNT) invalid();
+        const kind = FRAME_KIND_BY_ID.get(header.readUInt8(0));
+        const flags = header.readUInt8(1);
+        const ownerOrdinal = header.readUInt16BE(2);
+        const globalSequence = header.readBigUInt64BE(4);
+        const domainSequence = header.readBigUInt64BE(12);
+        const plaintextLength = header.readUInt32BE(20);
+        const ciphertextLength = header.readUInt32BE(24);
+        const nonce = header.subarray(28, 40);
+        if (
+          kind === undefined ||
+          flags !== 0 ||
+          globalSequence !== BigInt(frameCount) ||
+          domainSequence > BigInt(Number.MAX_SAFE_INTEGER) ||
+          plaintextLength > FRAME_PLAINTEXT_MAX_BYTES ||
+          ciphertextLength !== plaintextLength
+        )
+          invalid();
+        const domain = frameDomain(kind, ownerOrdinal);
+        const expectedDomainSequence = domainSequences.get(domain) ?? 0;
+        if (domainSequence !== BigInt(expectedDomainSequence)) invalid();
+        domainSequences.set(domain, expectedDomainSequence + 1);
+        const expected = expectedNonce(keyMaterial.nonceKey(domain), archiveId, domain, expectedDomainSequence);
+        if (!timingSafeEqual(nonce, expected)) invalid();
+        const ciphertext = (await reader.readExact(ciphertextLength))!;
+        const tag = (await reader.readExact(16))!;
+        let plaintext: Buffer;
+        try {
+          const decipher = createDecipheriv('aes-256-gcm', keyMaterial.frameKey(kind, ownerOrdinal), nonce, {
+            authTagLength: 16,
+          });
+          decipher.setAAD(Buffer.concat([header, parsedHeader.digest]));
+          decipher.setAuthTag(tag);
+          plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+        } catch {
+          invalid();
+        }
+        try {
+          if (plaintext!.length !== plaintextLength) invalid();
+          const frame: PortableArchiveFrame = { kind, ownerOrdinal, plaintext: plaintext! };
+          try {
+            assertScj1Frame(kind, plaintext!);
+            order.accept(frame);
+            await input.onPhysicalFrame?.({ frame, globalSequence: frameCount, header, ciphertext, tag });
+            throwIfAborted(input.signal);
+            await input.onFrame(frame);
+          } finally {
+            plaintext!.fill(0);
+          }
+        } finally {
+          ciphertext.fill(0);
+          tag.fill(0);
+        }
+        frameCount += 1;
+        await yieldToApplication(input.signal);
+      }
+      order.finish();
+      return {
+        publicHeader: parsedHeader.header,
+        publicHeaderDigest: parsedHeader.digest.toString('hex'),
+        frameCount,
+        bytesRead: reader.bytesRead,
+      };
+    } finally {
+      keyMaterial.dispose();
+      masterKey.fill(0);
+    }
+  } catch (error) {
+    primaryFailures.push(error);
+    throw error;
   } finally {
-    keyMaterial.dispose();
-    masterKey.fill(0);
+    await settleAsyncIterators([chunkIterator], primaryFailures);
   }
 }

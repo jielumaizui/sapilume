@@ -8,6 +8,7 @@ const toPosixPath = (path: string): string => path.split(sep).join('/');
 
 const coreRoot = fileURLToPath(new URL('../', import.meta.url));
 const codexConnectorRoot = fileURLToPath(new URL('../../../codex-connector/src/', import.meta.url));
+const clineConnectorRoot = fileURLToPath(new URL('../../../cline-connector/src/', import.meta.url));
 const gatewayRoot = join(coreRoot, 'gateway', 'local-agent-gateway');
 const loopbackRoot = join(coreRoot, 'adapters', 'loopback-http');
 const agentAdapterRoots = ['codex', 'claude-code', 'opencode', 'hermes', 'cline', 'openclaw'].map((name) => join(coreRoot, 'adapters', name));
@@ -69,6 +70,147 @@ describe('shared local Agent gateway boundary', () => {
     expect(dependencies).not.toMatch(/@sapilume\/contracts\/connector-contract|codexInstallationId|CONNECTOR_CONTRACT_VERSION/u);
   });
 
+  it('routes every Connector event acceptance through the shared success contract', () => {
+    const owners = [
+      '../../../claude-code-connector/src/hook-main.ts',
+      '../../../cline-connector/src/plugin.ts',
+      '../../../codex-connector/src/hook-main.ts',
+      '../../../hermes-connector/src/bridge.ts',
+      '../../../openclaw-connector/src/plugin.ts',
+      '../../../opencode-connector/src/plugin.ts',
+    ].map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8'));
+
+    for (const owner of owners) {
+      const eventCalls = owner.match(/\bclient\.event\(/gu) ?? [];
+      const successChecks = owner.match(/if \(!agentConnectorAcceptanceIsSuccessful\(acceptance\.outcome\)\)/gu) ?? [];
+      expect(eventCalls.length).toBeGreaterThan(0);
+      expect(successChecks).toHaveLength(eventCalls.length);
+      expect(owner).not.toMatch(/acceptance\.outcome\s*!==\s*['"]ACCEPTED['"]/u);
+    }
+  });
+
+  it('routes every Codex profile leaf through the bounded stable-file owner', () => {
+    const support = readFileSync(join(coreRoot, 'adapters', 'codex', 'platform', 'codex-probe-support.ts'), 'utf8');
+    const pluginProbe = readFileSync(join(coreRoot, 'adapters', 'codex', 'codex-plugin-probe.ts'), 'utf8');
+
+    expect(support).toContain('readUtf8RegularFileNoFollow(path, maxBytes)');
+    expect(support).toContain("readCodexProfileLeaf(join(codexHome, 'installation_id'), CODEX_INSTALLATION_ID_MAX_BYTES)");
+    expect(pluginProbe.match(/readCodexProfileLeaf\(/gu)).toHaveLength(2);
+    expect(`${support}\n${pluginProbe}`).not.toContain('readFileSync(');
+  });
+
+  it('settles the Codex supplemental watch through the shared SessionEnd route', () => {
+    const routes = readFileSync(join(loopbackRoot, 'agent-connector-routes.ts'), 'utf8');
+    const server = readFileSync(join(loopbackRoot, 'server.ts'), 'utf8');
+    const watcher = readFileSync(join(coreRoot, 'adapters', 'codex', 'codex-session-end-watcher.ts'), 'utf8');
+
+    expect(routes).toContain('await options.retireSessionObservation(parsed.data);');
+    expect(routes.indexOf('connector.sessionEnded(parsed.data)')).toBeLessThan(routes.indexOf('await options.retireSessionObservation(parsed.data)'));
+    expect(routes).not.toMatch(/['"]codex['"]/u);
+    expect(server).toContain('request.agentType === options.codexAdapter.descriptor().agentType');
+    expect(server).toContain('? options.sessionEndWatcher.cancel(request)');
+    expect(watcher).toContain('if (watch?.settlement !== null && watch?.settlement !== undefined) await watch.settlement;');
+    expect(watcher.indexOf('this.watches.delete(key);')).toBeLessThan(watcher.indexOf('await watch.settlement;'));
+  });
+
+  it('binds exactly the four native-plugin runtimes to their latest observed installation identity', () => {
+    const sharedAdapter = readFileSync(join(coreRoot, 'adapters/agent-connector/native-plugin-agent-adapter.ts'), 'utf8');
+    const service = readFileSync(join(coreRoot, 'adapters/agent-connector/agent-connector-service.ts'), 'utf8');
+    const binding = readFileSync(join(coreRoot, 'adapters/agent-connector/agent-connector-binding.ts'), 'utf8');
+    const nativeAdapters = agentAdapterRoots
+      .flatMap((root) => productionFiles(root))
+      .filter((path) => readFileSync(path, 'utf8').includes('extends NativePluginAgentAdapter'))
+      .map((path) => toPosixPath(relative(coreRoot, path)))
+      .sort();
+    const runtimeOwners = ['cline', 'hermes', 'openclaw', 'opencode'].map((name) =>
+      readFileSync(fileURLToPath(new URL(`../../../${name}-connector/src/${name === 'hermes' ? 'bridge' : 'plugin'}.ts`, import.meta.url)), 'utf8'),
+    );
+
+    expect(nativeAdapters).toEqual([
+      'adapters/cline/cline-agent-adapter.ts',
+      'adapters/hermes/hermes-agent-adapter.ts',
+      'adapters/openclaw/openclaw-agent-adapter.ts',
+      'adapters/opencode/opencode-agent-adapter.ts',
+    ]);
+    expect(sharedAdapter).toContain('expectedInstallationId: () => this.requireObservation().installationId');
+    expect(service).toContain('expectedInstallationId: dependencies.expectedInstallationId');
+    expect(binding.match(/matchesExpectedInstallation\(/gu)).toHaveLength(5);
+    for (const owner of runtimeOwners) {
+      expect(owner.match(/client\.bootstrap\(/gu)).toHaveLength(owner.match(/requireConnectorInstallationIdentity\(handshake\)/gu)?.length ?? 0);
+    }
+  });
+
+  it('keeps every Cline profile path behind the shared CLINE_HOME resolver', () => {
+    const ownerPath = fileURLToPath(new URL('../../../../packages/agent-connector-bridge/src/cline-profile-paths.ts', import.meta.url));
+    const owner = readFileSync(ownerPath, 'utf8');
+    const consumers = [
+      ...productionFiles(join(coreRoot, 'adapters', 'cline')),
+      join(coreRoot, 'composition', 'agent-adapter-stack.ts'),
+      join(coreRoot, 'composition', 'install-layout.ts'),
+      join(coreRoot, 'composition', 'production-lifecycle-external-effects.ts'),
+      ...productionFiles(clineConnectorRoot),
+    ];
+    const duplicateOwners = consumers
+      .filter((path) => /env\[['"]CLINE_HOME['"]\]|['"]\.cline['"]/u.test(readFileSync(path, 'utf8')))
+      .map((path) => toPosixPath(relative(coreRoot, path)))
+      .sort();
+    const directConsumers = [
+      join(coreRoot, 'adapters', 'cline', 'cline-native-history-source.ts'),
+      join(coreRoot, 'adapters', 'cline', 'cline-plugin-probe.ts'),
+      join(coreRoot, 'adapters', 'cline', 'platform', 'cline-probe.ts'),
+      join(coreRoot, 'composition', 'agent-adapter-stack.ts'),
+      join(coreRoot, 'composition', 'install-layout.ts'),
+      join(clineConnectorRoot, 'plugin.ts'),
+    ];
+
+    expect(owner).toContain("env['CLINE_HOME'] ?? join(env['HOME'] ?? homedir(), '.cline')");
+    expect(duplicateOwners).toEqual([]);
+    expect(existsSync(join(coreRoot, 'adapters', 'cline', 'cline-paths.ts'))).toBe(false);
+    for (const path of directConsumers) {
+      expect(readFileSync(path, 'utf8')).toContain('@sapilume/agent-connector-bridge/cline-profile-paths');
+    }
+  });
+
+  it('preflights installer identity before publishing and keeps operation-scoped rollback in each affected owner', () => {
+    const installers = [
+      'adapters/opencode/opencode-plugin-installer.ts',
+      'adapters/hermes/hermes-plugin-installer.ts',
+      'adapters/openclaw/openclaw-plugin-installer.ts',
+      'adapters/openclaw/windows-openclaw-plugin-installer.ts',
+    ].map((path) => readFileSync(join(coreRoot, path), 'utf8'));
+
+    for (const installer of installers) {
+      const operation = installer.slice(installer.indexOf('async installOrRepair'));
+      expect(operation.indexOf('const identityPresent = this.queryInstallationIdentity();')).toBeLessThan(operation.indexOf('this.apply'));
+      expect(operation).toContain('removeCreatedIdentity');
+      expect(operation).toContain('rollbackFailures');
+      expect(operation).toContain('installation failed and created objects could not be rolled back');
+    }
+  });
+
+  it('keeps OpenCode host APIs behind one abortable settlement owner', () => {
+    const owner = readFileSync(fileURLToPath(new URL('../../../opencode-connector/src/plugin.ts', import.meta.url)), 'utf8');
+
+    expect(owner).toContain('const OPENCODE_HOST_CALL_TIMEOUT_MS = 5_000;');
+    expect(owner).toContain('async function boundedOpenCodeHostCall<T>');
+    expect(owner.match(/\bboundedOpenCodeHostCall\(/gu)).toHaveLength(2);
+    expect(owner).toContain('controller.abort(timeoutError);');
+    expect(owner).toContain("'OPENCODE_ASSISTANT_MESSAGE_TIMEOUT'");
+    expect(owner).toContain("'OPENCODE_TUI_NOTICE_TIMEOUT'");
+    expect(owner).not.toMatch(/await\s+input\.client\.(?:session\.message|tui\.showToast)\(/u);
+  });
+
+  it('never discards Hermes gap-writer receipts', () => {
+    const owner = readFileSync(fileURLToPath(new URL('../../../hermes-connector/src/bridge.ts', import.meta.url)), 'utf8');
+
+    expect(owner).toContain('function recordGap(');
+    expect(owner).toContain('): boolean {');
+    expect(owner.match(/\brequireGapReceipt\(/gu)).toHaveLength(3);
+    expect(owner).toContain('error_code: HERMES_GAP_MARKER_PERSIST_FAILED');
+    expect(owner).toContain('const gapRecorded = recordGap(');
+    expect(owner).not.toMatch(/^\s*appendAgentConnectorGapMarker\([^)]/mu);
+  });
+
   it('has no shared Core branch that selects behavior from a first-round Agent literal', () => {
     const violations = productionFiles(coreRoot).flatMap((path) => {
       if (agentAdapterRoots.some((root) => path.startsWith(root)) || path.endsWith(join('user-control', 'agent-catalog.ts'))) {
@@ -125,7 +267,8 @@ describe('shared local Agent gateway boundary', () => {
     expect(processTree).toContain('const WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS = 5_000;');
     expect(processTree).toContain("taskkill?.kill('SIGKILL')");
     expect(processTree).toContain("new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED'");
-    expect(processTree).toContain('finish(unreaped, unreaped.message, false);');
+    expect(processTree).toContain('finish(unreaped, unreaped.message);');
+    expect(processTree).not.toContain('processIsGone');
     expect(runner).toContain('await terminateWindowsProcessTree(child.pid, true);');
     expect(runner).toContain('await waitForChildClose(closed, WINDOWS_CHILD_CLOSE_MAX_MS)');
     expect(runner).toContain("child.kill('SIGKILL')");
@@ -214,7 +357,9 @@ describe('shared local Agent gateway boundary', () => {
     expect(posix).not.toContain('waitForProcessGroupSettlement');
     expect(windows).toContain('const WINDOWS_CHILD_FORCE_EXIT_MAX_MS = 5_000;');
     expect(windows).toContain("readonly sessionSettlement = 'bounded-windows';");
-    expect(windows).toContain('await terminateWindowsProcessTree(child.pid, true);');
+    expect(windows).toContain('treeTermination = terminateWindowsProcessTree(child.pid, true);');
+    expect(windows).toContain('await treeTermination;');
+    expect(windows.indexOf('treeTermination = terminateWindowsProcessTree')).toBeLessThan(windows.indexOf('child.stdin.end()'));
     expect(windows).toContain('await waitAtMost(closed, WINDOWS_CHILD_FORCE_EXIT_MAX_MS)');
     expect(threadClient.match(/function executeJsonRpcRequests</gu)).toHaveLength(1);
     expect(threadClient.match(/function createJsonRpcOutputReader\(/gu)).toHaveLength(1);

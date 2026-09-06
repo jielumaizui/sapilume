@@ -1,9 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { lstat, open, stat } from 'node:fs/promises';
-import { z } from 'zod';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { SecureCredentialAlreadyExists, type SecureCredentialStore } from '../platform/platform-adapter.js';
+import { z } from 'zod';
 import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from '../adapters/sqlite/migrations.js';
+import { SecureCredentialAlreadyExists, type SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJson as canonicalJsonShared } from '../support/canonical-json.js';
 
 export const BACKUP_KEY_SERVICE = 'com.sapilume.backup';
@@ -30,6 +30,33 @@ const ARCHIVE_IO_SEGMENT_BYTES = 16 * 1024;
 
 interface ClosableOutputHandle {
   close(): Promise<void>;
+}
+
+type BackupArchiveFileHandle = Awaited<ReturnType<typeof open>>;
+type BackupArchiveHandleOwner = 'source' | 'destination';
+
+export interface BackupArchiveWriterDependencies {
+  readonly closeHandle: (handle: BackupArchiveFileHandle, owner: BackupArchiveHandleOwner) => Promise<void>;
+}
+
+const backupArchiveWriterDependencies: BackupArchiveWriterDependencies = {
+  closeHandle: (handle) => handle.close(),
+};
+const NO_BACKUP_ARCHIVE_PRIMARY = Symbol('NO_BACKUP_ARCHIVE_PRIMARY');
+
+export class BackupArchiveHandleClosureFailed extends AggregateError {
+  readonly code = 'BACKUP_ARCHIVE_HANDLE_CLOSURE_FAILED';
+  readonly closeFailures: readonly Readonly<{ owner: BackupArchiveHandleOwner; error: unknown }>[];
+
+  constructor(primary: unknown | typeof NO_BACKUP_ARCHIVE_PRIMARY, closeFailures: readonly Readonly<{ owner: BackupArchiveHandleOwner; error: unknown }>[]) {
+    super(
+      primary === NO_BACKUP_ARCHIVE_PRIMARY ? closeFailures.map((failure) => failure.error) : [primary, ...closeFailures.map((failure) => failure.error)],
+      'backup archive handle closure failed',
+      primary === NO_BACKUP_ARCHIVE_PRIMARY ? undefined : { cause: primary },
+    );
+    this.name = 'BackupArchiveHandleClosureFailed';
+    this.closeFailures = Object.freeze([...closeFailures]);
+  }
 }
 
 /** Internal owner for opening and immediately sealing one Windows output file. */
@@ -257,13 +284,16 @@ async function readExactly(handle: Awaited<ReturnType<typeof open>>, buffer: Buf
   return true;
 }
 
-export async function writeBackupArchive(input: {
-  key: Buffer;
-  databasePath: string;
-  archivePath: string;
-  manifest: BackupManifestInput;
-  onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
-}): Promise<BackupManifest> {
+export async function writeBackupArchive(
+  input: {
+    key: Buffer;
+    databasePath: string;
+    archivePath: string;
+    manifest: BackupManifestInput;
+    onProgress?: ((processedBytes: number, totalBytes: number) => void) | undefined;
+  },
+  dependencies: BackupArchiveWriterDependencies = backupArchiveWriterDependencies,
+): Promise<BackupManifest> {
   if (input.key.length !== KEY_BYTES) throw new BackupKeyInvalid();
   const databaseStat = await stat(input.databasePath);
   if (!databaseStat.isFile() || databaseStat.size <= 0) {
@@ -299,6 +329,7 @@ export async function writeBackupArchive(input: {
   let databaseByteLength = 0;
   let chunkCount = 0;
   let archivePosition = 0;
+  let primaryFailure: unknown | typeof NO_BACKUP_ARCHIVE_PRIMARY = NO_BACKUP_ARCHIVE_PRIMARY;
   try {
     input.onProgress?.(0, databaseStat.size);
     await writeExactlyAt(destination, header, archivePosition);
@@ -359,8 +390,19 @@ export async function writeBackupArchive(input: {
     if (archivePosition !== (await destination.stat()).size) throw new BackupArchiveInvalid('archive length is not canonical');
     await destination.sync();
     return manifest;
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
-    await Promise.allSettled([source.close(), destination.close()]);
+    const owners = ['source', 'destination'] as const;
+    const handles = [source, destination] as const;
+    const results = await Promise.allSettled(
+      owners.map(async (owner, index) => {
+        await dependencies.closeHandle(handles[index]!, owner);
+      }),
+    );
+    const closeFailures = results.flatMap((result, index) => (result.status === 'rejected' ? [{ owner: owners[index]!, error: result.reason } as const] : []));
+    if (closeFailures.length > 0) throw new BackupArchiveHandleClosureFailed(primaryFailure, closeFailures);
   }
 }
 

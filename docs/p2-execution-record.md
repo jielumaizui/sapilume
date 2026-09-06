@@ -2,7 +2,7 @@
 
 > 本文件是 P2 产品侧执行事实的唯一记录：每个切片的分母、裁决、证据、门禁数字与 standing。设计真值在蓝图仓 `/Users/zhuwei/Desktop/sapilume系统蓝图`（当前 P2 详细设计、实施计划与完整执行交接），不在此复制。P1 事实见 `docs/p1-global-refactor-execution-record.md`。
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
-> 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0031 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing` 同时反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
+> 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0032 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing -- --blueprint-root <absolute-path>` 先记录显式蓝图根 identity receipt，再反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
 ## 2026-08-26：Windows x64 第一阶段缺陷回收、Mac 反向审查与第二阶段候选
 
@@ -282,7 +282,7 @@ standing：`LOCAL_VERIFIED`。完整本地分母先冻结为稳定 finding ledge
 
 - 产品：`54dae55e48c9cdb5e07e33cb10d52d1494ab1a17`，branch `main`，clean；蓝图：`ea0ed073a2603dbd31b05bba00a65ecff4bbe0f9`，branch `main`，clean。
 - 正式工具链 receipt：Node `24.19.0` / pnpm `10.30.3`，darwin/arm64；Node artifact `node-v24.19.0-darwin-arm64.tar.xz`，SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；toolchain inventory digest `98654a43efcb4189499a68738202487ead0837f7e3ec99d24e6e49fb88398fb7`。
-- schema/connector：`sapilume-global-v1` migrations `0001`—`0031`，Connector v14。format owners：SAPPA01 v1、SAPKG01 v1、SAPBK02、InstallationLifecycleStore v3、stable launcher projection/build receipt v1、diagnostic SQLite request/response v1、support bundle v1。
+- schema/connector：`sapilume-global-v1` migrations `0001`—`0032`，Connector v14。format owners：SAPPA01 v1、SAPKG01 v1、SAPBK02、InstallationLifecycleStore v3、stable launcher projection/build receipt v1、diagnostic SQLite request/response v1、support bundle v1。
 - slice matrix：A=`CLOSED`；B=`LOCAL_VERIFIED`且 Windows remote/real pending；C/E/D/F/G/H=`LOCAL_VERIFIED`；I=`NOT_STARTED`。production trust/signing、真实内容/Agent effect、真实远程模型内容、macOS/Windows-real、视觉签收、actual reset、当前用户环境、cutover、release与push均不在H执行范围。
 - 7个现有Windows workflows：Claude Code、Cline、Codex、Core lifecycle、Hermes、OpenClaw、OpenCode；每个当前矩阵为`windows-2022`与`windows-11-arm`、`fail-fast:false`、workflow-level `contents: read`。H必须审计完整SHA pin、正式锁定toolchain bootstrap、临时roots、same-commit、path denominator、artifact retention与无真实profile/secret。
 - 当前root gates：build、typecheck、test、coverage、E2E、完整performance、`test:p2-portable`、`test:p2-lifecycle`、`test:p2-restore`、`test:p2-package`、`test:p2-diagnostics`、standing、global invariants/adverse mutations。H计划要求的`test:performance:p2-platform-reliability`、`check:p2-platform-reliability`与唯一`check:p2-06-local`也进入发现分母，不能靠手工命令替代。

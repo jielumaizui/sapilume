@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
-import { openCodePluginSource, OPENCODE_PLUGIN_FILENAME, SAPILUME_OPENCODE_PLUGIN_HEADER } from './opencode-plugin-definition.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { OPENCODE_PLUGIN_FILENAME, openCodePluginSource, SAPILUME_OPENCODE_PLUGIN_HEADER } from './opencode-plugin-definition.js';
+import { OpenCodePluginInstaller, OpenCodePluginInstallFailed } from './opencode-plugin-installer.js';
 import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
-import { OpenCodePluginInstallFailed, OpenCodePluginInstaller } from './opencode-plugin-installer.js';
 
 const expectation = {
   // The fixture anchor must be an absolute host path: POSIX on macOS, drive-rooted on Windows.
@@ -18,6 +18,13 @@ const expectation = {
 // The exact file:// URI the production definition writes for the fixture bridge path.
 const bridgePluginFileUrl = pathToFileURL(expectation.bridgePluginPath).href;
 const directories: string[] = [];
+
+class FailingIdentityOpenCodePluginInstaller extends OpenCodePluginInstaller {
+  override applyInstallationIdentity(): void {
+    super.applyInstallationIdentity();
+    throw new Error('injected post-publication failure');
+  }
+}
 
 function directory(): string {
   const value = mkdtempSync(join(tmpdir(), 'sapilume-opencode-plugin-'));
@@ -113,6 +120,31 @@ describe('OpenCodePluginInstaller', () => {
     expect(() => installer.residue()).toThrow(OpenCodePluginInstallFailed);
     expect(readFileSync(identity, 'utf8')).toBe('1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90\n');
     expect(readFileSync(ownedPlugin, 'utf8')).toContain(bridgePluginFileUrl);
+  });
+
+  it('preflights a foreign identity before publishing and rolls back only objects created by the failed operation', async () => {
+    const foreignConfig = directory();
+    const foreignPlugins = join(foreignConfig, 'plugins');
+    mkdirSync(foreignPlugins, { recursive: true });
+    writeFileSync(join(foreignPlugins, OPENCODE_INSTALLATION_ID_FILENAME), '1c3a67e8-27f7-4e74-83dc-cb3c5dcb4d90\n');
+
+    await expect(new OpenCodePluginInstaller(foreignConfig, expectation).installOrRepair()).rejects.toBeInstanceOf(OpenCodePluginInstallFailed);
+    expect(existsSync(join(foreignPlugins, OPENCODE_PLUGIN_FILENAME))).toBe(false);
+
+    const emptyConfig = directory();
+    const failing = new FailingIdentityOpenCodePluginInstaller(emptyConfig, expectation);
+    await expect(failing.installOrRepair()).rejects.toBeInstanceOf(OpenCodePluginInstallFailed);
+    expect(existsSync(failing.pluginPath())).toBe(false);
+    expect(existsSync(failing.installationIdPath())).toBe(false);
+
+    const retainedConfig = directory();
+    const retained = new OpenCodePluginInstaller(retainedConfig, expectation);
+    await retained.installOrRepair();
+    retained.removeInstallationIdentity();
+    const retainedPlugin = readFileSync(retained.pluginPath(), 'utf8');
+    await expect(new FailingIdentityOpenCodePluginInstaller(retainedConfig, expectation).installOrRepair()).rejects.toBeInstanceOf(OpenCodePluginInstallFailed);
+    expect(readFileSync(retained.pluginPath(), 'utf8')).toBe(retainedPlugin);
+    expect(existsSync(retained.installationIdPath())).toBe(false);
   });
 
   it('uninstalls only owned files and leaves no Sapilume residue', async () => {

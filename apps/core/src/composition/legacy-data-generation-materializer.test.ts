@@ -23,6 +23,7 @@ function legacyMaterializationFixture() {
   const installationId = randomUUID();
   try {
     runMigrations(source, defaultMigrationsDir);
+    source.run('UPDATE sl_schema_metadata SET restore_epoch = 5 WHERE metadata_id = 1');
     source.run('INSERT INTO app_installations (installation_id, control_center_port, created_at_ms) VALUES (?, 43123, 1)', installationId);
   } finally {
     source.close();
@@ -55,6 +56,18 @@ describe('legacy data generation materializer', () => {
     });
 
     expect(generated.dataDir).toBe(join(installationRoot, 'generations', 'data', dataGenerationId));
+    expect(generated.restoreEpoch).toBe(5);
+    const resumed = await materializeLegacyDataGeneration({
+      generationsRoot: join(installationRoot, 'generations'),
+      legacyDatabase: snapshot.database,
+      dataGenerationId,
+      activePairBindingId: 'binding-1',
+      installationId,
+      controlCenterPort: 43123,
+      migrationsDir: defaultMigrationsDir,
+      platform: 'darwin',
+    });
+    expect(resumed.restoreEpoch).toBe(5);
     let reopened = openDatabase(join(generated.dataDir, 'sapilume.db'), 5_000);
     try {
       expect(reopened.get('SELECT data_generation_id, active_pair_binding_id FROM app_installations')).toEqual({
@@ -102,5 +115,6 @@ describe('legacy data generation materializer', () => {
     });
 
     expect(generated.dataDir).toBe(join(dataParent, dataGenerationId));
+    expect(generated.restoreEpoch).toBe(5);
   });
 });

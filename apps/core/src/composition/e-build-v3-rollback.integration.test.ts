@@ -1,18 +1,18 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { buildSync } from 'esbuild';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
+import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
-import { developmentExecutableContract } from './development-executable-contract.js';
-import { stableRuntimeContract } from './stable-runtime-contract.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import { stableRuntimeContract, stableRuntimeEntrypoint, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -22,7 +22,10 @@ const invalid = (detail: string): Error => new Error(detail);
 
 describe('repaired E build rollback bootstrap', () => {
   it('runs a real previous-build process against an opaque v3 store and acknowledges only the stable projection', async () => {
-    if (process.platform !== 'darwin' || (process.arch !== 'arm64' && process.arch !== 'x64')) return;
+    expect.assertions(8);
+    if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64')) {
+      throw new Error('platform is outside the previous-build rollback contract');
+    }
     const platform = process.platform;
     const arch = process.arch;
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
@@ -37,7 +40,7 @@ describe('repaired E build rollback bootstrap', () => {
           import { join } from 'node:path';
           import { acknowledgeStableRollbackBootstrap } from ${JSON.stringify(bootstrapModule)};
           class Service {
-            serviceKind = 'macos-launch-agent';
+            serviceKind = ${JSON.stringify(process.platform === 'win32' ? 'windows-task' : 'macos-launch-agent')};
             serviceId = 'com.sapilume.package-upgrade-test';
             definitionPath = ${JSON.stringify(join(installationRoot, 'control', 'package-service'))};
             renderDefinition() { return 'stable-package-service'; }
@@ -83,16 +86,20 @@ describe('repaired E build rollback bootstrap', () => {
     copyFileSync(join(repoRoot, 'apps', 'core', 'dist', 'stable-launcher.cjs'), launcher);
     chmodSync(launcher, 0o600);
     const runtimeRoot = join(scenario.installationRoot, 'control', 'runtime', `node-24.19.0-${platform}-${arch}`);
-    const runtimeNode = join(runtimeRoot, 'bin', 'node');
+    const runtimeEntrypoint = stableRuntimeEntrypoint(platform);
+    const runtimeNode = join(runtimeRoot, ...runtimeEntrypoint.split('/'));
     mkdirSync(dirname(runtimeNode), { recursive: true, mode: 0o700 });
-    copyFileSync(join(repoRoot, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${platform}-${arch}`, 'runtime', 'bin', 'node'), runtimeNode);
+    copyFileSync(
+      join(repoRoot, '.sapilume-toolchains', `node-v24.19.0-pnpm-10.30.3-${platform}-${arch}`, 'runtime', ...runtimeEntrypoint.split('/')),
+      runtimeNode,
+    );
     chmodSync(runtimeNode, 0o700);
     writeFileSync(join(runtimeRoot, 'LICENSE'), 'Node.js test runtime license fixture', { mode: 0o600 });
     const runtimeContract = stableRuntimeContract({
       nodeVersion: '24.19.0',
       platform,
       arch,
-      files: walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: new Set(['bin/node']) }),
+      files: walkArtifactFilesV1({ root: runtimeRoot, invalid, executablePaths: stableRuntimeExecutablePaths(platform) }),
     });
     scenario.store.compareAndSwap(0, scenario.baton, (current) => ({
       ...current,
@@ -135,7 +142,11 @@ describe('repaired E build rollback bootstrap', () => {
       );
     }
     const opaqueBefore = stable.coordinatorPayloadScj1;
-    const previousFiles = walkArtifactFilesV1({ root: scenario.previousPair.executableRoot, invalid });
+    const previousFiles = walkArtifactFilesV1({
+      root: scenario.previousPair.executableRoot,
+      invalid,
+      executablePaths: developmentExecutablePaths(),
+    });
     const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
     expect(previousContract.executableInventoryDigest).toBe(scenario.previousPair.executableInventoryDigest);
     expect(previousContract.buildIdentity).toBe(scenario.previousPair.buildIdentity);

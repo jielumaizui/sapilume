@@ -6,16 +6,16 @@ import {
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { type HermesCliRunner, ProcessHermesCliRunner } from './hermes-cli.js';
+import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 import {
+  HERMES_PLUGIN_ENTRY_FILENAME,
+  HERMES_PLUGIN_MANIFEST_FILENAME,
+  type HermesPluginExpectation,
   hermesPluginEntrySource,
   hermesPluginManifestSource,
   isHermesPluginExpectationAbsolute,
-  type HermesPluginExpectation,
-  HERMES_PLUGIN_ENTRY_FILENAME,
-  HERMES_PLUGIN_MANIFEST_FILENAME,
 } from './hermes-plugin-definition.js';
-import { ProcessHermesCliRunner, type HermesCliRunner } from './hermes-cli.js';
-import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 import { enabledPluginNames } from './hermes-plugin-probe.js';
 
 export class HermesPluginInstallFailed extends Error {
@@ -78,6 +78,11 @@ export class HermesPluginInstaller {
   }
 
   async applyPluginDefinition(): Promise<void> {
+    this.applyPluginFiles();
+    await this.enablePlugin();
+  }
+
+  private applyPluginFiles(): void {
     if (!isHermesPluginExpectationAbsolute(this.expectation)) {
       throw new HermesPluginInstallFailed('plugin expectation requires absolute runtime paths');
     }
@@ -91,6 +96,9 @@ export class HermesPluginInstaller {
       }
       createUtf8RegularFileIfMissingOrExact(path, content);
     }
+  }
+
+  private async enablePlugin(): Promise<void> {
     const result = await this.run(['plugins', 'enable', HERMES_SAPILUME_PLUGIN_NAME, '--no-allow-tool-override']);
     if (result.error !== null || result.output === null) {
       throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
@@ -108,6 +116,11 @@ export class HermesPluginInstaller {
   }
 
   async queryPluginDefinition(): Promise<boolean> {
+    if (!this.queryPluginFiles()) return false;
+    return this.pluginEnabled();
+  }
+
+  private queryPluginFiles(): boolean {
     let present = false;
     for (const { path, content } of this.pluginDefinition().files) {
       const current = optionalRegularFile(path, 256 * 1024);
@@ -117,6 +130,10 @@ export class HermesPluginInstaller {
     if (!present) return false;
     if (this.pluginDefinition().files.some(({ path }) => optionalRegularFile(path, 256 * 1024) === null))
       throw new HermesPluginInstallFailed('plugin files are incomplete');
+    return true;
+  }
+
+  private async pluginEnabled(): Promise<boolean> {
     const result = await this.run(['plugins', 'list', '--enabled', '--user', '--json']);
     if (result.error !== null) throw new HermesPluginInstallFailed(result.error);
     return result.output !== null && enabledPluginNames(result.output).includes(HERMES_SAPILUME_PLUGIN_NAME);
@@ -138,11 +155,21 @@ export class HermesPluginInstaller {
         throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${definition.files[index]!.path}`);
       }
     }
+    await this.disablePlugin();
+    for (const { path, content } of definition.files) removeUtf8RegularFileIfExact(path, content);
+  }
+
+  private removeCreatedPluginFiles(): void {
+    for (const { path, content } of this.pluginDefinition().files) {
+      if (optionalRegularFile(path, 256 * 1024) !== null) removeUtf8RegularFileIfExact(path, content);
+    }
+  }
+
+  private async disablePlugin(): Promise<void> {
     const result = await this.run(['plugins', 'disable', HERMES_SAPILUME_PLUGIN_NAME]);
     if (result.error !== null || result.output === null) {
       throw new HermesPluginInstallFailed(result.error ?? 'Hermes CLI was not found');
     }
-    for (const { path, content } of definition.files) removeUtf8RegularFileIfExact(path, content);
   }
 
   removeInstallationIdentity(): void {
@@ -152,6 +179,9 @@ export class HermesPluginInstaller {
   }
 
   async installOrRepair(): Promise<string> {
+    let removeCreatedFiles = false;
+    let disableCreatedEnablement = false;
+    let removeCreatedIdentity = false;
     try {
       if (!isHermesPluginExpectationAbsolute(this.expectation)) {
         throw new HermesPluginInstallFailed('plugin expectation requires absolute runtime paths');
@@ -159,10 +189,44 @@ export class HermesPluginInstaller {
       if (this.expectation.installationIdPath !== this.installationIdPath()) {
         throw new HermesPluginInstallFailed('plugin expectation must use this plugin directory identity path');
       }
-      await this.applyPluginDefinition();
+      const identityPresent = this.queryInstallationIdentity();
+      const filesPresent = this.queryPluginFiles();
+      const enabled = await this.pluginEnabled();
+      removeCreatedFiles = !filesPresent;
+      disableCreatedEnablement = !enabled;
+      this.applyPluginFiles();
+      if (!enabled) await this.enablePlugin();
+      removeCreatedIdentity = !identityPresent;
       this.applyInstallationIdentity();
       return this.expectation.installationId;
     } catch (error) {
+      const rollbackFailures: unknown[] = [];
+      if (removeCreatedIdentity) {
+        try {
+          this.removeInstallationIdentity();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (disableCreatedEnablement) {
+        try {
+          await this.disablePlugin();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (removeCreatedFiles) {
+        try {
+          this.removeCreatedPluginFiles();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (rollbackFailures.length > 0) {
+        throw new HermesPluginInstallFailed(
+          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
+        );
+      }
       if (error instanceof HermesPluginInstallFailed) throw error;
       throw new HermesPluginInstallFailed(error instanceof Error ? error.message : String(error));
     }

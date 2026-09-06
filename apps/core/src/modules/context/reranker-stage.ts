@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { canonicalJson } from '../../support/canonical-json.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import type { CognitionReadPort, CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
-import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
+import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
+  type ContextCandidateSelection,
   ContextDeadlineExceeded,
   ContextSelectionUnavailable,
-  type ContextCandidateSelection,
   type PreRerankCandidateSelection,
   type RetrievalRerankReceipt,
   type RetrievalRerankState,
@@ -102,6 +102,9 @@ export class RerankerStage {
     }
     const preEgress = await this.recheck(input.recheckEligibility);
     if (preEgress !== 'CURRENT') return this.preserveLocalOrder(input.selection, preEgress);
+    if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
+      return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
+    }
     const remainingMs = input.deadlineMs - this.dependencies.deadlineNowMs();
     if (remainingMs <= FINAL_RECHECK_RESERVE_MS) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_DEADLINE');
@@ -140,10 +143,10 @@ export class RerankerStage {
         );
       const postEgress = await this.recheck(input.recheckEligibility);
       if (postEgress !== 'CURRENT') {
-        return this.preserveLocalOrder(input.selection, postEgress, candidates.length, receipt);
+        return this.preserveLocalOrder(input.selection, postEgress, candidates.length);
       }
       if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
-        return this.preserveLocalOrder(input.selection, 'DISABLED_STALE', candidates.length, receipt);
+        return this.preserveLocalOrder(input.selection, 'DISABLED_STALE', candidates.length);
       }
       const byAlias = new Map(aliases.map((alias, index) => [alias, refs[index]!]));
       const reranked = order.map((alias) => byAlias.get(alias)!);
@@ -159,7 +162,7 @@ export class RerankerStage {
       };
     } catch (error) {
       if (error instanceof CognitionModelCallAborted || error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure) {
-        return this.preserveLocalOrder(input.selection, 'DISABLED_FAILURE', candidates.length, receipt);
+        return this.preserveLocalOrder(input.selection, 'DISABLED_FAILURE', candidates.length);
       }
       throw error;
     }
@@ -226,7 +229,6 @@ export class RerankerStage {
     selection: PreRerankCandidateSelection,
     state: Exclude<RetrievalRerankState, 'USED' | 'UNAVAILABLE_HISTORICAL'>,
     candidateCount = 0,
-    receipt: RetrievalRerankReceipt | null = null,
   ): ContextCandidateSelection {
     return {
       ...selection,
@@ -234,7 +236,7 @@ export class RerankerStage {
         ...selection.retrievalTrace,
         rerankCandidateCount: candidateCount,
         rerankState: state,
-        rerankReceipt: receipt,
+        rerankReceipt: null,
       },
     };
   }

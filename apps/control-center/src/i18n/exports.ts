@@ -26,6 +26,15 @@ export const EXPORT_STRINGS = {
   exportPreviewBytes: { zh: '估计约 {bytes} 字节', en: 'estimated {bytes} bytes' },
   exportConfirmButton: { zh: '确认导出', en: 'Confirm export' },
   exportWorking: { zh: '正在导出…', en: 'Exporting…' },
+  exportObservationPaused: {
+    zh: '自动状态查询已暂停；导出仍由 Core 管理，请手动查询后再决定下一步。',
+    en: 'Automatic status checks are paused. Core still owns the export; check its status before taking another action.',
+  },
+  exportObservationContinues: {
+    zh: '结果尚未确定，将继续查询 Core 状态。',
+    en: 'The outcome is not yet known; Core status observation continues.',
+  },
+  exportCheckStatus: { zh: '查询导出状态', en: 'Check export status' },
   exportCancel: { zh: '取消导出', en: 'Cancel export' },
   exportCancelled: {
     zh: '导出已取消，未发布任何文件。',

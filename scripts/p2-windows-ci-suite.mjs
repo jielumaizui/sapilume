@@ -1,7 +1,12 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { createP2GateRuntime } from './p2-gate-runtime.mjs';
-import { assertWindowsCiContract, assertWindowsCiSuiteCommands, WINDOWS_CI_SUITE_COMMANDS } from './p2-windows-ci-contract.mjs';
+import {
+  assertWindowsCiContract,
+  assertWindowsCiSuiteCommands,
+  WINDOWS_CI_SUITE_COMMANDS,
+  writeWindowsCiSuiteTestFilterReceipt,
+} from './p2-windows-ci-contract.mjs';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..');
 
@@ -17,6 +22,9 @@ const commands = WINDOWS_CI_SUITE_COMMANDS[suite];
 if (commands === undefined || process.argv.length !== 3) fail('unknown or missing suite');
 assertWindowsCiContract(fail);
 assertWindowsCiSuiteCommands(suite, commands, fail);
+const runnerTemp = process.env.RUNNER_TEMP;
+if (runnerTemp === undefined) fail('has no isolated runner evidence root');
+writeWindowsCiSuiteTestFilterReceipt(suite, commands, fail, join(runnerTemp, 'sapilume-cell-evidence'));
 
 const runtime = createP2GateRuntime({
   errorCode: 'P2_WINDOWS_CI_SUITE_FAILED',

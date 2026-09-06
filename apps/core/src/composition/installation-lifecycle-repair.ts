@@ -71,6 +71,7 @@ export class InstallationLifecycleRepairEngine {
 
     let baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
     let operationId: string;
+    let resumeFinalizing = false;
     try {
       let current = this.store.read();
       if (current === null) throw invalid('repair requires an installation lifecycle store');
@@ -81,28 +82,41 @@ export class InstallationLifecycleRepairEngine {
       }
       operationId = current.coordinatorPayload.currentOperation!.operationId;
       current = await this.prepareApplying(current, baton, expectedDefinition, installedBefore !== null);
-      const plan = this.readPlan(current, expectedDefinition);
-      await this.applyPlan(current, plan);
+      const operation = current.coordinatorPayload.currentOperation;
+      if (operation?.kind === 'REPAIR' && operation.phasePayload.phase === 'FINALIZING') {
+        this.finalize(current, baton);
+        resumeFinalizing = true;
+      } else {
+        const plan = this.readPlan(current, expectedDefinition);
+        await this.applyPlan(current, plan);
+      }
     } finally {
       if (baton.isHeld()) baton.release();
     }
 
-    await this.dependencies.launcher.install(descriptor);
-    baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
-    try {
-      let current = this.store.read();
-      if (current === null) throw invalid('repair store disappeared');
-      const operation = current.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'REPAIR' || operation.operationId !== operationId!) throw invalid('repair operation changed');
-      const plan = this.readPlan(current, expectedDefinition);
-      await this.verifyPlan(current, plan, expectedDefinition);
-      if (operation.phasePayload.phase === 'APPLYING') current = this.advance(current, baton, 'VERIFYING');
-      if (current.coordinatorPayload.currentOperation?.kind === 'REPAIR' && current.coordinatorPayload.currentOperation.phasePayload.phase === 'VERIFYING') {
-        current = this.advance(current, baton, 'FINALIZING');
+    if (!resumeFinalizing) {
+      await this.dependencies.launcher.install(descriptor);
+      baton = acquireInstallationLifecycleLock(this.layout.controlRoot, 'INSTALLER', nativeLockDurability);
+      try {
+        let current = this.store.read();
+        if (current === null) throw invalid('repair store disappeared');
+        const operation = current.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'REPAIR' || operation.operationId !== operationId!) throw invalid('repair operation changed');
+        if (operation.phasePayload.phase !== 'FINALIZING') {
+          const plan = this.readPlan(current, expectedDefinition);
+          await this.verifyPlan(current, plan, expectedDefinition);
+          if (operation.phasePayload.phase === 'APPLYING') current = this.advance(current, baton, 'VERIFYING');
+          if (
+            current.coordinatorPayload.currentOperation?.kind === 'REPAIR' &&
+            current.coordinatorPayload.currentOperation.phasePayload.phase === 'VERIFYING'
+          ) {
+            current = this.advance(current, baton, 'FINALIZING');
+          }
+        }
+        this.finalize(current, baton);
+      } finally {
+        if (baton.isHeld()) baton.release();
       }
-      this.finalize(current, baton);
-    } finally {
-      if (baton.isHeld()) baton.release();
     }
     await this.dependencies.launcher.kickstart();
     await this.dependencies.verifyHealthy();

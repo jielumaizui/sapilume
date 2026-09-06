@@ -22,6 +22,8 @@ export const DIRECTORY_SYNC_STRINGS = {
   directoryBinding: { zh: '正在绑定…', en: 'Binding…' },
   directoryBindNotice: { zh: '目录已绑定，首次扫描已排队。', en: 'Directory bound; the first scan is queued.' },
   directoryEmpty: { zh: '还没有绑定任何目录。', en: 'No directory is bound yet.' },
+  directoryBindingsLoadMore: { zh: '加载更多目录', en: 'Load more directories' },
+  directoryBindingsLoadingMore: { zh: '正在加载更多目录…', en: 'Loading more directories…' },
   directoryNeverScanned: { zh: '尚未扫描', en: 'Never scanned' },
   directoryScanRunning: { zh: '扫描进行中', en: 'Scan running' },
   directoryScanCompleted: { zh: '扫描完成', en: 'scan completed' },

@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import type { SqliteDatabase } from './database.js';
-import { CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX, retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
+import { ContextStateCorrupt } from '../../modules/context/context.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
@@ -11,20 +9,22 @@ import type {
   PreparedContextPack,
   RetrievalTrace,
 } from '../../modules/context/context-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import {
-  EvidenceAnswerSchema,
+  type EvidenceAnswer,
   EvidenceAnswerReasonCodeSchema,
   EvidenceAnswerRetrievalModeSchema,
+  EvidenceAnswerSchema,
   evidenceAnswerRetrievalMode,
-  type EvidenceAnswer,
 } from '../../modules/context/evidence-answer-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 import { canonicalRetrievalRerankReceiptJson, parseRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { canonicalRetrievalVectorReceiptJson, parseRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
+import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { SqliteDatabase } from './database.js';
 
 function evidenceReceiptShapeIsValid(state: ContextPackItem['evidenceState'], spans: ContextPackItem['evidenceSpans']): boolean {
-  return state === 'PACKAGED' ? spans.length >= 1 && spans.length <= CONTEXT_EVIDENCE_SPANS_PER_CANDIDATE_MAX : spans.length === 0;
+  return state === 'PACKAGED' ? spans.length >= 1 : spans.length === 0;
 }
 
 function hasZeroBasedOrdinals(rows: readonly { readonly ordinal: number }[]): boolean {
@@ -546,6 +546,7 @@ export class SqliteContextRepository implements ContextRepository {
       truncated: pack.truncated === 1,
       retrievalTrace,
       evidenceAnswer,
+      selectedDecision: null,
       decisions,
     };
   }

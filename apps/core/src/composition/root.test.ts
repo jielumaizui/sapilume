@@ -1,28 +1,28 @@
-import { createServer as createTcpServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
-import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
-import { BACKUP_KEY_SERVICE } from './backup-archive.js';
-import { openDatabase } from '../adapters/sqlite/database.js';
-import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
+import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
-import { ActivityLog } from '../support/activity-log.js';
-import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
-import { CONTROL_CENTER_BOOTSTRAP_SERVICE, CONNECTOR_BOOTSTRAP_SERVICE } from './control-center-credential.js';
-import { openControlCenter } from './control-center-launcher.js';
-import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
-import { defaultMigrationsDir } from './paths.js';
-import { startCore as startProductionCore, type RunningCore, type StartCoreOptions } from './root.js';
-import { ControlCenterPortConflict, ControlCenterPortInvalid } from './control-center-port-selection.js';
-import { freePort, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider, urlHttp as http } from '../test-support/core-start-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import type { AgentListEntry } from '../gateway/local-agent-gateway/agent-connection-contract.js';
 import { Context } from '../modules/context/context.js';
+import { FakePlatformAdapter, InMemorySecureCredentialStore, type SecureCredentialStore } from '../platform/platform-adapter.js';
+import { ActivityLog } from '../support/activity-log.js';
+import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
+import { freePort, urlHttp as http, NOT_DETECTED_PROBE, PLUGIN_NOT_INSTALLED_PROBE, requireAgentProvider } from '../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { BACKUP_KEY_SERVICE } from './backup-archive.js';
+import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
+import { openControlCenter } from './control-center-launcher.js';
+import { ControlCenterPortConflict, ControlCenterPortInvalid } from './control-center-port-selection.js';
+import { ControlCenterRuntimeFiles } from './control-center-runtime.js';
 import { windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
+import { defaultMigrationsDir } from './paths.js';
+import { type RunningCore, type StartCoreOptions, startCore as startProductionCore } from './root.js';
 
 function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
   return startProductionCore({
@@ -33,35 +33,93 @@ function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
 
 const tempDirs: string[] = [];
 const running: RunningCore[] = [];
+const databases: SqliteDatabase[] = [];
+const occupiedPorts: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
-  while (running.length > 0) {
-    await running.pop()?.close();
+  const failures: unknown[] = [];
+  for (const core of running.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
   }
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
+  for (const database of databases.splice(0).reverse()) {
+    try {
+      database.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const release of occupiedPorts.splice(0).reverse()) {
+    try {
+      await release();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of tempDirs.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, 'core lifecycle fixture cleanup failed');
   }
 });
 
 function makeDataDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sapilume-core-'));
-  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(dir, true);
   tempDirs.push(dir);
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(dir, true);
   return dir;
+}
+
+function trackCore(core: RunningCore): RunningCore {
+  running.push(core);
+  return core;
+}
+
+async function closeTrackedCore(core: RunningCore): Promise<void> {
+  await core.close();
+  const index = running.indexOf(core);
+  if (index >= 0) running.splice(index, 1);
+}
+
+function trackDatabase(database: SqliteDatabase): SqliteDatabase {
+  databases.push(database);
+  return database;
+}
+
+function closeTrackedDatabase(database: SqliteDatabase): void {
+  database.close();
+  const index = databases.indexOf(database);
+  if (index >= 0) databases.splice(index, 1);
 }
 
 function occupyPort(port: number): Promise<() => Promise<void>> {
   return new Promise((resolve, reject) => {
     const server = createTcpServer();
+    const onError = (error: Error): void => reject(error);
+    server.once('error', onError);
     server.listen(port, '127.0.0.1', () => {
-      resolve(
-        () =>
-          new Promise<void>((done) => {
-            server.close(() => done());
-          }),
-      );
+      server.off('error', onError);
+      let released = false;
+      const release = async (): Promise<void> => {
+        if (released) return;
+        await new Promise<void>((done, fail) => {
+          server.close((error) => (error === undefined ? done() : fail(error)));
+        });
+        released = true;
+        const index = occupiedPorts.indexOf(release);
+        if (index >= 0) occupiedPorts.splice(index, 1);
+      };
+      occupiedPorts.push(release);
+      resolve(release);
     });
-    server.on('error', reject);
   });
 }
 
@@ -158,7 +216,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
 
     expect(existsSync(journalPath)).toBe(false);
   });
@@ -175,12 +233,11 @@ describe('core lifecycle', () => {
       platform,
       port,
     });
-    running.push(first);
+    trackCore(first);
     expect(platform.openedUrls).toHaveLength(1);
     expect(new URL(platform.openedUrls[0] as string).origin).toBe(new URL(first.url).origin);
     expect(new URL(platform.openedUrls[0] as string).hash).toMatch(/^#sapilume-bootstrap=/);
-    await first.close();
-    running.pop();
+    await closeTrackedCore(first);
 
     const second = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -188,7 +245,7 @@ describe('core lifecycle', () => {
       dataDir,
       platform,
     });
-    running.push(second);
+    trackCore(second);
     expect(second.port).toBe(port);
     expect(platform.openedUrls).toHaveLength(1);
   });
@@ -235,7 +292,8 @@ describe('core lifecycle', () => {
       port: originalPort,
       autoOpen: false,
     });
-    await first.close();
+    trackCore(first);
+    await closeTrackedCore(first);
 
     const changed = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -245,8 +303,9 @@ describe('core lifecycle', () => {
       port: changedPort,
       autoOpen: false,
     });
+    trackCore(changed);
     expect(changed.port).toBe(changedPort);
-    await changed.close();
+    await closeTrackedCore(changed);
 
     const restarted = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -255,7 +314,7 @@ describe('core lifecycle', () => {
       platform,
       autoOpen: false,
     });
-    running.push(restarted);
+    trackCore(restarted);
     expect(restarted.port).toBe(changedPort);
   });
 
@@ -271,7 +330,8 @@ describe('core lifecycle', () => {
       platform,
       port,
     });
-    await first.close();
+    trackCore(first);
+    await closeTrackedCore(first);
 
     const release = await occupyPort(port);
     await expect(startCore({ codexProbe: NOT_DETECTED_PROBE, codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE, dataDir, platform })).rejects.toThrow(
@@ -294,7 +354,7 @@ describe('core lifecycle', () => {
       port: firstPort,
       autoOpen: false,
     });
-    running.push(first);
+    trackCore(first);
 
     await expect(
       startCore({
@@ -323,6 +383,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
+    trackCore(first);
     writeFileSync(join(dataDir, 'control-center.runtime.json'), '{"broken":');
 
     await expect(first.close()).rejects.toBeInstanceOf(AggregateError);
@@ -334,11 +395,11 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(second);
+    trackCore(second);
     expect(second.port).toBe(port);
     // The first close committed all successful resource steps. A retry only
     // revisits the failed runtime cleanup and must not close the new core.
-    await expect(first.close()).resolves.toBeUndefined();
+    await expect(closeTrackedCore(first)).resolves.toBeUndefined();
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
     expect(live.status).toBe(200);
   });
@@ -356,16 +417,29 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
+    trackCore(first);
     const contextClose = first.stack.context.close.bind(first.stack.context);
     const childFailure = new Error('CONTEXT_CLOSE_FAILED_BEFORE_SETTLEMENT');
     const closeSpy = vi.spyOn(first.stack.context, 'close').mockRejectedValueOnce(childFailure).mockImplementation(contextClose);
+    try {
+      await expect(first.close()).rejects.toMatchObject({
+        errors: [childFailure],
+      });
+      expect(first.stack.db.isOpen).toBe(true);
+      await expect(
+        startCore({
+          codexProbe: NOT_DETECTED_PROBE,
+          codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+          dataDir,
+          platform,
+          runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+          port,
+          autoOpen: false,
+        }),
+      ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
 
-    await expect(first.close()).rejects.toMatchObject({
-      errors: [childFailure],
-    });
-    expect(first.stack.db.isOpen).toBe(true);
-    await expect(
-      startCore({
+      await expect(closeTrackedCore(first)).resolves.toBeUndefined();
+      const recovered = await startCore({
         codexProbe: NOT_DETECTED_PROBE,
         codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
         dataDir,
@@ -373,21 +447,11 @@ describe('core lifecycle', () => {
         runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
         port,
         autoOpen: false,
-      }),
-    ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
-
-    await expect(first.close()).resolves.toBeUndefined();
-    closeSpy.mockRestore();
-    const recovered = await startCore({
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      dataDir,
-      platform,
-      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
-      port,
-      autoOpen: false,
-    });
-    running.push(recovered);
+      });
+      trackCore(recovered);
+    } finally {
+      closeSpy.mockRestore();
+    }
   });
 
   it.runIf(process.platform === 'win32')('retains the instance lock until a retry closes the database handle', async () => {
@@ -403,6 +467,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
+    trackCore(first);
     const retireSpy = vi.spyOn(first.stack, 'closeForDatabaseReplacement');
     const database = requireWindowsSqliteCheckpointPort(first.stack.db);
     const databaseClose = database.closeRetiredWriteAheadLog.bind(database);
@@ -410,11 +475,26 @@ describe('core lifecycle', () => {
     const closeSpy = vi.spyOn(database, 'closeRetiredWriteAheadLog').mockImplementationOnce(() => {
       throw closeFailure;
     });
+    try {
+      await expect(first.close()).rejects.toMatchObject({ errors: [closeFailure] });
+      expect(first.stack.db.isOpen).toBe(true);
+      await expect(
+        startCore({
+          codexProbe: NOT_DETECTED_PROBE,
+          codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+          dataDir,
+          platform,
+          runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+          port,
+          autoOpen: false,
+        }),
+      ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
 
-    await expect(first.close()).rejects.toMatchObject({ errors: [closeFailure] });
-    expect(first.stack.db.isOpen).toBe(true);
-    await expect(
-      startCore({
+      closeSpy.mockImplementation(databaseClose);
+      await expect(closeTrackedCore(first)).resolves.toBeUndefined();
+      expect(retireSpy).toHaveBeenCalledOnce();
+      expect(first.stack.db.isOpen).toBe(false);
+      const recovered = await startCore({
         codexProbe: NOT_DETECTED_PROBE,
         codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
         dataDir,
@@ -422,25 +502,12 @@ describe('core lifecycle', () => {
         runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
         port,
         autoOpen: false,
-      }),
-    ).rejects.toMatchObject({ code: 'CORE_ALREADY_RUNNING' });
-
-    closeSpy.mockImplementation(databaseClose);
-    await expect(first.close()).resolves.toBeUndefined();
-    expect(retireSpy).toHaveBeenCalledOnce();
-    closeSpy.mockRestore();
-    retireSpy.mockRestore();
-    expect(first.stack.db.isOpen).toBe(false);
-    const recovered = await startCore({
-      codexProbe: NOT_DETECTED_PROBE,
-      codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-      dataDir,
-      platform,
-      runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
-      port,
-      autoOpen: false,
-    });
-    running.push(recovered);
+      });
+      trackCore(recovered);
+    } finally {
+      closeSpy.mockRestore();
+      retireSpy.mockRestore();
+    }
   });
 
   it.runIf(process.platform === 'win32')('settles a startup replacement failure before closing the database and releasing its lock', async () => {
@@ -455,20 +522,23 @@ describe('core lifecycle', () => {
         await contextClose.call(this);
       });
 
-    await expect(
-      startCore({
-        codexProbe: NOT_DETECTED_PROBE,
-        codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
-        dataDir,
-        platform,
-        runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
-        port: 0,
-        autoOpen: false,
-      }),
-    ).rejects.toMatchObject({
-      errors: [expect.any(ControlCenterPortInvalid), childFailure],
-    });
-    closeSpy.mockRestore();
+    try {
+      await expect(
+        startCore({
+          codexProbe: NOT_DETECTED_PROBE,
+          codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
+          dataDir,
+          platform,
+          runtimePlatformPolicy: windowsCoreRuntimePlatformPolicy,
+          port: 0,
+          autoOpen: false,
+        }),
+      ).rejects.toMatchObject({
+        errors: [expect.any(ControlCenterPortInvalid), childFailure],
+      });
+    } finally {
+      closeSpy.mockRestore();
+    }
 
     const recovered = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -479,7 +549,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(recovered);
+    trackCore(recovered);
   });
 
   it('releases the instance lock when a pre-open log rotation fails', async () => {
@@ -511,7 +581,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(recovered);
+    trackCore(recovered);
     expect(recovered.port).toBeGreaterThan(0);
   });
 
@@ -540,7 +610,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(recovered);
+    trackCore(recovered);
     expect(recovered.port).toBeGreaterThan(0);
   });
 
@@ -557,6 +627,7 @@ describe('core lifecycle', () => {
     const delayedProbeResult = new Promise<Awaited<ReturnType<typeof NOT_DETECTED_PROBE.probeCodex>>>((resolveProbe) => {
       releaseProbe = resolveProbe;
     });
+    const probeResult = await NOT_DETECTED_PROBE.probeCodex();
     const starting = startCore({
       codexProbe: {
         probeCodex: () => {
@@ -570,11 +641,14 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    await probeStarted;
-
-    const observer = openDatabase(join(dataDir, 'sapilume.db'), 5000);
+    void starting.catch(() => undefined);
+    let observer: SqliteDatabase | undefined;
     let issue: { code: string; object_key: string; detail: string } | undefined;
+    let primaryFailure: unknown;
+    let primaryFailed = false;
     try {
+      await probeStarted;
+      observer = trackDatabase(openDatabase(join(dataDir, 'sapilume.db'), 5000));
       // The initial owner pass has completed before syncCatalog. Breaking its
       // queue now forces the interval reporter to run while the probe awaits.
       observer.run('DROP TABLE se_connector_inbox');
@@ -588,13 +662,28 @@ describe('core lifecycle', () => {
         }
         await new Promise<void>((resolveWait) => setTimeout(resolveWait, 25));
       }
+    } catch (error) {
+      primaryFailed = true;
+      primaryFailure = error;
     } finally {
-      releaseProbe(await NOT_DETECTED_PROBE.probeCodex());
-      observer.close();
+      const cleanupFailures: unknown[] = [];
+      releaseProbe(probeResult);
+      if (observer !== undefined) {
+        try {
+          closeTrackedDatabase(observer);
+        } catch (error) {
+          cleanupFailures.push(error);
+        }
+      }
+      const [settledStarting] = await Promise.allSettled([starting]);
+      if (settledStarting?.status === 'fulfilled') trackCore(settledStarting.value);
+      else if (settledStarting !== undefined) cleanupFailures.push(settledStarting.reason);
+      if (primaryFailed) {
+        if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'slow catalog probe fixture cleanup failed');
+        throw primaryFailure;
+      }
+      if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'slow catalog probe fixture cleanup failed');
     }
-
-    const core = await starting;
-    running.push(core);
     expect(issue).toMatchObject({
       code: 'BACKGROUND_WORK_FAILED',
       object_key: 'owner-work-capture',
@@ -606,7 +695,7 @@ describe('core lifecycle', () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
     const databasePath = join(dataDir, 'sapilume.db');
-    const seed = openDatabase(databasePath, 5000);
+    const seed = trackDatabase(openDatabase(databasePath, 5000));
     runMigrations(seed, defaultMigrationsDir);
     const targetKey = 'source-terminal-owner';
     seed.exec(`
@@ -643,7 +732,7 @@ describe('core lifecycle', () => {
             attempts, due_at_ms)
          VALUES ('operation-terminal-owner', 'retired-owner', 0, 'pending', 0, 1)`,
     );
-    seed.close();
+    closeTrackedDatabase(seed);
 
     const core = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -653,8 +742,8 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(core);
-    const observer = openDatabase(databasePath, 5000);
+    trackCore(core);
+    const observer = trackDatabase(openDatabase(databasePath, 5000));
     let operation: { status: string } | undefined;
     const deadline = Date.now() + 7_000;
     while (Date.now() < deadline) {
@@ -690,15 +779,14 @@ describe('core lifecycle', () => {
            WHERE operation_id = 'operation-terminal-owner' AND participant_name = 'retired-owner'`,
       ),
     ).toEqual({ attempts: 5 });
-    observer.close();
-    await core.close();
-    running.pop();
+    closeTrackedDatabase(observer);
+    await closeTrackedCore(core);
 
     // Needs Attention is a projection. If it is lost, the failed owner row
     // recreates it at the next boot instead of relying on the callback gap.
-    const withoutProjection = openDatabase(databasePath, 5000);
+    const withoutProjection = trackDatabase(openDatabase(databasePath, 5000));
     withoutProjection.run("DELETE FROM app_needs_attention WHERE code = 'SOURCE_DELETION_FAILED'");
-    withoutProjection.close();
+    closeTrackedDatabase(withoutProjection);
     const restarted = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
       codexPluginProbe: PLUGIN_NOT_INSTALLED_PROBE,
@@ -707,15 +795,15 @@ describe('core lifecycle', () => {
       port: core.port,
       autoOpen: false,
     });
-    running.push(restarted);
-    const afterRestart = openDatabase(databasePath, 5000);
+    trackCore(restarted);
+    const afterRestart = trackDatabase(openDatabase(databasePath, 5000));
     expect(
       afterRestart.get<{ code: string; object_key: string }>(
         `SELECT code, object_key FROM app_needs_attention
            WHERE code = 'SOURCE_DELETION_FAILED' AND object_key = 'source-deletion'`,
       ),
     ).toEqual({ code: 'SOURCE_DELETION_FAILED', object_key: 'source-deletion' });
-    afterRestart.close();
+    closeTrackedDatabase(afterRestart);
   }, 12_000);
 
   it('stores the long-lived bootstrap credential only in SecureCredentialStore', async () => {
@@ -731,7 +819,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
     const runtimeFiles = new ControlCenterRuntimeFiles(dataDir);
     const runtime = runtimeFiles.read();
 
@@ -796,7 +884,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
     const browser = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browser.canonicalUrl);
     const base = `http://127.0.0.1:${port}`;
@@ -815,45 +903,53 @@ describe('core lifecycle', () => {
 
     const pause = credentials.pauseNextBackupRead();
     const restoring = http('POST', `${base}/api/v1/backup/restore`, writeHeaders, JSON.stringify({ path: backupPath }));
-    await pause.started;
+    void restoring.catch(() => undefined);
+    let lateMutation: ReturnType<typeof http> | undefined;
+    try {
+      await pause.started;
 
-    let lateMutationSettled = false;
-    const lateMutation = http('POST', `${base}/api/v1/user-control/locale`, writeHeaders, JSON.stringify({ locale: 'zh' })).then((response) => {
-      lateMutationSettled = true;
-      return response;
-    });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(lateMutationSettled).toBe(false);
+      let lateMutationSettled = false;
+      lateMutation = http('POST', `${base}/api/v1/user-control/locale`, writeHeaders, JSON.stringify({ locale: 'zh' })).then((response) => {
+        lateMutationSettled = true;
+        return response;
+      });
+      void lateMutation.catch(() => undefined);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(lateMutationSettled).toBe(false);
 
-    pause.release();
-    const restored = await restoring;
-    expect(restored.status).toBe(200);
-    // Publication rotates the browser authority. The queued request is
-    // admitted only after restore and therefore cannot mutate with the stale
-    // bearer/CSRF pair it presented before publication.
-    expect((await lateMutation).status).toBe(401);
-    const restoredSession = (
-      JSON.parse(restored.body) as {
-        session: { sessionToken: string; csrfToken: string };
-      }
-    ).session;
-    const session = await http('GET', `${base}/api/v1/session`, {
-      host: canonical.host,
-      'x-sapilume-web-session': restoredSession.sessionToken,
-    });
-    expect(session.status).toBe(200);
-    expect((JSON.parse(session.body) as { userControl: { locale: string } }).userControl.locale).toBe('en');
-    const currentMutation = await http(
-      'POST',
-      `${base}/api/v1/user-control/locale`,
-      {
-        ...writeHeaders,
+      pause.release();
+      const restored = await restoring;
+      expect(restored.status).toBe(200);
+      // Publication rotates the browser authority. The queued request is
+      // admitted only after restore and therefore cannot mutate with the stale
+      // bearer/CSRF pair it presented before publication.
+      expect((await lateMutation).status).toBe(401);
+      const restoredSession = (
+        JSON.parse(restored.body) as {
+          session: { sessionToken: string; csrfToken: string };
+        }
+      ).session;
+      const session = await http('GET', `${base}/api/v1/session`, {
+        host: canonical.host,
         'x-sapilume-web-session': restoredSession.sessionToken,
-        'x-sapilume-csrf': restoredSession.csrfToken,
-      },
-      JSON.stringify({ locale: 'zh' }),
-    );
-    expect(currentMutation.status).toBe(200);
+      });
+      expect(session.status).toBe(200);
+      expect((JSON.parse(session.body) as { userControl: { locale: string } }).userControl.locale).toBe('en');
+      const currentMutation = await http(
+        'POST',
+        `${base}/api/v1/user-control/locale`,
+        {
+          ...writeHeaders,
+          'x-sapilume-web-session': restoredSession.sessionToken,
+          'x-sapilume-csrf': restoredSession.csrfToken,
+        },
+        JSON.stringify({ locale: 'zh' }),
+      );
+      expect(currentMutation.status).toBe(200);
+    } finally {
+      pause.release();
+      await Promise.allSettled(lateMutation === undefined ? [restoring] : [restoring, lateMutation]);
+    }
   });
 
   it('recovers explicit browser sessions and UserControl state across core restarts', async () => {
@@ -868,7 +964,7 @@ describe('core lifecycle', () => {
       platform,
       port,
     });
-    running.push(first);
+    trackCore(first);
     const base = `http://127.0.0.1:${port}`;
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
@@ -886,8 +982,7 @@ describe('core lifecycle', () => {
       JSON.stringify({ locale: 'en' }),
     );
     expect(setLocale.status).toBe(200);
-    await first.close();
-    running.pop();
+    await closeTrackedCore(first);
 
     const second = await startCore({
       codexProbe: NOT_DETECTED_PROBE,
@@ -895,7 +990,7 @@ describe('core lifecycle', () => {
       dataDir,
       platform,
     });
-    running.push(second);
+    trackCore(second);
 
     const recovered = await http('GET', `${base}/api/v1/session`, {
       host: canonical.host,
@@ -919,7 +1014,7 @@ describe('core lifecycle', () => {
       platform,
       port,
     });
-    running.push(core);
+    trackCore(core);
 
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
     expect(live.status).toBe(200);
@@ -938,7 +1033,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
 
     expect(core).not.toHaveProperty('db');
   });
@@ -957,7 +1052,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
 
     if (process.platform === 'win32') {
       // Windows forbids renaming an open SQLite handle. The EBUSY attests the
@@ -985,7 +1080,7 @@ describe('core lifecycle', () => {
       port: await freePort(),
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
     const runtime = new ControlCenterRuntimeFiles(dataDir).read();
     if (!runtime) {
       throw new Error('missing runtime descriptor');
@@ -1049,12 +1144,11 @@ describe('core lifecycle', () => {
       platform: throwing,
       port,
     });
-    running.push(first);
+    trackCore(first);
     expect(throwing.openedUrls).toHaveLength(1);
     const live = await http('GET', `http://127.0.0.1:${port}/health/live`);
     expect(live.status).toBe(200);
-    await first.close();
-    running.pop();
+    await closeTrackedCore(first);
 
     const healthy = new FakePlatformAdapter(dataDir);
     const second = await startCore({
@@ -1063,7 +1157,7 @@ describe('core lifecycle', () => {
       dataDir,
       platform: healthy,
     });
-    running.push(second);
+    trackCore(second);
     expect(healthy.openedUrls).toHaveLength(1);
     expect(new URL(healthy.openedUrls[0] as string).origin).toBe(new URL(second.url).origin);
     expect(new URL(healthy.openedUrls[0] as string).hash).toMatch(/^#sapilume-bootstrap=/);
@@ -1104,7 +1198,7 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(core);
+    trackCore(core);
 
     const agents = await fetchAgents(dataDir, platform, port);
     expect(agents).toHaveLength(6);
@@ -1127,13 +1221,12 @@ describe('core lifecycle', () => {
       port,
       autoOpen: false,
     });
-    running.push(first);
+    trackCore(first);
     expect(requireAgentProvider(await fetchAgents(dataDir, platform, port), 'codex')).toMatchObject({
       preference: 'disabled',
       observed: { state: 'WAITING_FOR_AGENT' },
     });
-    await first.close();
-    running.pop();
+    await closeTrackedCore(first);
 
     // Codex appears after the first deployment: detection is reported, but
     // the preference stays disabled.
@@ -1143,13 +1236,12 @@ describe('core lifecycle', () => {
       dataDir,
       platform,
     });
-    running.push(second);
+    trackCore(second);
     expect(requireAgentProvider(await fetchAgents(dataDir, platform, second.port), 'codex')).toMatchObject({
       preference: 'disabled',
       observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
     });
-    await second.close();
-    running.pop();
+    await closeTrackedCore(second);
 
     // The user enables it once; later restarts keep the choice.
     const third = await startCore({
@@ -1158,7 +1250,7 @@ describe('core lifecycle', () => {
       dataDir,
       platform,
     });
-    running.push(third);
+    trackCore(third);
     const browserSession = await bootstrapBrowserSession(dataDir, platform);
     const canonical = new URL(browserSession.canonicalUrl);
     const directBase = `http://127.0.0.1:${third.port}`;
@@ -1177,8 +1269,7 @@ describe('core lifecycle', () => {
       JSON.stringify({ agentRegistrationId: registrationId, preference: 'enabled' }),
     );
     expect(toggle.status).toBe(200);
-    await third.close();
-    running.pop();
+    await closeTrackedCore(third);
 
     const fourth = await startCore({
       codexProbe: DETECTED_PROBE,
@@ -1186,7 +1277,7 @@ describe('core lifecycle', () => {
       dataDir,
       platform,
     });
-    running.push(fourth);
+    trackCore(fourth);
     expect(requireAgentProvider(await fetchAgents(dataDir, platform, fourth.port), 'codex')).toMatchObject({
       preference: 'enabled',
     });

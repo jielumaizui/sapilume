@@ -24,4 +24,37 @@ export const mutations = [
     suite: 'src/adapters/openclaw/openclaw-plugin-installer.test.ts',
     testNamePattern: 'removes owned hooks even when registration and local files are already absent',
   },
+  {
+    name: 'OpenClaw history graph checks cancellation between record batches',
+    target: 'apps/core/src/adapters/openclaw/openclaw-conversation-history-reader.ts',
+    search: '  if (ordinal % LIVENESS_BATCH_RECORDS === 0) assertOpenClawHistoryLive(control);',
+    replacement: '  void control;\n  void ordinal;',
+    suite: 'src/adapters/openclaw/openclaw-conversation-history-reader.test.ts',
+    testNamePattern: 'checks cancellation during bounded record batches',
+  },
+  {
+    name: 'OpenClaw history graph checks liveness at every unresolved parent step',
+    target: 'apps/core/src/adapters/openclaw/openclaw-conversation-history-reader.ts',
+    search: '    while (cursor !== undefined) {\n      assertOpenClawHistoryLive(control);',
+    replacement: '    while (cursor !== undefined) {',
+    suite: 'src/adapters/openclaw/openclaw-conversation-history-reader.test.ts',
+    testNamePattern: 'checks the deadline at an unresolved parent-chain step',
+  },
+  {
+    name: 'OpenClaw history graph reuses memoized parent lineage',
+    target: 'apps/core/src/adapters/openclaw/openclaw-conversation-history-reader.ts',
+    search: '      if (lineageUsers.has(cursor.id)) {',
+    replacement: '      if (false) {',
+    suite: 'src/adapters/openclaw/openclaw-conversation-history-reader.test.ts',
+    testNamePattern: 'memoizes a near-limit shared parent chain',
+  },
+  {
+    name: 'OpenClaw native history passes its caller deadline into graph parsing',
+    target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
+    search: '      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, input),',
+    replacement:
+      '      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER }),',
+    suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
+    testNamePattern: 'propagates the same deadline',
+  },
 ];

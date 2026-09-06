@@ -116,7 +116,7 @@ describe('portable archive export recovery', () => {
       } finally {
         report.mockRestore();
       }
-      await subject.recover(31);
+      await subject.recover(32);
       expect(operationStore.find(preview.operationId)).toMatchObject({ state: 'CANCELLED', cleanupState: 'RELEASED' });
       expect(existsSync(join(dataDir, '.sapilume-portable-scratch', preview.operationId))).toBe(false);
     } finally {

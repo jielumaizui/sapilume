@@ -1,21 +1,24 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:https';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
+import { credentialSocketPathFor } from './credential-socket-path';
 import {
+  closeLoopbackServer,
   freePort,
+  listenOnLoopback,
+  type ProcessMessage,
   runE2ECleanup,
+  runE2EWithCleanup,
+  shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
-  type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
-import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-02A—P2-04B E2E: Settings exercises all three model roles through candidate → synthetic
@@ -66,11 +69,7 @@ async function stopCoreInstance(): Promise<void> {
     return;
   }
   coreProcess = null;
-  const stopped = waitForProcessMessage(child, 'core-stopped');
-  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
-  child.send?.({ type: 'stop' });
-  await stopped;
-  await exited;
+  await shutdownCoreProcess(child);
 }
 
 async function openControlCenter(page: Page, initialPath: string = '/'): Promise<void> {
@@ -254,14 +253,14 @@ class ModelContractServer {
         );
       });
     });
-    await new Promise<void>((resolveListen) => this.server?.listen(0, '127.0.0.1', resolveListen));
-    const address = this.server.address() as AddressInfo;
-    this.baseUrl = `https://127.0.0.1:${address.port}`;
+    const port = await listenOnLoopback(this.server);
+    this.baseUrl = `https://127.0.0.1:${port}`;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()));
+    const server = this.server;
     this.server = null;
+    await closeLoopbackServer(server);
   }
 }
 
@@ -308,142 +307,146 @@ async function saveCandidate(
 
 test('the model card walks candidate → synthetic smoke → activate and keeps it across reload', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
-  await contract.start();
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-llm');
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('LLM model contract', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const card = page.getByTestId('model-profile-llm');
 
-  const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
-  await saveCandidate(card, endpointUrl, { input: '8192', output: '1536', timeout: '45000' });
-  await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+    const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
+    await saveCandidate(card, endpointUrl, { input: '8192', output: '1536', timeout: '45000' });
+    await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
-  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
-  expect(contract.requestCount).toBe(1);
+    await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
+    expect(contract.requestCount).toBe(1);
 
-  await card.getByRole('button', { name: 'Activate', exact: true }).click();
-  await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Active');
+    await card.getByRole('button', { name: 'Activate', exact: true }).click();
+    await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Active');
 
-  await page.reload();
-  const reloadedCard = page.getByTestId('model-profile-llm');
-  await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('45000');
+    await page.reload();
+    const reloadedCard = page.getByTestId('model-profile-llm');
+    await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
+    await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+    await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('45000');
 
-  await reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('46000');
-  await reloadedCard.getByRole('button', { name: 'Save candidate', exact: true }).click();
-  await expect(reloadedCard.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
-  await context.close();
-  await contract.stop();
+    await reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('46000');
+    await reloadedCard.getByRole('button', { name: 'Save candidate', exact: true }).click();
+    await expect(reloadedCard.getByText('Candidate saved.', { exact: true })).toBeVisible();
+    await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+    await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
+  }, [() => context?.close(), () => contract.stop()]);
 });
 
 test('the Embedding card verifies, grants, and activates a zero-content vector generation', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
-  await contract.start();
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-embedding');
-  const endpointUrl = `${contract.baseUrl}/v1/embeddings`;
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('Embedding model contract', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const card = page.getByTestId('model-profile-embedding');
+    const endpointUrl = `${contract.baseUrl}/v1/embeddings`;
 
-  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
-  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('embed-synthetic');
-  await card.getByRole('spinbutton', { name: 'Vector dimension', exact: true }).fill('2');
-  await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
-  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
-  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+    await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
+    await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('embed-synthetic');
+    await card.getByRole('spinbutton', { name: 'Vector dimension', exact: true }).fill('2');
+    await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
+    await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+    await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
-  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
-  expect(contract.requestCount).toBe(1);
-  await card.getByRole('button', { name: 'Activate', exact: true }).click();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Active');
-  await card.getByRole('button', { name: 'Grant index processing', exact: true }).click();
-  await card.getByRole('button', { name: 'Grant query processing', exact: true }).click();
-  await expect(card.getByTestId('model-remote-granted')).toBeVisible();
-  await card.getByRole('button', { name: 'Rebuild vectors', exact: true }).click();
-  await expect(card.getByText('Vector rebuild completed.', { exact: true })).toBeVisible();
-  await expect(card.getByTestId('vector-index-status')).toContainText('CURRENT');
+    await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
+    expect(contract.requestCount).toBe(1);
+    await card.getByRole('button', { name: 'Activate', exact: true }).click();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Active');
+    await card.getByRole('button', { name: 'Grant index processing', exact: true }).click();
+    await card.getByRole('button', { name: 'Grant query processing', exact: true }).click();
+    await expect(card.getByTestId('model-remote-granted')).toBeVisible();
+    await card.getByRole('button', { name: 'Rebuild vectors', exact: true }).click();
+    await expect(card.getByText('Vector rebuild completed.', { exact: true })).toBeVisible();
+    await expect(card.getByTestId('vector-index-status')).toContainText('CURRENT');
 
-  await page.reload();
-  const reloadedCard = page.getByTestId('model-profile-embedding');
-  await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-  await expect(reloadedCard.getByRole('spinbutton', { name: 'Vector dimension', exact: true })).toHaveValue('2');
-  await expect(reloadedCard.getByTestId('vector-index-status')).toContainText('CURRENT');
-  await context.close();
-  await contract.stop();
+    await page.reload();
+    const reloadedCard = page.getByTestId('model-profile-embedding');
+    await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
+    await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+    await expect(reloadedCard.getByRole('spinbutton', { name: 'Vector dimension', exact: true })).toHaveValue('2');
+    await expect(reloadedCard.getByTestId('vector-index-status')).toContainText('CURRENT');
+  }, [() => context?.close(), () => contract.stop()]);
 });
 
 test('the Reranker card verifies, activates and grants only remote reranking', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
-  await contract.start();
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-reranker');
-  const endpointUrl = `${contract.baseUrl}/v1/rerank`;
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('Reranker model contract', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const card = page.getByTestId('model-profile-reranker');
+    const endpointUrl = `${contract.baseUrl}/v1/rerank`;
 
-  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
-  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('rerank-synthetic');
-  await card.getByRole('spinbutton', { name: 'Candidate limit', exact: true }).fill('32');
-  await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
-  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
-  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+    await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
+    await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('rerank-synthetic');
+    await card.getByRole('spinbutton', { name: 'Candidate limit', exact: true }).fill('32');
+    await card.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
+    await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+    await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
-  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
-  expect(contract.requestCount).toBe(1);
-  await card.getByRole('button', { name: 'Activate', exact: true }).click();
-  await expect(card.getByTestId('reranker-grant-required')).toBeVisible();
-  await card.getByRole('button', { name: 'Grant remote reranking', exact: true }).click();
-  await expect(card.getByTestId('model-remote-granted')).toBeVisible();
+    await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
+    expect(contract.requestCount).toBe(1);
+    await card.getByRole('button', { name: 'Activate', exact: true }).click();
+    await expect(card.getByTestId('reranker-grant-required')).toBeVisible();
+    await card.getByRole('button', { name: 'Grant remote reranking', exact: true }).click();
+    await expect(card.getByTestId('model-remote-granted')).toBeVisible();
 
-  await page.reload();
-  const reloaded = page.getByTestId('model-profile-reranker');
-  await expect(reloaded.getByTestId('model-profile-state')).toContainText('Active');
-  await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-  await expect(reloaded.getByRole('spinbutton', { name: 'Candidate limit', exact: true })).toHaveValue('32');
-  await expect(reloaded.getByTestId('model-remote-granted')).toBeVisible();
-  await context.close();
-  await contract.stop();
+    await page.reload();
+    const reloaded = page.getByTestId('model-profile-reranker');
+    await expect(reloaded.getByTestId('model-profile-state')).toContainText('Active');
+    await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+    await expect(reloaded.getByRole('spinbutton', { name: 'Candidate limit', exact: true })).toHaveValue('32');
+    await expect(reloaded.getByTestId('model-remote-granted')).toBeVisible();
+  }, [() => context?.close(), () => contract.stop()]);
 });
 
 test('a failing smoke renders its code in place and never activates', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
   contract.mode = 'error';
-  await contract.start();
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-llm');
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('failing LLM model contract', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const card = page.getByTestId('model-profile-llm');
 
-  await saveCandidate(card, `${contract.baseUrl}/v1/chat/completions`);
-  await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-  await expect(card.getByTestId('model-profile-error')).toBeVisible();
-  await expect(card.getByTestId('model-profile-error')).toContainText('MODEL_HTTP_TRANSIENT');
-  await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
-  await expect(card.getByRole('button', { name: 'Activate', exact: true })).toBeDisabled();
-  expect(contract.requestCount).toBe(3);
-  await context.close();
-  await contract.stop();
+    await saveCandidate(card, `${contract.baseUrl}/v1/chat/completions`);
+    await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(card.getByTestId('model-profile-error')).toBeVisible();
+    await expect(card.getByTestId('model-profile-error')).toContainText('MODEL_HTTP_TRANSIENT');
+    await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+    await expect(card.getByRole('button', { name: 'Activate', exact: true })).toBeDisabled();
+    expect(contract.requestCount).toBe(3);
+  }, [() => context?.close(), () => contract.stop()]);
 });
 
 test('a remote candidate explains its exact grant requirement before any real processing', async ({ browser }: { browser: Browser }) => {
@@ -461,21 +464,22 @@ test('a remote candidate explains its exact grant requirement before any real pr
 
 test('a non-HTTPS endpoint is refused before any wire call', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();
-  await contract.start();
-  const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-llm');
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('non-HTTPS model contract', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const card = page.getByTestId('model-profile-llm');
 
-  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);
-  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
-  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+    await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);
+    await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+    await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+    await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
-  await expect(card.getByTestId('model-profile-error')).toContainText('MODEL_PROFILE_ENDPOINT_INVALID');
-  await expect(card.getByText('Candidate saved.', { exact: true })).toHaveCount(0);
-  expect(contract.requestCount).toBe(0);
-  await context.close();
-  await contract.stop();
+    await expect(card.getByTestId('model-profile-error')).toContainText('MODEL_PROFILE_ENDPOINT_INVALID');
+    await expect(card.getByText('Candidate saved.', { exact: true })).toHaveCount(0);
+    expect(contract.requestCount).toBe(0);
+  }, [() => context?.close(), () => contract.stop()]);
 });

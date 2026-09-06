@@ -1,7 +1,9 @@
+import type { Page, TestInfo } from '@playwright/test';
 import {
-  appendGapMarker,
-  canonicalUrl,
   agentCard,
+  appendGapMarker,
+  type Browser,
+  canonicalUrl,
   chromium,
   dataDir,
   expect,
@@ -18,12 +20,8 @@ import {
   startCoreInstance,
   stopCoreInstance,
   test,
-  type Browser,
 } from './control-center-fixture';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Page, TestInfo } from '@playwright/test';
+import { withOwnedBrowserProfile } from './owned-browser-profile';
 
 test('backup and restore round-trip through the Data & privacy section', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
@@ -63,6 +61,120 @@ test('backup and restore round-trip through the Data & privacy section', async (
   // The browser session survived the restore: a reload still reaches Core.
   await page.reload();
   await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+  await context.close();
+});
+
+test('a restored browser session requires explicit confirmation before replaying an older Cognition command', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await openReadyControlCenter(page);
+  const sessionId = async () =>
+    page.evaluate(async () => {
+      const sessionToken = window.localStorage.getItem('sapilume.web-session.v1');
+      if (sessionToken === null) throw new Error('missing browser session token');
+      const response = await fetch('/api/v1/session', { headers: { 'x-sapilume-web-session': sessionToken } });
+      const session = (await response.json()) as { sessionId?: unknown };
+      if (!response.ok || typeof session.sessionId !== 'string') throw new Error('browser session identity unavailable');
+      return session.sessionId;
+    });
+  const beforeRestoreSessionId = await sessionId();
+
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('button', { name: 'Create backup', exact: true }).click();
+  const createdPath = page.locator('code', { hasText: '.sapbk' });
+  await expect(createdPath).toBeVisible();
+  const backupPath = (await createdPath.textContent()) as string;
+  await page.evaluate((commandSessionId) => {
+    window.localStorage.setItem(
+      'sapilume.cognition-command-resume.v1',
+      JSON.stringify({
+        'cognition-before-restore': {
+          action: 'CORRECT',
+          commandText: 'Review this pre-restore intent.',
+          cognitionId: 'cognition-before-restore',
+          expectedRevisionId: 'revision-before-restore',
+          idempotencyKey: 'pre-restore-command-key',
+          sessionId: commandSessionId,
+        },
+      }),
+    );
+  }, beforeRestoreSessionId);
+
+  await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+  await expect(page.getByText('Restore complete.')).toBeVisible();
+  const afterRestoreSessionId = await sessionId();
+  expect(afterRestoreSessionId).not.toBe(beforeRestoreSessionId);
+
+  let receiptReads = 0;
+  let commandPosts = 0;
+  let submittedCommandKey = '';
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith('/api/v1/cognition-command-receipts/')) receiptReads += 1;
+    if (pathname === '/api/v1/cognition-commands') commandPosts += 1;
+  });
+  await page.route('**/api/v1/cognitions/cognition-before-restore', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        cognitionId: 'cognition-before-restore',
+        cognitiveRevisionId: 'revision-before-restore',
+        statement: 'T0 cognition remains unchanged.',
+        type: 'WorldClaim',
+        applicability: { summary: 'T0 scope', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
+        allowedInfluence: ['DECISION_SUPPORT'],
+        temporalValidity: { kind: 'STANDING' },
+        uncertainty: 0,
+        assertion: 'AUTO_DERIVED',
+        provenanceHealth: 'HEALTHY',
+        sourceIds: [],
+        createdByOperationId: null,
+        evidenceRefs: [],
+        contextPackId: null,
+        quality: { freshness: 'FRESH', findings: [], findingCount: 0, findingsTruncated: false, evaluatedAtMs: 1 },
+      }),
+    });
+  });
+  await page.route('**/api/v1/cognition-commands', async (route) => {
+    const request = route.request().postDataJSON() as { idempotencyKey: string };
+    submittedCommandKey = request.idempotencyKey;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        outcome: 'FINAL',
+        operationId: 'explicit-post-restore-operation',
+        commandId: 'explicit-post-restore-command',
+        finalResult: 'NO_CHANGE',
+        cognitionId: 'cognition-before-restore',
+        detailCode: null,
+        userAction: null,
+      }),
+    });
+  });
+
+  await page.goto(new URL('/hive?inspect=cognition&cognitionId=cognition-before-restore', canonicalUrl).href);
+  const inspector = page.getByRole('dialog', { name: 'Cognition Hive' });
+  await expect(inspector.getByText('T0 cognition remains unchanged.', { exact: true })).toBeVisible();
+  const correctionDialog = page.getByRole('dialog', { name: 'Correct cognition' });
+  await expect(correctionDialog).toBeVisible();
+  await expect(correctionDialog.getByRole('status')).toHaveText(
+    'This command belongs to an earlier browser session or restored data generation. Review it before confirming again.',
+  );
+  await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('Review this pre-restore intent.');
+  expect(receiptReads).toBe(0);
+  expect(commandPosts).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem('sapilume.cognition-command-resume.v1'))).toContain('pre-restore-command-key');
+
+  await correctionDialog.getByRole('button', { name: 'Confirm action', exact: true }).click();
+  await expect.poll(() => commandPosts).toBe(1);
+  expect(receiptReads).toBe(0);
+  expect(submittedCommandKey).not.toBe('pre-restore-command-key');
+  await expect(correctionDialog).toHaveCount(0);
+  await expect(inspector.getByText('T0 cognition remains unchanged.', { exact: true })).toBeVisible();
   await context.close();
 });
 
@@ -467,46 +579,50 @@ test('125% text, system preferences and a 150% effective viewport survive reload
 });
 
 test('Chrome at a real 150% browser zoom keeps every product route readable', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-'));
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: 'chrome',
-    headless: true,
-    locale: 'en-US',
-    viewport: { width: 1440, height: 900 },
-  });
-  try {
-    const page = context.pages()[0] ?? (await context.newPage());
-    await page.goto('chrome://settings/appearance');
-    const browserZoom = page.getByRole('combobox').filter({
-      has: page.getByRole('option', { name: '150%', exact: true }),
-    });
-    await browserZoom.selectOption({ label: '150%' });
+  await withOwnedBrowserProfile(
+    'real Chrome 150% profile',
+    {
+      launch: (profile) =>
+        chromium.launchPersistentContext(profile, {
+          channel: 'chrome',
+          headless: true,
+          locale: 'en-US',
+          viewport: { width: 1440, height: 900 },
+        }),
+    },
+    async (context) => {
+      const page = context.pages()[0] ?? (await context.newPage());
+      await page.goto('chrome://settings/appearance');
+      const browserZoom = page.getByRole('combobox').filter({
+        has: page.getByRole('option', { name: '150%', exact: true }),
+      });
+      await browserZoom.selectOption({ label: '150%' });
 
-    await openReadyControlCenter(page);
-    expect(
-      await page.evaluate(() => ({
-        innerWidth: window.innerWidth,
-        outerWidth: window.outerWidth,
-        devicePixelRatio: window.devicePixelRatio,
-        visualScale: window.visualViewport?.scale,
-      })),
-    ).toEqual({
-      innerWidth: 960,
-      outerWidth: 1440,
-      devicePixelRatio: 1.5,
-      visualScale: 1,
-    });
+      await openReadyControlCenter(page);
+      expect(
+        await page.evaluate(() => ({
+          innerWidth: window.innerWidth,
+          outerWidth: window.outerWidth,
+          devicePixelRatio: window.devicePixelRatio,
+          visualScale: window.visualViewport?.scale,
+        })),
+      ).toEqual({
+        innerWidth: 960,
+        outerWidth: 1440,
+        devicePixelRatio: 1.5,
+        visualScale: 1,
+      });
 
-    for (const route of LAYOUT_ROUTES) {
-      await navigateTo(page, route.path);
-      await expect(route.path === '/' ? page.locator('[data-garden-hero]') : page.getByRole('heading', { name: route.heading.en, exact: true })).toBeVisible();
-      await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
-      if (route.path === '/') {
-        await expectFixedGardenHeroLines(page, 'real browser 150%');
+      for (const route of LAYOUT_ROUTES) {
+        await navigateTo(page, route.path);
+        await expect(
+          route.path === '/' ? page.locator('[data-garden-hero]') : page.getByRole('heading', { name: route.heading.en, exact: true }),
+        ).toBeVisible();
+        await expectLayoutIntegrity(page, `real browser 150% ${route.path}`);
+        if (route.path === '/') {
+          await expectFixedGardenHeroLines(page, 'real browser 150%');
+        }
       }
-    }
-  } finally {
-    await context.close();
-    rmSync(profile, { recursive: true, force: true });
-  }
+    },
+  );
 });

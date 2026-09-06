@@ -75,6 +75,8 @@ export const PORTABLE_ARCHIVE_STRINGS = {
   portableArchiveCheckStatus: { zh: '查询归档状态', en: 'Check archive status' },
   portableArchiveCheckingStatus: { zh: '正在查询归档状态…', en: 'Checking archive status…' },
   portableArchiveAgain: { zh: '创建另一份归档', en: 'Create another archive' },
+  portableArchiveStateRequested: { zh: '归档请求已接受', en: 'Archive request accepted' },
+  portableArchiveStatePreparingCut: { zh: '正在准备冻结切点', en: 'Preparing the frozen cut' },
   portableArchiveStateCutReady: { zh: '等待确认', en: 'Waiting for confirmation' },
   portableArchiveStateEncrypting: { zh: '正在加密', en: 'Encrypting' },
   portableArchiveStateVerifying: { zh: '正在独立验证', en: 'Independently verifying' },

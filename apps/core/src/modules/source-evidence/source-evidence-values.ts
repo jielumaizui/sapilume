@@ -167,6 +167,7 @@ export function unicodeScalarLength(value: string): number | null {
   for (let index = 0; index < value.length; index += 1) {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (index + 1 >= value.length) return null;
       const low = value.charCodeAt(index + 1);
       if (low < 0xdc00 || low > 0xdfff) return null;
       index += 1;

@@ -12,6 +12,16 @@ describe('canonical JSON versions', () => {
     expect(() => canonicalJsonScj1({ negative: -1 })).toThrow('SCJ1 contains an unsafe integer');
   });
 
+  it('parses root nonnegative safe integers and rejects every noncanonical numeric suffix', () => {
+    for (const value of [0, 1, Number.MAX_SAFE_INTEGER]) {
+      expect(parseCanonicalJsonScj1(String(value))).toBe(value);
+    }
+    expect(parseCanonicalJsonScj1('{"generation":1}')).toEqual({ generation: 1 });
+    for (const invalid of ['1.0', '1e0', '-1', '01', '1x']) {
+      expect(() => parseCanonicalJsonScj1(invalid)).toThrow();
+    }
+  });
+
   it('requires a strict canonical document, including duplicate-key and lexical rejection', () => {
     expect(parseCanonicalJsonScj1('{"a":[0,true,null]}')).toEqual({ a: [0, true, null] });
     expect(() => parseCanonicalJsonScj1('{"a":1,"a":2}')).toThrow('duplicate key');

@@ -65,17 +65,23 @@
 
 .entryRow {
   display: flex;
+  min-width: 0;
   justify-content: space-between;
   gap: 0.75rem;
   align-items: center;
+  overflow: hidden;
   padding-inline: 0.25rem;
 }
 
 .entryPath {
-  word-break: break-all;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .entryOutcome {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type { DiagnosticsReadModel, OnlineDiagnosticsFullReceipt } from '../support/diagnostics-read-model.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { type OnlineSummaryFacts, OnlineSummaryFactsSchema } from '../support/diagnostic-facts.js';
+import { DiagnosticsFullRunCancelled, type DiagnosticsReadModel, type OnlineDiagnosticsFullReceipt } from '../support/diagnostics-read-model.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
@@ -10,7 +11,6 @@ import {
   unlinkRegularFileNoFollow,
 } from './fs-target-discipline.js';
 import { scanSupportBundle } from './support-redaction.js';
-import { OnlineSummaryFactsSchema, type OnlineSummaryFacts } from '../support/diagnostic-facts.js';
 
 const MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
 
@@ -70,15 +70,19 @@ export class SupportBundleService {
     private readonly dataDir: string,
   ) {}
 
-  private expire(now: number): void {
+  private expireExpired(now: number): void {
     for (const [previewId, pending] of this.pending) {
       if (pending.preview.expiresAtMs <= now) this.pending.delete(previewId);
     }
+  }
+
+  private reservePreviewSlot(): void {
     while (this.pending.size >= 8) this.pending.delete(this.pending.keys().next().value as string);
   }
 
-  async preview(): Promise<SupportBundlePreview> {
-    const receipt = await this.diagnostics.fullRecheck();
+  async preview(signal?: AbortSignal): Promise<SupportBundlePreview> {
+    const receipt = await this.diagnostics.fullRecheck(signal);
+    if (signal?.aborted === true) throw new DiagnosticsFullRunCancelled();
     const summary = receiptSummary(receipt);
     const bytes = Buffer.from(canonicalJsonScj1(this.bundle(receipt), invalid), 'utf8');
     if (bytes.length > MAX_BUNDLE_BYTES) throw invalid('size limit exceeded');
@@ -98,7 +102,8 @@ export class SupportBundleService {
       estimatedBytes: bytes.length,
       maximumBytes: MAX_BUNDLE_BYTES,
     };
-    this.expire(now);
+    this.expireExpired(now);
+    this.reservePreviewSlot();
     this.pending.set(previewId, { bytes, preview });
     return preview;
   }
@@ -164,7 +169,7 @@ export class SupportBundleService {
 
   async create(input: { readonly previewId: string; readonly destinationPath: string }): Promise<SupportBundleCreateResult> {
     const now = Date.now();
-    this.expire(now);
+    this.expireExpired(now);
     const prepared = this.pending.get(input.previewId);
     if (prepared === undefined) throw invalid('preview is absent or expired');
     const { bytes, preview } = prepared;

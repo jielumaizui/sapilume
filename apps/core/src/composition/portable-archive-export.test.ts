@@ -8,12 +8,12 @@ import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/por
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
-import { createManagedDestination, createOwnerOnlyRegularFileWriter, portableTargetBinding } from './fs-target-discipline.js';
+import { createManagedDestination, portableTargetBinding } from './fs-target-discipline.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import { usePortableArchiveExportTestSupport } from '../test-support/portable-archive-export-test-support.js';
 import { windowsPortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 
-const { databaseAt, temporaryDirectory, windowsDatabaseAt, runner } = usePortableArchiveExportTestSupport();
+const { coordinator, databaseAt, temporaryDirectory, windowsDatabaseAt, runner, writer: createWriter } = usePortableArchiveExportTestSupport();
 
 async function waitForReleasedTerminal(
   subject: PortableArchiveExportCoordinator,
@@ -60,7 +60,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -81,7 +81,7 @@ describe('portable archive export coordinator', () => {
         pinCount: 0,
         totalItems: 2,
         restoreEpoch: 0,
-        databaseSchemaVersion: 31,
+        databaseSchemaVersion: 32,
       });
       expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
       expect(operationStore.find(preview.operationId)).toMatchObject({
@@ -154,7 +154,7 @@ describe('portable archive export coordinator', () => {
       events.push(`ready:${suspensionDepth}`);
       return markCutReady(...args);
     });
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -189,7 +189,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -231,7 +231,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -267,9 +267,9 @@ describe('portable archive export coordinator', () => {
         expiresAtMs: 100,
         userId: 'user-1',
       });
-      await expect(subject.prepareForDatabaseReplacement(31)).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_CUT_CONFLICT' });
+      await expect(subject.prepareForDatabaseReplacement(32)).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_CUT_CONFLICT' });
       await subject.stop();
-      await subject.prepareForDatabaseReplacement(31);
+      await subject.prepareForDatabaseReplacement(32);
       expect(subject.status({ userId: 'user-1', operationId: pending.operationId })).toMatchObject({
         state: 'CANCELLED',
         cleanupState: 'RELEASED',
@@ -299,7 +299,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -334,7 +334,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -357,8 +357,9 @@ describe('portable archive export coordinator', () => {
     const cancellation = subject.cancel({ userId: 'user-1', operationId, nowMs: 21 });
     const stopping = subject.stop();
 
-    await expect(cancellation).resolves.toMatchObject({ state: 'CANCELLED', cleanupState: 'RELEASED' });
-    await expect(stopping).resolves.toBeUndefined();
+    const [cancelled, stopped] = await Promise.allSettled([cancellation, stopping]);
+    expect(cancelled).toMatchObject({ status: 'fulfilled', value: { state: 'CANCELLED', cleanupState: 'RELEASED' } });
+    expect(stopped).toEqual({ status: 'fulfilled', value: undefined });
     expect(operationStore.find(operationId)).toMatchObject({ state: 'CANCELLED', cleanupState: 'RELEASED' });
     expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
   });
@@ -370,7 +371,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -405,10 +406,15 @@ describe('portable archive export coordinator', () => {
       destinationPath: join(temporaryDirectory(), 'stopped.sappa'),
       nowMs: 20,
     });
+    void start.catch(() => undefined);
     await admissionStarted;
 
-    await subject.stop();
-    releaseAdmission();
+    try {
+      await subject.stop();
+    } finally {
+      releaseAdmission();
+      await start.catch(() => undefined);
+    }
 
     await expect(start).rejects.toMatchObject({ code: 'PORTABLE_ARCHIVE_CUT_CONFLICT' });
     expect(beginEncrypting).not.toHaveBeenCalled();
@@ -430,7 +436,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -463,7 +469,7 @@ describe('portable archive export coordinator', () => {
         ),
       ).toBe(true);
       expect(operationStore.beginVerifying(operationId, 22)).toBe(true);
-      const writer = createOwnerOnlyRegularFileWriter({
+      const writer = createWriter({
         parent: destination.parent,
         leafName: `.sapilume-${operationId}.sappa-staging`,
         invalid: (detail) => new Error(detail),
@@ -526,7 +532,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -558,7 +564,7 @@ describe('portable archive export coordinator', () => {
         ),
       ).toBe(true);
       expect(operationStore.beginVerifying(operationId, 22)).toBe(true);
-      const writer = createOwnerOnlyRegularFileWriter({
+      const writer = createWriter({
         parent: destination.parent,
         leafName: `.sapilume-${operationId}.sappa-staging`,
         invalid: (detail) => new Error(detail),
@@ -623,7 +629,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -659,7 +665,7 @@ describe('portable archive export coordinator', () => {
         binding.parentIdentityScj1.fill(0);
       }
       const stagingLeaf = `.sapilume-${operationId}.sappa-staging`;
-      const writer = createOwnerOnlyRegularFileWriter({
+      const writer = createWriter({
         parent: destination.parent,
         leafName: stagingLeaf,
         invalid: (detail) => new Error(detail),
@@ -689,7 +695,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -726,7 +732,7 @@ describe('portable archive export coordinator', () => {
       binding.parentIdentityScj1.fill(0);
     }
     const stagingLeaf = `.sapilume-${operationId}.sappa-staging`;
-    const writer = createOwnerOnlyRegularFileWriter({
+    const writer = createWriter({
       parent: destination.parent,
       leafName: stagingLeaf,
       invalid: (detail) => new Error(detail),
@@ -746,7 +752,7 @@ describe('portable archive export coordinator', () => {
 
     const receipt = vi.spyOn(operationStore, 'markCleanupPending').mockReturnValue(false);
     try {
-      await expect(subject.recover(31)).rejects.toBeInstanceOf(AggregateError);
+      await expect(subject.recover(32)).rejects.toBeInstanceOf(AggregateError);
       expect(receipt).toHaveBeenCalledTimes(2);
       expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'CLEANUP_PENDING' });
       expect(existsSync(join(destinationDir, stagingLeaf))).toBe(true);
@@ -763,7 +769,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -800,7 +806,7 @@ describe('portable archive export coordinator', () => {
       binding.parentIdentityScj1.fill(0);
     }
     const stagingLeaf = `.sapilume-${operationId}.sappa-staging`;
-    const writer = createOwnerOnlyRegularFileWriter({
+    const writer = createWriter({
       parent: destination.parent,
       leafName: stagingLeaf,
       invalid: (detail) => new Error(detail),
@@ -834,7 +840,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -940,7 +946,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -991,7 +997,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -1035,7 +1041,7 @@ describe('portable archive export coordinator', () => {
       database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
       const operationStore = new SqlitePortableArchiveOperationRepository(database);
       const admissionGate = new ApplicationAdmissionGate();
-      const subject = new PortableArchiveExportCoordinator({
+      const subject = coordinator({
         liveDatabase: database,
         operationStore,
         admissionGate,
@@ -1059,8 +1065,9 @@ describe('portable archive export coordinator', () => {
         await originalBackup(path);
       });
       subject.startMaintenance(1);
+      let previewPromise: ReturnType<typeof subject.createPreview> | undefined;
       try {
-        const previewPromise = subject.createPreview({
+        previewPromise = subject.createPreview({
           operationId: '0df07a55-d487-470a-8327-6a4e2167e1b6',
           nowMs,
           expiresAtMs: nowMs + 20,
@@ -1078,6 +1085,7 @@ describe('portable archive export coordinator', () => {
         expect(existsSync(join(dataDir, '.sapilume-portable-scratch', preview.operationId))).toBe(false);
       } finally {
         releaseBackup();
+        await previewPromise?.catch(() => undefined);
         backup.mockRestore();
         await subject.stopMaintenance();
       }
@@ -1093,7 +1101,7 @@ describe('portable archive export coordinator', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -1112,20 +1120,26 @@ describe('portable archive export coordinator', () => {
       new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT')),
     );
 
-    await expect(subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 })).rejects.toMatchObject({
-      code: 'PORTABLE_ARCHIVE_CUT_FAILED',
-    });
-    expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'CLEANUP_PENDING' });
-    expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(true);
-    await expect(subject.stop()).rejects.toThrow('PORTABLE_ARCHIVE_BACKUP_CHILD_UNREAPED');
+    try {
+      await expect(subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 })).rejects.toMatchObject({
+        code: 'PORTABLE_ARCHIVE_CUT_FAILED',
+      });
+      expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'CLEANUP_PENDING' });
+      expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(true);
+      await expect(subject.stop()).rejects.toThrow('PORTABLE_ARCHIVE_BACKUP_CHILD_UNREAPED');
 
-    resolveSettlement();
-    await settlement;
-    await Promise.resolve();
+      resolveSettlement();
+      await settlement;
+      await Promise.resolve();
 
-    expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'RELEASED' });
-    expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
-    await expect(subject.stop()).resolves.toBeUndefined();
+      expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'RELEASED' });
+      expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
+      await expect(subject.stop()).resolves.toBeUndefined();
+    } finally {
+      resolveSettlement();
+      await settlement.catch(() => undefined);
+      await Promise.resolve();
+    }
   });
 
   it.runIf(process.platform === 'win32')('fails explicitly when the deferred cleanup receipt CAS rejects without dropping the child fence', async () => {
@@ -1136,7 +1150,7 @@ describe('portable archive export coordinator', () => {
     const operationStore = new SqlitePortableArchiveOperationRepository(database);
     vi.spyOn(operationStore, 'markCleanupPending').mockReturnValueOnce(false);
     const admissionGate = new ApplicationAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore,
       admissionGate,
@@ -1154,24 +1168,31 @@ describe('portable archive export coordinator', () => {
     const unreaped = new WindowsDatabaseChildUnreapedError('BACKUP', settlement, new Error('SQLITE_BACKUP_PROCESS_TIMEOUT'));
     vi.spyOn(database, 'backupOwnedTarget').mockRejectedValue(unreaped);
 
-    const result = await subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 }).then(
-      () => null,
-      (error: unknown) => error,
-    );
-    expect(result).toBeInstanceOf(AggregateError);
-    expect((result as AggregateError).errors[0]).toBe(unreaped);
-    expect(((result as AggregateError).errors[1] as Error).message).toBe('PORTABLE_ARCHIVE_DEFERRED_RECEIPT_CAS_REJECTED');
-    expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'PENDING' });
-    await expect(subject.stop()).rejects.toThrow('PORTABLE_ARCHIVE_DEFERRED_CLEANUP_FAILED');
+    try {
+      const result = await subject.createPreview({ operationId, nowMs: 10, expiresAtMs: 100 }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(result).toBeInstanceOf(AggregateError);
+      expect((result as AggregateError).errors[0]).toBe(unreaped);
+      expect(((result as AggregateError).errors[1] as Error).message).toBe('PORTABLE_ARCHIVE_DEFERRED_RECEIPT_CAS_REJECTED');
+      expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'PENDING' });
+      await expect(subject.stop()).rejects.toThrow('PORTABLE_ARCHIVE_DEFERRED_CLEANUP_FAILED');
 
-    resolveSettlement();
-    await settlement;
-    await Promise.resolve();
-    await Promise.resolve();
+      resolveSettlement();
+      await settlement;
+      await Promise.resolve();
+      await Promise.resolve();
 
-    expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'RELEASED' });
-    expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
-    await expect(subject.stop()).resolves.toBeUndefined();
+      expect(operationStore.find(operationId)).toMatchObject({ state: 'FAILED', cleanupState: 'RELEASED' });
+      expect(existsSync(join(dataDir, '.sapilume-portable-scratch', operationId))).toBe(false);
+      await expect(subject.stop()).resolves.toBeUndefined();
+    } finally {
+      resolveSettlement();
+      await settlement.catch(() => undefined);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
   });
 
   it('settles its own admission cancellation while stopping maintenance behind a closed gate', async () => {
@@ -1180,7 +1201,7 @@ describe('portable archive export coordinator', () => {
     runMigrations(database, defaultMigrationsDir);
     const admissionGate = new ApplicationAdmissionGate();
     admissionGate.close();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore: new SqlitePortableArchiveOperationRepository(database),
       admissionGate,
@@ -1207,7 +1228,7 @@ describe('portable archive export coordinator', () => {
     const database = databaseAt(join(dataDir, 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
     const admissionGate = new FailingAdmissionGate();
-    const subject = new PortableArchiveExportCoordinator({
+    const subject = coordinator({
       liveDatabase: database,
       operationStore: new SqlitePortableArchiveOperationRepository(database),
       admissionGate,

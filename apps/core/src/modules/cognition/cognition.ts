@@ -683,7 +683,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     });
   }
 
-  /** Restart-only recovery: expired leases become claimable again. */
+  /** Startup and periodic recovery: expired leases become claimable again. */
   recoverExpiredClaims(nowMs: number): number {
     return this.dependencies.repository.recoverExpiredClaims(nowMs, 'COGNITION_OPERATION_LEASE_EXPIRED');
   }

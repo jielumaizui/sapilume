@@ -4,6 +4,7 @@ import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-nativ
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { portableTestArchive } from '../test-support/portable-archive-test-support.js';
 import { createPortableRestoreFixture } from '../test-support/portable-restore-fixture.js';
 import { prepareDataGenerationRoot } from './data-generation-materializer.js';
@@ -22,7 +23,13 @@ const sealOwnerOnly = (path: string): void => {
 };
 
 afterEach(() => {
-  while (fixtures.length > 0) fixtures.pop()!.cleanup();
+  runAllCleanups(
+    'portable archive restore fixture cleanup failed',
+    fixtures
+      .splice(0)
+      .reverse()
+      .map((ownedFixture) => ownedFixture.cleanup),
+  );
 });
 
 function fixture(restoreEpoch = 0) {

@@ -222,6 +222,10 @@ export const AgentConnectorAcceptanceSchema = z
   .strict();
 export type AgentConnectorAcceptance = z.infer<typeof AgentConnectorAcceptanceSchema>;
 
+export function agentConnectorAcceptanceIsSuccessful(outcome: AgentConnectorAcceptance['outcome']): boolean {
+  return outcome === 'ACCEPTED' || outcome === 'NO_CHANGE_IDEMPOTENT';
+}
+
 export const AgentConnectorContextDeliveryRequestSchema = AgentConnectorEventIdentitySchema.extend({
   taskText: z
     .string()
@@ -269,9 +273,10 @@ export const AgentConnectorContextDeliveryResponseSchema = z
   .strict()
   .superRefine((response, context) => {
     const hasFrozenPack = response.outcome === 'PREPARED' || response.outcome === 'EMPTY';
-    const carriesFrozenPack =
-      response.contextText !== null && response.contextPackIdentity !== null && response.runId !== null && response.explanationSummary !== null;
-    if (hasFrozenPack !== carriesFrozenPack) {
+    const frozenPackFields = [response.contextText, response.contextPackIdentity, response.runId, response.explanationSummary];
+    const carriesAnyFrozenPackData = frozenPackFields.some((field) => field !== null);
+    const carriesCompleteFrozenPack = frozenPackFields.every((field) => field !== null);
+    if ((hasFrozenPack && !carriesCompleteFrozenPack) || (!hasFrozenPack && carriesAnyFrozenPackData)) {
       context.addIssue({
         code: 'custom',
         message: hasFrozenPack

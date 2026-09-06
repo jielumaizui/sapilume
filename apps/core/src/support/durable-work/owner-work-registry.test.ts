@@ -6,6 +6,7 @@ function participant(participantId: string, lane: OwnerWorkParticipant['lane']):
   return {
     participantId,
     lane,
+    recoverExpiredClaims: () => 0,
     claimDue: () => [],
     renewClaim: () => false,
     executeClaim: () => Promise.resolve(),

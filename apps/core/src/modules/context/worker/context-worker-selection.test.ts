@@ -6,12 +6,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import { runMigrations } from '../../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../../composition/paths.js';
+import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny, exactDataUseScope } from '../../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelDestination } from '../../user-control/user-control-contract.js';
+import { ContextSelectionUnavailable } from '../context-contract.js';
 import { ContextWorkerPool } from '../context-worker-pool.js';
+import { evidenceAnswerRetrievalMode } from '../evidence-answer-contract.js';
+import { extractRetrievalTerms, RETRIEVAL_TERM_MAX_CHARS } from '../retrieval-terms.js';
 import type { ContextWorkerSelectionRequest } from './context-worker-protocol.js';
 import { recheckContextCandidateSelection, selectContextCandidates } from './context-worker-selection.js';
-import { freezeModelDestination } from '../../user-control/user-control-contract.js';
-import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 
 describe('readonly Context candidate selection', () => {
   let directory: string;
@@ -542,6 +545,30 @@ describe('readonly Context candidate selection', () => {
     });
   });
 
+  it('produces the qualified L0V1 mode when a one-character query skips lexical search but executes vector search', () => {
+    grant('agent-1');
+    addRevision({ id: 'lexical', statement: 'Deployment receipt.' });
+    addRevision({ id: 'semantic', statement: 'Unrelated words.' });
+    markProjectionCurrent(2);
+    const vectorQuery = installVectorQuery();
+    const result = selectContextCandidates(
+      database,
+      request({
+        terms: extractRetrievalTerms('a'),
+        vectorQuery,
+        vectorState: 'USED',
+      }),
+    );
+
+    expect(extractRetrievalTerms('a')).toEqual([]);
+    expect(result).toMatchObject({
+      outcome: 'READY',
+      trace: { lexicalState: 'NOT_USED_EMPTY_QUERY', vectorState: 'USED', relationState: 'NOT_USED_NO_MATCHES' },
+    });
+    if (result.outcome !== 'READY') throw new Error('expected ready selection');
+    expect(evidenceAnswerRetrievalMode({ ...result.trace, rerankState: 'DISABLED_PROFILE' })).toBe('L0V1N0R0');
+  });
+
   it('rejects a vector query whose exact Query grant generation does not match its proof', () => {
     grant('agent-1');
     addRevision({ id: 'lexical', statement: 'Deployment receipt.' });
@@ -665,5 +692,73 @@ describe('readonly Context candidate selection', () => {
         deadlineMs: performance.now() + 1_500,
       }),
     ).resolves.toBe(false);
+  });
+
+  it('keeps every supported long query inside the real worker protocol while raw invalid IPC still retires the child', async () => {
+    grant('agent-1');
+    markProjectionCurrent(0);
+    const pool = new ContextWorkerPool({
+      databasePath: join(directory, 'sapilume.db'),
+      workerEntryPath: fileURLToPath(new URL('../../../../dist/modules/context/worker/context-worker-entry.js', import.meta.url)),
+      defaultSize: 1,
+      maxSize: 1,
+    });
+    pools.push(pool);
+    const queries = [
+      'a'.repeat(128),
+      'b'.repeat(129),
+      'abcdefghijklmnopqrstuvwxyz'.repeat(47).slice(0, 1_200),
+      '检索'.repeat(600),
+      `C:\\${'directory_'.repeat(160)}\\file-name`,
+    ];
+
+    for (const query of queries) {
+      const terms = extractRetrievalTerms(query);
+      expect(terms.every((term) => term.length <= RETRIEVAL_TERM_MAX_CHARS)).toBe(true);
+      await expect(
+        pool.select({
+          consumer: 'CONTEXT',
+          userId: 'user-1',
+          agentRegistrationId: 'agent-1',
+          contextPermissionGeneration: 1,
+          terms,
+          evaluatedAtMs: 100,
+          limit: 20,
+          deadlineMs: performance.now() + 1_500,
+          vectorQuery: null,
+          vectorState: 'DISABLED_INDEX',
+        }),
+      ).resolves.toMatchObject({ candidateRefs: [] });
+    }
+
+    await expect(
+      pool.select({
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        terms: ['x'.repeat(RETRIEVAL_TERM_MAX_CHARS + 1)],
+        evaluatedAtMs: 100,
+        limit: 20,
+        deadlineMs: performance.now() + 1_500,
+        vectorQuery: null,
+        vectorState: 'DISABLED_INDEX',
+      }),
+    ).rejects.toBeInstanceOf(ContextSelectionUnavailable);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await expect(
+      pool.select({
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        terms: extractRetrievalTerms('healthy query'),
+        evaluatedAtMs: 100,
+        limit: 20,
+        deadlineMs: performance.now() + 1_500,
+        vectorQuery: null,
+        vectorState: 'DISABLED_INDEX',
+      }),
+    ).resolves.toMatchObject({ candidateRefs: [] });
   });
 });

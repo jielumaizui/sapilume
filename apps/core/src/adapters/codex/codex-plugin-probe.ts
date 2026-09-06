@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -7,6 +7,12 @@ import { canonicalJson } from '../../support/canonical-json.js';
 import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
+import {
+  CODEX_CONFIG_TOML_MAX_BYTES,
+  CODEX_PLUGIN_DEFINITION_MAX_BYTES,
+  CodexProfileLeafInvalid,
+  readCodexProfileLeaf,
+} from './platform/codex-probe-support.js';
 
 /**
  * Reads the exact TOML sections Sapilume's installer asks Codex to write.
@@ -89,7 +95,12 @@ function definitionDigest(definition: unknown): string {
 }
 
 function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(path, 'utf8')) as unknown;
+  try {
+    return JSON.parse(readCodexProfileLeaf(path, CODEX_PLUGIN_DEFINITION_MAX_BYTES)) as unknown;
+  } catch (error) {
+    if (error instanceof CodexProfileLeafInvalid || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
+    throw new CodexProfileLeafInvalid('INVALID_JSON', error);
+  }
 }
 
 function definitionStatus(
@@ -159,7 +170,7 @@ function definitionStatus(
       valid: false,
       mcpServerConfigured: false,
       digest: null,
-      error: `plugin definition could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      error: `plugin definition could not be read: ${error instanceof CodexProfileLeafInvalid ? error.message : 'CODEX_PROFILE_DEFINITION_INVALID'}`,
     };
   }
 }
@@ -190,7 +201,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
         installedVersion: null,
         mcpServerConfigured: false,
         definitionDigest: null,
-        error: error instanceof Error ? error.message : String(error),
+        error: error instanceof CodexProfileLeafInvalid ? error.message : 'CODEX_PLUGIN_PROBE_FAILED',
       });
     }
   }
@@ -201,15 +212,21 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
 
     let configContent = '';
     try {
-      configContent = readFileSync(configPath, 'utf8');
+      configContent = readCodexProfileLeaf(configPath, CODEX_CONFIG_TOML_MAX_BYTES);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
       }
     }
 
-    const marketplaceSection = readTomlSection(configContent, `marketplaces.${CODEX_MARKETPLACE_NAME}`);
-    const pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
+    let marketplaceSection: Map<string, string> | null;
+    let pluginSection: Map<string, string> | null;
+    try {
+      marketplaceSection = readTomlSection(configContent, `marketplaces.${CODEX_MARKETPLACE_NAME}`);
+      pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
+    } catch (error) {
+      throw new CodexProfileLeafInvalid('INVALID_TOML', error);
+    }
     const cache = readInstalledCacheState(cachePluginDir);
     const cachedVersion = cache.version;
     const definition =

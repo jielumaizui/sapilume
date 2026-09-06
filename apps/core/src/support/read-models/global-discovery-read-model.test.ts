@@ -3,18 +3,19 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultMigrationsDir } from '../../composition/paths.js';
+import { GlobalSearchResponseSchema } from '../../adapters/loopback-http/contracts/discovery.js';
+import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
-import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from './global-discovery-read-model.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
+import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from './global-discovery-read-model.js';
 import { ReadModelStore } from './read-model-store.js';
 
 const directories: string[] = [];
@@ -345,6 +346,57 @@ describe('global discovery read model', () => {
       },
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
     });
+  });
+
+  it('bounds legal Source folder paths before the global response schema boundary', async () => {
+    const { db, discovery } = setup();
+    const currentReadModel = {
+      schemaVersion: 1,
+      ownerWatermark: 0,
+      latestWrittenOwnerWatermark: 0,
+      displayCacheGeneration: 0,
+      permissionGeneration: 0,
+      deletionGeneration: 0,
+      readiness: 'CURRENT',
+      backlogCount: 0,
+      lastErrorCode: null,
+    } as const;
+    const paths = [
+      'Architecture'.padEnd(511, 'a'),
+      'Architecture'.padEnd(512, 'b'),
+      'Architecture'.padEnd(513, 'c'),
+      `${'Parent'.padEnd(300, 'p')} / ${'Architecture'.padEnd(300, 'm')}`,
+    ];
+
+    for (const folderPath of paths) {
+      db.run(`UPDATE app_source_library_rows SET display_name=NULL, folder_path=? WHERE source_id='source-1'`, folderPath);
+      db.run(
+        `UPDATE app_source_metadata_fts SET text=?
+         WHERE rowid=(SELECT rowid FROM app_source_library_rows WHERE source_id='source-1')`,
+        `${folderPath} FILE`,
+      );
+
+      const results = await discovery.search('architect', 8, searchSignal);
+      expect(results.sources).toEqual([
+        {
+          id: 'source-1',
+          title: folderPath.slice(0, 512),
+          detail: `FILE · ${folderPath}`.slice(0, 512),
+          occurredAtMs: 10,
+        },
+      ]);
+      expect(results.sources.every((source) => source.title.length <= 512 && source.detail.length <= 512)).toBe(true);
+      const { cognitionRetrieval, evidenceAnswer, ...groups } = results;
+      expect(
+        GlobalSearchResponseSchema.safeParse({
+          query: 'architect',
+          groups,
+          projections: { cognitions: 'CURRENT', sources: currentReadModel, workshop: currentReadModel },
+          cognitionRetrieval,
+          evidenceAnswer,
+        }).success,
+      ).toBe(true);
+    }
   });
 
   it('drops a cognition result when canonical eligibility drifts after child selection', async () => {

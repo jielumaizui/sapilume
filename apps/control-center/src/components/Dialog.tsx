@@ -1,5 +1,10 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import styles from './dialog.module.css';
+
+/** Native modal dialogs are the active layer above any enclosing Inspector. */
+export function hasOpenDialog(root: ParentNode | null): boolean {
+  return root?.querySelector('dialog[open]') !== null;
+}
 
 export function Dialog({
   open,

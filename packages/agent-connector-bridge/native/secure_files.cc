@@ -8,10 +8,12 @@ napi_value init(napi_env env, napi_value exports) {
       {"assertDirectory", nullptr, assert_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"ensureDirectory", nullptr, ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"readFile", nullptr, read_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"lockRegularFile", nullptr, lock_regular_file_no_follow, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"openRegularFileNoFollow", nullptr, open_regular_file_no_follow, nullptr, nullptr, nullptr, napi_default,
        nullptr},
       {"appendBoundedFile", nullptr, append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceFile", nullptr, replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"replaceFileIfExact", nullptr, replace_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceOwnerOnlyFile", nullptr, replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"createFileIfMissingOrExact", nullptr, create_file_if_missing_or_exact, nullptr, nullptr, nullptr, napi_default,
        nullptr},
@@ -67,10 +69,13 @@ napi_value init(napi_env env, napi_value exports) {
       {"assertDirectory", nullptr, windows_assert_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"ensureDirectory", nullptr, windows_ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"readFile", nullptr, windows_read_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"lockRegularFile", nullptr, windows_lock_regular_file_no_follow, nullptr, nullptr, nullptr, napi_default,
+       nullptr},
       {"openRegularFileNoFollow", nullptr, windows_open_regular_file_no_follow, nullptr, nullptr, nullptr, napi_default,
        nullptr},
       {"appendBoundedFile", nullptr, windows_append_bounded_file, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceFile", nullptr, windows_replace_file, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"replaceFileIfExact", nullptr, windows_replace_file_if_exact, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"replaceOwnerOnlyFile", nullptr, windows_replace_owner_only_file, nullptr, nullptr, nullptr, napi_default,
        nullptr},
       {"createFileIfMissingOrExact", nullptr, windows_create_file_if_missing_or_exact, nullptr, nullptr, nullptr,
@@ -130,6 +135,13 @@ napi_value init(napi_env env, napi_value exports) {
        windows_desktop_unavailable,
 #else
        windows_read_credential,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"inspectWindowsCredential", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_inspect_credential,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
       {"createWindowsCredential", nullptr,

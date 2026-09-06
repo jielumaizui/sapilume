@@ -30,6 +30,7 @@ import type {
 } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import { recordModelFailureHole } from './cognition-failure-coverage.js';
+import { applicabilityEquals } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   CognitionHeadConflict,
@@ -357,6 +358,7 @@ export class CognitionAdmissionPolicy {
         current.lifecycle !== 'ACTIVE' ||
         current.deleted ||
         digestOfStatement(current.statement) !== expectedStatementDigest ||
+        !applicabilityEquals(current.applicability, decision.admitted.interpretation.applicability) ||
         !temporalValidityEquals(current.temporalValidity, decision.admitted.interpretation.temporalValidity)
       ) {
         throw new CognitionHeadConflict();

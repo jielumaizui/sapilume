@@ -19,6 +19,27 @@ export const EvidenceAnswerRetrievalModeSchema = z.custom<EvidenceAnswerRetrieva
   (value) => typeof value === 'string' && /^L[01]V[01]N[01]R[01]$/u.test(value),
 );
 
+const BINARY_RETRIEVAL_LANE_STATE = [0, 1] as const;
+
+/** The finite executable Evidence Answer denominator for one retrieval binding. */
+export function executableEvidenceAnswerRetrievalModes(input: {
+  readonly vectorAvailable: boolean;
+  readonly rerankerAvailable: boolean;
+}): readonly EvidenceAnswerRetrievalMode[] {
+  const vectorStates = input.vectorAvailable ? BINARY_RETRIEVAL_LANE_STATE : ([0] as const);
+  const rerankerStates = input.rerankerAvailable ? BINARY_RETRIEVAL_LANE_STATE : ([0] as const);
+  const modes: EvidenceAnswerRetrievalMode[] = [];
+  for (const lexical of BINARY_RETRIEVAL_LANE_STATE) {
+    for (const vector of vectorStates) {
+      const relationStates = lexical === 1 || vector === 1 ? BINARY_RETRIEVAL_LANE_STATE : ([0] as const);
+      for (const relation of relationStates) {
+        for (const reranker of rerankerStates) modes.push(`L${lexical}V${vector}N${relation}R${reranker}`);
+      }
+    }
+  }
+  return modes;
+}
+
 export interface EvidenceAnswerVectorBinding {
   readonly generationId: string;
   readonly profileId: string;
@@ -161,8 +182,14 @@ export function evidenceAnswerRetrievalMode(trace: {
   readonly relationState: string;
   readonly rerankState: string;
 }): EvidenceAnswerRetrievalMode {
-  return (`L${trace.lexicalState === 'USED' ? 1 : 0}` +
+  const vectorUsed = trace.vectorState === 'USED';
+  const rerankerUsed = trace.rerankState === 'USED';
+  const mode = (`L${trace.lexicalState === 'USED' ? 1 : 0}` +
     `V${trace.vectorState === 'USED' ? 1 : 0}` +
     `N${trace.relationState === 'USED' ? 1 : 0}` +
     `R${trace.rerankState === 'USED' ? 1 : 0}`) as EvidenceAnswerRetrievalMode;
+  if (!executableEvidenceAnswerRetrievalModes({ vectorAvailable: vectorUsed, rerankerAvailable: rerankerUsed }).includes(mode)) {
+    throw new Error('retrieval trace contains an unreachable Evidence Answer mode');
+  }
+  return mode;
 }

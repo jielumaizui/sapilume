@@ -15,8 +15,6 @@ import type {
   CognitionCommandRecord,
   CognitionExplicitCommandInsert,
   CognitionInterpretationInsert,
-  CognitionInterpretationPageCursor,
-  CognitionInterpretationRecord,
   CognitionModelCallInsert,
   CognitionOperationClaim,
   CognitionOperationInsert,
@@ -29,14 +27,7 @@ import type {
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { type CognitionInterpretationRow, decodeCognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
-import {
-  type CommandRow,
-  commandFromRow,
-  OPERATION_SELECT,
-  type OperationJoinRow,
-  operationFromRow,
-  parseCognitionTargetSpanRefs,
-} from './cognition-operation-row-codec.js';
+import { type CommandRow, commandFromRow, OPERATION_SELECT, type OperationJoinRow, operationFromRow } from './cognition-operation-row-codec.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -93,38 +84,41 @@ export class CognitionOperationStore {
   }
 
   insertOperation(record: CognitionOperationInsert): void {
-    this.requireOne(
-      this.db.run(
-        `INSERT INTO cg_operations
+    this.db.transaction(() => {
+      this.requireOne(
+        this.db.run(
+          `INSERT INTO cg_operations
            (operation_id, trigger_id, operation_kind, state, input_digest, permission_snapshot_json,
             interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
             last_error_code, claim_token, claimed_at_ms, lease_until_ms,
             result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms,
             started_at_ms, finished_at_ms)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-        record.operationId,
-        record.triggerId,
-        record.operationKind,
-        record.state,
-        record.inputDigest,
-        record.permissionSnapshot === null ? null : JSON.stringify(record.permissionSnapshot),
-        record.interpretationRounds,
-        record.retryCount,
-        record.nextRunAtMs,
-        record.waitingDeadlineMs,
-        record.lastErrorCode,
-        record.claimToken,
-        record.claimedAtMs,
-        record.leaseUntilMs,
-        record.resultRevisionId,
-        record.failureCode,
-        record.createdAtMs,
-        record.updatedAtMs,
-        record.terminalAtMs,
-        record.terminalAtMs,
-      ),
-    );
-    this.recordWorkshopChange(record.operationId, record.createdAtMs);
+          record.operationId,
+          record.triggerId,
+          record.operationKind,
+          record.state,
+          record.inputDigest,
+          record.permissionSnapshot === null ? null : JSON.stringify(record.permissionSnapshot),
+          record.interpretationRounds,
+          record.retryCount,
+          record.nextRunAtMs,
+          record.waitingDeadlineMs,
+          record.lastErrorCode,
+          record.claimToken,
+          record.claimedAtMs,
+          record.leaseUntilMs,
+          record.resultRevisionId,
+          record.failureCode,
+          record.createdAtMs,
+          record.updatedAtMs,
+          record.terminalAtMs,
+          record.terminalAtMs,
+        ),
+      );
+      this.recordSourceOperationChange(record.operationId, record.createdAtMs);
+      this.recordOperationProjectionChange(record.operationId, record.createdAtMs);
+    });
   }
 
   insertExplicitCommand(record: CognitionExplicitCommandInsert): void {
@@ -217,7 +211,7 @@ export class CognitionOperationStore {
        JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
        WHERE operation.claim_token IS NULL
          AND (
-           (operation.state IN ('received', 'waiting_for_evidence', 'retry_pending')
+           (operation.state IN ('received', 'waiting_for_evidence', 'retry_pending', 'target_resolved')
              AND COALESCE(operation.due_at_ms, operation.created_at_ms) <= ?)
            OR (operation.state = 'applying'
              AND COALESCE(operation.due_at_ms, operation.created_at_ms) <= ?)
@@ -238,7 +232,7 @@ export class CognitionOperationStore {
          SET claim_token = ?, claimed_at_ms = ?, lease_until_ms = ?, updated_at_ms = ?,
              started_at_ms = COALESCE(started_at_ms, ?)
          WHERE operation_id = ? AND claim_token IS NULL
-           AND (state IN ('received', 'waiting_for_evidence', 'retry_pending') OR state = 'applying')`,
+           AND (state IN ('received', 'waiting_for_evidence', 'retry_pending', 'target_resolved') OR state = 'applying')`,
         claimToken,
         claimedAtMs,
         leaseUntilMs,
@@ -263,7 +257,7 @@ export class CognitionOperationStore {
        SET claim_token = ?, claimed_at_ms = ?, lease_until_ms = ?, updated_at_ms = ?,
            started_at_ms = COALESCE(started_at_ms, ?)
        WHERE operation_id = ? AND claim_token IS NULL
-         AND (state IN ('received', 'waiting_for_evidence', 'retry_pending') OR state = 'applying')`,
+         AND (state IN ('received', 'waiting_for_evidence', 'retry_pending', 'target_resolved') OR state = 'applying')`,
       claimToken,
       claimedAtMs,
       leaseUntilMs,
@@ -305,8 +299,9 @@ export class CognitionOperationStore {
   }
 
   transitionOperation(operationId: string, claimToken: string, transition: CognitionOperationTransition): boolean {
+    const changedAtMs = Date.now();
     const assignments: string[] = ['state = ?', 'updated_at_ms = ?'];
-    const parameters: Array<string | number | null> = [transition.state, Date.now()];
+    const parameters: Array<string | number | null> = [transition.state, changedAtMs];
     const push = (column: string, value: string | number | null | undefined): void => {
       if (value !== undefined) {
         assignments.push(`${column} = ?`);
@@ -331,16 +326,22 @@ export class CognitionOperationStore {
     if (transition.releaseClaim === true) {
       assignments.push('claim_token = NULL', 'claimed_at_ms = NULL', 'lease_until_ms = NULL');
     }
-    const changed =
-      this.db.run(
-        `UPDATE cg_operations SET ${assignments.join(', ')}
+    return this.db.transaction(() => {
+      const changed =
+        this.db.run(
+          `UPDATE cg_operations SET ${assignments.join(', ')}
          WHERE operation_id = ? AND claim_token = ?`,
-        ...parameters,
-        operationId,
-        claimToken,
-      ).changes === 1;
-    if (changed) this.recordWorkshopChange(operationId, Date.now());
-    return changed;
+          ...parameters,
+          operationId,
+          claimToken,
+        ).changes === 1;
+      if (changed) {
+        this.recordSourceOperationChange(operationId, changedAtMs);
+        this.recordOperationProjectionChange(operationId, changedAtMs);
+        this.invalidateQualityForConsolidationTransition(operationId, changedAtMs);
+      }
+      return changed;
+    });
   }
 
   finalizeCommand(commandId: string, finalization: CognitionCommandFinalization): boolean {
@@ -384,45 +385,27 @@ export class CognitionOperationStore {
     );
   }
 
-  listNonTerminalOperationTargets(): Array<{
-    operationId: string;
-    targetSpanRefs: readonly CognitionTargetSpanRef[];
-  }> {
-    const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
-    return this.db
-      .all<{ operation_id: string; target_span_refs_json: string | null }>(
-        `SELECT operation.operation_id, trigger.target_span_refs_json
-         FROM cg_operations AS operation
-         JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
-         WHERE operation.state IN (${nonTerminal})`,
-        ...NON_TERMINAL_STATES,
-      )
-      .map((row) => ({
-        operationId: row.operation_id,
-        targetSpanRefs: parseCognitionTargetSpanRefs(row.target_span_refs_json),
-      }));
+  private recordSourceOperationChange(operationId: string, createdAtMs: number): void {
+    const source = this.db.get<{ source_id: string }>(
+      `SELECT revision.source_id
+       FROM cg_operations AS operation
+       JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = trigger.source_revision_id
+       WHERE operation.operation_id = ?`,
+      operationId,
+    );
+    if (source === undefined) return;
+    this.readModels.recordOwnerChange({
+      space: 'sources',
+      ownerKind: 'SOURCE',
+      ownerObjectId: source.source_id,
+      dueAtMs: createdAtMs,
+      createdAtMs,
+      summaryDelta: 0,
+    });
   }
 
-  discardOperationForDeletedSource(operationId: string, terminalAtMs: number): boolean {
-    const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
-    const changed =
-      this.db.run(
-        `UPDATE cg_operations
-         SET state = 'discarded_deleted_generation', terminal_at_ms = ?, finished_at_ms = ?, updated_at_ms = ?,
-             claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
-             due_at_ms = NULL, waiting_deadline_ms = NULL
-         WHERE operation_id = ? AND state IN (${nonTerminal})`,
-        terminalAtMs,
-        terminalAtMs,
-        terminalAtMs,
-        operationId,
-        ...NON_TERMINAL_STATES,
-      ).changes === 1;
-    if (changed) this.recordWorkshopChange(operationId, terminalAtMs);
-    return changed;
-  }
-
-  protected recordWorkshopChange(operationId: string, createdAtMs: number): void {
+  protected recordOperationProjectionChange(operationId: string, createdAtMs: number): void {
     this.readModels.recordOwnerChange({
       space: 'workshop',
       ownerKind: 'OPERATION',
@@ -439,6 +422,24 @@ export class CognitionOperationStore {
       createdAtMs,
       summaryDelta: 0,
     });
+  }
+
+  private invalidateQualityForConsolidationTransition(operationId: string, changedAtMs: number): void {
+    const invalidated = this.db.run(
+      `UPDATE cg_quality_evaluation_state
+       SET due_at_ms=MIN(due_at_ms, ?), last_cognition_watermark=NULL,
+           sweep_token=NULL, sweep_stage='IDLE', scan_after_key=NULL,
+           sweep_cognition_watermark=NULL, sweep_source_watermark=NULL
+       WHERE state_id=1 AND EXISTS (
+         SELECT 1 FROM cg_operations
+         WHERE operation_id=? AND operation_kind='CONSOLIDATION'
+       )`,
+      changedAtMs,
+      operationId,
+    );
+    if (invalidated.changes === 0) return;
+    this.requireOne(invalidated);
+    this.db.run('DELETE FROM cg_quality_evaluation_seen');
   }
 
   insertModelCall(record: CognitionModelCallInsert): void {
@@ -550,34 +551,6 @@ export class CognitionOperationStore {
         record.createdAtMs,
       ),
     );
-  }
-
-  listInterpretations(operationId: string, limit?: number, cursor?: CognitionInterpretationPageCursor | null): CognitionInterpretationRecord[] {
-    const parameters: Array<string | number> = [operationId];
-    const cursorSql =
-      cursor === undefined || cursor === null
-        ? ''
-        : cursor.mode === 'AFTER_ID'
-          ? 'AND (created_at_ms > ? OR (created_at_ms = ? AND interpretation_id > ?))'
-          : cursor.mode === 'AT_OR_AFTER_CREATED_AT'
-            ? 'AND created_at_ms >= ?'
-            : 'AND created_at_ms > ?';
-    if (cursor !== undefined && cursor !== null) {
-      parameters.push(cursor.createdAtMs);
-      if (cursor.mode === 'AFTER_ID') {
-        parameters.push(cursor.createdAtMs, cursor.interpretationId);
-      }
-    }
-    if (limit !== undefined) parameters.push(limit);
-    return this.db
-      .all<CognitionInterpretationRow>(
-        `SELECT * FROM cg_interpretations WHERE operation_id = ?
-         ${cursorSql}
-         ORDER BY ${cursor === undefined ? 'round_no, created_at_ms, interpretation_id' : 'created_at_ms, interpretation_id'}
-         ${limit === undefined ? '' : 'LIMIT ?'}`,
-        ...parameters,
-      )
-      .map(decodeCognitionInterpretationRow);
   }
 
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null {

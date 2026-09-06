@@ -7,6 +7,8 @@ import type { AgentTypeId } from '../../modules/user-control/user-control-contra
 import { agentAdapterIdentity } from '../../modules/user-control/agent-catalog.js';
 
 export class AgentCatalogService {
+  private syncTail: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly dependencies: {
       readonly userControl: UserControl;
@@ -17,7 +19,16 @@ export class AgentCatalogService {
     },
   ) {}
 
-  async syncCatalog(options: { initialDeploymentSync: boolean; onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined }): Promise<void> {
+  syncCatalog(options: { initialDeploymentSync: boolean; onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined }): Promise<void> {
+    const current = this.syncTail.then(() => this.performSyncCatalog(options));
+    this.syncTail = current.catch(() => {});
+    return current;
+  }
+
+  private async performSyncCatalog(options: {
+    initialDeploymentSync: boolean;
+    onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined;
+  }): Promise<void> {
     const observations = await Promise.all(
       this.dependencies.providers.entries().map(async ({ provider, descriptor }) => ({
         provider,

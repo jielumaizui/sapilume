@@ -1,42 +1,43 @@
 import { randomUUID } from 'node:crypto';
-import { scheduler } from 'node:timers/promises';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DataLifecycle, ExportPreview } from '../modules/data-lifecycle/data-lifecycle.js';
+import { scheduler } from 'node:timers/promises';
 import type { CognitionExportRevisionPage, CognitionHeadIdentity } from '../modules/cognition/cognition-persistence-contract.js';
+import type { DataLifecycle, ExportPreview } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { ExportEvidenceSpan, ExportEvidenceSpanPage } from '../modules/source-evidence/source-evidence-contract.js';
+import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
+import { supportErrorCode } from '../support/error-code.js';
+import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
 import {
   EXPORT_ENUMERATION_PAGE,
-  EXPORT_FORMAT_VERSION,
   EXPORT_EVIDENCE_BATCH,
   EXPORT_FILE_OVERHEAD_BYTES,
+  EXPORT_FORMAT_VERSION,
   EXPORT_FREE_SPACE_MARGIN_BYTES,
   EXPORT_MANIFEST_ALLOWANCE_BYTES,
   EXPORT_PREVIEW_MAX_COGNITIONS,
   EXPORT_PREVIEW_TTL_MS,
-  FORBIDDEN_OUTPUT_PATTERNS,
   ExportCancelled,
+  type ExportCutFacts,
   ExportCutStale,
   ExportDestinationInvalid,
   ExportDiskSpaceInsufficient,
   ExportIntegrityViolation,
-  ExportManifestSchema,
-  ExportOperationInProgress,
-  ExportPreviewInvalid,
-  ExportPreviewTooLarge,
-  exportCutDigest,
-  type ExportCutFacts,
   type ExportManifest,
   type ExportManifestFile,
+  ExportManifestSchema,
+  ExportOperationInProgress,
   type ExportOperationStatus,
+  ExportPreviewInvalid,
+  ExportPreviewTooLarge,
   type ExportRunHandle,
   type ExportRunResult,
+  exportCutDigest,
+  FORBIDDEN_OUTPUT_PATTERNS,
 } from './export-contract.js';
 import { canonicalJson, renderCognitionMarkdown, renderSourceEvidenceMarkdown, sha256Hex } from './export-render.js';
-import { recordActivityWithAttention, type ActivitySupportProjection } from '../support/activity-log-support.js';
-import { supportErrorCode } from '../support/error-code.js';
+import { createExportDestination, type ExportDestination, fsyncFile, safeStagingRelativePath, writeStagingBytes } from './export-target.js';
 import { directoryIdentity, ensureFreeSpace, fsyncDirectory, sameDirectory } from './fs-target-discipline.js';
-import { createExportDestination, fsyncFile, safeStagingRelativePath, writeStagingBytes, type ExportDestination } from './export-target.js';
 
 export { sweepExportStagingDirectories } from './export-target.js';
 
@@ -51,21 +52,21 @@ export {
   EXPORT_FORMAT_VERSION,
   EXPORT_PREVIEW_TTL_MS,
   ExportCancelled,
+  type ExportCutFacts,
   ExportCutStale,
   ExportDestinationInvalid,
   ExportDiskSpaceInsufficient,
   ExportIntegrityViolation,
-  ExportOperationInProgress,
-  ExportPreviewInvalid,
-  ExportPreviewTooLarge,
-  exportCutDigest,
-  type ExportCutFacts,
   type ExportManifest,
   type ExportManifestFile,
+  ExportOperationInProgress,
   type ExportOperationStatus,
+  ExportPreviewInvalid,
   type ExportPreviewInvalidReason,
+  ExportPreviewTooLarge,
   type ExportRunHandle,
   type ExportRunResult,
+  exportCutDigest,
 } from './export-contract.js';
 
 /** The narrow owner reads the export composer may use. */
@@ -105,6 +106,7 @@ export interface HumanReadableExportDeps {
 export class HumanReadableExportCoordinator {
   private operationInFlight = false;
   private progress: ExportOperationStatus = { state: 'IDLE' };
+  private completion: Promise<ExportRunResult> | null = null;
   private active: {
     readonly controller: AbortController;
     readonly externalSignal: AbortSignal | null;
@@ -289,9 +291,13 @@ export class HumanReadableExportCoordinator {
       updatedAtMs: Date.now(),
     };
     const completion = this.execute(preview, operationId, destination, isAborted);
-    // The HTTP start path is fire-and-forget: the tracker already carries the
-    // terminal outcome, so a rejection nobody awaits must never crash Core.
-    void completion.catch(() => undefined);
+    this.completion = completion;
+    const settleCompletion = (): void => {
+      if (this.completion === completion) this.completion = null;
+    };
+    // The HTTP start path is fire-and-forget: the tracker carries the terminal
+    // outcome while this observed promise remains available to lifecycle stop.
+    void completion.then(settleCompletion, settleCompletion);
     return { exportOperationId: operationId, completion };
   }
   /**
@@ -319,9 +325,24 @@ export class HumanReadableExportCoordinator {
     return this.start(input).completion;
   }
 
+  /** Cancels and drains the one process-local export before its database retires. */
+  async stop(): Promise<void> {
+    const completion = this.completion;
+    if (completion === null) return;
+    this.active?.controller.abort();
+    try {
+      await completion;
+    } catch (error) {
+      if (!(error instanceof ExportCancelled)) throw error;
+    }
+  }
+
   private async execute(preview: ExportPreview, operationId: string, destination: ExportDestination, isAborted: () => boolean): Promise<ExportRunResult> {
     let stagingDir: string | null = null;
     const active = this.active;
+    let result: ExportRunResult | null = null;
+    let failure: unknown;
+    let failed = false;
     try {
       // Boundary work (enumeration, rendering, I/O) never holds the confirm
       // transaction; enter a timer turn before the bounded staging begins.
@@ -353,7 +374,7 @@ export class HumanReadableExportCoordinator {
         sizeBytes: bytes,
         finishedAtMs: Date.now(),
       };
-      return {
+      result = {
         path: destination.path,
         exportOperationId: operationId,
         cognitionCount: manifest.cognitionCount,
@@ -392,15 +413,30 @@ export class HumanReadableExportCoordinator {
           finishedAtMs: Date.now(),
         };
       }
-      throw error;
-    } finally {
-      if (stagingDir !== null) rmSync(stagingDir, { recursive: true, force: true });
-      this.operationInFlight = false;
-      if (active !== null && typeof active.externalSignal?.removeEventListener === 'function') {
-        active.externalSignal.removeEventListener('abort', active.onExternalAbort);
-      }
-      this.active = null;
+      failure = error;
+      failed = true;
     }
+
+    const settlements = [
+      () => {
+        if (stagingDir !== null) rmSync(stagingDir, { recursive: true, force: true });
+      },
+      () => {
+        this.operationInFlight = false;
+      },
+      () => {
+        if (active !== null && typeof active.externalSignal?.removeEventListener === 'function') {
+          active.externalSignal.removeEventListener('abort', active.onExternalAbort);
+        }
+      },
+      () => {
+        this.active = null;
+      },
+    ];
+    if (failed) cleanupAndRethrow(failure, 'human-readable export failed and cleanup was incomplete', settlements);
+    runAllCleanups('human-readable export cleanup was incomplete', settlements);
+    if (result === null) throw new ExportIntegrityViolation('the export completed without a result');
+    return result;
   }
 
   private progressAsRunning(operationId: string): Extract<ExportOperationStatus, { state: 'RUNNING' }> {

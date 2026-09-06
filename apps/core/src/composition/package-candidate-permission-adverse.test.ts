@@ -1,11 +1,11 @@
-import { closeSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import { writeSapkgTestPackage, type SapkgTestFile } from '../test-support/sapkg-test-package.js';
+import { type SapkgTestFile, writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
 import { rootIdentityV1 } from './fs-target-discipline.js';
 import { ActivePairSchema } from './installation-lifecycle-contract.js';
@@ -20,7 +20,10 @@ const invalid = (detail: string): Error => new Error(detail);
 
 describe('trusted package candidate permission envelope', () => {
   it('actually denies profile/service reads, root-external writes, spawn, worker, addon, links, inherited secrets and extra FDs', async () => {
-    if (process.platform !== 'darwin' || (process.arch !== 'arm64' && process.arch !== 'x64')) return;
+    expect.assertions(7);
+    if ((process.platform !== 'darwin' && process.platform !== 'win32') || (process.arch !== 'arm64' && process.arch !== 'x64')) {
+      throw new Error('platform is outside the package candidate permission contract');
+    }
     const created = mkdtempSync(join(tmpdir(), 'sapilume-candidate-adverse-'));
     roots.push(created);
     const installation = realpathSync.native(created);
@@ -63,7 +66,7 @@ describe('trusted package candidate permission envelope', () => {
       attempt('symlink', () => fs.symlinkSync(${JSON.stringify(profile)}, ${JSON.stringify(join(dataDir, 'escape-link'))}));
       attempt('hardlink', () => fs.linkSync(${JSON.stringify(profile)}, ${JSON.stringify(join(dataDir, 'escape-hard'))}));
       results.secret = process.env.SAPILUME_TEST_SECRET ?? null;
-      attempt('extraFd', () => { const value = fs.readFileSync('/dev/fd/${heldFd}', 'utf8'); if (value !== 'FD_SENTINEL') throw new Error('MARKER_ABSENT'); });
+      attempt('extraFd', () => { const value = fs.readFileSync(${heldFd}, 'utf8'); if (value !== 'FD_SENTINEL') throw new Error('MARKER_ABSENT'); });
       fs.writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(results));
       process.stderr.write('CANDIDATE_ATTESTATION_ADVERSE_COMPLETE\\n');
       process.exitCode = 7;
@@ -71,9 +74,9 @@ describe('trusted package candidate permission envelope', () => {
     const migrationPlan = {
       schema: 'SAPKG_MIGRATION_PLAN_V1' as const,
       family: 'sapilume-global-v1',
-      inputMin: 31,
-      inputMax: 31,
-      output: 31,
+      inputMin: 32,
+      inputMax: 32,
+      output: 32,
       steps: [],
     };
     const files: SapkgTestFile[] = [
@@ -145,8 +148,7 @@ describe('trusted package candidate permission envelope', () => {
       '.sapilume-toolchains',
       `node-v24.19.0-pnpm-10.30.3-${process.platform}-${process.arch}`,
       'runtime',
-      'bin',
-      'node',
+      process.platform === 'win32' ? 'node.exe' : 'bin/node',
     );
     const previousSecret = process.env['SAPILUME_TEST_SECRET'];
     process.env['SAPILUME_TEST_SECRET'] = 'MUST_NOT_INHERIT';

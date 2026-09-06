@@ -2,15 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WindowsCognitionForegroundPublisher } from '../../composition/cognition-foreground-publisher-composition.js';
-import { SqliteConfigurationRepository } from './configuration-repository.js';
-import { SqliteCognitionRepository } from './cognition-repository.js';
-import { CognitionOrganizationStore } from './cognition-organization-store.js';
-import { CognitionWorkshopStore } from './cognition-workshop-store.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
-import { runMigrations } from './migrations.js';
-import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { Cognition } from '../../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
@@ -21,14 +15,31 @@ import { DISTILLATION_TARGET_INPUT_TOKENS_KEY, DistillationConfiguration } from 
 import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { CognitionOrganizationStore } from './cognition-organization-store.js';
+import { SqliteCognitionRepository } from './cognition-repository.js';
+import { CognitionWorkshopStore } from './cognition-workshop-store.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { openDatabase, type SqliteDatabase } from './database.js';
+import { runMigrations } from './migrations.js';
+import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
 
 const databases: SqliteDatabase[] = [];
 const directories: string[] = [];
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups('global cognition episode fixture cleanup failed', [
+    ...databases
+      .splice(0)
+      .reverse()
+      .map((database) => () => database.close()),
+    ...directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 function sha256(text: string): string {
@@ -206,13 +217,21 @@ function setup(respond: (request: CognitionModelRequest, call: number) => Cognit
     });
     return result;
   };
-  const drain = async (owner = cognition) => {
-    for (let pass = 0; pass < 20; pass += 1) {
-      const claim = owner.claimDue(Date.now() + 60_000, 1)[0];
-      if (claim === undefined) return;
-      await owner.executeClaim(claim, new AbortController().signal);
+  const drain = async (owner = cognition, fixtureWorkItems = 1) => {
+    const driver = createFixtureBoundedDriver({ label: 'cognition episode drain', fixtureItemCount: fixtureWorkItems, batchSize: 1 });
+    try {
+      for (;;) {
+        const claim = owner.claimDue(Date.now() + 60_000, 1)[0];
+        if (claim === undefined) {
+          driver.assertWorkComplete();
+          return;
+        }
+        driver.recordWorkBatch([`${claim.workId}:${requests.length}`]);
+        await owner.executeClaim(claim, driver.signal);
+      }
+    } finally {
+      driver.dispose();
     }
-    throw new Error('automatic cognition work did not converge');
   };
   expect(cognitionModelPermissionScope(model).provider).toEqual({ mode: 'EXACT', value: 'test-profile' });
   return { database, repository, sourceEvidence, cognition, dependencies, requests, commit, drain };
@@ -310,6 +329,38 @@ describe('P2-03A Cognition episode owner', () => {
     expect(harness.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_conversation_episodes`)?.count).toBe(0);
   });
 
+  it.each([9_000, 20_000])('records model latency from the monotonic clock when wall time becomes %i', async (completedAtMs) => {
+    let modelSettled = false;
+    const harness = setup(() => {
+      modelSettled = true;
+      return fileCovered('FILE_HAS_NO_DURABLE_CANDIDATE');
+    });
+    const imported = await commitFileFixture(harness.sourceEvidence, {
+      importRequestId: `monotonic-file-import-${completedAtMs}`,
+      fileOriginId: `monotonic-file-origin-${completedAtMs}`,
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'notes.txt',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from('monotonic model latency'),
+      target: null,
+      receivedAtMs: 1,
+    });
+    const wallClock = vi.spyOn(Date, 'now').mockImplementation(() => (modelSettled ? completedAtMs : 10_000));
+    const monotonicClock = vi.spyOn(performance, 'now').mockImplementation(() => (modelSettled ? 150 : 100));
+
+    try {
+      harness.cognition.enqueueFileDistillation({ sourceRevisionId: imported.sourceRevisionId });
+      await harness.drain();
+      expect(harness.database.get<{ latencyMs: number }>(`SELECT latency_ms AS latencyMs FROM cg_model_calls WHERE status = 'SUCCEEDED'`)).toEqual({
+        latencyMs: 50,
+      });
+    } finally {
+      monotonicClock.mockRestore();
+      wallClock.mockRestore();
+    }
+  });
+
   it('resumes a paragraph-split revision from immutable scan progress after restart', async () => {
     const harness = setup((request) =>
       request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' ? keepOpen('PARTIAL_NATIVE_TURN') : closed('NATIVE_TURN_COMPLETE'),
@@ -403,6 +454,26 @@ describe('P2-03A Cognition episode owner', () => {
       { kind: 'OPEN_TAIL', startSeq: 1, endSeq: 1 },
       { kind: 'COVERED', startSeq: 1, endSeq: 2 },
     ]);
+  });
+
+  it('waits at an interleaved open tail and advances contiguously after restart when that turn closes', async () => {
+    const harness = setup(() => closed('INTERLEAVED_TURNS_COMPLETE'));
+    harness.commit('turn-a', 'USER_PROMPT_SUBMITTED', 'question a');
+    harness.commit('turn-b', 'USER_PROMPT_SUBMITTED', 'question b');
+    harness.commit('turn-a', 'ASSISTANT_STOP_OBSERVED', 'answer a');
+    await harness.drain();
+
+    expect(harness.requests).toHaveLength(0);
+    expect(harness.database.get(`SELECT contiguous_covered_through_seq AS cursor FROM cg_distillation_states`)).toEqual({ cursor: 0 });
+    expect(harness.database.get(`SELECT start_seq AS startSeq, end_seq AS endSeq FROM cg_coverage_segments WHERE kind = 'OPEN_TAIL'`)).toEqual({
+      startSeq: 2,
+      endSeq: 2,
+    });
+
+    harness.commit('turn-b', 'ASSISTANT_STOP_OBSERVED', 'answer b');
+    await harness.drain(new Cognition(harness.dependencies));
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.database.get(`SELECT contiguous_covered_through_seq AS cursor FROM cg_distillation_states`)).toEqual({ cursor: 4 });
   });
 
   it('covers a complete stream with zero candidates and survives restart/replay without a model recall', async () => {
@@ -517,7 +588,7 @@ describe('P2-03A Cognition episode owner', () => {
     harness.commit('turn-2', 'USER_PROMPT_SUBMITTED', 'b'.repeat(1_200));
     harness.commit('turn-2', 'ASSISTANT_STOP_OBSERVED', 'second answer');
 
-    await harness.drain();
+    await harness.drain(undefined, 2);
 
     expect(harness.requests).toHaveLength(2);
     expect(

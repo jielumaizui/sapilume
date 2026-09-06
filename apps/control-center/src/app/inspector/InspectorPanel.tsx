@@ -1,15 +1,16 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { NEEDS_ATTENTION_REGISTRY, type NeedsAttentionReasonEntry } from '@sapilume/core/needs-attention-contract';
-import { userControlClient } from '../../api/user-control-client';
+import { type KeyboardEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
+import { userControlClient } from '../../api/user-control-client';
+import { hasOpenDialog } from '../../components/Dialog';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { DiagnosticActivityInspectorContent } from '../../features/diagnostics/DiagnosticActivityInspectorContent';
 import { NeedsAttentionInspectorContent } from '../../features/needs-attention/NeedsAttentionInspectorContent';
 import { translate as t } from '../../i18n';
-import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
-import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { resolveInspectorEntity } from '../../inspector/inspector-model';
+import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
+import { useSession } from '../../session/SessionProvider';
 import styles from './inspector.module.css';
 
 const FOCUSABLE = [
@@ -59,7 +60,7 @@ export function InspectorPanel() {
     }
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !hasOpenDialog(panel.current)) {
         event.preventDefault();
         closeInspector();
       }
@@ -95,7 +96,7 @@ export function InspectorPanel() {
   })();
 
   const keepFocusInside = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Tab') {
+    if (event.key !== 'Tab' || hasOpenDialog(panel.current)) {
       return;
     }
     const focusable = Array.from(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);

@@ -1,19 +1,20 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { type Browser, expect, type Page, test } from '@playwright/test';
+import { credentialSocketPathFor } from './credential-socket-path';
 import {
   freePort,
+  type ProcessMessage,
   runE2ECleanup,
+  shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
-  type ProcessMessage,
   waitForProcessMessage,
 } from './process-message';
-import { credentialSocketPathFor } from './credential-socket-path';
 
 /**
  * P2-01E E2E: the human-readable export preview → confirm → publish flow,
@@ -55,17 +56,13 @@ async function stopCoreInstance(): Promise<void> {
   const child = coreProcess;
   if (child === null) return;
   coreProcess = null;
-  const stopped = waitForProcessMessage(child, 'core-stopped');
-  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
-  child.send?.({ type: 'stop' });
-  await stopped;
-  await exited;
+  await shutdownCoreProcess(child);
 }
 
 async function seedExport(input: { cognitions: number; withEvidence: boolean; statementSize?: number }): Promise<ProcessMessage> {
   const child = coreProcess;
   if (child === null) throw new Error('core is not running');
-  const seeded = waitForProcessMessage(child, 'export-seeded');
+  const seeded = waitForProcessMessage(child, 'export-seeded', [], 150_000);
   child.send?.({ type: 'seed-export', ...input });
   return seeded;
 }

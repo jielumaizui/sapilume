@@ -6,6 +6,7 @@ import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/databas
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { UserControl } from './user-control.js';
 import { CODEX_AGENT_TYPE } from './agent-catalog.js';
 
@@ -22,17 +23,29 @@ describe('UserControl local agent bindings', () => {
   let dir: string;
   let db: SqliteDatabase;
   let userControl: UserControl;
+  const directories: string[] = [];
+  const databases: SqliteDatabase[] = [];
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-bindings-'));
+    directories.push(dir);
     db = openDatabase(join(dir, 'test.db'), 5000);
+    databases.push(db);
     runMigrations(db, defaultMigrationsDir);
     userControl = new UserControl(new SqliteUserControlRepository(db));
   });
 
   afterEach(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
+    runAllCleanups('agent binding fixture cleanup failed', [
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((database) => () => database.close()),
+      ...directories
+        .splice(0)
+        .reverse()
+        .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+    ]);
   });
 
   function registeredAgentId(): string {

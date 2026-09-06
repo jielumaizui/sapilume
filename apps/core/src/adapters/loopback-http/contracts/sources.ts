@@ -178,7 +178,13 @@ export const SourceOrganizationResponseSchema = z
   })
   .strict();
 export type SourceOrganizationResponse = z.infer<typeof SourceOrganizationResponseSchema>;
-export const SourceFolderDeleteResponseSchema = z.object({ deleted: z.literal(true) }).strict();
+export const SourceFolderDeleteResponseSchema = z
+  .object({
+    deleted: z.literal(true),
+    reparentedFolders: z.array(SourceFolderSchema),
+  })
+  .strict();
+export type SourceFolderDeleteResponse = z.infer<typeof SourceFolderDeleteResponseSchema>;
 
 export const SourceDeletePreviewItemSchema = z
   .object({

@@ -1,17 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
 import type { GlobalSearchResponse } from '@sapilume/core/control-center/discovery-contract';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { translate as t } from '../i18n';
-import { userControlClient } from '../api/user-control-client';
 import { commandErrorText } from '../api/command-error';
+import { userControlClient } from '../api/user-control-client';
+import { hasOpenDialog } from '../components/Dialog';
+import { translate as t } from '../i18n';
+import { type InspectorDescriptor, parseInspectorDescriptor, writeInspectorDescriptor } from '../inspector/inspector-model';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
-import { CONTROL_CENTER_ROUTES, NAVIGATION_GROUP_LABEL_KEYS, routeForPath, type NavigationGroup } from './route-registry';
-import { pathForRoute } from './route-paths';
-import { writeInspectorDescriptor, type InspectorDescriptor } from '../inspector/inspector-model';
-import { retrievalDegradationMessage } from './retrieval-degradation';
-import { EvidenceAnswerResults } from './EvidenceAnswerResults';
 import styles from './app-shell.module.css';
+import { EvidenceAnswerResults } from './EvidenceAnswerResults';
+import { retrievalDegradationMessage } from './retrieval-degradation';
+import { pathForRoute } from './route-paths';
+import { CONTROL_CENTER_ROUTES, NAVIGATION_GROUP_LABEL_KEYS, type NavigationGroup, routeForPath } from './route-registry';
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
 
@@ -92,6 +93,7 @@ export function AppShell() {
   const [searchError, setSearchError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
   const currentRoute = routeForPath(location.pathname);
+  const inspectorOpen = parseInspectorDescriptor(new URLSearchParams(location.search)) !== null;
 
   useEffect(() => {
     const title = currentRoute === undefined ? t('notFoundTitle', locale) : t(currentRoute.titleKey, locale);
@@ -102,6 +104,7 @@ export function AppShell() {
     document.documentElement.dataset['locale'] = locale;
     const focusSearch = (event: KeyboardEvent) => {
       const target = event.target;
+      if (inspectorOpen || hasOpenDialog(document)) return;
       if (event.key === '/' && !(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement) && !(target instanceof HTMLSelectElement)) {
         event.preventDefault();
         searchRef.current?.focus();
@@ -109,7 +112,7 @@ export function AppShell() {
     };
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
-  }, [locale]);
+  }, [inspectorOpen, locale]);
 
   useEffect(() => {
     const normalized = query.trim();
@@ -179,7 +182,7 @@ export function AppShell() {
         : retrievalDegradationMessage(searchResponse?.cognitionRetrieval.trace ?? null, locale);
 
   return (
-    <div className={styles.shell}>
+    <div className={styles.shell} data-app-shell inert={inspectorOpen}>
       <a className={styles.skipLink} href="#main-content">
         {t('skipToContent', locale)}
       </a>

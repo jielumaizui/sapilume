@@ -6,6 +6,7 @@ import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/age
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { executeInstallationReset, planInstallationReset, type InstallationResetOwners } from './installation-reset.js';
@@ -23,7 +24,13 @@ function temporaryParent(): string {
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'installation reset fixture cleanup failed',
+    directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  );
 });
 
 const effectDigest = (objectRef: string): `sha256:${string}` => `sha256:${createHash('sha256').update(objectRef, 'utf8').digest('hex')}`;
@@ -202,30 +209,33 @@ function createRetiredProjectFixture(parent: string): {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const installationId = randomUUID();
   const database = openDatabase(join(dataDir, 'sapilume.db'), 1_000);
-  database.exec(`
-    CREATE TABLE app_installations (
-      installation_id TEXT PRIMARY KEY,
-      control_center_port INTEGER NOT NULL,
-      created_at_ms INTEGER NOT NULL
-    );
-    INSERT INTO app_installations VALUES ('${installationId}', 43119, 1);
-    CREATE TABLE uc_projects (project_id TEXT PRIMARY KEY);
-    CREATE TABLE uc_agent_registrations (agent_registration_id TEXT PRIMARY KEY, agent_type TEXT NOT NULL);
-    CREATE TABLE uc_local_agent_bindings (
-      binding_id TEXT PRIMARY KEY,
-      agent_registration_id TEXT NOT NULL,
-      keychain_account TEXT NOT NULL,
-      secret_hash TEXT NOT NULL,
-      status TEXT NOT NULL
-    );
-    CREATE TABLE uc_cognition_model_profiles (
-      profile_id TEXT PRIMARY KEY,
-      model_role TEXT NOT NULL,
-      credential_ref TEXT,
-      credential_fingerprint TEXT
-    );
-  `);
-  database.close();
+  try {
+    database.exec(`
+      CREATE TABLE app_installations (
+        installation_id TEXT PRIMARY KEY,
+        control_center_port INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+      INSERT INTO app_installations VALUES ('${installationId}', 43119, 1);
+      CREATE TABLE uc_projects (project_id TEXT PRIMARY KEY);
+      CREATE TABLE uc_agent_registrations (agent_registration_id TEXT PRIMARY KEY, agent_type TEXT NOT NULL);
+      CREATE TABLE uc_local_agent_bindings (
+        binding_id TEXT PRIMARY KEY,
+        agent_registration_id TEXT NOT NULL,
+        keychain_account TEXT NOT NULL,
+        secret_hash TEXT NOT NULL,
+        status TEXT NOT NULL
+      );
+      CREATE TABLE uc_cognition_model_profiles (
+        profile_id TEXT PRIMARY KEY,
+        model_role TEXT NOT NULL,
+        credential_ref TEXT,
+        credential_fingerprint TEXT
+      );
+    `);
+  } finally {
+    database.close();
+  }
   const account = legacyBootstrapCredentialAccount(realpathSync.native(dataDir));
   const refs = [
     { service: CONNECTOR_BOOTSTRAP_SERVICE, account },

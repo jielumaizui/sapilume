@@ -1,3 +1,6 @@
+import { dirname } from 'node:path';
+import { runBoundedChildProcess } from '../composition/bounded-child-process.js';
+import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
 import {
   DIAGNOSTIC_REGISTRY_VERSION,
   type DiagnosticCheckReceipt,
@@ -6,14 +9,11 @@ import {
   type DiagnosticRunReceipt,
 } from './diagnostic-check.js';
 import type { DiagnosticRegistry } from './diagnostic-registry.js';
-import { dirname } from 'node:path';
-import { runBoundedChildProcess } from '../composition/bounded-child-process.js';
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
 import {
-  DiagnosticSqliteCheckRequestSchema,
-  DiagnosticSqliteCheckResponseSchema,
   type DiagnosticSqliteCheckRequest,
+  DiagnosticSqliteCheckRequestSchema,
   type DiagnosticSqliteCheckResponse,
+  DiagnosticSqliteCheckResponseSchema,
 } from './diagnostic-sqlite-child.js';
 
 function aggregateStatus(checks: readonly DiagnosticCheckReceipt[]): DiagnosticRunReceipt['status'] {
@@ -22,13 +22,18 @@ function aggregateStatus(checks: readonly DiagnosticCheckReceipt[]): DiagnosticR
   return 'PASS';
 }
 
-function errorReceipt(check: DiagnosticRegistry<unknown>['checks'][number], reasonCode: string, started: number): DiagnosticCheckReceipt {
+function errorReceipt(
+  check: DiagnosticRegistry<unknown>['checks'][number],
+  reasonCode: string,
+  started: number,
+  recoveryAction: DiagnosticCheckReceipt['recoveryAction'] = 'CONTACT_SUPPORT',
+): DiagnosticCheckReceipt {
   return Object.freeze({
     checkId: check.checkId,
     area: check.area,
     status: 'FAIL',
     reasonCode,
-    recoveryAction: 'CONTACT_SUPPORT',
+    recoveryAction,
     durationMs: Math.max(0, Math.ceil(performance.now() - started)),
     facts: Object.freeze({}),
   });
@@ -53,19 +58,40 @@ function completedReceipt(input: {
   });
 }
 
+function runAbortReason(signal?: AbortSignal): string {
+  const reason = signal?.reason;
+  return reason instanceof Error && /^(?:DIAGNOSTIC_RUN_CANCELLED|DIAGNOSTIC_RUN_DEADLINE_EXCEEDED)$/u.test(reason.message)
+    ? reason.message
+    : 'DIAGNOSTIC_RUN_CANCELLED';
+}
+
+function isAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true;
+}
+
+function failureReason(error: unknown, controller: AbortController, runSignal?: AbortSignal): string {
+  const code = error instanceof Error && /^[A-Z0-9_]{1,128}$/u.test(error.message) ? error.message : 'CHECK_EXECUTION_FAILED';
+  if (isAborted(runSignal) && (code === 'ABORTED' || code === 'CHECK_ABORTED')) return runAbortReason(runSignal);
+  if (controller.signal.aborted && code === 'CHECK_ABORTED') return 'CHECK_TIMEOUT';
+  return code;
+}
+
 async function runAbortable<Context>(check: DiagnosticRegistry<Context>['checks'][number], context: Context, controller: AbortController): Promise<unknown> {
-  let rejectDeadline: ((reason: Error) => void) | null = null;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    rejectDeadline = reject;
+  let rejectAbort: ((reason: Error) => void) | null = null;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
   });
+  const onAbort = () => rejectAbort?.(new Error('CHECK_ABORTED'));
+  controller.signal.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => {
-    controller.abort();
-    rejectDeadline?.(new Error('CHECK_TIMEOUT'));
+    controller.abort(new Error('CHECK_TIMEOUT'));
   }, check.budget.deadlineMs);
   try {
-    return await Promise.race([Promise.resolve(check.run(context, controller.signal)), deadline]);
+    if (controller.signal.aborted) onAbort();
+    return await Promise.race([Promise.resolve(check.run(context, controller.signal)), aborted]);
   } finally {
     clearTimeout(timer);
+    controller.signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -121,13 +147,20 @@ export async function runDiagnosticChecks<Context>(input: {
   readonly mode: DiagnosticMode;
   readonly cost: DiagnosticCost;
   readonly nowMs?: () => number;
+  readonly signal?: AbortSignal;
 }): Promise<DiagnosticRunReceipt> {
   const nowMs = input.nowMs ?? Date.now;
   const startedAtMs = nowMs();
   const receipts: DiagnosticCheckReceipt[] = [];
   for (const check of input.registry.select(input.mode, input.cost)) {
     const started = performance.now();
+    if (isAborted(input.signal)) {
+      receipts.push(errorReceipt(check as DiagnosticRegistry<unknown>['checks'][number], runAbortReason(input.signal), started, 'RETRY'));
+      continue;
+    }
     const controller = new AbortController();
+    const abortCheck = () => controller.abort(input.signal?.reason);
+    input.signal?.addEventListener('abort', abortCheck, { once: true });
     try {
       const value =
         check.executionKind === 'ASYNC_ABORTABLE' ? await runAbortable(check, input.context, controller) : await check.run(input.context, controller.signal);
@@ -149,17 +182,17 @@ export async function runDiagnosticChecks<Context>(input: {
         }),
       );
     } catch (error) {
+      const reasonCode = failureReason(error, controller, input.signal);
       receipts.push(
         errorReceipt(
           check as DiagnosticRegistry<unknown>['checks'][number],
-          controller.signal.aborted
-            ? 'CHECK_TIMEOUT'
-            : error instanceof Error && /^[A-Z0-9_]{1,128}$/u.test(error.message)
-              ? error.message
-              : 'CHECK_EXECUTION_FAILED',
+          reasonCode,
           started,
+          reasonCode === runAbortReason(input.signal) && isAborted(input.signal) ? 'RETRY' : 'CONTACT_SUPPORT',
         ),
       );
+    } finally {
+      input.signal?.removeEventListener('abort', abortCheck);
     }
   }
   const completedAtMs = Math.max(startedAtMs, nowMs());
@@ -181,6 +214,7 @@ export async function runDiagnosticSqliteChild(input: {
   readonly executableRoot: string;
   readonly isolatedTempRoot: string;
   readonly deadlineMs: number;
+  readonly signal?: AbortSignal;
 }): Promise<DiagnosticSqliteCheckResponse> {
   const request = DiagnosticSqliteCheckRequestSchema.parse(input.request);
   const stdin = Buffer.from(
@@ -219,6 +253,7 @@ export async function runDiagnosticSqliteChild(input: {
     stdoutLimitBytes: 256 * 1024,
     stderrLimitBytes: 64 * 1024,
     terminationConfirmationMs: 2_000,
+    signal: input.signal,
   });
   if (result.status !== 'COMPLETED') throw new DiagnosticChildFailed(result.status);
   if (result.exitCode !== 0 || result.signal !== null || result.stderr.length !== 0) {

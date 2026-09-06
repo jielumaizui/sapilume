@@ -4,19 +4,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
-import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
+import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
 
 const running: RunningCore[] = [];
 const tempDirectories: string[] = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  while (running.length > 0) await running.pop()?.close();
-  while (tempDirectories.length > 0) rmSync(tempDirectories.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of running.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of tempDirectories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'Context HTTP fixture cleanup failed');
 });
 
 const modelTransport: ModelTransport = async (_url, init) => {
@@ -25,49 +39,49 @@ const modelTransport: ModelTransport = async (_url, init) => {
     messages: Array<{ content: string }>;
     response_format: { json_schema: { name: string } };
   };
-  const output =
-    body.response_format.json_schema.name === 'sapilume_evidence_answer'
-      ? (() => {
-          const request = JSON.parse(body.messages[1]!.content) as {
-            question: string;
-            evidence: Array<{ alias: string; quote: string }>;
-          };
-          return request.question.includes('not stated')
-            ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
-            : {
-                kind: 'ANSWER',
-                claims: [{ text: request.evidence[0]!.quote, citations: [request.evidence[0]!.alias] }],
-              };
-        })()
-      : {
-          interpretations: [
-            {
-              statement: 'The synthetic orchard has exactly three trees.',
-              type: 'OperationalLearning',
-              targetSpanIds: ['smoke-span-1'],
-              sourceRevisionIds: ['smoke-revision-1'],
-              applicability: {
-                summary: 'orchard work',
-                activities: ['orchard care'],
-                objects: ['orchard'],
-                toolsTechnologies: [],
-                environments: [],
-                audiences: [],
-              },
-              allowedInfluence: ['RETRIEVAL', 'REASONING'],
-              temporalValidity: { kind: 'STANDING' },
-              assertionStatus: 'AUTO_DERIVED',
-              confidence: 0.9,
-              rationaleSummary: 'Directly supported by the cited span.',
-              relations: [],
-            },
-          ],
+  const isEvidenceAnswer = body.response_format.json_schema.name === 'sapilume_evidence_answer';
+  const output = isEvidenceAnswer
+    ? (() => {
+        const request = JSON.parse(body.messages[1]!.content) as {
+          question: string;
+          evidence: Array<{ alias: string; quote: string }>;
         };
+        return request.question.includes('not stated')
+          ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
+          : {
+              kind: 'ANSWER',
+              claims: [{ text: request.evidence[0]!.quote, citations: [request.evidence[0]!.alias] }],
+            };
+      })()
+    : {
+        interpretations: [
+          {
+            statement: 'The synthetic orchard has exactly three trees.',
+            type: 'OperationalLearning',
+            targetSpanIds: ['smoke-span-1'],
+            sourceRevisionIds: ['smoke-revision-1'],
+            applicability: {
+              summary: 'orchard work',
+              activities: ['orchard care'],
+              objects: ['orchard'],
+              toolsTechnologies: [],
+              environments: [],
+              audiences: [],
+            },
+            allowedInfluence: ['RETRIEVAL', 'REASONING'],
+            temporalValidity: { kind: 'STANDING' },
+            assertionStatus: 'AUTO_DERIVED',
+            confidence: 0.9,
+            rationaleSummary: 'Directly supported by the cited span.',
+            relations: [],
+          },
+        ],
+      };
   return new Response(
     JSON.stringify({
       model: body.model,
       system_fingerprint: 'synthetic-artifact-a',
-      choices: [{ message: { content: JSON.stringify(output) } }],
+      choices: [{ message: { content: JSON.stringify(isEvidenceAnswer ? { result: output } : output) } }],
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
@@ -172,12 +186,18 @@ describe('Evidence Answer qualification routes', () => {
       });
       request.once('close', resolve);
     });
-    request.end(JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }));
-    await modelCallStarted;
-    request.destroy();
+    void requestClosed.catch(() => undefined);
+    try {
+      request.end(JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }));
+      await modelCallStarted;
+      request.destroy();
 
-    await vi.waitFor(() => expect(activeSignal?.aborted).toBe(true));
-    await requestClosed;
+      await vi.waitFor(() => expect(activeSignal?.aborted).toBe(true));
+      await requestClosed;
+    } finally {
+      request.destroy();
+      await Promise.allSettled([requestClosed]);
+    }
   });
 
   it('keeps authentication, CSRF and synthetic qualification on the real composition path', async () => {

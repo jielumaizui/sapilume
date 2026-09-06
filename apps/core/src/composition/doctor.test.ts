@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { executeDoctorCommand } from '../main.js';
+import { FakePlatformAdapter } from '../platform/platform-adapter.js';
+import { MAXIMUM_RENDERABLE_UTC_EPOCH_MS, RenderableUtcEpochMillisecondsSchema } from '../support/diagnostic-facts.js';
+import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 import { runDoctor } from './doctor.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { nativeLockDurability } from './native-lock-durability.js';
-import { lifecyclePayloadFixture } from '../test-support/installation-lifecycle-fixture.js';
 
 describe('sapilume doctor', () => {
   let dir: string;
@@ -47,6 +48,32 @@ describe('sapilume doctor', () => {
     expect(report.gapMarkerCount).toBe(3);
     expect(report.recentGapMarkers[0]).toMatchObject({ errorCode: 'CORE_UNREACHABLE' });
     expect(report.recentGapMarkers[2]).toMatchObject({ errorCode: 'GAP_MARKER_CORRUPT' });
+  });
+
+  it('normalizes an unrenderable gap timestamp before either text or JSON output', async () => {
+    expect(RenderableUtcEpochMillisecondsSchema.safeParse(0).success).toBe(true);
+    expect(RenderableUtcEpochMillisecondsSchema.safeParse(MAXIMUM_RENDERABLE_UTC_EPOCH_MS).success).toBe(true);
+    expect(RenderableUtcEpochMillisecondsSchema.safeParse(MAXIMUM_RENDERABLE_UTC_EPOCH_MS + 1).success).toBe(false);
+    writeFileSync(
+      join(dir, 'platform-diagnostics.jsonl'),
+      [
+        JSON.stringify({ atMs: 0, eventKind: 'MINIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' }),
+        JSON.stringify({ atMs: MAXIMUM_RENDERABLE_UTC_EPOCH_MS, eventKind: 'MAXIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' }),
+        JSON.stringify({ atMs: MAXIMUM_RENDERABLE_UTC_EPOCH_MS + 1, eventKind: 'OUT_OF_RANGE', errorCode: 'CORE_UNREACHABLE' }),
+      ].join('\n'),
+    );
+
+    const report = await runDoctor(dir);
+    expect(report.recentGapMarkers).toEqual([
+      { atMs: 0, eventKind: 'MINIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' },
+      { atMs: MAXIMUM_RENDERABLE_UTC_EPOCH_MS, eventKind: 'MAXIMUM_EPOCH', errorCode: 'CORE_UNREACHABLE' },
+      { atMs: 0, eventKind: 'UNKNOWN', errorCode: 'GAP_MARKER_CORRUPT' },
+    ]);
+    const text = await executeDoctorCommand({ dataDir: dir, noOpen: true }, new FakePlatformAdapter(dir));
+    expect(text).toContain('1970-01-01T00:00:00.000Z MINIMUM_EPOCH');
+    expect(text).toContain('+275760-09-13T00:00:00.000Z MAXIMUM_EPOCH');
+    const json = await executeDoctorCommand({ dataDir: dir, noOpen: true, diagnosticsJson: true }, new FakePlatformAdapter(dir));
+    expect(JSON.parse(json)).toMatchObject({ recentGapMarkers: report.recentGapMarkers });
   });
 
   it('does not report none when a gap file exists but is unreadable', async () => {

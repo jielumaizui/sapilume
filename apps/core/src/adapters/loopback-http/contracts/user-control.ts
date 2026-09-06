@@ -76,7 +76,12 @@ export const ConfigurationRevisionViewSchema = z
   .strict();
 export type ConfigurationRevisionView = z.infer<typeof ConfigurationRevisionViewSchema>;
 
-export const ConfigurationHistoryResponseSchema = z.object({ revisions: z.array(ConfigurationRevisionViewSchema) }).strict();
+export const ConfigurationHistoryResponseSchema = z
+  .object({
+    revisions: z.array(ConfigurationRevisionViewSchema).max(100),
+    nextCursor: z.string().min(1).max(4_096).nullable(),
+  })
+  .strict();
 export type ConfigurationHistoryResponse = z.infer<typeof ConfigurationHistoryResponseSchema>;
 
 /** A role's model profile as the Settings card renders it; the secret never appears. */

@@ -21,6 +21,21 @@ bool credential_target(napi_env env, const std::string& value, std::wstring* out
   return true;
 }
 
+bool read_credential_record(napi_env env, const std::string& target_name, const std::wstring& target,
+                            const char* failure_code, PCREDENTIALW* credential, bool* missing) {
+  *credential = nullptr;
+  *missing = false;
+  if (CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, credential))
+    return true;
+  const DWORD read_error = GetLastError();
+  if (read_error == ERROR_NOT_FOUND) {
+    *missing = true;
+    return true;
+  }
+  throw_windows_error(env, failure_code, target_name, read_error);
+  return false;
+}
+
 napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
   if (!native_task_arguments(env, info, 1, &values))
@@ -29,14 +44,13 @@ napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   if (!credential_target(env, values[0], &target))
     return nullptr;
   PCREDENTIALW credential = nullptr;
-  if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
-    if (GetLastError() == ERROR_NOT_FOUND) {
-      napi_value result;
-      napi_get_null(env, &result);
-      return result;
-    }
-    throw_windows_error(env, "WINDOWS_CREDENTIAL_READ_FAILED", values[0], GetLastError());
+  bool missing = false;
+  if (!read_credential_record(env, values[0], target, "WINDOWS_CREDENTIAL_READ_FAILED", &credential, &missing))
     return nullptr;
+  if (missing) {
+    napi_value result;
+    napi_get_null(env, &result);
+    return result;
   }
   if (credential->CredentialBlob == nullptr || credential->CredentialBlobSize == 0) {
     CredFree(credential);
@@ -50,6 +64,27 @@ napi_value windows_read_credential(napi_env env, napi_callback_info info) {
     return nullptr;
   napi_value result;
   napi_create_string_utf8(env, secret.data(), secret.size(), &result);
+  return result;
+}
+
+napi_value windows_inspect_credential(napi_env env, napi_callback_info info) {
+  std::vector<std::string> values;
+  if (!native_task_arguments(env, info, 1, &values))
+    return nullptr;
+  std::wstring target;
+  if (!credential_target(env, values[0], &target))
+    return nullptr;
+  PCREDENTIALW credential = nullptr;
+  bool missing = false;
+  if (!read_credential_record(env, values[0], target, "WINDOWS_CREDENTIAL_INSPECT_FAILED", &credential, &missing))
+    return nullptr;
+  if (credential != nullptr) {
+    if (credential->CredentialBlob != nullptr && credential->CredentialBlobSize > 0)
+      SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
+    CredFree(credential);
+  }
+  napi_value result;
+  napi_get_boolean(env, !missing, &result);
   return result;
 }
 

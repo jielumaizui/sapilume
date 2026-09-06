@@ -16,6 +16,7 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/contracts/hermes-connector-extension-contract', 'packages/contracts/src/hermes-connector-extension-contract.ts'],
     ['@sapilume/contracts/cline-connector-extension-contract', 'packages/contracts/src/cline-connector-extension-contract.ts'],
     ['@sapilume/contracts/openclaw-connector-extension-contract', 'packages/contracts/src/openclaw-connector-extension-contract.ts'],
+    ['@sapilume/agent-connector-bridge/cline-profile-paths', 'packages/agent-connector-bridge/src/cline-profile-paths.ts'],
     ['@sapilume/agent-connector-bridge/core-client', 'packages/agent-connector-bridge/src/core-client.ts'],
     ['@sapilume/agent-connector-bridge/core-service', 'packages/agent-connector-bridge/src/core-service.ts'],
     ['@sapilume/agent-connector-bridge/macos-core-service', 'packages/agent-connector-bridge/src/macos-core-service.ts'],

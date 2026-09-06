@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
+import { type CognitionModelCallOptions, CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
+import {
+  type EvidenceQaQualificationReceipt,
+  type EvidenceQaQualificationRepository,
+  executableEvidenceAnswerRetrievalModes,
+} from './evidence-answer-contract.js';
 import type { EvidenceAnswerModelPort } from './evidence-answer-model-port.js';
 import { EvidenceAnswerStage } from './evidence-answer-stage.js';
-import type { EvidenceQaQualificationReceipt, EvidenceQaQualificationRepository } from './evidence-answer-contract.js';
 
 const profile: CognitionModelProfile = {
   profileId: 'llm-1',
@@ -31,6 +35,27 @@ const profile: CognitionModelProfile = {
   createdAtMs: 1,
   updatedAtMs: 2,
 };
+
+const rerankerProfile: CognitionModelProfile = {
+  ...profile,
+  profileId: 'reranker-1',
+  role: 'RERANKER',
+  endpointUrl: 'https://models.example.test/v1/rerank',
+  modelId: 'reranker-2026-08-01',
+  destination: { ...profile.destination, basePath: '/v1/rerank' },
+  limits: { kind: 'RERANKER', candidateLimit: 100, timeoutMs: 30_000 },
+  capabilityFingerprint: `sha256:${'d'.repeat(64)}`,
+};
+
+const vectorBinding = {
+  generationId: 'vector-generation-1',
+  profileId: 'embedding-1',
+  profileGeneration: 1,
+  modelId: 'embedding-2026-08-01',
+  dimension: 2,
+  destinationFingerprint: `sha256:${'e'.repeat(64)}`,
+  capabilityFingerprint: `sha256:${'f'.repeat(64)}`,
+} as const;
 
 const trace = {
   evaluatedAtMs: 10,
@@ -275,6 +300,36 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
         claims: [{ text: 'The orchard has three trees.', evidenceSpanIds: ['span-1'] }],
       }),
     );
+  });
+
+  it('qualifies the complete finite L0/L1 vector, relation and reranker mode denominator exactly once', async () => {
+    const { value, repository } = stage({
+      profiles: () => [profile, rerankerProfile],
+      vectorBinding: () => vectorBinding,
+    });
+    const expectedModes = executableEvidenceAnswerRetrievalModes({ vectorAvailable: true, rerankerAvailable: true });
+
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
+
+    expect(expectedModes).toEqual([
+      'L0V0N0R0',
+      'L0V0N0R1',
+      'L0V1N0R0',
+      'L0V1N0R1',
+      'L0V1N1R0',
+      'L0V1N1R1',
+      'L1V0N0R0',
+      'L1V0N0R1',
+      'L1V0N1R0',
+      'L1V0N1R1',
+      'L1V1N0R0',
+      'L1V1N0R1',
+      'L1V1N1R0',
+      'L1V1N1R1',
+    ]);
+    expect(repository.receipts.map(({ retrievalMode }) => retrievalMode)).toEqual(expectedModes);
+    expect(new Set(repository.receipts.map(({ retrievalMode }) => retrievalMode)).size).toBe(expectedModes.length);
+    expect(value.status()).toMatchObject({ state: 'QUALIFIED', qualifiedModes: expectedModes.length, executableModes: expectedModes.length });
   });
 
   it('stops the bounded qualification matrix before the next egress when its binding drifts', async () => {

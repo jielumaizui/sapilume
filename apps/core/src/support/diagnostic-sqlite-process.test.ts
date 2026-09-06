@@ -1,16 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
-import { createServer, request as httpRequest } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
-import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
+import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { boundedChildProcessUnconfirmedPids, runBoundedChildProcess } from '../composition/bounded-child-process.js';
 import { rootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { defaultMigrationsDir, repoRootDir } from '../composition/paths.js';
-import { runBoundedChildProcess } from '../composition/bounded-child-process.js';
 import { canonicalJsonScj1 } from './canonical-json.js';
 import { runDiagnosticSqliteChild } from './diagnostic-runner.js';
 
@@ -160,5 +160,44 @@ describe('compiled diagnostic SQLite process isolation', () => {
       server.close();
       await once(server, 'close');
     }
+  });
+
+  it('propagates caller cancellation through the SQLite wrapper and confirms child termination', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-diagnostic-cancel-'));
+    roots.push(root);
+    const created = join(root, 'data');
+    const temporary = join(root, 'temp');
+    mkdirSync(created);
+    mkdirSync(temporary);
+    const dataRoot = realpathSync.native(created);
+    const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    runMigrations(db, defaultMigrationsDir);
+    db.close();
+    const controller = new AbortController();
+    const completion = runDiagnosticSqliteChild({
+      request: {
+        schema: 'DIAGNOSTIC_SQLITE_CHECK_REQUEST_V1',
+        challenge: randomBytes(32).toString('base64url'),
+        checkId: 'QUICK_CHECK',
+        dataRoot,
+        dataRootIdentity: rootIdentityV1(dataRoot, (detail) => new Error(detail)),
+        databaseRelative: 'sapilume.db',
+        activePairBindingId: 'test-binding',
+        storeRevision: 1,
+        activePairRevision: 1,
+        ownerWatermark: 0,
+        maxRows: 1,
+      },
+      nodePath: process.execPath,
+      childEntrypoint: join(repoRootDir, 'apps', 'core', 'src', 'test-support', 'diagnostic-sqlite-hang-child.mjs'),
+      executableRoot: repoRootDir,
+      isolatedTempRoot: temporary,
+      deadlineMs: 30_000,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(new Error('DIAGNOSTIC_RUN_CANCELLED')), 100);
+
+    await expect(completion).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
   });
 });

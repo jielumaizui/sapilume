@@ -116,4 +116,42 @@ describe('ClaudeCodeNativeHistorySource', () => {
     symlinkSync(files.projectsDir, linkedRoot);
     await expect(new ClaudeCodeNativeHistorySource(linkedRoot).listSessions(call)).rejects.toThrow('CONNECTOR_PATH_NOT_DIRECTORY');
   });
+
+  it('bounds directory entries and pending directories while cancellation remains live during enumeration', async () => {
+    const files = fixture();
+    for (let index = 0; index < 20_000; index += 1) {
+      const sessionId = `session-${index.toString().padStart(5, '0')}`;
+      files.write(`${sessionId}.jsonl`, [{ type: 'user', sessionId, uuid: `entry-${index}`, message: { content: 'prompt' } }]);
+    }
+    const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+    const sessions = await source.listSessions({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 60_000 });
+    expect(sessions).toHaveLength(20_000);
+    expect(sessions[0]?.nativeSessionId).toBe('session-00000');
+    expect(sessions.at(-1)?.nativeSessionId).toBe('session-19999');
+
+    writeFileSync(join(files.projectsDir, 'noise.txt'), '');
+    await expect(
+      source.listSessions({
+        signal: AbortSignal.timeout(1),
+        deadlineAtMs: Date.now() + 30_000,
+      }),
+    ).rejects.toThrow('CLAUDE_CODE_HISTORY_CANCELLED');
+    await expect(
+      source.listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 30_000,
+      }),
+    ).rejects.toThrow('CLAUDE_CODE_HISTORY_DISCOVERY_ENTRY_LIMIT');
+
+    const tree = fixture();
+    for (let index = 0; index <= 2_048; index += 1) {
+      mkdirSync(join(tree.projectsDir, `directory-${index.toString().padStart(4, '0')}`));
+    }
+    await expect(
+      new ClaudeCodeNativeHistorySource(tree.projectsDir).listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 30_000,
+      }),
+    ).rejects.toThrow('CLAUDE_CODE_HISTORY_DISCOVERY_STACK_LIMIT');
+  }, 120_000);
 });

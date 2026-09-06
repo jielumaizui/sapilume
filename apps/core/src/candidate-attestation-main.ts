@@ -228,20 +228,33 @@ function executableInventory(
   });
 }
 
-function databaseMetadata(database: DatabaseSync): { readonly schema_family: string; readonly schema_version: number } {
-  const rows = database.prepare('SELECT schema_family, schema_version FROM sl_schema_metadata WHERE metadata_id = 1').all();
+function databaseMetadata(database: DatabaseSync): { readonly schema_family: string; readonly schema_version: number; readonly restore_epoch: number } {
+  const rows = database.prepare('SELECT schema_family, schema_version, restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1').all();
   if (rows.length !== 1) throw invalid('database metadata');
   const row = rows[0] as Record<string, unknown>;
-  if (typeof row['schema_family'] !== 'string' || !Number.isSafeInteger(row['schema_version'])) throw invalid('database metadata fields');
-  return { schema_family: row['schema_family'], schema_version: row['schema_version'] as number };
+  if (
+    typeof row['schema_family'] !== 'string' ||
+    !Number.isSafeInteger(row['schema_version']) ||
+    !Number.isSafeInteger(row['restore_epoch']) ||
+    (row['restore_epoch'] as number) < 0
+  )
+    throw invalid('database metadata fields');
+  return {
+    schema_family: row['schema_family'],
+    schema_version: row['schema_version'] as number,
+    restore_epoch: row['restore_epoch'] as number,
+  };
 }
 
-function assertDatabase(database: DatabaseSync, family: string, version: number): void {
+function assertDatabase(database: DatabaseSync, family: string, version: number, restoreEpoch: number): ReturnType<typeof databaseMetadata> {
   const metadata = databaseMetadata(database);
-  if (metadata.schema_family !== family || metadata.schema_version !== version) throw invalid('database schema identity');
+  if (metadata.schema_family !== family || metadata.schema_version !== version || metadata.restore_epoch !== restoreEpoch) {
+    throw invalid('database schema identity');
+  }
   const quick = database.prepare('PRAGMA quick_check').all() as Array<Record<string, unknown>>;
   if (quick.length !== 1 || quick[0]?.['quick_check'] !== 'ok') throw invalid('database quick check');
   if (database.prepare('PRAGMA foreign_key_check').all().length !== 0) throw invalid('database foreign keys');
+  return metadata;
 }
 
 function bindCandidateData(database: DatabaseSync, dataGenerationId: string, activePairBindingId: string): void {
@@ -330,6 +343,7 @@ function run(): void {
   const databasePath = join(dataRoot, 'sapilume.db');
   let migration: null | { fromSchema: number; toSchema: number; appliedMigrationDigest: string } = null;
   let uiSmoke: null | { indexSha256: string; health: 'PASSED'; ui: 'PASSED' } = null;
+  let observedRestoreEpoch: number;
   if (input.phase === 'MIGRATE') {
     noJournal(dataRoot);
     const database = new DatabaseSync(databasePath, { timeout: 5_000 });
@@ -359,7 +373,7 @@ function run(): void {
         }
       }
       bindCandidateData(database, input['data-generation-id'], input['active-pair-binding-id']);
-      assertDatabase(database, input['schema-family'], schemaVersion);
+      observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
       database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       migration = { fromSchema, toSchema: schemaVersion, appliedMigrationDigest: input['migration-plan-digest'] };
     } finally {
@@ -373,7 +387,7 @@ function run(): void {
     const database = new DatabaseSync(immutableDatabaseUrl, { readOnly: true, timeout: 5_000 });
     try {
       database.exec('PRAGMA query_only=ON');
-      assertDatabase(database, input['schema-family'], schemaVersion);
+      observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
       assertCandidateDataBinding(database, input['data-generation-id'], input['active-pair-binding-id']);
     } finally {
       database.close();
@@ -407,7 +421,7 @@ function run(): void {
     stableLauncherContractVersion: 1,
     schemaFamily: input['schema-family'],
     schemaVersion,
-    restoreEpoch,
+    restoreEpoch: observedRestoreEpoch,
     migration,
     uiSmoke,
   };

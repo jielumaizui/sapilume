@@ -12,8 +12,22 @@ const temporaryDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
 
 afterEach(async () => {
-  while (runningCores.length > 0) await runningCores.pop()?.close();
-  while (temporaryDirectories.length > 0) rmSync(temporaryDirectories.pop()!, { recursive: true, force: true });
+  const failures: unknown[] = [];
+  for (const core of runningCores.splice(0).reverse()) {
+    try {
+      await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const directory of temporaryDirectories.splice(0).reverse()) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'portable archive HTTP fixture cleanup failed');
 });
 
 async function fixture() {

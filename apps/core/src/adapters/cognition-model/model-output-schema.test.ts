@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES, TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
+import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 import {
   COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA,
   CognitionInterpretationBatchSchema,
   createCognitionInterpretationBatchJsonSchema,
 } from './model-output-schema.js';
-import { COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES, TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
-import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 
 /**
  * F1-04: the structured-output contract. The Zod boundary is the validation
@@ -296,6 +296,21 @@ describe('cognition model output schema (F1-04)', () => {
       },
     ];
     expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(false);
+  });
+
+  it.each([null, '', 'why'])('admits the canonical relation explanation value %j', (explanation) => {
+    const batch = fixture('valid-batch.json') as {
+      interpretations: Array<Record<string, unknown>>;
+    };
+    batch.interpretations[0]!.relations = [
+      {
+        revisionId: 'candidate-revision-1',
+        kind: 'RELATED',
+        confidence: 0.5,
+        explanation,
+      },
+    ];
+    expect(CognitionInterpretationBatchSchema.safeParse(batch).success).toBe(true);
   });
 
   it('rejects duplicate revision identities even when their relation kinds differ', () => {

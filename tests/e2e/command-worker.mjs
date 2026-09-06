@@ -1,18 +1,18 @@
-import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/main.js';
-import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/core-runtime-platform-policy.js';
-import { startCore } from '../../apps/core/dist/composition/root.js';
-import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
-
-import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
-import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
-import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import { acquireE2EInstalledCore, E2ECoreService, resolveE2EInstallLayout } from './installed-core-lifecycle.mjs';
+import { SqliteCognitionRepository } from '../../apps/core/dist/adapters/sqlite/cognition-repository.js';
+import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/core-runtime-platform-policy.js';
+import { startCore } from '../../apps/core/dist/composition/root.js';
+import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/main.js';
+import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
+import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
+import { seedCognitionFixtures } from '../../apps/core/src/test-support/cognition-fixture.mjs';
 import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
+import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
+import { acquireE2EInstalledCore, E2ECoreService, resolveE2EInstallLayout } from './installed-core-lifecycle.mjs';
 
 function isolatedCodexProbe(installationId) {
   return {
@@ -272,51 +272,17 @@ async function seedExportFixture(core, input) {
   }
   const count = input.cognitions ?? 1;
   const filler = 'x'.repeat(Math.max(0, (input.statementSize ?? 32) - 24));
-  // The canonical commit seam mirrored from the shared test fixture at
-  // apps/core/src/test-support/cognition-fixture.ts (test-support is excluded
-  // from dist, so this mjs worker keeps its own copy; any change to the
-  // commit seam must update both).
-  for (let index = 0; index < count; index += 1) {
-    const cognitionId = `e2e-cognition-${index}`;
-    stack.db.run(
-      `INSERT INTO cg_triggers (
-         trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
-         target_span_refs_json, context_span_refs_json, observed_deletion_generation,
-         processor_version, priority, subject_key, window_plan_json, created_at_ms
-       ) VALUES (?, 'EXPLICIT_COMMAND', NULL, NULL, NULL, '[]', '[]', 0, 'e2e-export', 1, NULL, NULL, 1)`,
-      `trigger-${cognitionId}`,
-    );
-    stack.db.run(
-      `INSERT INTO cg_operations (
-         operation_id, trigger_id, state, input_digest, priority,
-         created_at_ms, updated_at_ms, terminal_at_ms
-       ) VALUES (?, ?, 'completed', ?, 1, 1, 1, 1)`,
-      `operation-${cognitionId}`,
-      `trigger-${cognitionId}`,
-      `sha256:e2e-export-${index}`,
-    );
-    new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db)).insertCognitionWithFirstRevision({
-      cognitionId,
+  seedCognitionFixtures({
+    database: stack.db,
+    repository: new SqliteCognitionRepository(stack.db, new ReadModelStore(stack.db)),
+    cognitions: Array.from({ length: count }, (_, index) => ({
+      cognitionId: `e2e-cognition-${index}`,
       revisionId: `e2e-revision-${index}`,
       statement: `e2e export cognition ${index} ${filler}`,
-      type: 'WorldClaim',
-      applicability: {
-        summary: 'e2e export fixture',
-        activities: [],
-        objects: [],
-        toolsTechnologies: [],
-        environments: [],
-        audiences: [],
-      },
-      allowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertion: 'AUTO_DERIVED',
-      createdByOperationId: `operation-${cognitionId}`,
-      basisSpanRefs: (index === 0 ? basisSpanRefs : []).map((ref, ordinal) => ({ ...ref, ordinal })),
+      basisSpanRefs: index === 0 ? basisSpanRefs : [],
       createdAtMs: 10 + index,
-    });
-  }
+    })),
+  });
   return { cognitionCount: count, sourceId };
 }
 
@@ -412,9 +378,16 @@ async function runCore(platform) {
       setImmediate(() => process.exit(1));
     }
   };
+  const requestClose = (exitCode, notifyParent) => {
+    if (closing) {
+      if (!notifyParent) setImmediate(() => process.exit(exitCode));
+      return;
+    }
+    void close(exitCode, notifyParent);
+  };
   process.on('message', async (message) => {
     if (message?.type === 'stop') {
-      void close(0, true);
+      requestClose(0, true);
     } else if (message?.type === 'seed-history' && historyReader !== null) {
       try {
         send({
@@ -457,9 +430,9 @@ async function runCore(platform) {
         );
     }
   });
-  process.on('disconnect', () => void close(1, false));
-  process.on('SIGINT', () => void close(1, false));
-  process.on('SIGTERM', () => void close(1, false));
+  process.on('disconnect', () => requestClose(1, false));
+  process.on('SIGINT', () => requestClose(1, false));
+  process.on('SIGTERM', () => requestClose(1, false));
 }
 
 async function runLauncher(platform) {

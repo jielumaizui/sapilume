@@ -1,16 +1,17 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { opendir } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { defaultClineSessionDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import {
-  ClineSessionManifestSchema,
-  clineTurnsFromMessages,
   type ClineHistorySession,
   type ClineHistorySnapshot,
   type ClineHistorySource,
+  ClineSessionManifestSchema,
+  clineTurnsFromMessages,
 } from './cline-conversation-history-reader.js';
-import { defaultClineSessionDir } from './cline-paths.js';
 
-const MAX_SESSIONS = 20_000;
+const MAX_DISCOVERY_ENTRIES = 20_000;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SESSION_ID_BYTES = 1_024;
 function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): void {
@@ -38,9 +39,9 @@ function regularDirectory(path: string): void {
 
 /** Reads only Cline's public session manifest and exact messages_path; its SQLite cache is deliberately never opened. */
 export class ClineNativeHistorySource implements ClineHistorySource {
-  constructor(private readonly options: { readonly sessionsDir?: string } = {}) {}
+  constructor(private readonly options: { readonly sessionsDir?: string; readonly environment?: NodeJS.ProcessEnv } = {}) {}
   private sessionsDir(): string {
-    return this.options.sessionsDir ?? defaultClineSessionDir();
+    return this.options.sessionsDir ?? defaultClineSessionDir(this.options.environment);
   }
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly ClineHistorySession[]> {
     assertLive(input);
@@ -51,22 +52,30 @@ export class ClineNativeHistorySource implements ClineHistorySource {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
-    const names = readdirSync(root, { withFileTypes: true });
-    if (names.length > MAX_SESSIONS) throw new Error('CLINE_HISTORY_SESSION_LIMIT');
     const sessions: ClineHistorySession[] = [];
     const ids = new Set<string>();
-    for (const entry of names) {
-      assertLive(input);
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      assertSessionId(entry.name);
-      if (ids.has(entry.name)) throw new Error('CLINE_HISTORY_SESSION_DUPLICATE');
-      ids.add(entry.name);
-      const manifest = this.manifest(entry.name);
-      if (manifest.session_id !== entry.name) throw new Error('CLINE_SESSION_MANIFEST_INVALID');
-      sessions.push({
-        nativeSessionId: entry.name,
-        updatedAtMs: Math.round(manifest.ended_at ?? manifest.started_at ?? 0),
-      });
+    let visitedEntries = 0;
+    const entries = await opendir(root);
+    try {
+      for (;;) {
+        assertLive(input);
+        const entry = await entries.read();
+        if (entry === null) break;
+        visitedEntries += 1;
+        if (visitedEntries > MAX_DISCOVERY_ENTRIES) throw new Error('CLINE_HISTORY_DISCOVERY_ENTRY_LIMIT');
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        assertSessionId(entry.name);
+        if (ids.has(entry.name)) throw new Error('CLINE_HISTORY_SESSION_DUPLICATE');
+        ids.add(entry.name);
+        const manifest = this.manifest(entry.name);
+        if (manifest.session_id !== entry.name) throw new Error('CLINE_SESSION_MANIFEST_INVALID');
+        sessions.push({
+          nativeSessionId: entry.name,
+          updatedAtMs: Math.round(manifest.ended_at ?? manifest.started_at ?? 0),
+        });
+      }
+    } finally {
+      await entries.close();
     }
     return sessions.sort(
       (left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'),

@@ -9,6 +9,7 @@ import { OPENCLAW_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/openclaw-c
 import { type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import {
   isOpenClawPluginExpectationAbsolute,
+  OPENCLAW_HOOKS_PATH,
   OPENCLAW_PLUGIN_ENTRY_FILENAME,
   OPENCLAW_PLUGIN_ID,
   OPENCLAW_PLUGIN_MANIFEST_FILENAME,
@@ -58,6 +59,13 @@ export function isExactOpenClawRegistration(result: OpenClawCommandResult, root:
   } catch {
     return false;
   }
+}
+
+interface OpenClawPublicationState {
+  readonly registered: boolean;
+  readonly exactRegistration: boolean;
+  readonly enabled: boolean;
+  readonly hooks: Readonly<{ allowConversationAccess: boolean; allowPromptInjection: boolean }> | null;
 }
 
 /**
@@ -143,16 +151,18 @@ export class OpenClawPluginInstaller {
   }
 
   async applyRegistration(): Promise<void> {
+    return this.applyRegistrationFrom(await this.publicationState());
+  }
+
+  private async applyRegistrationFrom(before: OpenClawPublicationState): Promise<void> {
     if (!this.queryPluginRoot()) throw new OpenClawPluginInstallFailed('exact plugin root is required before registration');
-    const before = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
-    if (before.exitCode === 0) {
-      if (!isExactOpenClawRegistration(before, this.pluginRoot())) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
+    if (before.registered) {
+      if (!before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
     } else {
-      if (!/Plugin not found/u.test(`${before.stdout}\n${before.stderr}`))
-        throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(before.stderr || before.stdout).trim()}`);
       await this.requireSuccess(['plugins', 'install', '--link', this.pluginRoot()]);
     }
-    await this.enableHooks();
+    await this.enableHooks(before.hooks);
+    if (!before.enabled) await this.requireSuccess(['plugins', 'enable', OPENCLAW_PLUGIN_ID]);
   }
 
   applyInstallationIdentity(): void {
@@ -174,12 +184,8 @@ export class OpenClawPluginInstaller {
   }
 
   async queryRegistration(): Promise<boolean> {
-    const result = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
-    if (result.exitCode !== 0) {
-      if (/Plugin not found/u.test(`${result.stdout}\n${result.stderr}`)) return false;
-      throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(result.stderr || result.stdout).trim()}`);
-    }
-    return isExactOpenClawRegistration(result, this.pluginRoot());
+    const state = await this.publicationState();
+    return state.registered && state.exactRegistration;
   }
 
   queryInstallationIdentity(): boolean {
@@ -201,9 +207,12 @@ export class OpenClawPluginInstaller {
   }
 
   async removeRegistration(): Promise<void> {
-    if (!(await this.queryRegistration())) return;
-    await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
-    if (await this.queryRegistration()) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration');
+    const before = await this.publicationState();
+    if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('refusing to remove an unverified OpenClaw registration');
+    await this.removeHooks(before.hooks);
+    if (before.registered) await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
+    const after = await this.publicationState();
+    if (after.registered || after.hooks !== null) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration or hooks');
   }
 
   removeInstallationIdentity(): void {
@@ -227,25 +236,134 @@ export class OpenClawPluginInstaller {
   }
 
   async installOrRepair(): Promise<string> {
+    let removeCreatedRoot = false;
+    let removeCreatedIdentity = false;
+    let publicationBefore: OpenClawPublicationState | null = null;
     try {
       if (!isOpenClawPluginExpectationAbsolute(this.expectation)) throw new OpenClawPluginInstallFailed('plugin expectation requires absolute runtime paths');
+      const identityPresent = this.queryInstallationIdentity();
+      const rootPresent = this.queryPluginRoot();
+      const before = await this.publicationState();
+      if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
+      removeCreatedRoot = !rootPresent;
       this.applyPluginRoot();
-      await this.applyRegistration();
+      publicationBefore = before;
+      await this.applyRegistrationFrom(before);
+      removeCreatedIdentity = !identityPresent;
       this.applyInstallationIdentity();
       const observed = await new FileOpenClawPluginProbe(this.expectation, this.options).probeOpenClawPlugin();
       if (!observed.configured || observed.definitionDigest === null || observed.error !== null)
         throw new OpenClawPluginInstallFailed(observed.error ?? 'linked OpenClaw plugin could not be verified');
       return this.expectation.installationId;
     } catch (error) {
+      const rollbackFailures: unknown[] = [];
+      if (removeCreatedIdentity) {
+        try {
+          this.removeInstallationIdentity();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (publicationBefore !== null) {
+        try {
+          await this.rollbackPublication(publicationBefore);
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (removeCreatedRoot) {
+        try {
+          this.removePluginRoot();
+        } catch (rollbackError) {
+          rollbackFailures.push(rollbackError);
+        }
+      }
+      if (rollbackFailures.length > 0) {
+        throw new OpenClawPluginInstallFailed(
+          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
+        );
+      }
       if (error instanceof OpenClawPluginInstallFailed) throw error;
       throw new OpenClawPluginInstallFailed(error instanceof Error ? error.message : String(error));
     }
   }
 
-  private async enableHooks(): Promise<void> {
-    await this.requireSuccess(['config', 'set', `plugins.entries.${OPENCLAW_PLUGIN_ID}.hooks.allowConversationAccess`, 'true', '--strict-json']);
-    await this.requireSuccess(['config', 'set', `plugins.entries.${OPENCLAW_PLUGIN_ID}.hooks.allowPromptInjection`, 'true', '--strict-json']);
-    await this.requireSuccess(['plugins', 'enable', OPENCLAW_PLUGIN_ID]);
+  private async enableHooks(hooks: OpenClawPublicationState['hooks']): Promise<void> {
+    if (!hooks?.allowConversationAccess)
+      await this.requireSuccess(['config', 'set', `${OPENCLAW_HOOKS_PATH}.allowConversationAccess`, 'true', '--strict-json']);
+    if (!hooks?.allowPromptInjection) await this.requireSuccess(['config', 'set', `${OPENCLAW_HOOKS_PATH}.allowPromptInjection`, 'true', '--strict-json']);
+  }
+
+  private async removeHooks(hooks: OpenClawPublicationState['hooks']): Promise<void> {
+    if (hooks?.allowConversationAccess) await this.requireSuccess(['config', 'unset', `${OPENCLAW_HOOKS_PATH}.allowConversationAccess`]);
+    if (hooks?.allowPromptInjection) await this.requireSuccess(['config', 'unset', `${OPENCLAW_HOOKS_PATH}.allowPromptInjection`]);
+  }
+
+  private async publicationState(): Promise<OpenClawPublicationState> {
+    const inspected = await this.command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']);
+    let registered = false;
+    let exactRegistration = false;
+    let enabled = false;
+    if (inspected.exitCode === 0) {
+      registered = true;
+      exactRegistration = isExactOpenClawRegistration(inspected, this.pluginRoot());
+      try {
+        const parsed = JSON.parse(inspected.stdout) as { readonly plugin?: { readonly enabled?: unknown } };
+        enabled = parsed.plugin?.enabled === true;
+      } catch {
+        throw new OpenClawPluginInstallFailed('OpenClaw plugin inspect output is invalid');
+      }
+    } else if (!/Plugin not found/u.test(`${inspected.stdout}\n${inspected.stderr}`)) {
+      throw new OpenClawPluginInstallFailed(`plugin inspect failed: ${(inspected.stderr || inspected.stdout).trim()}`);
+    }
+    if (registered && !exactRegistration) return { registered, exactRegistration, enabled, hooks: null };
+    const result = await this.command(['config', 'get', OPENCLAW_HOOKS_PATH, '--json']);
+    if (result.exitCode !== 0) {
+      if (/Config path not found/u.test(`${result.stdout}\n${result.stderr}`)) return { registered, exactRegistration, enabled, hooks: null };
+      throw new OpenClawPluginInstallFailed(`OpenClaw hook query failed: ${(result.stderr || result.stdout).trim()}`);
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(result.stdout) as unknown;
+    } catch {
+      throw new OpenClawPluginInstallFailed('OpenClaw hook query returned invalid JSON');
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+      throw new OpenClawPluginInstallFailed('OpenClaw hook settings are not Sapilume-owned');
+    const hooks = value as Record<string, unknown>;
+    if (
+      Object.keys(hooks).some((key) => key !== 'allowConversationAccess' && key !== 'allowPromptInjection') ||
+      Object.values(hooks).some((entry) => entry !== true)
+    )
+      throw new OpenClawPluginInstallFailed('OpenClaw hook settings are not Sapilume-owned');
+    return {
+      registered,
+      exactRegistration,
+      enabled,
+      hooks: {
+        allowConversationAccess: hooks['allowConversationAccess'] === true,
+        allowPromptInjection: hooks['allowPromptInjection'] === true,
+      },
+    };
+  }
+
+  private async rollbackPublication(before: OpenClawPublicationState): Promise<void> {
+    const current = await this.publicationState();
+    if (!before.hooks?.allowConversationAccess && current.hooks?.allowConversationAccess)
+      await this.requireSuccess(['config', 'unset', `${OPENCLAW_HOOKS_PATH}.allowConversationAccess`]);
+    if (!before.hooks?.allowPromptInjection && current.hooks?.allowPromptInjection)
+      await this.requireSuccess(['config', 'unset', `${OPENCLAW_HOOKS_PATH}.allowPromptInjection`]);
+    if (!before.registered && current.registered) await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
+    else if (before.registered && !before.enabled && current.enabled) await this.requireSuccess(['plugins', 'disable', OPENCLAW_PLUGIN_ID]);
+    const restored = await this.publicationState();
+    if (
+      restored.registered !== before.registered ||
+      restored.exactRegistration !== before.exactRegistration ||
+      restored.enabled !== before.enabled ||
+      restored.hooks?.allowConversationAccess !== before.hooks?.allowConversationAccess ||
+      restored.hooks?.allowPromptInjection !== before.hooks?.allowPromptInjection
+    )
+      throw new OpenClawPluginInstallFailed('OpenClaw publication rollback did not restore its preflight state');
   }
 
   async uninstall(): Promise<void> {

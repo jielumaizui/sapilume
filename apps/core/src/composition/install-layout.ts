@@ -1,22 +1,22 @@
 import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
+import { defaultClineHome } from '@sapilume/agent-connector-bridge/cline-profile-paths';
+import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { defaultMacosCoreServiceLocation } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { defaultWindowsCoreServiceLocation } from '@sapilume/agent-connector-bridge/windows-core-service';
-import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
 import { defaultHermesHome } from '../adapters/hermes/hermes-paths.js';
-import { defaultClineHome } from '../adapters/cline/cline-paths.js';
 import { defaultOpenClawConfigPath, defaultOpenClawStateDir } from '../adapters/openclaw/openclaw-paths.js';
+import { defaultOpenCodeConfigDir } from '../adapters/opencode/opencode-paths.js';
 import {
   codexPluginTemplatesDir,
   corePackageDir,
   defaultClaudeCodeBridgeMainPath,
-  defaultCodexBridgeMainPath,
   defaultClineBridgePluginPath,
+  defaultCodexBridgeMainPath,
   defaultHermesBridgeMainPath,
-  defaultOpenCodeBridgePluginPath,
   defaultOpenClawBridgePluginPath,
+  defaultOpenCodeBridgePluginPath,
 } from './paths.js';
-import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 
 export interface InstallLayout {
   readonly homeDir: string;

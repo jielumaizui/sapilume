@@ -112,7 +112,7 @@
 
 .restoreFacts {
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
 }
 
 .restoreFacts ul {

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { createCognitionModelResolver } from '../../composition/cognition-model-resolver.js';
+import type { CognitionModelPort } from '../../modules/cognition/cognition-model-port.js';
 import {
   basename,
   canonicalModelDestinationJson,
@@ -18,6 +20,7 @@ import {
   readFileSync,
   runMigrations,
 } from '../../test-support/global-schema-test-support.js';
+import { SqliteModelProfileRepository } from './model-profile-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, databaseAtVersion4, seedRun, temporaryDirectory } = harness;
@@ -55,7 +58,43 @@ const GLOBAL_MIGRATION_NAMES = [
   'portable_archive_operations',
   'installation_lifecycle_binding',
   'portable_restore',
+  'model_profile_and_diagnostics_contract',
 ] as const;
+
+function databaseAtVersion31() {
+  const migrationDirectory = temporaryDirectory();
+  for (const [index, suffix] of GLOBAL_MIGRATION_NAMES.slice(0, 31).entries()) {
+    const version = index + 1;
+    const name = `${String(version).padStart(4, '0')}_${suffix}.sql`;
+    copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
+  }
+  const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+  expect(runMigrations(database, migrationDirectory)).toHaveLength(31);
+  return database;
+}
+
+function insertLlmProfile(
+  database: ReturnType<typeof databaseAt>,
+  input: { profileId: string; state: 'candidate' | 'verified' | 'active' | 'retired'; generation: number; capabilityFingerprint: string | null },
+): void {
+  const endpointUrl = 'https://models.example.com/v1/chat/completions';
+  const destination = canonicalModelDestinationJson(freezeModelDestination(endpointUrl)!);
+  database.run(
+    `INSERT INTO uc_cognition_model_profiles (
+       profile_id, model_role, adapter_kind, endpoint_url, model_id,
+       destination_json, credential_ref, credential_fingerprint, limits_json,
+       capability_fingerprint, state, generation, created_at_ms, updated_at_ms
+     ) VALUES (?, 'LLM', 'OPENAI_COMPATIBLE', ?, 'model', ?, NULL, NULL, ?, ?, ?, ?, 1, 1)`,
+    input.profileId,
+    endpointUrl,
+    destination,
+    JSON.stringify({ kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 }),
+    input.capabilityFingerprint,
+    input.state,
+    input.generation,
+  );
+}
+
 describe('sapilume-global-v1 current schema', () => {
   it('creates one Project-free family and checksum ledger from a fresh database', () => {
     expect(
@@ -67,14 +106,14 @@ describe('sapilume-global-v1 current schema', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 31,
+      schema_version: 32,
     });
 
     const ledger = database.all<{
@@ -377,6 +416,66 @@ describe('sapilume-global-v1 current schema', () => {
     expect(hiveEdgePlan).toContain('USE TEMP B-TREE FOR ORDER BY');
   });
 
+  it('moves receipt-less verified and active profiles to a new candidate generation (0032)', async () => {
+    const database = databaseAtVersion31();
+    insertLlmProfile(database, { profileId: 'candidate-null', state: 'candidate', generation: 1, capabilityFingerprint: null });
+    insertLlmProfile(database, { profileId: 'verified-null', state: 'verified', generation: 2, capabilityFingerprint: null });
+    insertLlmProfile(database, { profileId: 'active-null', state: 'active', generation: 3, capabilityFingerprint: null });
+    insertLlmProfile(database, { profileId: 'retired-null', state: 'retired', generation: 4, capabilityFingerprint: null });
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32]);
+    expect(
+      database.all(
+        `SELECT profile_id, state, generation, capability_fingerprint
+         FROM uc_cognition_model_profiles ORDER BY profile_id`,
+      ),
+    ).toEqual([
+      { profile_id: 'active-null', state: 'candidate', generation: 4, capability_fingerprint: null },
+      { profile_id: 'candidate-null', state: 'candidate', generation: 1, capability_fingerprint: null },
+      { profile_id: 'retired-null', state: 'retired', generation: 4, capability_fingerprint: null },
+      { profile_id: 'verified-null', state: 'candidate', generation: 3, capability_fingerprint: null },
+    ]);
+
+    let adapterRequested = false;
+    const resolver = createCognitionModelResolver({
+      profiles: () => new SqliteModelProfileRepository(database).listProfiles(),
+      readCredential: async () => null,
+      adapterFor: () => {
+        adapterRequested = true;
+        return {} as CognitionModelPort;
+      },
+    });
+    await expect(resolver(null)).resolves.toBeNull();
+    expect(adapterRequested).toBe(false);
+  });
+
+  it('preserves an active profile that already has a capability receipt (0032)', async () => {
+    const database = databaseAtVersion31();
+    const capabilityFingerprint = `sha256:${'c'.repeat(64)}`;
+    insertLlmProfile(database, { profileId: 'active-capable', state: 'active', generation: 5, capabilityFingerprint });
+
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32]);
+    const repository = new SqliteModelProfileRepository(database);
+    expect(repository.listProfiles()[0]).toMatchObject({
+      profileId: 'active-capable',
+      state: 'active',
+      generation: 5,
+      capabilityFingerprint,
+    });
+    const adapter = {} as CognitionModelPort;
+    const resolver = createCognitionModelResolver({
+      profiles: () => repository.listProfiles(),
+      readCredential: async () => null,
+      adapterFor: () => adapter,
+    });
+    await expect(resolver(null)).resolves.toMatchObject({
+      adapter,
+      profileId: 'active-capable',
+      profileGeneration: 5,
+      capabilityFingerprint,
+    });
+  });
+
   it('stores exactly one internally consistent Context delivery fact per run', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
@@ -452,7 +551,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
     ]);
     expect(
       database.all(
@@ -526,7 +625,7 @@ describe('sapilume-global-v1 current schema', () => {
     ).toThrow(/UNIQUE/);
   });
 
-  it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', () => {
+  it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', async () => {
     const migrationDirectory = temporaryDirectory();
     for (const name of [
       '0001_global_baseline.sql',
@@ -583,6 +682,9 @@ describe('sapilume-global-v1 current schema', () => {
       ['profile-dot-segment', 'https://models.example.com/v1/../chat', null],
       ['profile-backslash', 'https://models.example.com/v1\\chat', null],
       ['profile-ip-number', 'https://127.1/v1/chat', null],
+      ['profile-ip-hex', 'https://0x7f000001/v1/chat', null],
+      ['profile-ip-octal', 'https://0177.0.0.1/v1/chat', null],
+      ['profile-ip-decimal', 'https://2130706433/v1/chat', null],
     ] as const;
     for (const [profileId, endpointUrl, credentialRef] of destinationCorpus) {
       database.run(
@@ -658,8 +760,15 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+    const expectedRetainedProfileIds = [
+      'profile-remote',
+      'profile-ipv6',
+      'profile-idn',
+      'profile-empty-port',
+      ...destinationCorpus.filter(([, endpointUrl]) => freezeModelDestination(endpointUrl) !== null).map(([profileId]) => profileId),
+    ].sort();
     expect(
       database.all(
         `SELECT profile_id, model_role, state, generation,
@@ -667,36 +776,19 @@ describe('sapilume-global-v1 current schema', () => {
               capability_fingerprint
        FROM uc_cognition_model_profiles ORDER BY profile_id`,
       ),
-    ).toEqual([
-      {
-        profile_id: 'profile-default',
+    ).toEqual(
+      expectedRetainedProfileIds.map((profileId) => ({
+        profile_id: profileId,
         model_role: 'LLM',
         state: 'candidate',
-        generation: 1,
+        generation: profileId === 'profile-remote' ? 4 : 1,
         timeout_ms: 45_000,
         capability_fingerprint: null,
-      },
-      {
-        profile_id: 'profile-remote',
-        model_role: 'LLM',
-        state: 'active',
-        generation: 3,
-        timeout_ms: 45_000,
-        capability_fingerprint: null,
-      },
-      {
-        profile_id: 'profile-uppercase',
-        model_role: 'LLM',
-        state: 'candidate',
-        generation: 1,
-        timeout_ms: 45_000,
-        capability_fingerprint: null,
-      },
-    ]);
+      })),
+    );
     expect(database.get(`SELECT key FROM app_configuration_values WHERE key = 'cognition.model.timeout_ms'`)).toBeUndefined();
-    // Forms that require a WHATWG parser are outside the immutable SQL subset.
-    expect(database.get(`SELECT destination_json FROM uc_cognition_model_profiles WHERE profile_id = 'profile-ipv6'`)).toBeUndefined();
-    // IDN/empty-port/malformed/LOCAL rows are honestly deleted, and every
+    // Forms accepted only by the canonical WHATWG owner are restored inside
+    // the immutable 0014 transaction; malformed/LOCAL rows are deleted. Every
     // deleted row with a credential leaves a PENDING cleanup operation.
     expect(
       database.all(
@@ -704,24 +796,6 @@ describe('sapilume-global-v1 current schema', () => {
        FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
       ),
     ).toEqual([
-      {
-        cleanup_id: 'migration-0014:profile-empty-port',
-        service: 'com.sapilume.cognition-model.llm',
-        account: 'cred-ep',
-        owner_kind: 'MODEL_PROFILE',
-        owner_id: 'profile-empty-port',
-        status: 'PENDING',
-        attempt_count: 0,
-      },
-      {
-        cleanup_id: 'migration-0014:profile-idn',
-        service: 'com.sapilume.cognition-model.llm',
-        account: 'cred-idn',
-        owner_kind: 'MODEL_PROFILE',
-        owner_id: 'profile-idn',
-        status: 'PENDING',
-        attempt_count: 0,
-      },
       {
         cleanup_id: 'migration-0014:profile-local',
         service: 'com.sapilume.cognition-model.llm',
@@ -748,15 +822,27 @@ describe('sapilume-global-v1 current schema', () => {
         '"redirect":"deny","transport":"https-fetch/1"}',
     });
     const migratedDestinations = database.all<{
+      profile_id: string;
       endpoint_url: string;
       destination_json: string;
-    }>(`SELECT endpoint_url, destination_json FROM uc_cognition_model_profiles`);
-    expect(migratedDestinations.length).toBeGreaterThan(0);
+    }>(`SELECT profile_id, endpoint_url, destination_json FROM uc_cognition_model_profiles ORDER BY profile_id`);
+    expect(migratedDestinations.map(({ profile_id }) => profile_id)).toEqual(expectedRetainedProfileIds);
     for (const row of migratedDestinations) {
       const frozen = freezeModelDestination(row.endpoint_url);
       expect(frozen, row.endpoint_url).not.toBeNull();
       expect(row.destination_json, row.endpoint_url).toBe(canonicalModelDestinationJson(frozen!));
     }
+    let adapterRequested = false;
+    const resolver = createCognitionModelResolver({
+      profiles: () => new SqliteModelProfileRepository(database).listProfiles(),
+      readCredential: async () => null,
+      adapterFor: () => {
+        adapterRequested = true;
+        return {} as CognitionModelPort;
+      },
+    });
+    await expect(resolver(null)).resolves.toBeNull();
+    expect(adapterRequested).toBe(false);
     expect(
       database.get<{ sql: string }>(
         `SELECT sql FROM sqlite_schema WHERE type = 'index'

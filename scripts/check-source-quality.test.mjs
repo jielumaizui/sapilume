@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
 import test from 'node:test';
-import { analyzePhysicalSourceText, analyzeSourceText, checkSourceQuality } from './check-source-quality.mjs';
+import { analyzePhysicalSourceText, analyzeSourceText, checkSourceQuality, normalizeRepoRelativePath } from './check-source-quality.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 
@@ -35,6 +35,31 @@ test('rejects a validation file beyond its explicit larger matrix boundary', () 
     ignoreTestSuiteCallbacks: true,
   };
   assert.match(analyzeSourceText('matrix.test.ts', oversized, limits).join('\n'), /lines/);
+});
+
+test('classifies equivalent Windows and POSIX repository paths identically at production and validation boundaries', () => {
+  assert.equal(
+    normalizeRepoRelativePath('C:\\repo', 'C:\\repo\\apps\\core\\performance\\helper.ts', win32),
+    normalizeRepoRelativePath('/repo', '/repo/apps/core/performance/helper.ts', posix),
+  );
+
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-source-category-'));
+  try {
+    const productionRoot = join(root, 'apps', 'core', 'src');
+    const performanceRoot = join(root, 'apps', 'core', 'performance');
+    mkdirSync(productionRoot, { recursive: true });
+    mkdirSync(performanceRoot, { recursive: true });
+    writeFileSync(join(productionRoot, 'production-helper.ts'), Array.from({ length: 801 }, () => '// production').join('\n'));
+    writeFileSync(join(performanceRoot, 'bounded-helper.ts'), Array.from({ length: 1_300 }, () => '// validation').join('\n'));
+    writeFileSync(join(performanceRoot, 'oversized-helper.ts'), Array.from({ length: 1_301 }, () => '// validation').join('\n'));
+
+    const failures = checkSourceQuality(root).join('\n');
+    assert.match(failures, /apps\/core\/src\/production-helper\.ts: lines 801 > 800/u);
+    assert.doesNotMatch(failures, /bounded-helper/u);
+    assert.match(failures, /apps\/core\/performance\/oversized-helper\.ts: lines 1301 > 1300/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('accepts a bounded production function', () => {

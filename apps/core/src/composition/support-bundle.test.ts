@@ -2,14 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import type { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { SupportBundleService } from './support-bundle.js';
 import { scanSupportBundle } from './support-redaction.js';
 
 const roots: string[] = [];
 afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  vi.useRealTimers();
 });
 
 function diagnostics(): DiagnosticsReadModel {
@@ -98,7 +99,8 @@ describe('redacted support bundle', () => {
     const model = diagnostics();
     const fullCheck = vi.spyOn(model, 'fullRecheck');
     const service = new SupportBundleService(model, dataDir);
-    const preview = await service.preview();
+    const controller = new AbortController();
+    const preview = await service.preview(controller.signal);
     expect(preview).toMatchObject({ maximumBytes: 4 * 1024 * 1024, counts: { checks: 2 } });
     const created = await service.create({
       previewId: preview.previewId,
@@ -112,8 +114,65 @@ describe('redacted support bundle', () => {
     expect(text).not.toContain('secret-entry');
     expect(text).not.toContain('secret body');
     expect(text).toContain('alias-');
-    expect(fullCheck).toHaveBeenCalledTimes(1);
+    expect(fullCheck).toHaveBeenCalledOnce();
+    expect(fullCheck).toHaveBeenCalledWith(controller.signal);
     await expect(service.create({ previewId: preview.previewId, destinationPath: join(output, 'second.json') })).rejects.toThrow(
+      'preview is absent or expired',
+    );
+  });
+
+  it('keeps all eight valid preview tokens consumable in arbitrary order', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-capacity-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const previews = await Promise.all(Array.from({ length: 8 }, () => service.preview()));
+
+    for (const index of [3, 0, 7, 1, 6, 2, 5, 4]) {
+      await expect(service.create({ previewId: previews[index]!.previewId, destinationPath: join(output, `${index}.json`) })).resolves.toMatchObject({
+        preview: { previewId: previews[index]!.previewId },
+      });
+    }
+    await expect(service.create({ previewId: previews[3]!.previewId, destinationPath: join(output, 'repeat.json') })).rejects.toThrow(
+      'preview is absent or expired',
+    );
+  });
+
+  it('evicts the oldest valid token only when reserving a ninth preview slot', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-eviction-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const previews = [];
+    for (let index = 0; index < 9; index += 1) previews.push(await service.preview());
+
+    await expect(service.create({ previewId: previews[0]!.previewId, destinationPath: join(output, 'oldest.json') })).rejects.toThrow(
+      'preview is absent or expired',
+    );
+    await expect(service.create({ previewId: previews[1]!.previewId, destinationPath: join(output, 'second.json') })).resolves.toBeDefined();
+    await expect(service.create({ previewId: previews[8]!.previewId, destinationPath: join(output, 'newest.json') })).resolves.toBeDefined();
+  });
+
+  it('removes genuinely expired previews before consumption', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-05T00:00:00.000Z'));
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-expiry-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+    vi.advanceTimersByTime(5 * 60_000);
+
+    await expect(service.create({ previewId: preview.previewId, destinationPath: join(output, 'expired.json') })).rejects.toThrow(
       'preview is absent or expired',
     );
   });

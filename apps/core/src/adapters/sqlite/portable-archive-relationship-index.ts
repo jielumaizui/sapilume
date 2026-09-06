@@ -2,6 +2,7 @@ import type { SqliteDatabase } from './database.js';
 import { openTransientScratchDatabase } from '../../composition/database-platform-policy.js';
 import { PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS } from '../../modules/data-lifecycle/portable-archive-limits.js';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../../support/canonical-json.js';
+import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
 import type { PortableArchiveRelationshipIndex } from '../../composition/portable-archive-semantic.js';
 
 const MAX_KIND_BYTES = 128;
@@ -30,8 +31,7 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
     private readonly database: SqliteDatabase,
     private readonly fail: () => never,
   ) {
-    try {
-      database.exec(`
+    database.exec(`
         CREATE TABLE portable_archive_relationship_index (
           relation_kind TEXT NOT NULL,
           relation_key TEXT NOT NULL,
@@ -39,23 +39,26 @@ export class SqlitePortableArchiveRelationshipIndex implements PortableArchiveRe
           PRIMARY KEY (relation_kind, relation_key)
         ) WITHOUT ROWID
       `);
-    } catch {
-      fail();
-    }
   }
 
-  static open(input: { readonly path: string; readonly busyTimeoutMs: number; readonly fail: () => never }): SqlitePortableArchiveRelationshipIndex {
+  static open(
+    input: { readonly path: string; readonly busyTimeoutMs: number; readonly fail: () => never },
+    openDatabase: typeof openTransientScratchDatabase = openTransientScratchDatabase,
+  ): SqlitePortableArchiveRelationshipIndex {
+    let database: SqliteDatabase;
     try {
-      return new SqlitePortableArchiveRelationshipIndex(
-        openTransientScratchDatabase({
-          filePath: input.path,
-          busyTimeoutMs: input.busyTimeoutMs,
-          maximumBytes: MAX_DATABASE_BYTES,
-        }),
-        input.fail,
-      );
+      database = openDatabase({
+        filePath: input.path,
+        busyTimeoutMs: input.busyTimeoutMs,
+        maximumBytes: MAX_DATABASE_BYTES,
+      });
     } catch {
       return input.fail();
+    }
+    try {
+      return new SqlitePortableArchiveRelationshipIndex(database, input.fail);
+    } catch (error) {
+      cleanupAndRethrow(error, 'portable relationship index initialization and database cleanup both failed', [() => database.close()]);
     }
   }
 

@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react';
-import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
-import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
-import type { Locale } from '@sapilume/core/user-control-contract';
 import { hasAgentProvider, type ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
+import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
+import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
+import { useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
-import { bindingRootPathById, formatScopeBinding } from '../directory-sync/directory-sync-model';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
+import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
-import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
+import { bindingRootPathById, formatScopeBinding } from '../directory-sync/directory-sync-model';
 import styles from './data-use.module.css';
 
 const DATA_USE_PRESENTATION = {
@@ -111,6 +111,94 @@ function formattedGrantUpdate(updatedAtMs: number, locale: Locale): string {
   }).format(new Date(updatedAtMs));
 }
 
+export function DataUseGrantHistory({
+  dataUses,
+  locale,
+  agents,
+  bindingRootPaths,
+}: {
+  readonly dataUses: ControlCenterSession['dataUses'];
+  readonly locale: Locale;
+  readonly agents: readonly ProviderAgentListEntry[];
+  readonly bindingRootPaths: ReadonlyMap<string, string>;
+}) {
+  const [historyPage, setHistoryPage] = useState<readonly GrantView[] | null>(null);
+  const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
+  const [historyCursors, setHistoryCursors] = useState<readonly (string | undefined)[]>([undefined]);
+  const [historyPageIndex, setHistoryPageIndex] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<unknown | null>(null);
+
+  const loadHistoryPage = async (pageIndex: number, cursor: string | undefined) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const page = await dataLifecycleClient.dataUseGrantHistory(cursor);
+      setHistoryPage(page.grants);
+      setHistoryNextCursor(page.nextCursor);
+      setHistoryPageIndex(pageIndex);
+    } catch (failure) {
+      setHistoryError(failure);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  return (
+    <div className={`${styles.grantHistory} ${styles.grantSummary}`}>
+      <h3>{t('dataUseGrantHistoryTitle', locale)}</h3>
+      {historyPage === null ? (
+        <button type="button" disabled={historyLoading} onClick={() => void loadHistoryPage(0, undefined)}>
+          {historyLoading ? t('dataUseGrantHistoryLoading', locale) : t('dataUseGrantHistoryShow', locale)}
+        </button>
+      ) : historyPage.length === 0 ? (
+        <p>{t('dataUseGrantHistoryEmpty', locale)}</p>
+      ) : (
+        <ul>
+          {historyPage.map((grant) => {
+            const overview = dataUses.find(({ useKind }) => useKind === grant.useKind)!;
+            return (
+              <li key={grant.permissionId}>
+                <div>
+                  <strong>{t('dataUseGrantRevoked', locale)}</strong>
+                  <span>{grantScope(overview, grant, locale, agents, bindingRootPaths)}</span>
+                  <small>
+                    {t('dataUseGrantUpdated', locale)} {formattedGrantUpdate(grant.updatedAtMs, locale)}
+                  </small>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {historyPage === null ? null : (
+        <div className={styles.historyControls}>
+          <button
+            type="button"
+            disabled={historyLoading || historyPageIndex === 0}
+            onClick={() => void loadHistoryPage(historyPageIndex - 1, historyCursors[historyPageIndex - 1])}
+          >
+            {t('dataUseGrantHistoryPrevious', locale)}
+          </button>
+          <button
+            type="button"
+            disabled={historyLoading || historyNextCursor === null}
+            onClick={() => {
+              if (historyNextCursor === null) return;
+              const nextIndex = historyPageIndex + 1;
+              setHistoryCursors((current) => [...current.slice(0, nextIndex), historyNextCursor]);
+              void loadHistoryPage(nextIndex, historyNextCursor);
+            }}
+          >
+            {t('dataUseGrantHistoryNext', locale)}
+          </button>
+        </div>
+      )}
+      {historyError === null ? null : <p role="alert">{commandErrorText(historyError, locale)}</p>}
+    </div>
+  );
+}
+
 export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSession['dataUses']; locale: Locale }) {
   const { refresh, replaceDataUses, session } = useSession();
   const [busyKind, setBusyKind] = useState<string | null>(null);
@@ -124,8 +212,8 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
 
   useEffect(() => {
     let active = true;
-    void directoryBindingsClient.directoryBindings().then(
-      (response) => active && setBindingRootPaths(bindingRootPathById(response.bindings)),
+    void directoryBindingsClient.activeDirectoryBindings().then(
+      (bindings) => active && setBindingRootPaths(bindingRootPathById(bindings)),
       () => undefined,
     );
     return () => {
@@ -303,6 +391,13 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
             );
           })}
         </ul>
+        <DataUseGrantHistory
+          key={dataUses.map(({ useKind, generation }) => `${useKind}:${generation}`).join('|')}
+          dataUses={dataUses}
+          locale={locale}
+          agents={agents}
+          bindingRootPaths={bindingRootPaths}
+        />
         <p className={styles.permissionHint}>{t('dataUseHint', locale)}</p>
       </section>
 

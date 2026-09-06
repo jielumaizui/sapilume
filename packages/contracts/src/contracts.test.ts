@@ -3,17 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
-  AgentConnectorEventEnvelopeSchema,
   AgentConnectorContextDeliveryResponseSchema,
+  AgentConnectorEventEnvelopeSchema,
+  agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
 import { CLINE_INSTALLATION_ID_PATTERN } from './cline-connector-extension-contract.js';
 import { CodexHostProcessIdentitySchema, canonicalProcessStartMarker } from './codex-connector-extension-contract.js';
-import { HERMES_INSTALLATION_ID_PATTERN } from './hermes-connector-extension-contract.js';
-import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from './openclaw-connector-extension-contract.js';
-import { OPENCODE_INSTALLATION_ID_PATTERN } from './opencode-connector-extension-contract.js';
-import { RuntimeDescriptorSchema } from './runtime-descriptor.js';
 import { refineCognitionCommandIntent } from './cognition-command-contract.js';
 import {
   installationAgentBindingCredentialAccountV2,
@@ -22,6 +19,10 @@ import {
   modelProfileCredentialAccount,
   modelProfileCredentialService,
 } from './credential-account.js';
+import { HERMES_INSTALLATION_ID_PATTERN } from './hermes-connector-extension-contract.js';
+import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from './openclaw-connector-extension-contract.js';
+import { OPENCODE_INSTALLATION_ID_PATTERN } from './opencode-connector-extension-contract.js';
+import { RuntimeDescriptorSchema } from './runtime-descriptor.js';
 
 const uuid = '12345678-1234-1234-1234-123456789abc';
 
@@ -32,6 +33,21 @@ describe('shared connector contracts', () => {
     expect(first).toBe(agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' }));
     expect(first).not.toBe(agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'hook' }));
     expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(14);
+  });
+
+  it('owns the exact two successful connector event acceptance outcomes', () => {
+    const outcomes = [
+      'ACCEPTED',
+      'NO_CHANGE_IDEMPOTENT',
+      'SOURCE_EVENT_CONFLICT',
+      'DATA_USE_DENIED',
+      'AGENT_DISABLED',
+      'CAPTURE_BACKPRESSURE',
+      'DISCARDED_DELETED_GENERATION',
+      'STALE_AGENT_SESSION',
+    ] as const;
+
+    expect(outcomes.filter(agentConnectorAcceptanceIsSuccessful)).toEqual(['ACCEPTED', 'NO_CHANGE_IDEMPOTENT']);
   });
 
   it('rejects role, finality, continuity and byte-budget contradictions at the shared wire', () => {
@@ -144,32 +160,32 @@ describe('shared connector contracts', () => {
   it('requires Context delivery data exactly for frozen PREPARED or EMPTY results', () => {
     const base = {
       contractVersion: 14,
-      contextText: null,
-      contextPackIdentity: null,
-      runId: null,
-      explanationSummary: null,
     } as const;
-    expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, outcome: 'TIMEOUT' }).success).toBe(true);
-    expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, outcome: 'PREPARED' }).success).toBe(false);
-    expect(
-      AgentConnectorContextDeliveryResponseSchema.safeParse({
-        ...base,
-        outcome: 'PREPARED',
-        contextText: 'context',
-        contextPackIdentity: 'pack',
-        runId: 'run',
-        explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] },
-      }).success,
-    ).toBe(true);
-    expect(
-      AgentConnectorContextDeliveryResponseSchema.safeParse({
-        ...base,
-        outcome: 'TIMEOUT',
-        contextText: 'context',
-        contextPackIdentity: 'pack',
-        runId: 'run',
-        explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] },
-      }).success,
-    ).toBe(false);
+    const values = ['context', 'pack', 'run', { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] }] as const;
+    const payloadForMask = (mask: number) => ({
+      contextText: (mask & 1) === 0 ? null : values[0],
+      contextPackIdentity: (mask & 2) === 0 ? null : values[1],
+      runId: (mask & 4) === 0 ? null : values[2],
+      explanationSummary: (mask & 8) === 0 ? null : values[3],
+    });
+    const deliveryOutcomes = ['PREPARED', 'EMPTY'] as const;
+    const nonDeliveryOutcomes = [
+      'TIMEOUT',
+      'INDEX_STALE',
+      'UNAVAILABLE',
+      'REJECTED',
+      'AGENT_DISABLED',
+      'DISCARDED_DELETED_GENERATION',
+      'STALE_AGENT_SESSION',
+    ] as const;
+
+    for (let mask = 0; mask < 16; mask += 1) {
+      for (const outcome of deliveryOutcomes) {
+        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 15);
+      }
+      for (const outcome of nonDeliveryOutcomes) {
+        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 0);
+      }
+    }
   });
 });

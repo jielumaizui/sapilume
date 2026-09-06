@@ -30,6 +30,7 @@ function holdingParticipant(input: { readonly lane: OwnerWorkLane; readonly ente
   return {
     participantId: claim.ownerId,
     lane: input.lane,
+    recoverExpiredClaims: () => 0,
     claimDue: () => {
       if (issued) return [];
       issued = true;
@@ -78,27 +79,42 @@ describe('application writer denominator', () => {
       onUnexpectedFailure: () => undefined,
     });
 
+    let httpMutation: Promise<Response> | undefined;
+    let durablePasses: Promise<unknown>[] = [];
+    let exclusiveRelease: ReturnType<typeof deferred> | undefined;
+    let exclusive: Promise<void> | undefined;
+    let lateMutation: Promise<void> | undefined;
+    let portableLeaseHeld = false;
+    let lateLeaseHeld = false;
+    let primaryFailure: unknown;
+    let primaryFailed = false;
     try {
       await app.listen({ host: '127.0.0.1', port: 0 });
       const address = app.server.address();
       if (address === null || typeof address === 'string') throw new Error('test listener has no TCP address');
-      const httpMutation = fetch(`http://127.0.0.1:${address.port}/mutation`, { method: 'POST' });
+      httpMutation = fetch(`http://127.0.0.1:${address.port}/mutation`, { method: 'POST' });
+      void httpMutation.catch(() => undefined);
       await httpEntered.promise;
 
-      const durablePasses = OWNER_WORK_LANES.map((lane) => runner.runDueNow({ lanes: [lane] }));
+      durablePasses = OWNER_WORK_LANES.map((lane) => runner.runDueNow({ lanes: [lane] }));
+      for (const pass of durablePasses) void pass.catch(() => undefined);
       await Promise.all(OWNER_WORK_LANES.map((lane) => durableEntered.get(lane)!.promise));
 
       await gate.enter('portable-cut', 'MUTATION');
+      portableLeaseHeld = true;
       const exclusiveEntered = deferred();
-      const exclusiveRelease = deferred();
-      const exclusive = gate.runExclusive('portable-cut', 'MUTATION', async () => {
+      exclusiveRelease = deferred();
+      exclusive = gate.runExclusive('portable-cut', 'MUTATION', async () => {
         exclusiveEntered.resolve();
-        await exclusiveRelease.promise;
+        await exclusiveRelease!.promise;
       });
+      void exclusive.catch(() => undefined);
       let lateMutationEntered = false;
-      const lateMutation = gate.enter('late-mutation', 'MUTATION').then(() => {
+      lateMutation = gate.enter('late-mutation', 'MUTATION').then(() => {
         lateMutationEntered = true;
+        lateLeaseHeld = true;
       });
+      void lateMutation.catch(() => undefined);
       await gate.enter('read-during-cut', 'READ');
       gate.leave('read-during-cut');
       await Promise.resolve();
@@ -114,11 +130,44 @@ describe('application writer denominator', () => {
       exclusiveRelease.resolve();
       await exclusive;
       await lateMutation;
-      gate.leave('late-mutation');
-      gate.leave('portable-cut');
-    } finally {
-      await app.close();
+    } catch (error) {
+      primaryFailed = true;
+      primaryFailure = error;
     }
+
+    httpRelease.resolve();
+    for (const release of durableReleases.values()) release.resolve();
+    exclusiveRelease?.resolve();
+    const cleanupFailures: unknown[] = [];
+    const pending = [httpMutation, ...durablePasses, exclusive, lateMutation].filter((operation) => operation !== undefined);
+    const settlements = await Promise.allSettled(pending);
+    for (const settlement of settlements) {
+      if (settlement.status === 'rejected') cleanupFailures.push(settlement.reason);
+    }
+    for (const leave of [
+      () => {
+        if (lateLeaseHeld) gate.leave('late-mutation');
+      },
+      () => {
+        if (portableLeaseHeld) gate.leave('portable-cut');
+      },
+    ]) {
+      try {
+        leave();
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+    }
+    try {
+      await app.close();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (primaryFailed) {
+      if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'writer denominator body and cleanup failed');
+      throw primaryFailure;
+    }
+    if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'writer denominator cleanup failed');
   });
 
   it('routes every production session-observer writer through the one mutation gate', async () => {

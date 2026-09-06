@@ -1,10 +1,15 @@
 import { type BigIntStats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openRegularFileNoFollow, type NoFollowFileHandle } from '../../platform/open-regular-file-no-follow.js';
-import type { DirectoryFileReadResult } from './source-directory-contract.js';
+import { type NoFollowFileHandle, openRegularFileNoFollow } from '../../platform/open-regular-file-no-follow.js';
+import type { DirectoryFileReadResult, DirectoryRootReadResult } from './source-directory-contract.js';
 
 const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
+
+export async function readDirectoryRootAtCut(rootPath: string): Promise<DirectoryRootReadResult> {
+  const stats = await lstat(rootPath, { bigint: true }).catch(() => null);
+  return stats === null || !stats.isDirectory() ? { kind: 'UNAVAILABLE' } : { kind: 'DIRECTORY', dev: String(stats.dev), ino: String(stats.ino) };
+}
 
 function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number; mtimeNs: string; ctimeNs: string }): boolean {
   return (

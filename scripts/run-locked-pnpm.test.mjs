@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
@@ -42,6 +43,27 @@ test('treats package-script dispatch as native-build capable until both verified
   assert.notEqual(result.status, 0);
   assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime and headers archives are required/u);
   assert.doesNotMatch(`${result.stderr}${result.stdout}`, /gyp http /u);
+});
+
+test('rejects pnpm exec native builders before dispatch can clean their working directory', () => {
+  for (const target of ['node-gyp', 'prebuildify']) {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-locked-exec-'));
+    try {
+      const buildRoot = join(root, 'build');
+      const sentinel = join(buildRoot, 'must-survive');
+      mkdirSync(buildRoot);
+      writeFileSync(sentinel, 'preserved\n');
+      writeFileSync(join(root, 'binding.gyp'), '{"targets":[]}\n');
+
+      const result = spawnSync(process.execPath, [runner, 'exec', target, 'rebuild'], { cwd: root, encoding: 'utf8' });
+
+      assert.notEqual(result.status, 0);
+      assert.match(`${result.stderr}${result.stdout}`, /verified Node runtime and headers archives are required/u);
+      assert.equal(readFileSync(sentinel, 'utf8'), 'preserved\n');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test('rejects either verified Node artifact without its paired owner', () => {

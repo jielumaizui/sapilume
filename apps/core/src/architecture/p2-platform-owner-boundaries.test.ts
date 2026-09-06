@@ -35,14 +35,33 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(rootPackage.scripts?.['test:performance:p2-restore']).toBe('node scripts/p2-restore-gate.mjs performance');
     expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain('pnpm test:performance:p2-platform-reliability');
     const platformPerformance = readFileSync(new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url), 'utf8');
-    expect(platformPerformance).toContain("'p2-lifecycle-gate.mjs'");
-    expect(platformPerformance).toContain("'p2-restore-gate.mjs'");
+    const performancePlan = readFileSync(new URL('../../../../scripts/p2-performance-command-plan.mjs', import.meta.url), 'utf8');
+    expect(platformPerformance).toContain('P2_PLATFORM_PERFORMANCE_GATE_PLAN');
+    expect(performancePlan).toContain("gateFile: 'p2-lifecycle-gate.mjs'");
+    expect(performancePlan).toContain("gateFile: 'p2-restore-gate.mjs'");
     for (const owner of [gate, portableGate, restoreGate]) {
       expect(owner).toContain('createP2GateRuntime({');
     }
     expect(runtime).toContain('requirePublishedNodeRuntime()');
     expect(runtime).toContain("join(toolchainRoot, 'pnpm', 'bin', 'pnpm.cjs')");
     expect(runtime).toContain('spawnSync(nodeExecutable, argumentsList');
+  });
+
+  it('keeps the Quality/Hive startup elapsed gate ahead of the successful exit', () => {
+    const rootPackage = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    const performance = readFileSync(join(repositoryRoot, 'apps/core/performance/p2-cognition-quality.test.ts'), 'utf8');
+    const runtime = readFileSync(join(repositoryRoot, 'apps/core/performance/read-model-performance-runtime.ts'), 'utf8');
+    const performanceEntry = rootPackage.scripts?.['test:performance:p2-quality'] ?? '';
+
+    expect(performance).toContain('await waitForHiveCurrentWithinBudget(core, HIVE_STARTUP_BUDGET_MS);');
+    expect(performance).not.toContain("readiness === 'CURRENT'");
+    expect(runtime.indexOf("readiness === 'FAILED'")).toBeLessThan(runtime.indexOf('elapsedMs > budgetMs'));
+    expect(runtime.indexOf('elapsedMs > budgetMs')).toBeLessThan(runtime.indexOf("readiness === 'CURRENT'"));
+    expect(performanceEntry.indexOf('src/architecture/p2-quality-performance-owner.test.ts')).toBeLessThan(
+      performanceEntry.indexOf('performance/p2-cognition-quality.test.ts'),
+    );
   });
 
   it('routes production startup and every bridge through the lifecycle control root', () => {
@@ -95,6 +114,25 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(hiveFixture).toMatch(digestBeforeQuality);
   });
 
+  it('keeps Agent history discovery incremental, bounded and cancellation-aware at each owner', () => {
+    const claude = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/claude-code/claude-code-native-history-source.ts'), 'utf8');
+    const cline = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/cline/cline-native-history-source.ts'), 'utf8');
+    const codex = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/codex/codex-rollout-history-source.ts'), 'utf8');
+
+    for (const owner of [claude, cline, codex]) {
+      expect(owner).toContain('await opendir(');
+      expect(owner).not.toMatch(/\breaddir(?:Sync)?\s*\(/u);
+      expect(owner).not.toContain('Dirent[]');
+    }
+    expect(claude).toMatch(/for \(;;\) \{\s*assertLive\(input\);\s*const entry = await entries\.read\(\);/u);
+    expect(claude).toContain('visitedEntries > MAX_DISCOVERY_ENTRIES');
+    expect(claude).toContain('directories.length > MAX_PENDING_DIRECTORIES');
+    expect(cline).toMatch(/for \(;;\) \{\s*assertLive\(input\);\s*const entry = await entries\.read\(\);/u);
+    expect(cline).toContain('visitedEntries > MAX_DISCOVERY_ENTRIES');
+    expect(codex).toMatch(/for \(;;\) \{\s*checkBoundary\(input\);\s*const entry = await entries\.read\(\);/u);
+    expect(codex).toContain('visitedEntries > ROLLOUT_MAX_ENTRIES');
+  });
+
   it('runs installed E2E cores through the host runtime policy while retaining test-owned services', () => {
     const commandWorker = readFileSync(join(repositoryRoot, 'tests/e2e/command-worker.mjs'), 'utf8');
     const portableRestore = readFileSync(join(repositoryRoot, 'tests/e2e/p2-portable-restore.spec.ts'), 'utf8');
@@ -116,8 +154,12 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(fixture).toContain('cryptoPolicy: options.cryptoPolicy');
     expect(genericRestore).not.toContain('windowsPortableArchiveCryptoPolicy');
     expect(genericRestore).not.toContain('windowsReadModelPublication');
-    expect(windowsPerformance).toContain('cryptoPolicy: windowsPortableArchiveCryptoPolicy');
-    expect(windowsPerformance).toContain('readModelPublication: windowsReadModelPublication');
+    expect(windowsPerformance).toContain('const hostPlatform = createDefaultPlatformAdapter();');
+    expect(windowsPerformance).toContain('const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(hostPlatform.kind);');
+    expect(windowsPerformance).toContain('databasePolicy: runtimePlatformPolicy.database');
+    expect(windowsPerformance).toContain('readModelPublication: runtimePlatformPolicy.readModelPublication');
+    expect(windowsPerformance).toContain('hostPlatform.createCoreLauncher(hostPlatform.resolveInstallLayout(process.env, installationRoot))');
+    expect(windowsPerformance).not.toMatch(/windowsPortableArchiveCryptoPolicy|windowsReadModelPublication|serviceKind:\s*'macos-launch-agent'/u);
     expect(windowsPerformance).toContain("const SAMPLES = process.platform === 'win32' ? 20 : 5;");
   });
 
@@ -220,11 +262,317 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('put_StopIfGoingOnBatteries(VARIANT_FALSE)');
   });
 
+  it('projects platform and source-format copy from their canonical owners', () => {
+    const windowsPlatform = readFileSync(join(repositoryRoot, 'apps/core/src/platform/windows-platform.ts'), 'utf8');
+    const macosPlatform = readFileSync(join(repositoryRoot, 'apps/core/src/platform/macos-platform.ts'), 'utf8');
+    const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.ts'), 'utf8');
+    const server = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/loopback-http/server.ts'), 'utf8');
+    const platformCopy = readFileSync(join(repositoryRoot, 'apps/control-center/src/i18n/platform-copy.ts'), 'utf8');
+    const backup = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/backup-restore/BackupRestorePanel.tsx'), 'utf8');
+    const modelRoles = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelRolesPanel.tsx'), 'utf8');
+    const fileImport = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/file-import/FileImportPanel.tsx'), 'utf8');
+
+    expect(windowsPlatform).toContain("readonly credentialStoreLabel = 'Credential Manager'");
+    expect(macosPlatform).toContain("readonly credentialStoreLabel = 'Keychain'");
+    expect(root).toContain('credentialStoreLabel: platform.credentialStoreLabel');
+    expect(server).toContain('platform: options.platform');
+    expect(platformCopy).toContain("platform.kind === 'macos' ? key : PLATFORM_COPY_KEYS[key]");
+    expect(backup).toContain("platformCopy('backupHint', locale, platform)");
+    expect(modelRoles.match(/platform=\{platform\}/gu)).toHaveLength(3);
+    expect(fileImport).toContain('SOURCE_IMPORT_FORMATS.map(');
+    expect(fileImport).toContain('FORMAT_SEMANTIC_KEYS[format.parserId]');
+    expect(`${platformCopy}\n${backup}\n${modelRoles}`).not.toMatch(/navigator\.(?:platform|userAgent)|process\.platform/u);
+  });
+
+  it('keeps model profile async adoption bound to role, entity, generation and request lifetime', () => {
+    const card = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelProfileCard.tsx'), 'utf8');
+    const editor = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/model-profile-editor.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelProfileCard.test.tsx'), 'utf8');
+    const client = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/user-control-client.ts'), 'utf8');
+    const clientOracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients.test.ts'), 'utf8');
+
+    expect(editor).toContain('readonly role: ModelRole');
+    expect(editor).toContain('editor.role === role && editor.dirty');
+    expect(editor).toContain('function sameProfileVersion(');
+    expect(editor).toContain('profile.generation < submitted.profile.generation');
+    expect(editor).toContain('if (editor === submitted || !editor.dirty) return modelProfileEditor(profile, role)');
+    expect(card).toContain("type AsyncOwner = 'profile' | 'qualification' | 'vector'");
+    expect(card).toContain('const inputSupersedesEditor = inputChanged && !inputMatchesEditor');
+    expect(card).toContain('renderedProfile.current = { role, profileId, generation: profileGeneration }');
+    expect(card).toContain('current.generation === requestProfile.generation');
+    expect(card).toContain('current.controller?.abort()');
+    expect(card).toContain('const controller = cancellable ? new AbortController() : null');
+    expect(card).toContain('requestOwners.current[owner].sequence === sequence');
+    expect(card.match(/adoptModelProfileResult\(/gu)).toHaveLength(4);
+    for (const action of ["run('save', 'profile'", "run('smoke', 'profile'", "run('activate', 'profile'", "run(`grant-${purpose}`, 'profile'"]) {
+      expect(card).toContain(action);
+    }
+    expect(card).toContain("run('rebuild', 'vector'");
+    expect(card).toContain("beginRequest('qualification', true)");
+    expect(card).toContain('.vectorIndexStatus(request.signal)');
+    expect(card).toContain('request.accepts() && refreshed !== null');
+    expect(card).toMatch(/qualifyEvidenceAnswer\(modelIdentityKind\);\s*if \(!request\.accepts\(\)\) return;/u);
+    expect(card).toMatch(/rebuildVectorIndex\(\);\s*if \(!request\.accepts\(\)\) return;/u);
+    expect(card).not.toContain('.then(setVectorStatus)');
+    expect(client).toContain('vectorIndexStatus(signal?: AbortSignal)');
+    expect(client).toContain("this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index', undefined, signal)");
+    expect(clientOracle).toContain('forwards vector status cancellation through the typed read boundary');
+    for (const behavior of [
+      'keeps edits made after a $role save submission and advances its CAS generation',
+      'keeps the newer profile command result when save and smoke return in reverse order',
+      'keeps a newer $role draft while hydrating the granted profile',
+      'does not let an obsolete qualification command overwrite a newer profile qualification read',
+      'adopts only the newest vector read when profile generations return in reverse order',
+      'does not let an obsolete rebuild result overwrite a newer profile generation status',
+      'does not let an in-flight vector poll overwrite a newer rebuild result',
+      'aborts an in-flight vector read and ignores its late result after unmount',
+    ]) {
+      expect(oracle).toContain(behavior);
+    }
+  });
+
+  it('keeps browser request deadlines and cancellation active through response body consumption', () => {
+    const transport = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/transport.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients.test.ts'), 'utf8');
+
+    expect(transport).toContain('const reader = response.body.getReader()');
+    expect(transport).toContain('void reader.cancel(reason).catch(() => undefined)');
+    expect(transport).toContain('return await consume(response, controller.signal)');
+    expect(transport).toContain('if (signal.aborted) throw error');
+    expect(transport).toMatch(/options\.responseReceived\?\.\(\);\s*return await consume\(response, controller\.signal\);/u);
+    expect(transport.indexOf('return await consume(response, controller.signal)')).toBeLessThan(transport.indexOf('globalThis.clearTimeout(timeout)'));
+    expect(transport).not.toContain('return await fetch(url, { ...init, signal: controller.signal })');
+    for (const behavior of [
+      'does not replay a bootstrap ticket after headers arrive and its response body times out',
+      'propagates external cancellation through a headers-ready response body and cancels its stream',
+      'preserves external cancellation through error response body normalization',
+      'keeps the read deadline active until a headers-ready success body is consumed',
+      'keeps the unknown-commit deadline through an error body and releases the same-resource queue',
+    ]) {
+      expect(oracle).toContain(behavior);
+    }
+  });
+
+  it('keeps the empty-cascade E2E observer on the canonical source delete-status route', () => {
+    const client = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/sources-client.ts'), 'utf8');
+    const server = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/loopback-http/sources-routes.ts'), 'utf8');
+    const inspector = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/sources/SourceInspectorContent.tsx'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
+
+    expect(client).toContain("suffix: '/delete-status'");
+    expect(client).toContain('sourceDeleteStatusPath(sourceId)');
+    expect(server).toContain("app.get('/api/v1/sources/:sourceId/delete-status'");
+    expect(inspector.match(/sourceDeleteStatus\(result\.sourceId\)/gu)).toHaveLength(1);
+    expect(oracle).toContain("import { SOURCE_DELETE_STATUS_ROUTE } from '../../apps/control-center/src/api/sources-client'");
+    expect(oracle).toContain('await expect.poll(() => deleteStatusReads).toBe(1)');
+    expect(oracle).toContain('await expect.poll(() => deleteStatusReads).toBe(statusReadsBeforeCommit + 1)');
+    expect(oracle).not.toContain('/deletion-status');
+  });
+
+  it('keeps command rejection, unknown outcomes and receipt recovery as distinct UI facts', () => {
+    const transport = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/transport.ts'), 'utf8');
+    const formatter = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/command-error.ts'), 'utf8');
+    const messages = readFileSync(join(repositoryRoot, 'apps/control-center/src/i18n/messages.ts'), 'utf8');
+    const cognition = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'), 'utf8');
+    const backup = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/backup-restore/BackupRestorePanel.tsx'), 'utf8');
+    const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
+
+    expect(transport).toContain('throw new ApiCommandOutcomeUnknown(path, error)');
+    expect(transport.match(/commandOutcomeUnknown: true/gu)).toHaveLength(2);
+    expect(formatter).toContain('error.status >= 400 && error.status < 500');
+    expect(formatter).toContain("presentation.recovery === 'IDEMPOTENT_RECEIPT'");
+    expect(messages).toContain('commandRejected:');
+    expect(messages).toContain('commandOutcomeUnknown:');
+    expect(messages).toContain('commandOutcomeRecovering:');
+    expect(messages).not.toContain('commandTimedOut:');
+    expect(cognition).toContain("commandErrorText(actionError, locale, { recovery: 'IDEMPOTENT_RECEIPT' })");
+    expect(e2e).toContain("await expect(correctionDialog.getByRole('alert')).toContainText('idempotent receipt')");
+    expect(backup).toContain('commandErrorText(error, locale)');
+    expect(backup).not.toContain('IDEMPOTENT_RECEIPT');
+  });
+
+  it('keeps keyboard and focus ownership inside the active Inspector or native Dialog layer', () => {
+    const shell = readFileSync(join(repositoryRoot, 'apps/control-center/src/app/AppShell.tsx'), 'utf8');
+    const inspector = readFileSync(join(repositoryRoot, 'apps/control-center/src/app/inspector/InspectorPanel.tsx'), 'utf8');
+    const dialog = readFileSync(join(repositoryRoot, 'apps/control-center/src/components/Dialog.tsx'), 'utf8');
+    const cognition = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
+
+    expect(dialog).toContain("root?.querySelector('dialog[open]') !== null");
+    expect(shell).toContain('if (inspectorOpen || hasOpenDialog(document)) return;');
+    expect(shell).toContain('inert={inspectorOpen}');
+    expect(inspector).toContain("event.key === 'Escape' && !hasOpenDialog(panel.current)");
+    expect(inspector).toContain("event.key !== 'Tab' || hasOpenDialog(panel.current)");
+    expect(cognition).toMatch(/const closeAction = \(\) => \{\s*if \(actionBusy\) return;/u);
+    expect(cognition).toContain('onClose={closeAction}');
+    expect(oracle).toContain("await expect(page.locator('[data-app-shell]')).toHaveAttribute('inert', '')");
+    expect(oracle).toContain('await expect(confirmAction).toBeDisabled()');
+    expect(oracle).toContain("await expect(page.getByRole('searchbox', { name: 'Global search' })).toBeFocused()");
+  });
+
+  it('binds every Inspector state and asynchronous result to the complete descriptor identity', () => {
+    const model = readFileSync(join(repositoryRoot, 'apps/control-center/src/inspector/inspector-model.ts'), 'utf8');
+    const outlet = readFileSync(join(repositoryRoot, 'apps/control-center/src/app/inspector/InspectorOutlet.tsx'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
+
+    expect(model).toContain('return writeInspectorDescriptor(new URLSearchParams(), descriptor).toString();');
+    expect(outlet).toContain('<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />');
+    expect(oracle).toContain("'Late A context turn'");
+    expect(oracle).toContain("expect(Object.keys(storedCommands)).toEqual(['cognition-b'])");
+    expect(oracle).toContain("await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft')");
+  });
+
+  it('binds Cognition command recovery to the exact browser session generation across restore', () => {
+    const pointer = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/cognition-command-resume.ts'), 'utf8');
+    const cognition = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'), 'utf8');
+    const systemClient = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/system-client.ts'), 'utf8');
+    const clientOracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients.test.ts'), 'utf8');
+    const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-operations.spec.ts'), 'utf8');
+
+    expect(pointer).toContain('readonly sessionId: string;');
+    expect(pointer).toContain("return { kind: command.sessionId === sessionId ? 'RESUME' : 'RECONFIRM', command };");
+    expect(cognition).toContain('const resume = cognitionCommandResume(cognitionId, session.sessionId);');
+    expect(cognition).toMatch(/if \(resume\.kind === 'RECONFIRM'\) \{\s*setReconfirmationCommand\(command\);\s*return;/u);
+    expect(cognition).toContain('sessionId: session.sessionId,');
+    expect(cognition).not.toContain('resumableCognitionCommand');
+    expect(systemClient).toMatch(/BackupRestoreResponseSchema\.parse[\s\S]*this\.transport\.adoptRestoredSession\(result\.session\);/u);
+    expect(clientOracle).toContain('keeps the current browser session identity when restore is rejected before publication');
+    expect(e2e).toContain('a restored browser session requires explicit confirmation before replaying an older Cognition command');
+    expect(e2e).toContain('expect(receiptReads).toBe(0);');
+    expect(e2e).toContain('expect(commandPosts).toBe(0);');
+    expect(e2e).toContain("expect(submittedCommandKey).not.toBe('pre-restore-command-key')");
+  });
+
+  it('keeps DisplayCache generation adoption and physical cleanup inside one storage owner', () => {
+    const cache = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.test.ts'), 'utf8');
+    const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-onboarding.spec.ts'), 'utf8');
+
+    expect(cache).toContain("const CACHE_CONDITION_KEY = '\\u0000sapilume-display-cache-condition';");
+    expect(cache).toContain('const touched = await this.backend.touch<T>(cacheKey, nowMs);');
+    expect(cache).toContain('if (touched === null) return null;');
+    expect(cache).not.toContain('await this.backend.put(accessed);');
+    expect(cache).toContain('if (this.condition !== null && !conditionAccepts(this.condition, record.key)) return false;');
+    expect(cache).toContain(
+      'if (persistedCondition !== undefined && (!isDisplayCacheCondition(persistedCondition) || !conditionAccepts(persistedCondition, record.key))) return;',
+    );
+    expect(cache).toContain('await this.backend.reconcile(installation, userId, descriptors, nowMs);');
+    expect(cache).toContain('await this.backend.purge(input);');
+    expect(cache).not.toContain('const existing = await this.records();');
+    expect(cache).not.toMatch(/tombstone/iu);
+    expect(oracle).toContain('does not resurrect a record when purge commits between read and its access touch');
+    expect(oracle).toContain('rejects a delayed old-generation write without deleting the adopted generation');
+    expect(e2e).toContain('DisplayCache keeps purge and generation adoption ahead of delayed native IndexedDB reads and writes');
+    expect(e2e).toContain("database.transaction(['records', 'latest'], 'readonly')");
+    expect(e2e).toContain('expect(settled.latest.some((entry) => entry.cacheKey === oldCacheKey)).toBe(false);');
+  });
+
+  it('binds every DisplayCache latest pointer to the requested lookup identity', () => {
+    const cache = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.test.ts'), 'utf8');
+    const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-onboarding.spec.ts'), 'utf8');
+
+    expect(cache.match(/latestPointerMismatches\(/gu)).toHaveLength(3);
+    expect(cache).toContain("const transaction = db.transaction([CACHE_LATEST_STORE, CACHE_STORE], 'readwrite');");
+    expect(cache).toContain('if (record === undefined || latestPointerMismatches(record, lookupKey, cacheKey)) {');
+    expect(cache).toContain('if (candidate === undefined || latestPointerMismatches(candidate, lookupKey, cacheKey)) {');
+    expect(cache.match(/latest\.delete\(lookupKey\)/gu)).toHaveLength(2);
+    expect(oracle).toContain('fails closed and removes only a stale latest pointer when its record identity is missing or mismatched');
+    expect(e2e).toContain('DisplayCache rejects a mismatched latest pointer without deleting the pointed query');
+  });
+
+  it('invalidates Quality from the atomic consolidation operation transition owner', () => {
+    const owner = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/cognition-operation-store.ts'), 'utf8');
+    const repository = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/cognition-repository.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/global-cognition-quality.test.ts'), 'utf8');
+
+    expect(owner).toContain('return this.db.transaction(() => {');
+    expect(owner).toContain('this.recordOperationProjectionChange(operationId, changedAtMs);');
+    expect(owner).toContain('this.invalidateQualityForConsolidationTransition(operationId, changedAtMs);');
+    expect(owner).toContain("WHERE operation_id=? AND operation_kind='CONSOLIDATION'");
+    expect(owner).toContain("sweep_token=NULL, sweep_stage='IDLE', scan_after_key=NULL,");
+    expect(owner).toContain("this.db.run('DELETE FROM cg_quality_evaluation_seen');");
+    expect(owner).not.toContain('recordWorkshopChange');
+    expect(repository).toContain('this.recordOperationProjectionChange(changed.operation_id, changedAtMs);');
+    expect(oracle).toContain('restarts a multi-claim sweep when a consolidation transition invalidates its input');
+    expect(oracle).toContain('opens and resolves a consolidation failure after only real operation transitions change');
+    expect(oracle).toContain('does not invalidate Quality for an ordinary interpretation transition');
+    expect(oracle).toContain('rolls back a consolidation transition when its Quality invalidation cannot commit');
+  });
+
+  it('invalidates Sources from the atomic Cognition operation state owner', () => {
+    const owner = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/cognition-operation-store.ts'), 'utf8');
+    const maintenance = readFileSync(join(repositoryRoot, 'apps/core/src/support/read-models/read-model-maintenance.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/core/src/support/read-models/global-read-models.test.ts'), 'utf8');
+
+    expect(owner.match(/this\.recordSourceOperationChange\(operationId, changedAtMs\);/gu)).toHaveLength(1);
+    expect(owner).toContain('this.recordSourceOperationChange(record.operationId, record.createdAtMs);');
+    expect(owner).toContain('JOIN se_source_revisions AS revision ON revision.source_revision_id = trigger.source_revision_id');
+    expect(owner).toContain("space: 'sources'");
+    expect(owner).toContain("ownerKind: 'SOURCE'");
+    expect(maintenance).toContain("receipt.space === 'sources' && receipt.ownerKind === 'SOURCE'");
+    expect(maintenance).not.toContain("receipt.space === 'sources' && receipt.ownerKind === 'OPERATION'");
+    expect(oracle).toContain('reprojects Sources after a real operation is created and completed without duplicate terminal deltas');
+    expect(oracle).toContain('reprojects Sources after a real operation fails');
+    expect(oracle).toContain('rolls back operation creation when its Sources projection receipt cannot commit');
+  });
+
+  it('schedules read-model convergence only after the current query read settles', () => {
+    const hook = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/use-read-model-convergence.ts'), 'utf8');
+    const sources = readFileSync(join(repositoryRoot, 'apps/control-center/src/pages/SourcesPage.tsx'), 'utf8');
+    const workshop = readFileSync(join(repositoryRoot, 'apps/control-center/src/pages/CognitionWorkshopPage.tsx'), 'utf8');
+    const hive = readFileSync(join(repositoryRoot, 'apps/control-center/src/pages/CognitionHivePage.tsx'), 'utf8');
+    const garden = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/garden/GardenExperience.tsx'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/garden/GardenExperience.convergence.test.tsx'), 'utf8');
+
+    expect(hook).toContain("if (readiness !== 'UPDATING' || busy || !visible) return undefined;");
+    expect(hook).toContain('window.setTimeout(() => setRevision((current) => current + 1), READ_MODEL_CONVERGENCE_POLL_MS)');
+    expect(hook).toContain("document.addEventListener('visibilitychange', update)");
+    expect(hook).toContain('[busy, queryIdentity, readiness, revision, visible]');
+    expect(hook).not.toContain('setInterval');
+    expect(sources).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey)');
+    expect(workshop).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey)');
+    expect(sources).toContain('if (!convergence.visible)');
+    expect(workshop).toContain('if (!convergence.visible)');
+    expect(hive).toContain('tileBusy || listBusy,');
+    expect(hive).toContain("`${cacheRevision}:${tileKey ?? 'no-tile'}`");
+    expect(hive.match(/if \(!convergence\.visible/gu)).toHaveLength(2);
+    expect(garden).toContain("useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, 'garden-summary')");
+    expect(garden).toContain('if (!convergence.visible)');
+    expect(garden).toContain('.finally(() => active && setSummaryBusy(false));');
+    expect(oracle).toContain('lets a 400ms healthy read settle before scheduling the next poll');
+    expect(oracle).toContain('expect(maxInFlight).toBe(1);');
+    expect(oracle).toContain('aborts the one admitted read and removes its timer on unmount');
+  });
+
+  it('keeps the E2E credential broker single-frame protocol bounded and shutdown-owned', () => {
+    const protocol = readFileSync(join(repositoryRoot, 'tests/e2e/credential-broker-protocol.mjs'), 'utf8');
+    const client = readFileSync(join(repositoryRoot, 'tests/e2e/credential-broker-client.mjs'), 'utf8');
+    const server = readFileSync(join(repositoryRoot, 'tests/e2e/credential-broker.mjs'), 'utf8');
+
+    expect(protocol).toContain('CREDENTIAL_BROKER_FRAME_MAX_BYTES = 64 * 1024');
+    expect(protocol).toContain('CREDENTIAL_BROKER_REQUEST_DEADLINE_MS = 5_000');
+    for (const consumer of [client, server]) {
+      expect(consumer).toContain('CREDENTIAL_BROKER_FRAME_MAX_BYTES');
+      expect(consumer).toContain('CREDENTIAL_BROKER_REQUEST_DEADLINE_MS');
+      expect(consumer).toContain('let buffer = Buffer.alloc(0)');
+      expect(consumer).toContain('receivedBytes += chunk.byteLength');
+      expect(consumer).not.toContain("setEncoding('utf8')");
+    }
+    expect(client).toContain("connection.once('end', onEnd)");
+    expect(client).toContain("connection.once('close', onClose)");
+    expect(client).toContain("'CREDENTIAL_BROKER_RESPONSE_INVALID'");
+    expect(server).toContain('const activeConnections = new Set()');
+    expect(server.indexOf('frame = encodeCredentialBrokerFrame(payload)')).toBeLessThan(server.indexOf('completed = true'));
+    expect(server).toContain('for (const connection of activeConnections) connection.destroy()');
+  });
+
   it('keeps the exact Windows owner-only DACL inside the shared native owner', () => {
     const filesystemDiscipline = readFileSync(join(repositoryRoot, 'apps/core/src/composition/fs-target-discipline.ts'), 'utf8');
     const portableScratchDiscipline = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-scratch-discipline.ts'), 'utf8');
     const bridgeSafeFiles = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/safe-files.ts'), 'utf8');
     const windowsNative = productionFiles(join(repositoryRoot, 'packages/agent-connector-bridge/native')).map(sourceText).join('\n');
+    const ownerEntries = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/native/secure_files_windows_owner_entries.cc'), 'utf8');
     const daclOwners = platformSources
       .filter((path) => /DACL_SECURITY_INFORMATION|AddAccessAllowedAceEx\(/u.test(sourceText(path)))
       .map((path) => toPosixPath(relative(repositoryRoot, path)))
@@ -258,6 +606,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsNative).toContain('GetTokenInformation(token.get(), InformationClass');
     expect(windowsNative).toContain('current_windows_token_sid<TOKEN_OWNER, TokenOwner>');
     expect(windowsNative).toContain('EqualSid(owner, default_owner.data())');
+    expect(ownerEntries).toContain('GetFileInformationByHandleEx(directory, information_class');
+    expect(ownerEntries).toContain('information_class = FileIdBothDirectoryInfo;');
+    expect(ownerEntries).not.toMatch(/GetFinalPathNameByHandleW|FindFirstFileW|FindNextFileW/u);
   });
 
   it('keeps the explicit non-Windows branches at their canonical owners', () => {
@@ -478,6 +829,21 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(checkpointEntry).toContain("journalMode !== 'wal' || synchronous !== 2");
   });
 
+  it('keeps backup integrity child deadline, cancellation and close settlement at the bounded child owner', () => {
+    const integrity = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-integrity.ts'), 'utf8');
+    const backup = readFileSync(join(repositoryRoot, 'apps/core/src/composition/backup-restore.ts'), 'utf8');
+    const boundedChild = readFileSync(join(repositoryRoot, 'apps/core/src/composition/bounded-child-process.ts'), 'utf8');
+    const routes = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/loopback-http/system-routes.ts'), 'utf8');
+
+    expect(integrity).toContain("from '../../composition/bounded-child-process.js'");
+    expect(integrity).not.toMatch(/node:child_process|\bspawn\s*\(/u);
+    expect(backup).toContain('databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(signal))');
+    expect(backup).toContain('databaseFileIntegrityOk(stagingPath, integrityCheckOptions(signal))');
+    expect(boundedChild).toContain("const onAbort = (): void => terminate('ABORT');");
+    expect(boundedChild).toContain("child.once('close'");
+    expect(routes).toContain('signal: requestSignal(request)');
+  });
+
   it('keeps production portable snapshots on an explicitly injected host policy', () => {
     const portableStackPath = join(repositoryRoot, 'apps/core/src/composition/portable-archive-stack.ts');
     const portableStack = readFileSync(portableStackPath, 'utf8');
@@ -509,13 +875,25 @@ describe('P2-06 platform-service ownership boundary', () => {
     const runtimePolicy = readFileSync(join(repositoryRoot, 'apps/core/src/composition/core-runtime-platform-policy.ts'), 'utf8');
     const windowsRuntime = readFileSync(join(repositoryRoot, 'apps/core/src/composition/windows-core-runtime-composition.ts'), 'utf8');
     const runningLifecycle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/running-core-lifecycle.ts'), 'utf8');
+    const coreStack = readFileSync(join(repositoryRoot, 'apps/core/src/composition/core-stack.ts'), 'utf8');
+    const humanExport = readFileSync(join(repositoryRoot, 'apps/core/src/composition/export-composer.ts'), 'utf8');
+    const lifecycleOracle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/core-stack-lifecycle.test.ts'), 'utf8');
+    const exportOracle = readFileSync(join(repositoryRoot, 'apps/core/src/composition/export-composer.test.ts'), 'utf8');
 
     expect(lifecycle).not.toContain('waitForWriteAheadLogCheckpoint');
     expect(lifecycle).not.toContain('drainWriteAheadLogCheckpoint');
     expect(windowsLifecycle.match(/drainWriteAheadLogCheckpoint/gu)).toHaveLength(1);
     expect(windowsLifecycle).toContain('const stopWriters = async (): Promise<void> => {');
     expect(windowsLifecycle).toContain('await Promise.allSettled(unsettled.map((owner) => Promise.resolve().then(owner.retire)))');
+    expect(windowsLifecycle).toContain('{ settled: false, retire: () => input.humanReadableExport.stop() }');
     expect(lifecycle).toContain(': () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined)');
+    expect(lifecycle).not.toContain('input.humanReadableExport.stop()');
+    expect(coreStack).toContain('humanReadableExport,\n    context,');
+    expect(humanExport).toContain('async stop(): Promise<void> {');
+    expect(humanExport).toContain('this.active?.controller.abort();');
+    expect(humanExport).toContain('await completion;');
+    expect(lifecycleOracle).toContain('holds Windows database retirement until the human-readable export writer drains');
+    expect(exportOracle).toContain('stops and drains a fire-and-forget export after its first pagination turn');
     expect(lifecycle).not.toContain('closeForDatabaseReplacement: process.platform');
     expect(windowsLifecycle).toContain('ownerArtifactsClean');
     expect(root).not.toContain('settleDatabaseForReplacement');
@@ -536,5 +914,89 @@ describe('P2-06 platform-service ownership boundary', () => {
     );
     expect(windowsOnlineRestore).toContain('oldDatabaseDisposition = windowsDatabaseReplacementDisposition(oldStackRetirementReceipt)');
     expect(windowsOnlineRestore).not.toContain('previousDb.close()');
+  });
+
+  it('keeps explicit E2E browser profiles under one acquisition-through-removal owner', () => {
+    const profileOwner = readFileSync(join(repositoryRoot, 'tests/e2e/owned-browser-profile.ts'), 'utf8');
+    const operations = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-operations.spec.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/process-lifecycle.spec.ts'), 'utf8');
+
+    expect(profileOwner).toContain('await runE2EWithCleanup(label');
+    expect(profileOwner).toContain('context = await operations.launch(profile);');
+    expect(profileOwner).toContain('() => operations.removeProfile?.(profile) ?? rmSync(profile');
+    expect(operations).toContain('await withOwnedBrowserProfile(');
+    expect(operations).toContain("'real Chrome 150% profile'");
+    expect(operations).not.toContain("mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-')");
+    expect(oracle).toContain("test('an owned browser profile is removed when launch rejects before returning a context'");
+    expect(oracle).toContain("test('a context close rejection cannot skip exact profile removal or replace the body failure'");
+  });
+
+  it('keeps test loopback listeners under one error-aware acquisition and close owner', () => {
+    const lifecycle = readFileSync(join(repositoryRoot, 'tests/e2e/process-message.ts'), 'utf8');
+    const modelProfile = readFileSync(join(repositoryRoot, 'tests/e2e/f1-model-profile.spec.ts'), 'utf8');
+    const cognitionLoop = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
+    const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/process-lifecycle.spec.ts'), 'utf8');
+
+    expect(lifecycle).toContain('export function listenOnLoopback(');
+    expect(lifecycle).toContain('export function closeLoopbackServer(');
+    for (const contract of [modelProfile, cognitionLoop]) {
+      expect(contract).toContain('const port = await listenOnLoopback(this.server);');
+      expect(contract).toContain('await closeLoopbackServer(server);');
+      expect(contract).not.toContain("server.listen(0, '127.0.0.1')");
+    }
+    expect(oracle).toContain("test('a loopback listener acquisition failure settles while the owned listener remains closable'");
+  });
+
+  it('keeps explicit test SQLite handles registered before fixture work and cleans every resource', () => {
+    const modelCredential = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/global-model-credential.test.ts'), 'utf8');
+    const root = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root.test.ts'), 'utf8');
+    const backupRoot = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root-backup-restore.test.ts'), 'utf8');
+    const materializer = readFileSync(join(repositoryRoot, 'apps/core/src/composition/data-generation-materializer.test.ts'), 'utf8');
+
+    expect(modelCredential).toContain("runAllCleanups('global model credential fixture cleanup failed'");
+    expect(modelCredential).toContain('databases.push(database);');
+    expect(root).toContain('trackDatabase(openDatabase(');
+    expect(root).toContain("throw new AggregateError(failures, 'core lifecycle fixture cleanup failed')");
+    expect(backupRoot).toContain("throw new AggregateError(failures, 'online backup/restore fixture cleanup failed')");
+    expect(materializer).toContain("runAllCleanups('data generation materializer fixture cleanup failed'");
+  });
+
+  it('keeps direct test children bounded and registered with the existing process resource owner', () => {
+    const backup = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-backup.test.ts'), 'utf8');
+    const portableFormat = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-archive-format.test.ts'), 'utf8');
+
+    expect(backup.match(/await withOwnedTestChild\(/gu)).toHaveLength(2);
+    expect(backup).toContain('function waitForChildSettlement(');
+    expect(backup).toContain("new Error('test child settlement deadline expired')");
+    expect(portableFormat).toContain('const VECTOR_CHILD_DEADLINE_MS = 10_000;');
+    expect(portableFormat).toContain('const VECTOR_CHILD_OUTPUT_LIMIT_BYTES = 1024 * 1024;');
+    expect(portableFormat).toContain('resources.trackChild(');
+    expect(portableFormat).not.toMatch(/\bexecFile\b|\bpromisify\b/u);
+  });
+
+  it('keeps portable test writers registered at creation and coordinators stopped independently', () => {
+    const support = readFileSync(join(repositoryRoot, 'apps/core/src/test-support/portable-archive-export-test-support.ts'), 'utf8');
+    const tests = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-archive-export.test.ts'), 'utf8');
+
+    expect(support).toContain('coordinators.push(coordinator);');
+    expect(support).toContain('writers.push(writer);');
+    expect(support).toContain('await coordinator.stop();');
+    expect(support).toContain('writer.discard();');
+    expect(tests).not.toContain('new PortableArchiveExportCoordinator(');
+    expect(tests).not.toContain('createOwnerOnlyRegularFileWriter(');
+  });
+
+  it('keeps deferred test latches releasable and every started operation settled in teardown', () => {
+    const deferredCleanup = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-archive-deferred-snapshot-cleanup.test.ts'), 'utf8');
+    const rootBackup = readFileSync(join(repositoryRoot, 'apps/core/src/composition/root-backup-restore.test.ts'), 'utf8');
+    const writerDenominator = readFileSync(join(repositoryRoot, 'apps/core/src/composition/application-writer-denominator.test.ts'), 'utf8');
+
+    expect(deferredCleanup).toContain('pendingSettlements.push({ resolve, settlement });');
+    expect(deferredCleanup).toContain('for (const pending of pendingSettlements.splice(0).reverse())');
+    expect(rootBackup).toContain('releaseProbe.resolve();');
+    expect(rootBackup).toContain('await Promise.allSettled([reprobe, restore, queuedRead]');
+    expect(writerDenominator).toContain('const settlements = await Promise.allSettled(pending);');
+    expect(writerDenominator).toContain('httpRelease.resolve();');
+    expect(writerDenominator).toContain('exclusiveRelease?.resolve();');
   });
 });

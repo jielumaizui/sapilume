@@ -42,9 +42,12 @@ interface SecureNativeFiles {
     readonly size: number;
     readonly mtimeMs: number;
   };
+  /** Holds one non-blocking exclusive OS lock until the returned descriptor is closed. */
+  lockRegularFile(path: string, expectedContent: string): number;
   openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, requireSingleLink: boolean): number;
   appendBoundedFile(path: string, content: string, maxBytes: number, retainedBytes: number): void;
   replaceFile(path: string, content: string): void;
+  replaceFileIfExact(path: string, expectedContent: string, content: string): void;
   replaceOwnerOnlyFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;
   removeFileIfExact(path: string, content: string): void;
@@ -92,6 +95,7 @@ interface SecureNativeFiles {
   sealWindowsOwnerOnlyPath(path: string, directory: boolean): void;
   assertWindowsOwnerOnlyPath(path: string, directory: boolean): void;
   readWindowsCredential(targetName: string): string | null;
+  inspectWindowsCredential(targetName: string): boolean;
   createWindowsCredential(targetName: string, secret: string): void;
   deleteWindowsCredential(targetName: string): void;
   hasMacosCredential(service: string, account: string, keychainPath: string): boolean;

@@ -6,23 +6,25 @@ import type { InstallLayout } from './install-layout.js';
 import { stableCoreServiceDescriptor } from './install-layout.js';
 import {
   ActivePairSchema,
-  InstallationStateSchema,
-  type InstallationLifecyclePayload,
   type CurrentInstallationLifecyclePayload,
+  type InstallationLifecyclePayload,
+  InstallationStateSchema,
 } from './installation-lifecycle-contract.js';
 import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
-import { nativeLockDurability } from './native-lock-durability.js';
-import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
-import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
 import { sha256Bytes } from './lifecycle-artifact-entry.js';
+import type { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { decodeInstallExternalEffectApplyPlan } from './lifecycle-install-artifact.js';
+import { readLifecycleActionPlan, readLifecycleOperationFacts, removeLifecycleOperationArtifact } from './lifecycle-operation-artifact.js';
 import {
   removeLifecycleDataGeneration,
   removeLifecycleExecutable,
   removeLifecycleStableLauncher,
   removeLifecycleStableRuntime,
 } from './lifecycle-owned-artifact-cleanup.js';
+import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
+import { nativeLockDurability } from './native-lock-durability.js';
 
 const invalid = (detail: string): Error => new Error(`INSTALLATION_LIFECYCLE_INSTALL_ROLLBACK_INVALID: ${detail}`);
 
@@ -134,15 +136,9 @@ export class InstallationLifecycleInstallRollback {
         throw invalid('source installation state differs from the INSTALL phase');
       }
       const context = { installationId: current.launcherControl.installationId };
-      const effects = actions
-        .filter(({ ownerKind }) => ownerKind === 'EXTERNAL_EFFECT')
-        .map((action) => {
-          if (action.actionKind !== 'REGISTER' || action.after === null) throw invalid('external effect cleanup action is invalid');
-          return parseCanonicalJsonScj1(
-            Buffer.from(action.after).toString('utf8'),
-            invalid,
-          ) as InstallationLifecyclePayload['coordinatorPayload']['externalEffects'][number];
-        });
+      const effects = decodeInstallExternalEffectApplyPlan(actions)
+        .filter(({ disposition }) => disposition === 'REGISTER')
+        .map(({ effect }) => effect);
       await this.dependencies.externalEffects.remove(effects, context);
 
       const credentialRefs = facts['createdCredentialRefs'];
@@ -164,16 +160,41 @@ export class InstallationLifecycleInstallRollback {
       const assetDescriptor = parseCanonicalJsonScj1(Buffer.from(assets[0]!.after).toString('utf8'), invalid) as NonNullable<
         InstallationLifecyclePayload['coordinatorPayload']['externalAssets']
       >;
-      removeExternalAssets(assetDescriptor, this.layout);
+      current = runArtifactDeletionWithProgress({
+        store: this.store,
+        current,
+        baton,
+        kind: 'INSTALL',
+        objectRef: assetDescriptor.root,
+        inventorySha256: assetDescriptor.inventoryDigest,
+        remove: (progress) => removeExternalAssets(assetDescriptor, this.layout, progress),
+      });
 
       const executable = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === pair.executableRoot);
       if (executable.length !== 1 || executable[0]!.after === null) throw invalid('executable cleanup action is invalid');
-      removeLifecycleExecutable(pair, executable[0]!.after, this.layout);
+      current = runArtifactDeletionWithProgress({
+        store: this.store,
+        current,
+        baton,
+        kind: 'INSTALL',
+        objectRef: pair.executableRoot,
+        inventoryBytes: executable[0]!.after,
+        remove: (progress) => removeLifecycleExecutable(pair, executable[0]!.after!, this.layout, progress),
+      });
 
       const runtime = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === current!.launcherControl.stableRuntime.root);
       if (initialFresh) {
         if (runtime.length !== 1 || runtime[0]!.after === null) throw invalid('stable runtime cleanup action is invalid');
-        removeLifecycleStableRuntime(current.launcherControl.stableRuntime, runtime[0]!.after);
+        const stableRuntime = current.launcherControl.stableRuntime;
+        current = runArtifactDeletionWithProgress({
+          store: this.store,
+          current,
+          baton,
+          kind: 'INSTALL',
+          objectRef: stableRuntime.root,
+          inventoryBytes: runtime[0]!.after,
+          remove: (progress) => removeLifecycleStableRuntime(stableRuntime, runtime[0]!.after!, progress),
+        });
         const launcher = actions.filter(({ ownerKind, objectRef }) => ownerKind === 'EXECUTABLE' && objectRef === current!.launcherControl.stableLauncher.path);
         if (launcher.length !== 1 || launcher[0]!.after === null) throw invalid('stable launcher cleanup action is invalid');
         removeLifecycleStableLauncher(current.launcherControl.stableLauncher.path, launcher[0]!.after);

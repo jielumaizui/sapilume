@@ -1,5 +1,5 @@
-import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,68 +25,68 @@ class CountingCredentialStore implements SecureCredentialStore {
   }
 }
 
+async function withControlCenterTestServer(
+  prefix: string,
+  handle: (request: IncomingMessage, response: ServerResponse) => void,
+  body: (fixture: { dataDir: string; server: Server; port: number }) => Promise<void>,
+): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), prefix));
+  const server = createServer(handle);
+  let listening = false;
+  let primaryFailure: unknown;
+  let primaryFailed = false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error): void => reject(error);
+      server.once('error', onError);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', onError);
+        listening = true;
+        resolve();
+      });
+    });
+    await body({ dataDir, server, port: (server.address() as AddressInfo).port });
+  } catch (error) {
+    primaryFailed = true;
+    primaryFailure = error;
+  } finally {
+    const cleanupFailures: unknown[] = [];
+    try {
+      server.closeAllConnections();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (listening) {
+      try {
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+    }
+    try {
+      rmSync(dataDir, { recursive: true, force: true });
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (primaryFailed) {
+      if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'Control Center test server cleanup failed');
+      throw primaryFailure;
+    }
+    if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'Control Center test server cleanup failed');
+  }
+}
+
 describe('Control Center launcher runtime identity', () => {
   it('does not read or send the bearer to a process that reused a stale port', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-open-identity-'));
     const receivedBootstrapHeaders: Array<string | string[] | undefined> = [];
-    const server = createServer((request, response) => {
-      receivedBootstrapHeaders.push(request.headers['x-sapilume-bootstrap']);
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ status: 'ok', runtimeId: 'unrelated-runtime' }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    try {
-      const port = (server.address() as AddressInfo).port;
-      new ControlCenterRuntimeFiles(dataDir).publish({
-        runtimeId: 'descriptor-runtime',
-        installationId: 'installation-1',
-        bootstrapCredentialAccount: 'bootstrap-account-1',
-        pid: process.pid,
-        port,
-        canonicalUrl: `http://sapilume-installation-1-${port}.localhost:${port}/`,
-        startedAtMs: Date.now(),
-      });
-      const credentials = new CountingCredentialStore();
-      const platform = new FakePlatformAdapter(dataDir, credentials);
-
-      await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({
-        code: 'CONTROL_CENTER_RUNTIME_IDENTITY_MISMATCH',
-      });
-      expect(credentials.readCount).toBe(0);
-      expect(receivedBootstrapHeaders).toEqual([undefined]);
-      expect(platform.openedUrls).toEqual([]);
-    } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      rmSync(dataDir, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    { slowPath: '/health/live', expectedCredentialReads: 0 },
-    { slowPath: '/api/v1/session/open-ticket', expectedCredentialReads: 1 },
-  ])(
-    'enforces a wall-clock deadline while $slowPath keeps dribbling bytes',
-    async ({ slowPath, expectedCredentialReads }) => {
-      const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-open-deadline-'));
-      let port = 0;
-      const server = createServer((request, response) => {
-        if (request.url === slowPath) {
-          response.writeHead(200, { 'content-type': 'application/json' });
-          response.write('{"incomplete":');
-          const keepAlive = setInterval(() => response.write(' '), 100);
-          response.on('close', () => clearInterval(keepAlive));
-          return;
-        }
-        if (request.url === '/health/live') {
-          response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ status: 'ok', runtimeId: 'descriptor-runtime' }));
-          return;
-        }
-        response.writeHead(404).end();
-      });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      try {
-        port = (server.address() as AddressInfo).port;
+    await withControlCenterTestServer(
+      'sapilume-open-identity-',
+      (request, response) => {
+        receivedBootstrapHeaders.push(request.headers['x-sapilume-bootstrap']);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'unrelated-runtime' }));
+      },
+      async ({ dataDir, port }) => {
         new ControlCenterRuntimeFiles(dataDir).publish({
           runtimeId: 'descriptor-runtime',
           installationId: 'installation-1',
@@ -100,15 +100,58 @@ describe('Control Center launcher runtime identity', () => {
         const platform = new FakePlatformAdapter(dataDir, credentials);
 
         await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({
-          code: 'CONTROL_CENTER_CORE_UNAVAILABLE',
+          code: 'CONTROL_CENTER_RUNTIME_IDENTITY_MISMATCH',
         });
-        expect(credentials.readCount).toBe(expectedCredentialReads);
+        expect(credentials.readCount).toBe(0);
+        expect(receivedBootstrapHeaders).toEqual([undefined]);
         expect(platform.openedUrls).toEqual([]);
-      } finally {
-        server.closeAllConnections();
-        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-        rmSync(dataDir, { recursive: true, force: true });
-      }
+      },
+    );
+  });
+
+  it.each([
+    { slowPath: '/health/live', expectedCredentialReads: 0 },
+    { slowPath: '/api/v1/session/open-ticket', expectedCredentialReads: 1 },
+  ])(
+    'enforces a wall-clock deadline while $slowPath keeps dribbling bytes',
+    async ({ slowPath, expectedCredentialReads }) => {
+      await withControlCenterTestServer(
+        'sapilume-open-deadline-',
+        (request, response) => {
+          if (request.url === slowPath) {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.write('{"incomplete":');
+            const keepAlive = setInterval(() => response.write(' '), 100);
+            response.on('close', () => clearInterval(keepAlive));
+            return;
+          }
+          if (request.url === '/health/live') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ status: 'ok', runtimeId: 'descriptor-runtime' }));
+            return;
+          }
+          response.writeHead(404).end();
+        },
+        async ({ dataDir, port }) => {
+          new ControlCenterRuntimeFiles(dataDir).publish({
+            runtimeId: 'descriptor-runtime',
+            installationId: 'installation-1',
+            bootstrapCredentialAccount: 'bootstrap-account-1',
+            pid: process.pid,
+            port,
+            canonicalUrl: `http://sapilume-installation-1-${port}.localhost:${port}/`,
+            startedAtMs: Date.now(),
+          });
+          const credentials = new CountingCredentialStore();
+          const platform = new FakePlatformAdapter(dataDir, credentials);
+
+          await expect(openControlCenter({ runtimeRoot: dataDir }, platform)).rejects.toMatchObject({
+            code: 'CONTROL_CENTER_CORE_UNAVAILABLE',
+          });
+          expect(credentials.readCount).toBe(expectedCredentialReads);
+          expect(platform.openedUrls).toEqual([]);
+        },
+      );
     },
     6_000,
   );
