@@ -4,7 +4,6 @@ import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecyc
 import type { UserControlState } from '@sapilume/core/user-control-contract';
 import { ApiCommandError, classifySessionLoadFailure, type SessionLoadFailure } from '../api/transport';
 import { systemClient } from '../api/system-client';
-import { reconcileSessionCache } from '../display-cache/read-model-cache';
 import { replaceAgents as withAgents, replaceDataUses as withDataUses, replaceUserControl as withUserControl } from './session-state';
 
 type SessionLoadState = 'loading' | 'ready' | 'failed';
@@ -34,6 +33,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [cacheMaintenanceFailed, setCacheMaintenanceFailed] = useState(false);
   const [refreshedAtMs, setRefreshedAtMs] = useState<number | null>(null);
+  const [cacheMaintenanceRequest, setCacheMaintenanceRequest] = useState<{
+    readonly epoch: number;
+    readonly session: ControlCenterSession;
+  } | null>(null);
   const hasStableSession = useRef(false);
   const sessionEpoch = useRef(0);
   const attentionRequest = useRef<{ cursor: string; request: Promise<boolean> } | null>(null);
@@ -43,20 +46,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const next = await systemClient.loadSession();
       if (sessionEpoch.current !== epoch) return;
-      try {
-        await reconcileSessionCache(next);
-        if (sessionEpoch.current !== epoch) return;
-        setCacheMaintenanceFailed(false);
-      } catch {
-        if (sessionEpoch.current !== epoch) return;
-        setCacheMaintenanceFailed(true);
-      }
       setSession(next);
       hasStableSession.current = true;
       setLoadState('ready');
       setLoadFailure(null);
       setRefreshFailed(false);
       setRefreshedAtMs(Date.now());
+      setCacheMaintenanceRequest({ epoch, session: next });
     } catch (error) {
       if (sessionEpoch.current !== epoch) return;
       if (!hasStableSession.current) {
@@ -72,6 +68,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh().catch(() => undefined);
   }, [refresh]);
+
+  useEffect(() => {
+    if (cacheMaintenanceRequest === null) return undefined;
+    let disposed = false;
+    void import('../display-cache/read-model-cache')
+      .then(async ({ reconcileSessionCache }) => {
+        if (disposed || sessionEpoch.current !== cacheMaintenanceRequest.epoch) return;
+        await reconcileSessionCache(cacheMaintenanceRequest.session);
+        if (!disposed && sessionEpoch.current === cacheMaintenanceRequest.epoch) {
+          setCacheMaintenanceFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!disposed && sessionEpoch.current === cacheMaintenanceRequest.epoch) {
+          setCacheMaintenanceFailed(true);
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [cacheMaintenanceRequest]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;

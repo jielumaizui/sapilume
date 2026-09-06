@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { systemClient } from '../api/system-client';
+import { reconcileSessionCache } from '../display-cache/read-model-cache';
 import { sessionFixture } from '../test-support/session-fixture';
 import { SessionProvider, useSession } from './SessionProvider';
 
@@ -21,7 +22,7 @@ const issue = (index: number) => ({
 });
 
 function Probe() {
-  const { session, loadMoreNeedsAttention, refresh, replaceUserControl } = useSession();
+  const { session, loadState, cacheMaintenanceFailed, loadMoreNeedsAttention, refresh, replaceUserControl } = useSession();
   return (
     <>
       <output
@@ -29,6 +30,8 @@ function Probe() {
         data-watermark={session?.readModels.hive.ownerWatermark ?? -1}
         data-locale={session?.userControl.locale ?? 'none'}
         data-activity={session?.diagnostics.recentActivity.length ?? -1}
+        data-load-state={loadState}
+        data-cache-maintenance-failed={cacheMaintenanceFailed}
       />
       <button
         type="button"
@@ -56,10 +59,12 @@ function Probe() {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((next, fail) => {
     resolve = next;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe('SessionProvider attention and revalidation owner', () => {
@@ -72,6 +77,7 @@ describe('SessionProvider attention and revalidation owner', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    vi.mocked(reconcileSessionCache).mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(async () => {
@@ -121,6 +127,92 @@ describe('SessionProvider attention and revalidation owner', () => {
       await nextPage.promise;
     });
     expect(container.querySelector('output')?.getAttribute('data-count')).toBe('1');
+  });
+
+  it('publishes a confirmed session before background cache maintenance settles', async () => {
+    const maintenance = deferred<void>();
+    vi.mocked(reconcileSessionCache).mockReturnValueOnce(maintenance.promise);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture());
+
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(reconcileSessionCache).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('output')?.getAttribute('data-load-state')).toBe('ready');
+    expect(container.querySelector('output')?.getAttribute('data-locale')).toBe('en');
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('false');
+
+    await act(async () => maintenance.resolve());
+  });
+
+  it('reports only the latest confirmed session cache-maintenance outcome', async () => {
+    const staleMaintenance = deferred<void>();
+    vi.mocked(reconcileSessionCache).mockReturnValueOnce(staleMaintenance.promise).mockResolvedValueOnce(undefined);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture()).mockResolvedValueOnce(sessionFixture());
+
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(reconcileSessionCache).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      (container.querySelectorAll('button')[1] as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(reconcileSessionCache).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('false');
+
+    await act(async () => staleMaintenance.reject(new Error('stale cache failure')));
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('false');
+  });
+
+  it('keeps the session usable when current cache maintenance fails', async () => {
+    vi.mocked(reconcileSessionCache).mockRejectedValueOnce(new Error('cache unavailable'));
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture());
+
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(container.querySelector('output')?.getAttribute('data-load-state')).toBe('ready');
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('true');
+  });
+
+  it('clears the cache-maintenance diagnostic after the next confirmed maintenance succeeds', async () => {
+    vi.mocked(reconcileSessionCache).mockRejectedValueOnce(new Error('cache unavailable')).mockResolvedValueOnce(undefined);
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture()).mockResolvedValueOnce(sessionFixture());
+
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('true');
+
+    await act(async () => {
+      (container.querySelectorAll('button')[1] as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('false');
   });
 
   it('does not let a refresh started before a command overwrite the command result', async () => {
