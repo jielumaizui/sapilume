@@ -40,13 +40,6 @@ export const config = {
     defaultSource: 'F0-01 bounded wait for the local core launcher handoff',
     adjustableBy: 'owning slice after measurement',
   }),
-  coreInstanceLockPublicationGraceMs: entry({
-    value: 5000,
-    unit: 'ms',
-    owner: 'platform',
-    defaultSource: 'F0-01 bounded owner-file publication grace period',
-    adjustableBy: 'owning slice after measurement',
-  }),
   sqliteBusyTimeoutMs: entry({
     value: 5000,
     unit: 'ms',

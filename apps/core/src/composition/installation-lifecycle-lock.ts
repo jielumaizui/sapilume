@@ -1,4 +1,3 @@
-import { config } from '../config.js';
 import { acquireProcessDirectoryLock, type ProcessDirectoryLock, type ProcessDirectoryLockDurability } from './process-directory-lock.js';
 
 export type InstallationLifecycleLockRole = 'CORE' | 'INSTALLER';
@@ -45,7 +44,6 @@ export function acquireInstallationLifecycleLock(
     controlRoot,
     {
       lockDirectoryName: 'installation-lifecycle.lock',
-      publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
       inProgress: (canonicalControlRoot, ownerPid) => new InstallationLifecycleInProgress(canonicalControlRoot, ownerPid, role),
       invalid: (path, detail, cause) => new InstallationLifecycleLockInvalid(path, detail, cause),
     },

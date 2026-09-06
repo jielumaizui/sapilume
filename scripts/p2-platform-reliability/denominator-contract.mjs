@@ -158,7 +158,7 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(
     read('apps/core/vitest.config.ts'),
-    "...(process.platform === 'win32' ? { maxWorkers: 4 } : {})",
+    "...(process.platform === 'win32' ? { maxWorkers: 2 } : {})",
     'Core regular tests do not bound Windows worker contention',
   );
   const portableGate = read('scripts/p2-portable-gate.mjs');

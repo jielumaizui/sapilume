@@ -19,6 +19,6 @@ test('Core coverage bounds worker contention without shrinking its test denomina
 });
 
 test('Core regular tests bound only Windows worker contention without widening deadlines', () => {
-  assert.match(coreVitestConfig, /\.\.\.\(process\.platform === 'win32' \? \{ maxWorkers: 4 \} : \{\}\)/u);
+  assert.match(coreVitestConfig, /\.\.\.\(process\.platform === 'win32' \? \{ maxWorkers: 2 \} : \{\}\)/u);
   assert.doesNotMatch(coreVitestConfig, /testTimeout|retry|passWithNoTests/u);
 });

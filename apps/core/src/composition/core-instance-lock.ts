@@ -1,5 +1,4 @@
 import { basename, dirname, join } from 'node:path';
-import { config } from '../config.js';
 import { acquireProcessDirectoryLock, type ProcessDirectoryLock } from './process-directory-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 
@@ -44,7 +43,6 @@ export function acquireCoreInstanceLock(requestedDataDir: string): CoreInstanceL
     {
       lockDirectoryName: '.sapilume-core.lock',
       arbitrationPath: coreInstanceLockArbitrationPath,
-      publicationGraceMs: config.coreInstanceLockPublicationGraceMs.value,
       inProgress: (dataDir, ownerPid) => new CoreAlreadyRunning(dataDir, ownerPid),
       invalid: (path, detail, cause) => new CoreInstanceLockInvalid(path, detail, cause),
     },

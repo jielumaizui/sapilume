@@ -418,7 +418,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Core regular tests remove the Windows worker bound',
       'apps/core/vitest.config.ts',
-      "    ...(process.platform === 'win32' ? { maxWorkers: 4 } : {}),\n",
+      "    ...(process.platform === 'win32' ? { maxWorkers: 2 } : {}),\n",
       '',
     ],
   },

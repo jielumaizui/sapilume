@@ -9,7 +9,7 @@ export default defineConfig({
     environment: 'node',
     // Windows bounds worker and reporter contention without changing the test
     // denominator, per-test deadlines, failure details or POSIX scheduling.
-    ...(process.platform === 'win32' ? { maxWorkers: 4 } : {}),
+    ...(process.platform === 'win32' ? { maxWorkers: 2 } : {}),
     reporters: process.platform === 'win32' ? ['dot'] : ['default'],
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test-support/isolated-agent-config.ts'],

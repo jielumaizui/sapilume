@@ -36,7 +36,6 @@ export interface ProcessDirectoryLock {
 
 export interface ProcessDirectoryLockPolicy {
   readonly lockDirectoryName: string;
-  readonly publicationGraceMs?: number;
   readonly arbitrationPath?: ((canonicalParent: string) => string) | undefined;
   inProgress(dataDir: string, ownerPid: number | null): Error;
   invalid(path: string, detail: string, cause?: unknown): Error;
