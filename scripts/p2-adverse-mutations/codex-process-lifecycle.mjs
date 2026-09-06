@@ -44,7 +44,7 @@ export const mutations = [
     target: 'apps/core/src/adapters/agent-connector/windows-process-tree.ts',
     search: `      helperCloseDeadline = setTimeout(() => {
         const unreaped = new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED', { cause: deadlineFailure });
-        finish(unreaped, unreaped.message, false);
+        finish(unreaped, unreaped.message);
       }, WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS);`,
     replacement: "      finish(deadlineFailure, 'WINDOWS_PROCESS_TREE_TERMINATION_DEADLINE');",
     suite: 'src/adapters/agent-connector/windows-process-tree.test.ts',

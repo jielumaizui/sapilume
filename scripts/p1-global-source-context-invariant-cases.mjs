@@ -8,7 +8,12 @@ test('history origin wiring requires the exact native and portable origin set', 
     'apps/core/src/modules/source-evidence/source-evidence-contract.ts':
       "export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE']);\n",
     'apps/core/src/modules/source-evidence/source-connector-capture.ts': 'const record = { origin: turn.origin };\n',
-    'apps/core/src/modules/source-evidence/source-file-commit-service.ts': "const record = { origin: 'LIVE' };\n",
+    'apps/core/src/modules/source-evidence/source-file-commit-service.ts': [
+      "let revisionOrigin: 'LIVE' | 'PORTABLE_RESTORE';",
+      "revisionOrigin = 'LIVE';",
+      '({ fileOriginId, revisionOrigin, portableOriginId } = provenance);',
+      'const record = { origin: revisionOrigin };',
+    ].join('\n'),
     'apps/core/src/gateway/local-agent-gateway/connector-inbox-drainer.ts': "const live = row.origin === 'LIVE';\n",
   };
   assert.equal(analyzeSourceContract(files, () => true).historyContract.originWiring, true);
@@ -16,6 +21,14 @@ test('history origin wiring requires the exact native and portable origin set', 
   files['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] =
     "export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL']);\n";
   assert.equal(analyzeSourceContract(files, () => true).historyContract.originWiring, false);
+
+  const forcedLiveUpdate = structuredClone(files);
+  forcedLiveUpdate['apps/core/src/modules/source-evidence/source-evidence-contract.ts'] =
+    "export const ConversationOriginSchema = z.enum(['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE']);\n";
+  forcedLiveUpdate['apps/core/src/modules/source-evidence/source-file-commit-service.ts'] = forcedLiveUpdate[
+    'apps/core/src/modules/source-evidence/source-file-commit-service.ts'
+  ].replace('origin: revisionOrigin', "origin: 'LIVE'");
+  assert.equal(analyzeSourceContract(forcedLiveUpdate, () => true).historyContract.originWiring, false);
 });
 
 test('a Source wiring mutation fails only the Source domain and the aggregate gate', () => {
@@ -523,7 +536,7 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
     'apps/core/src/modules/context/retrieval-rerank-receipt.ts': 'canonicalJson({ receipt });',
     'apps/core/src/adapters/loopback-http/user-control-routes.ts': "segment: 'reranker';",
     'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="RERANKER" />',
-    'apps/control-center/src/i18n/messages.ts': 'settingsRerankerGrantRequired',
+    'apps/control-center/src/i18n/model-settings.ts': 'settingsRerankerGrantRequired',
     'apps/control-center/src/app/retrieval-degradation.ts': 'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
   });
   const reranker = (files) => analyzeSourceContract(files, () => true).rerankerContract;
@@ -605,7 +618,7 @@ function completedModelFixture() {
     'apps/core/src/modules/context/retrieval-rerank-receipt.ts': 'canonicalJson({ receipt });',
     'apps/core/src/adapters/loopback-http/user-control-routes.ts': "segment: 'reranker';",
     'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="RERANKER" />',
-    'apps/control-center/src/i18n/messages.ts': 'settingsRerankerGrantRequired',
+    'apps/control-center/src/i18n/model-settings.ts': 'settingsRerankerGrantRequired',
     'apps/control-center/src/app/retrieval-degradation.ts': 'DISABLED_PROVENANCE RERANK_MESSAGES[trace.rerankState]',
     'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts': [
       'FROM uc_credential_cleanup_operations',
@@ -614,6 +627,54 @@ function completedModelFixture() {
     ].join('\n'),
   };
 }
+
+test('model settings analysis follows the split copy owner and submitted profile snapshot', () => {
+  const fixture = () => ({
+    'apps/core/src/adapters/loopback-http/user-control-routes.ts': [
+      'MODEL_PROFILE_ROUTES',
+      "segment: 'embedding'",
+      "segment: 'reranker'",
+      "app.get('/api/v1/model-profiles'",
+      'vector-index/rebuild',
+    ].join('\n'),
+    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
+      'modelDestinationFingerprint(profile.destination); modelPurposesForProfileRole(profile.role);',
+    'apps/core/src/application/model-profiles.ts': 'EMBEDDING_INDEX_MODEL_PURPOSE; RERANKER: [RERANK_MODEL_PURPOSE];',
+    'apps/control-center/src/api/user-control-client.ts': 'modelProfilesOverview(); saveModelProfile();',
+    'apps/control-center/src/features/settings/SettingsPage.tsx': '<ModelRolesPanel />',
+    'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="EMBEDDING" /><ModelProfileCard role="RERANKER" />',
+    'apps/control-center/src/features/settings/ModelProfileCard.tsx': [
+      'destination.host',
+      "modelRole: 'LLM' as const",
+      "modelRole: 'RERANKER' as const",
+      "modelRole: 'EMBEDDING' as const",
+      "type Purpose = 'EVIDENCE_ANSWER' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY';",
+      'modelPurpose: purpose',
+      'destinationFingerprint: submitted.profile.destinationFingerprint',
+      "rebuildVectorIndex(); vectorStatus?.readiness !== 'BUILDING'; settingsEmbeddingVectorFailure;",
+    ].join('\n'),
+    'apps/control-center/src/i18n/model-settings.ts': 'settingsRerankerGrantRequired settingsEmbeddingDescription',
+    'apps/control-center/src/app/retrieval-degradation.ts': 'RERANK_MESSAGES[trace.rerankState]',
+  });
+  const contract = (files) => analyzeSourceContract(files, () => true);
+  const baseline = contract(fixture());
+  assert.equal(baseline.modelRoleContract.part2.webSurface, true);
+  assert.equal(baseline.modelDataUseContract.httpWeb, true);
+  assert.equal(baseline.embeddingVectorContract.httpWeb, true);
+  assert.equal(baseline.rerankerContract.webAndNoFallback, true);
+
+  const missingSplitOwner = fixture();
+  delete missingSplitOwner['apps/control-center/src/i18n/model-settings.ts'];
+  assert.equal(contract(missingSplitOwner).modelRoleContract.part2.webSurface, false);
+  assert.equal(contract(missingSplitOwner).embeddingVectorContract.httpWeb, false);
+  assert.equal(contract(missingSplitOwner).rerankerContract.webAndNoFallback, false);
+
+  const mixedProfileSnapshot = fixture();
+  mixedProfileSnapshot['apps/control-center/src/features/settings/ModelProfileCard.tsx'] = mixedProfileSnapshot[
+    'apps/control-center/src/features/settings/ModelProfileCard.tsx'
+  ].replace('submitted.profile.destinationFingerprint', 'profile.destinationFingerprint');
+  assert.equal(contract(mixedProfileSnapshot).modelDataUseContract.httpWeb, false);
+});
 
 function modelContractFailures(files, maximumMigrationVersion = 32) {
   const analysis = analyzeRepository(p1r09Fixture());

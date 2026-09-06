@@ -293,8 +293,8 @@ function attestAuthorizedArtifactTreeSubset(input: {
         throw invalid('authorized artifact cleanup found an unsupported object');
       }
       const mode = Number(metadata.mode & 0o7777n);
-      const executable = process.platform === 'win32' ? expected.file.modeClass === 'EXECUTABLE_0755' : mode === 0o700;
-      if (process.platform !== 'win32' && mode !== 0o600 && mode !== 0o700) {
+      const executable = expected.file.modeClass === 'EXECUTABLE_0755';
+      if (process.platform !== 'win32' && mode !== (executable ? 0o700 : 0o600)) {
         throw invalid('authorized artifact cleanup found a non-owner-only file');
       }
       const descriptor = openRegularFileNoFollowSync(path);

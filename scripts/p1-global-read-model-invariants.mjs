@@ -132,6 +132,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
   const hiveFixture = files['apps/core/performance/hive-performance-fixture.ts'] ?? '';
   const hiveProjection = files['apps/core/src/support/read-models/cognition-hive-read-model.ts'] ?? '';
   const hiveRoutes = files['apps/core/src/adapters/loopback-http/hive-routes.ts'] ?? '';
+  const hiveContract = files['apps/core/src/adapters/loopback-http/contracts/hive.ts'] ?? '';
   const hiveClient = files['apps/control-center/src/api/hive-client.ts'] ?? '';
   const displayCache = files['apps/control-center/src/display-cache/indexed-display-cache.ts'] ?? '';
   const readModelCache = files['apps/control-center/src/display-cache/read-model-cache.ts'] ?? '';
@@ -234,7 +235,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /const encode = [\s\S]{0,180}JSON\.stringify\(responseFor\(edgeCount, byteTrimmed\)\)/.test(hiveRoutes) &&
       (hiveRoutes.match(/JSON\.stringify\(/g)?.length ?? 0) === 1 &&
       !/HiveTileResponseSchema\.parse/.test(hiveRoutes) &&
-      /return this\.transport\.read\([\s\S]{0,80}HiveTileResponseSchema,[\s\S]{0,80}'\/api\/v1\/cognition-hive\/tiles'/.test(hiveClient) &&
+      /export const COGNITION_HIVE_TILE_ROUTE = '\/api\/v1\/cognition-hive\/tiles'/.test(hiveContract) &&
+      /return this\.transport\.read\(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf\(input\), signal\)/.test(hiveClient) &&
       /permissionGeneration/.test(displayCache) &&
       /deletionGeneration/.test(displayCache) &&
       /sessionCacheRevision/.test(readModelCache) &&
@@ -259,10 +261,12 @@ export function analyzeReadModelContracts(files) {
   const performanceRuntime = files['apps/core/performance/read-model-performance-runtime.ts'] ?? '';
   const sourceCoreProcess = files['apps/core/performance/source-core-process.mjs'] ?? '';
   const platformPerformanceOwner = files['scripts/p2-platform-reliability-gate.mjs'] ?? '';
+  const platformPerformancePlan = files['scripts/p2-performance-command-plan.mjs'] ?? '';
   const platformChildren = ['portable', 'lifecycle', 'restore', 'package', 'diagnostics'];
   const nestedPerformanceChildren =
     definition.scripts?.['test:performance:p2-platform-reliability'] === 'node scripts/p2-platform-reliability-gate.mjs performance' &&
-    platformChildren.every((child) => platformPerformanceOwner.includes(`p2-${child}-gate.mjs`))
+    platformPerformanceOwner.includes('P2_PLATFORM_PERFORMANCE_GATE_PLAN') &&
+    platformChildren.every((child) => platformPerformancePlan.includes(`gateFile: 'p2-${child}-gate.mjs'`))
       ? platformChildren.map((child) => `test:performance:p2-${child}`)
       : [];
   const browserTransport = files['apps/control-center/src/api/transport.ts'] ?? '';
@@ -359,7 +363,8 @@ export function analyzeReadModelContracts(files) {
         /document\.visibilityState !== 'hidden'/.test(sourceInspector) &&
         /setObservationCycle/.test(sourceInspector) &&
         !/setInterval/.test(sourceInspector) &&
-        /RETRYABLE_COMMAND_STATUS/.test(commandError) &&
+        /return error instanceof ApiCommandError && error\.status >= 400 && error\.status < 500/.test(commandError) &&
+        /error instanceof ApiCommandOutcomeUnknown/.test(commandError) &&
         /cognitionCommandReceipt/.test(workshopClient) &&
         /cognition-command-receipts\/:idempotencyKey/.test(workshopRoutes) &&
         /browserCommandReceipt/.test(commandRouter) &&
@@ -401,9 +406,9 @@ export function analyzeReadModelContracts(files) {
         /data-read-state=\{readState\.kind\}/.test(gardenExperience) &&
         /displayCacheGeneration:[\s\S]{0,120}own\.displayCacheGeneration \+ sources\.displayCacheGeneration/.test(readModelStatus),
       gardenOwnerFacts:
-        /protected recordWorkshopChange[\s\S]{0,800}space: 'workshop'[\s\S]{0,500}space: 'garden'/.test(cognitionOperationStore) &&
+        /protected recordOperationProjectionChange[\s\S]{0,800}space: 'workshop'[\s\S]{0,500}space: 'garden'/.test(cognitionOperationStore) &&
         /private recordHiveChange[\s\S]{0,900}space: 'hive'[\s\S]{0,600}space: 'garden'/.test(cognitionRepository) &&
-        /UPDATE cg_proposals[\s\S]{0,300}RETURNING operation_id[\s\S]{0,300}recordWorkshopChange\(changed\.operation_id, changedAtMs\)/.test(
+        /UPDATE cg_proposals[\s\S]{0,300}RETURNING operation_id[\s\S]{0,300}recordOperationProjectionChange\(changed\.operation_id, changedAtMs\)/.test(
           cognitionRepository,
         ) &&
         /ownerKind: 'COGNITION_OPERATION'[\s\S]{0,350}space: 'garden'[\s\S]{0,120}ownerKind: 'COGNITION_OPERATION'/.test(cognitionSourceDeletion) &&

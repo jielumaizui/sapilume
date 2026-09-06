@@ -1,13 +1,34 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   executableMutationBaselinePassCount,
+  mutationDependencyLinks,
   mutationScratchTemplate,
   normalizeMutationTestOutput,
   replaceMutationTargetExactly,
 } from './p2-adverse-mutation-runner.mjs';
 import { isWindowsProcessStartupFailure, runWithWindowsProcessStartupRecovery } from './p2-gate-runtime.mjs';
+
+test('links every materialized workspace dependency root without a package-specific allowlist', () => {
+  const repositoryRoot = mkdtempSync(join(tmpdir(), 'sapilume-mutation-dependencies-'));
+  try {
+    for (const path of ['apps/cline-connector/node_modules', 'apps/core/node_modules', 'apps/no-dependencies', 'packages/contracts/node_modules']) {
+      mkdirSync(join(repositoryRoot, path), { recursive: true });
+    }
+    assert.deepEqual(mutationDependencyLinks(repositoryRoot), [
+      '.sapilume-toolchains',
+      'node_modules',
+      join('apps', 'cline-connector', 'node_modules'),
+      join('apps', 'core', 'node_modules'),
+      join('packages', 'contracts', 'node_modules'),
+    ]);
+  } finally {
+    rmSync(repositoryRoot, { recursive: true, force: true });
+  }
+});
 
 test('keeps the mutation checkout prefix short enough for native Windows build outputs', () => {
   const temporaryDirectory = 'C:\\runner\\isolated-cell\\temporary-directory';

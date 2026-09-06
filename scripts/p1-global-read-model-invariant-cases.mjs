@@ -269,6 +269,12 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   const unvalidatedHiveConsumer = p1r07Fixture();
   unvalidatedHiveConsumer['apps/control-center/src/api/hive-client.ts'] = "return this.transport.read(z.unknown(), '/api/v1/cognition-hive/tiles');\n";
   assert.match(failures(unvalidatedHiveConsumer).join('\n'), /bounded owner\/cache production path/);
+
+  const driftedHiveRoute = p1r07Fixture();
+  driftedHiveRoute['apps/core/src/adapters/loopback-http/contracts/hive.ts'] = driftedHiveRoute[
+    'apps/core/src/adapters/loopback-http/contracts/hive.ts'
+  ].replace('/api/v1/cognition-hive/tiles', '/api/v1/cognition-hive/drifted');
+  assert.match(failures(driftedHiveRoute).join('\n'), /bounded owner\/cache production path/);
 });
 
 test('P1R-08 mutations fail for false browser denominators, wider budgets and duplicate owners', () => {
@@ -333,11 +339,17 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
   oldBrowserStatus['apps/core/src/application/application-command-router.ts'] += '\nbrowserCommandStatus(operationId) {}\n';
   assert.match(failures(oldBrowserStatus).join('\n'), /honest state, recovery or navigation owner/);
 
-  const every4xxTerminal = p1r08Fixture();
-  every4xxTerminal['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] = every4xxTerminal[
+  const bypassedRejectionClassifier = p1r08Fixture();
+  bypassedRejectionClassifier['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] = bypassedRejectionClassifier[
     'apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'
   ].replace('commandWasDefinitelyRejected(error)', 'error.status < 500');
-  assert.match(failures(every4xxTerminal).join('\n'), /honest state, recovery or navigation owner/);
+  assert.match(failures(bypassedRejectionClassifier).join('\n'), /honest state, recovery or navigation owner/);
+
+  const misclassifiedServerFailure = p1r08Fixture();
+  misclassifiedServerFailure['apps/control-center/src/api/command-error.ts'] = misclassifiedServerFailure[
+    'apps/control-center/src/api/command-error.ts'
+  ].replace('error.status < 500', 'error.status < 600');
+  assert.match(failures(misclassifiedServerFailure).join('\n'), /honest state, recovery or navigation owner/);
 
   for (const removedBoundary of ['DURABLE_OPERATION_AUTOMATIC_OBSERVATION_MS = 60_000', "reason: 'PAGE_HIDDEN'", "reason: 'AUTOMATIC_WINDOW_EXHAUSTED'"]) {
     const unbounded = p1r08Fixture();
@@ -409,15 +421,16 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   nestedPlatformDefinition.scripts['test:performance:p2-platform-reliability'] = 'node scripts/p2-platform-reliability-gate.mjs performance';
   nestedPlatformDefinition.scripts['test:performance'] += ' && pnpm test:performance:p2-platform-reliability';
   nestedPlatform['package.json'] = JSON.stringify(nestedPlatformDefinition);
-  nestedPlatform['scripts/p2-platform-reliability-gate.mjs'] = ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']
-    .map((child) => `p2-${child}-gate.mjs`)
+  nestedPlatform['scripts/p2-platform-reliability-gate.mjs'] = 'P2_PLATFORM_PERFORMANCE_GATE_PLAN';
+  nestedPlatform['scripts/p2-performance-command-plan.mjs'] = ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']
+    .map((child) => `gateFile: 'p2-${child}-gate.mjs'`)
     .join('\n');
   assert.deepEqual(failures(nestedPlatform), []);
 
   const incompleteNestedPlatform = structuredClone(nestedPlatform);
-  incompleteNestedPlatform['scripts/p2-platform-reliability-gate.mjs'] = incompleteNestedPlatform['scripts/p2-platform-reliability-gate.mjs'].replace(
-    'p2-diagnostics-gate.mjs',
-    'missing',
+  incompleteNestedPlatform['scripts/p2-performance-command-plan.mjs'] = incompleteNestedPlatform['scripts/p2-performance-command-plan.mjs'].replace(
+    "gateFile: 'p2-diagnostics-gate.mjs'",
+    "gateFile: 'missing'",
   );
   assert.match(failures(incompleteNestedPlatform).join('\n'), /aggregate runner/);
 

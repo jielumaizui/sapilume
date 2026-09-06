@@ -42,7 +42,9 @@ describe('P2-06G diagnostics owner boundaries', () => {
     expect(`${doctor}\n${child}\n${runner}`).not.toMatch(/doctor --fix|autoFix|\/fix['"]/gu);
     const rootPackage = readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8');
     expect(rootPackage).toContain('&& pnpm test:performance:p2-platform-reliability');
-    expect(readFileSync(new URL('../../../../scripts/p2-platform-reliability-gate.mjs', import.meta.url), 'utf8')).toContain("'p2-diagnostics-gate.mjs'");
+    expect(readFileSync(new URL('../../../../scripts/p2-performance-command-plan.mjs', import.meta.url), 'utf8')).toContain(
+      "gateFile: 'p2-diagnostics-gate.mjs'",
+    );
     const sessionProvider = readFileSync(new URL('../../../control-center/src/session/SessionProvider.tsx', import.meta.url), 'utf8');
     expect(sessionProvider).not.toMatch(/recheckDiagnostics|fullRecheck|diagnosticsClient/gu);
     const readModel = source('support/diagnostics-read-model.ts');

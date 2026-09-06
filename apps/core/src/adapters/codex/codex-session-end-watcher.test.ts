@@ -179,11 +179,12 @@ describe('SessionEndWatcher', () => {
     const cancelling = watcher.cancel(REQUEST).then(() => {
       cancelSettled = true;
     });
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(cancelSettled).toBe(false);
     releaseHostExit();
     await Promise.all([polling, cancelling]);
 
+    expect(cancelSettled).toBe(true);
     expect(ended).toHaveLength(1);
     await expect(watcher.cancel(REQUEST)).resolves.toBeUndefined();
     expect(ended).toHaveLength(1);

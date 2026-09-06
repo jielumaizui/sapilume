@@ -44,7 +44,9 @@ export function analyzeSourceContract(files, isProductionPath) {
   const dataUsePanel = files['apps/control-center/src/features/data-use/DataUsePanel.tsx'] ?? '';
   const i18nMessages = `${files['apps/control-center/src/i18n/messages.ts'] ?? ''}\n${
     files['apps/control-center/src/i18n/directory-sync.ts'] ?? ''
-  }\n${files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}\n${files['apps/control-center/src/i18n/exports.ts'] ?? ''}`;
+  }\n${files['apps/control-center/src/i18n/conversation-history.ts'] ?? ''}\n${files['apps/control-center/src/i18n/exports.ts'] ?? ''}\n${
+    files['apps/control-center/src/i18n/model-settings.ts'] ?? ''
+  }`;
   const historyMigration = files['db/global-migrations/0012_conversation_history_contract.sql'] ?? '';
   const historyContract = files['apps/core/src/modules/source-evidence/source-conversation-history-contract.ts'] ?? '';
   const historyEngine = files['apps/core/src/modules/source-evidence/source-conversation-history.ts'] ?? '';

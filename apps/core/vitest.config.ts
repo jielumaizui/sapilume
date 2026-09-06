@@ -7,9 +7,9 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    // The default per-test reporter can backpressure Windows pipes while
-    // hundreds of files run in parallel. Dot keeps the same tests, workers,
-    // failure details and summary without turning console I/O into workload.
+    // Windows bounds worker and reporter contention without changing the test
+    // denominator, per-test deadlines, failure details or POSIX scheduling.
+    ...(process.platform === 'win32' ? { maxWorkers: 4 } : {}),
     reporters: process.platform === 'win32' ? ['dot'] : ['default'],
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test-support/isolated-agent-config.ts'],

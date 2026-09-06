@@ -7,8 +7,21 @@ import { isWindowsProcessStartupFailure, runWithWindowsProcessStartupRecovery } 
 import { PLATFORM_RELIABILITY_MUTATIONS } from './p2-platform-reliability/mutation-manifest.mjs';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
-const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts', 'tests']);
-const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);
+const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'db', 'integrations', 'packages', 'scripts', 'tests']);
+const SOURCE_ROOT_FILES = Object.freeze([
+  '.clang-format',
+  '.gitattributes',
+  '.node-version',
+  'biome.json',
+  'package.json',
+  'playwright.config.ts',
+  'playwright.performance.config.ts',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'tsconfig.base.json',
+  'tsconfig.e2e.json',
+  'vitest.workspace-source-aliases.ts',
+]);
 
 function replaceExactly(source, search, replacement, name) {
   const first = source.indexOf(search);

@@ -377,11 +377,9 @@ export function p1r07Fixture() {
   ].join('\n');
   files['apps/core/src/adapters/loopback-http/hive-routes.ts'] =
     'const encode = (edgeCount, byteTrimmed) => JSON.stringify(responseFor(edgeCount, byteTrimmed));\n';
+  files['apps/core/src/adapters/loopback-http/contracts/hive.ts'] = "export const COGNITION_HIVE_TILE_ROUTE = '/api/v1/cognition-hive/tiles';\n";
   files['apps/control-center/src/api/hive-client.ts'] = [
-    'return this.transport.read(',
-    '  HiveTileResponseSchema,',
-    "  '/api/v1/cognition-hive/tiles',",
-    ');',
+    'return this.transport.read(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf(input), signal);',
   ].join('\n');
   files['apps/control-center/src/display-cache/indexed-display-cache.ts'] = 'const key = { permissionGeneration, deletionGeneration };\n';
   files['apps/control-center/src/display-cache/read-model-cache.ts'] =
@@ -443,7 +441,10 @@ export function p1r08Fixture() {
     "type State = { kind: 'loading' } | { kind: 'ready-data' } | { kind: 'ready-empty' } | { kind: 'updating' } | { kind: 'degraded' } | { kind: 'failed' };\n";
   files['apps/control-center/src/components/VirtualWindow.tsx'] = 'const list = { totalCount, loadToIndex, row: <div aria-setsize={totalCount} /> };\n';
   files['apps/control-center/src/api/cognition-command-resume.ts'] = "const key = 'sapilume.cognition-command-resume.v1';\n";
-  files['apps/control-center/src/api/command-error.ts'] = 'const RETRYABLE_COMMAND_STATUS = new Set([401, 403, 404, 408, 425, 429]);\n';
+  files['apps/control-center/src/api/command-error.ts'] = [
+    'return error instanceof ApiCommandError && error.status >= 400 && error.status < 500;',
+    'if (error instanceof ApiCommandOutcomeUnknown) return unknownOutcomeText();',
+  ].join('\n');
   files['apps/control-center/src/api/workshop-client.ts'] = 'async cognitionCommandReceipt(idempotencyKey) {}\n';
   files['apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx'] = [
     'observeDurableOperation({ readReceipt: cognitionCommandReceipt });',
@@ -510,11 +511,11 @@ export function p1r09Fixture() {
   files['apps/core/src/support/read-models/read-model-status.ts'] =
     'const status = { displayCacheGeneration: own.displayCacheGeneration + sources.displayCacheGeneration };\n';
   files['apps/core/src/support/read-models/read-model-store.ts'] += '\nprivate promoteScheduled() { UPDATE app_display_cache_epochs SET epoch = epoch + 1 }\n';
-  files['apps/core/src/adapters/sqlite/cognition-operation-store.ts'] = "protected recordWorkshopChange() { space: 'workshop'; space: 'garden'; }\n";
+  files['apps/core/src/adapters/sqlite/cognition-operation-store.ts'] = "protected recordOperationProjectionChange() { space: 'workshop'; space: 'garden'; }\n";
   files['apps/core/src/adapters/sqlite/cognition-repository.ts'] = [
     "private recordHiveChange() { space: 'hive'; space: 'garden'; }",
     "UPDATE cg_proposals SET disposition = 'COMMITTED' RETURNING operation_id",
-    'recordWorkshopChange(changed.operation_id, changedAtMs);',
+    'recordOperationProjectionChange(changed.operation_id, changedAtMs);',
   ].join('\n');
   files['apps/core/src/adapters/sqlite/cognition-source-deletion-repository.ts'] = [
     "recordOwnerChange({ space: 'hive', ownerKind: 'COGNITION_OPERATION' });",

@@ -169,7 +169,9 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'independent Node headers download omitted',
       '.github/workflows/p2-windows-reusable.yml',
-      '          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive\n',
+      '          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive ' +
+        '-ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds ' +
+        '-OperationTimeoutSeconds $downloadOperationTimeoutSeconds\n',
       '',
     ],
   },
@@ -178,7 +180,9 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'independent Node import library download omitted',
       '.github/workflows/p2-windows-reusable.yml',
-      '          Invoke-WebRequest -Uri $contract.nodeImportLibrary.url -OutFile $nodeImportLibrary\n',
+      '          Invoke-WebRequest -Uri $contract.nodeImportLibrary.url -OutFile $nodeImportLibrary ' +
+        '-ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds ' +
+        '-OperationTimeoutSeconds $downloadOperationTimeoutSeconds\n',
       '',
     ],
   },
@@ -317,6 +321,24 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
       'scripts/p2-windows-ci-contract.mjs',
       'if (requireTracked && files.length > 0)',
       'if (false && files.length > 0)',
+    ],
+  },
+  {
+    order: 197,
+    mutation: [
+      'Windows cell job envelope regresses below its bounded stage denominator',
+      '.github/workflows/p2-windows-reusable.yml',
+      '    timeout-minutes: 140',
+      '    timeout-minutes: 120',
+    ],
+  },
+  {
+    order: 198,
+    mutation: [
+      'Windows toolchain download loses its bounded operation deadline',
+      '.github/workflows/p2-windows-reusable.yml',
+      '          $downloadOperationTimeoutSeconds = 300',
+      '          $downloadOperationTimeoutSeconds = 0',
     ],
   },
 ]);

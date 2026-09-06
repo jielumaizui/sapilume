@@ -389,8 +389,8 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'platform mutation scratch omits the E2E source directory',
       'scripts/check-p2-platform-reliability-mutations.mjs',
-      "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts', 'tests']);",
-      "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts']);",
+      "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'db', 'integrations', 'packages', 'scripts', 'tests']);",
+      "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'db', 'integrations', 'packages', 'scripts']);",
     ],
   },
   {
@@ -398,9 +398,28 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'platform mutation scratch omits the Playwright performance configuration',
       'scripts/check-p2-platform-reliability-mutations.mjs',
-      "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', " +
-        "'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);",
-      "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);",
+      "  'playwright.performance.config.ts',\n",
+      '',
+    ],
+  },
+  {
+    order: 195,
+    mutation: [
+      'authorized artifact cleanup restores a second Windows host selector',
+      'apps/core/src/composition/artifact-materializer.ts',
+      "      const executable = expected.file.modeClass === 'EXECUTABLE_0755';\n" +
+        "      if (process.platform !== 'win32' && mode !== (executable ? 0o700 : 0o600)) {",
+      "      const executable = process.platform === 'win32' ? expected.file.modeClass === 'EXECUTABLE_0755' : mode === 0o700;\n" +
+        "      if (process.platform !== 'win32' && mode !== 0o600 && mode !== 0o700) {",
+    ],
+  },
+  {
+    order: 196,
+    mutation: [
+      'Core regular tests remove the Windows worker bound',
+      'apps/core/vitest.config.ts',
+      "    ...(process.platform === 'win32' ? { maxWorkers: 4 } : {}),\n",
+      '',
     ],
   },
 ]);

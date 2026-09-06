@@ -134,7 +134,7 @@ export function analyzeModelOwnerRules(sources) {
         /\| 'EMBEDDING_INDEX'/.test(modelCard) &&
         /\| 'EMBEDDING_QUERY'/.test(modelCard) &&
         /modelPurpose: purpose/.test(modelCard) &&
-        /destinationFingerprint: profile\.destinationFingerprint/.test(modelCard),
+        /destinationFingerprint: submitted\.profile\.destinationFingerprint/.test(modelCard),
       modelIdentity: /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) && /MODEL_IDENTITY_DRIFT/.test(modelAdapter),
     },
     embeddingVectorContract: {

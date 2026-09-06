@@ -5,7 +5,7 @@ export const mutations = [
     search: '    execPath: input.launcherPath,',
     replacement: '    execPath: process.execPath,',
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'denies network and every filesystem path',
+    testNamePattern: 'requires attributable denials for socket and filesystem capabilities and records DNS independently',
   },
   {
     name: 'generic Office pool regains a second Windows owner',

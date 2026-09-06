@@ -4,6 +4,35 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0032 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing --blueprint-root <absolute-path>` 先记录显式蓝图根 identity receipt，再反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-09-07：Windows P2 全分母审计、统一根修与最终本地候选
+
+本批次从产品 `57fc17764899ba5fc544e549c13dd3a47a8c4c55` / tree `2fcc0f8610aab87905a227b6333851690909ca0e` 接续。更早一次所谓正式总门没有有效开始：传给 pnpm 的参数中多出一个独立 `--`，standing gate 在解析 `--blueprint-root` 时退出 1，依赖准备、source-quality 与其后 14 段全部未执行；该命令没有被记为产品红灯或 PASS，也没有改参数后当场重跑。纠正调用后，锁定 Node `24.19.0` / pnpm `10.30.3` 与三份 verified Node runtime/header/import-library artifacts 的正式门实际开始，离线依赖、source-quality、build 与 typecheck 通过，随后根 `test` 在 321 个 Core 文件中得到 8 failed / 303 passed / 10 skipped、2003 tests 中 8 failed / 1938 passed / 57 skipped并退出 1。Windows Job Object receipt 为 direct exit 1、timedOut false、累计归属 1364 个进程、activeAfterCleanup 0、cleanup PASS；后续 11 段全部未执行。原失败日志 SHA-256 为 `99a75f3be4ef8229ba9f3d5d8f6d294511edcc9b4bfc655990a1cd8d32095128`，旧失败保持失败。
+
+失败后以当前 1597-entry 产品 tree 为不可缩分母，合并已有 1511-entry 独立审计与基线后全部变化，逐项复核 Windows production/native/shared paths、六 Agent、Core/Control Center、SQLite、并发/进程/清理、Office、workflow、static/mutation、fixtures、E2E/performance 与文档；最终为 1597 / 1597 已审、未审 0、证据不足 0。每次聚焦验证再暴露问题时都立即停止，重新完成同一 1597 / 1597 覆盖、增量问题账本、统一修复和修后残留复审后才继续；没有使用“门禁发现一个修一个”的循环。
+
+完整问题账本冻结为 GATE-001—033，按 canonical owner 合并如下：
+
+- GATE-001/006 修正 performance plan 迁移后的 architecture/P1 invariant 与 fixture 漂移；GATE-002/007 修正 Control Center command oracle 拆分后的 architecture 与 adverse mutation suite pin；没有复制旧字面量或测试。
+- GATE-003 删除 artifact materializer 的第二个 Windows host selector，由认证后的 `modeClass` 单独拥有 executable 分类；GATE-004 只在 Windows Core regular Vitest 设置 `maxWorkers: 4`，POSIX/Mac 保持属性缺席，三个原 timeout、corpus、deadline、I/O/DACL 与断言均未修改；GATE-005 只把 SAPKG01 独立固定向量更新到 schema 32 的可复现 digest。
+- GATE-008/009 为 Windows reusable workflow 增加可覆盖全部 stage/toolchain/finalization 的 120 分钟 job envelope、四个下载的 30 秒连接/300 秒操作上限，并补齐 orchestrator 实际消费的 `integrations/**`、`tests/**` 与根格式/TypeScript/Playwright/Vitest 配置触发分母；未扩大权限、matrix 或行为阈值。
+- GATE-010—017 一次修正 P1 source/read-model oracle 对拆分 i18n、exact grant、portable provenance、Hive 路由、command error、Garden method、download deadline mutation 与 job envelope 的旧 pin；GATE-018/019 删除 Reranker 与 taskkill adverse fixtures 对已删除参数的依赖。
+- GATE-020—022 让隔离 mutation scratch 动态链接每个实际 workspace `node_modules`，同步 Office testNamePattern并补齐 `readdirSync` import；没有 package-specific allowlist 或缺模块假绿。
+- GATE-023/024 修正 Codex TOML 与三个 plugin-definition cap+1 fixtures，使输入先保持合法语法再只越过 byte cap；GATE-025 只恢复 canonical formatter layout；GATE-026 用真实 settlement promise 取代单 microtask 假判定；GATE-027 的 OpenClaw near-limit fixture 改为 39,991 records / 90 markers / 180 turns、90 个 distinct start 共享 39,810 深 parent tail，覆盖真实 memoized lineage 汇合而不缩分母。
+- GATE-029 把 workflow mutation order 34/35 的两个超 160 字符 exact search 改为 byte-identical 多行字符串拼接；运行时仍分别是 206/211 bytes、在 target 精确命中一次。GATE-032 把 Core worker bound 从显式 `undefined` 改为 conditional spread，并原子同步 build contract、platform denominator 与 mutation order 196，既满足 `exactOptionalPropertyTypes` 又不改变 POSIX 调度。
+- GATE-028/030/031/033 均为执行或证据保留问题：无效 Biome `--check`、direct Node 重复 `node` token、长运行会话未保留 session/exit，以及上下文压缩丢失一次 build-contract TAP/exit。四项均明确记为未知/无效、不算 PASS，不修改源码；完成全分母回退审计后只对同一完整目标允许一次可留证的正确重跑。
+
+Kimi Code 只作为只读第二意见参与，未修改文件、未运行测试或门禁：初次全审会话 `session_93576e7d-98a9-4874-8303-fbd6db06240a` 指出 workflow/P1/mutation 潜伏问题；OpenClaw lineage、source-quality 长行、Vitest exact-optional 与最终 evidence-retention 会话分别为 `session_18841a01-8b50-497d-b578-a61705618fe8`、`session_f7244e2e-1fc8-4ca2-b3c7-3f4ac2856aa8`、`session_437d6432-f757-4eac-8470-53ccc73941bb`、`session_8e521d76-d3cd-4ed1-8f06-e09e9f3fe03b`。所有结论均由本地源码、类型、static、mutation 与行为证据独立复核，Kimi 不代替产品判断或审计责任。
+
+固定最终候选前的完整聚焦证据如下：
+
+- `check:source-quality`：Biome format 1373 files、native format 22 files、Biome lint 852 files、unit 8 / 8、custom analyzer `SAPILUME_SOURCE_QUALITY_V1 passed`；`git diff --check` 通过。
+- root typecheck 完整退出 0：contracts、bridge、六 connector、Core 的 production/stable-launcher/test/performance、Control Center 与 root E2E tsconfig 全部执行；GATE-032 的 TS2769 归零。build-script contract 为 3 / 3 actual pass、0 skipped。
+- Core 原八失败/同 owner focused group为 9 files、105 pass / 1 既有显式 skip；Control Center command API 为 3 files / 41 tests；OpenClaw reader整文件 5 / 5。真实 P1 analyzer输出 PASS，adverse behavior 为 137 executable files；完整 adverse mutation为 514 / 514 killed。
+- 完整 `check:p2-platform-reliability`：74 / 74 contracts、static PASS、265 / 265 platform mutations、嵌套 adverse 3 / 3 与 5 / 5；order 196 与相邻 34/35/195/197/198 均实际 killed。全部 Job receipts direct exit 0、timedOut false、activeAfterCleanup 0、cleanup PASS；最终 aggregate累计归属 721 个进程。
+- root build 完整退出 0：10 个 workspace、native `secure_files.node`、canonical Office worker、`windows_office_sandbox_launcher.exe`、stable launcher与 Control Center production bundle均生成；bundle budget 7 / 7。最终 `SAPILUME_DEVELOPMENT_EXECUTABLE_BUILD_RECEIPT_V1` 为 108 files，inventory digest `2bcd3c49217603222108a78640dc0c72f6572201b0f9e97bf67817071574dd32`。
+
+本节只建立最终本地双仓候选的产品事实。必须先提交产品、把蓝图 manifest/产品 tree/完整性摘要同步到该 exact SHA、确认双仓 clean，再以没有独立 `--` 的唯一入口运行一次完整 `check:p2-06-local --blueprint-root <absolute-path>`。即使该本地总门通过，remote Windows 1+7、至少一台物理 Windows x64、Mac 真值复核、standing/closure groups、production signing/trust、actual reset、当前用户 cutover、release 与 push仍未由本节执行或授权；因此当前只能保持 `P2_I_NOT_CLOSED`。
+
 ## 2026-08-26：Windows x64 第一阶段缺陷回收、Mac 反向审查与第二阶段候选
 
 物理 Windows 10 x64 证据目录 `sapilume-p2i-windows-final-743829e-20260826-001721` 绑定产品 baseline `743829eb49580d2a9a31358ecf14b816866b7bb9` 与 Windows 候选 `12d39c46adcabc93dbd1086549f97f80cf9af044`。目录列入 `SHA256SUMS` 的 `69/69` 个文件均按原始字节复验通过；累计 patch `22-CUMULATIVE.patch` 的 SHA-256 为 `0d760227a8ff10b7c6260ceec726640aa1d4befb06ce2bfaa1a0e87729dcf387`，在 baseline 上通过 `git apply --check --whitespace=error-all`，并与候选 tree 一致。证据文档 `21-CHANGED-FILES.md` 误写为 `+160/-14`，真实 patch 与 `01-FINAL-REPORT.md` 均为 `7` 文件、`+200/-48`；该文档不一致不改变补丁字节，但不能宣称证据包完全自洽。

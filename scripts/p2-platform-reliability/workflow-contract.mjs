@@ -1,4 +1,9 @@
-import { assertWindowsCiContract, WINDOWS_CI_SUITES } from '../p2-windows-ci-contract.mjs';
+import {
+  assertWindowsCiContract,
+  WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS,
+  WINDOWS_CI_PROCESS_STAGE_MANIFEST,
+  WINDOWS_CI_SUITES,
+} from '../p2-windows-ci-contract.mjs';
 import { RETIRED_WINDOWS_OWNER_PATHS, requireReadOnlyWorkflowPermissions, workflowTriggerPathExists } from '../p2-windows-workflow-contract-support.mjs';
 
 export function checkPlatformWorkflowContract(context) {
@@ -20,6 +25,32 @@ export function checkPlatformWorkflowContract(context) {
   );
   requireText(orchestrator, 'workflow_dispatch:', 'Windows orchestrator has no manual trigger');
   requireText(orchestrator, 'push:', 'Windows orchestrator has no publication trigger');
+  const orchestratorPaths = [...orchestrator.matchAll(/^\s*- '([^']+)'\s*$/gmu)].map((match) => match[1]);
+  for (const pathPattern of [
+    '.github/workflows/p2-*-windows.yml',
+    '.github/workflows/p2-windows-*.yml',
+    'apps/**',
+    'db/global-migrations/**',
+    'integrations/**',
+    'packages/**',
+    'scripts/**',
+    'tests/**',
+    '.clang-format',
+    '.gitattributes',
+    '.node-version',
+    'biome.json',
+    'package.json',
+    'playwright.config.ts',
+    'playwright.performance.config.ts',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    'tsconfig.base.json',
+    'tsconfig.e2e.json',
+    'vitest.workspace-source-aliases.ts',
+  ]) {
+    if (!orchestratorPaths.includes(pathPattern)) fail(`Windows orchestrator omits a consumed push input: ${pathPattern}`);
+    if (!workflowTriggerPathExists(root, pathPattern)) fail(`Windows orchestrator trigger references a missing path: ${pathPattern}`);
+  }
   requireReadOnlyWorkflowPermissions(orchestrator, 9, 'Windows orchestrator permissions drifted', fail);
   requireText(orchestrator, 'uses: ./.github/workflows/p2-windows-shared-preflight.yml', 'Windows orchestrator bypasses the shared preflight owner');
   for (const suite of suites) {
@@ -45,6 +76,33 @@ export function checkPlatformWorkflowContract(context) {
   requireText(reusable, 'runs-on: ${{ inputs.runner }}', 'reusable cell owner does not honor the explicit runner');
   requireReadOnlyWorkflowPermissions(reusable, 1, 'reusable workflow permissions drifted', fail);
   requireText(reusable, 'persist-credentials: false', 'checkout credentials must not persist');
+  const jobTimeoutMinutes = Number(reusable.match(/^\s*timeout-minutes:\s*(\d+)\s*$/mu)?.[1]);
+  const longestManagedStages = Math.max(
+    ...Object.values(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map((stages) => stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage], 0)),
+  );
+  const downloadOperationTimeoutSeconds = 300;
+  const bootstrapAndCheckoutAllowanceMilliseconds = 15 * 60_000;
+  const finalizationAllowanceMilliseconds = 20 * 60_000;
+  const hardEnvelopeMarginMilliseconds = 5 * 60_000;
+  if (
+    !Number.isSafeInteger(jobTimeoutMinutes) ||
+    jobTimeoutMinutes * 60_000 <
+      longestManagedStages +
+        4 * downloadOperationTimeoutSeconds * 1_000 +
+        bootstrapAndCheckoutAllowanceMilliseconds +
+        finalizationAllowanceMilliseconds +
+        hardEnvelopeMarginMilliseconds
+  ) {
+    fail('Windows cell job deadline cannot cover managed stages, bounded downloads and finalization');
+  }
+  requireText(reusable, '$downloadConnectionTimeoutSeconds = 30', 'Windows toolchain downloads have no bounded connection deadline');
+  requireText(reusable, '$downloadOperationTimeoutSeconds = 300', 'Windows toolchain downloads have no bounded operation deadline');
+  requireCount(
+    reusable,
+    '-ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds -OperationTimeoutSeconds $downloadOperationTimeoutSeconds',
+    4,
+    'every Windows toolchain download must use the canonical bounded deadlines',
+  );
   const gitConfigFileOwner = "            GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'sapilume-user-profile/gitconfig'";
   const lineEndingPolicy = '          git config --file $environment.GIT_CONFIG_GLOBAL core.autocrlf false';
   const initializeOffset = reusable.indexOf('- name: Create isolated runner roots');

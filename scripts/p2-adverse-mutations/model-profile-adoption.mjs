@@ -106,7 +106,7 @@ export const mutations = [
     search: "    return this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index', undefined, signal);",
     replacement: "    return this.transport.read(VectorIndexStatusResponseSchema, '/api/v1/vector-index');",
     package: '@sapilume/control-center',
-    suite: 'src/api/vertical-clients.test.ts',
+    suite: 'src/api/vertical-clients-commands.test.ts',
     testNamePattern: 'forwards vector status cancellation through the typed read boundary',
   },
 ];

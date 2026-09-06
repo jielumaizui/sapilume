@@ -447,7 +447,10 @@ export function analyzeHistoryAndExportRules(sources) {
       originWiring:
         /ConversationOriginSchema = z\.enum\(\['LIVE', 'HISTORY_BACKFILL', 'PORTABLE_RESTORE'\]\)/.test(officeContract) &&
         /origin: turn\.origin/.test(connectorCapture) &&
-        /origin: 'LIVE'/.test(fileCommit) &&
+        /let revisionOrigin: 'LIVE' \| 'PORTABLE_RESTORE'/.test(fileCommit) &&
+        /revisionOrigin = 'LIVE'/.test(fileCommit) &&
+        /\(\{ fileOriginId, revisionOrigin, portableOriginId \} = provenance\)/.test(fileCommit) &&
+        /origin: revisionOrigin/.test(fileCommit) &&
         /row\.origin === 'LIVE'/.test(files['apps/core/src/gateway/local-agent-gateway/connector-inbox-drainer.ts'] ?? ''),
       readerPort:
         /interface ConversationHistoryReader/.test(historyContract) &&

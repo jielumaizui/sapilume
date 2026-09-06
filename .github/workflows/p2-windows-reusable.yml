@@ -16,7 +16,7 @@ permissions:
 jobs:
   verified-windows-cell:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 140
     env:
       SAPILUME_ALLOW_WINDOWS_CI: '1'
       SAPILUME_WINDOWS_CI_SUITE: ${{ inputs.suite }}
@@ -78,10 +78,12 @@ jobs:
           $nodeHeadersArchive = Join-Path $artifacts $contract.nodeHeaders.name
           $nodeImportLibrary = Join-Path $artifacts $contract.nodeImportLibrary.name
           $pnpmArchive = Join-Path $artifacts $contract.pnpm.name
-          Invoke-WebRequest -Uri $contract.node.url -OutFile $nodeArchive
-          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive
-          Invoke-WebRequest -Uri $contract.nodeImportLibrary.url -OutFile $nodeImportLibrary
-          Invoke-WebRequest -Uri $contract.pnpm.url -OutFile $pnpmArchive
+          $downloadConnectionTimeoutSeconds = 30
+          $downloadOperationTimeoutSeconds = 300
+          Invoke-WebRequest -Uri $contract.node.url -OutFile $nodeArchive -ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds -OperationTimeoutSeconds $downloadOperationTimeoutSeconds
+          Invoke-WebRequest -Uri $contract.nodeHeaders.url -OutFile $nodeHeadersArchive -ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds -OperationTimeoutSeconds $downloadOperationTimeoutSeconds
+          Invoke-WebRequest -Uri $contract.nodeImportLibrary.url -OutFile $nodeImportLibrary -ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds -OperationTimeoutSeconds $downloadOperationTimeoutSeconds
+          Invoke-WebRequest -Uri $contract.pnpm.url -OutFile $pnpmArchive -ConnectionTimeoutSeconds $downloadConnectionTimeoutSeconds -OperationTimeoutSeconds $downloadOperationTimeoutSeconds
           & node scripts/bootstrap-node-toolchain.mjs --archive $nodeArchive --pnpm-archive $pnpmArchive
           if ($LASTEXITCODE -ne 0) { throw 'Exact toolchain bootstrap failed' }
           $nodeExecutable = Join-Path $PWD ".sapilume-toolchains\$($contract.toolchainDirectory)\runtime\node.exe"

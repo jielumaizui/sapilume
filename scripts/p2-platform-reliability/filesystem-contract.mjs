@@ -320,6 +320,19 @@ export function checkPlatformFilesystemContract(context) {
   if (/process\.platform|sealWindowsOwnerOnlyPath|assertWindowsOwnerOnlyPath/u.test(copyVerifiedFile)) {
     fail('shared artifact copy path retains a Windows host or DACL selector');
   }
+  if (artifactMaterializer.includes("process.platform === 'win32'")) {
+    fail('shared artifact materializer retains a second Windows host selector');
+  }
+  requireText(
+    artifactMaterializer,
+    "const executable = expected.file.modeClass === 'EXECUTABLE_0755';",
+    'authorized artifact cleanup does not derive executable identity from its authenticated denominator',
+  );
+  requireText(
+    artifactMaterializer,
+    "process.platform !== 'win32' && mode !== (executable ? 0o700 : 0o600)",
+    'authorized artifact cleanup no longer verifies the exact POSIX mode class',
+  );
   requireText(
     artifactSecurityPolicy,
     "return platform === 'win32' ? windowsArtifactSecurityPlatformPolicy : baselineArtifactSecurityPlatformPolicy;",

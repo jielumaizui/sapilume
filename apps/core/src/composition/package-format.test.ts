@@ -30,7 +30,7 @@ describe('SAPKG01 authenticated package reader', () => {
     roots.push(root);
     const built = writeSapkgTestPackage({ root, privateKey: sapkgPublicReferencePrivateKey() });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
-    expect(verified.packageDigest).toBe('0280e3b506cc046f36ad7b51c5a6fd7f0f24110f843d9f52a6a338208e14bd58');
+    expect(verified.packageDigest).toBe('f9691d69dbbc728895a0947ae217316ef2f45018e8ec8811c6bf802711832472');
   });
 
   it('rejects a wrong signer, content mutation and every byte after the authenticated EOF', () => {

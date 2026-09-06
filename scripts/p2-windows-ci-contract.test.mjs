@@ -201,6 +201,23 @@ test('uses one atomic Job Object owner and gates the formal receipt behind alway
   for (const [stage, deadline] of Object.entries(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS)) {
     assert.match(workflow, new RegExp(`-Stage ${stage}[^]*?-DeadlineMilliseconds ${deadline}`, 'u'));
   }
+  const jobTimeoutMinutes = Number(workflow.match(/^\s*timeout-minutes:\s*(\d+)\s*$/mu)?.[1]);
+  const longestManagedStages = Math.max(
+    ...Object.values(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map((stages) => stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage], 0)),
+  );
+  const bootstrapAndCheckoutAllowanceMilliseconds = 15 * 60_000;
+  const finalizationAllowanceMilliseconds = 20 * 60_000;
+  const hardEnvelopeMarginMilliseconds = 5 * 60_000;
+  assert.ok(
+    jobTimeoutMinutes * 60_000 >=
+      longestManagedStages + 4 * 300_000 + bootstrapAndCheckoutAllowanceMilliseconds + finalizationAllowanceMilliseconds + hardEnvelopeMarginMilliseconds,
+  );
+  assert.match(workflow, /\$downloadConnectionTimeoutSeconds = 30/u);
+  assert.match(workflow, /\$downloadOperationTimeoutSeconds = 300/u);
+  assert.equal(
+    workflow.match(/-ConnectionTimeoutSeconds \$downloadConnectionTimeoutSeconds -OperationTimeoutSeconds \$downloadOperationTimeoutSeconds/gu)?.length,
+    4,
+  );
   const cleanup = workflow.indexOf('- name: Finalize canonical process owners');
   const formalReceipt = workflow.indexOf('- name: Write same-commit content-free receipt');
   assert.ok(cleanup >= 0 && formalReceipt > cleanup);

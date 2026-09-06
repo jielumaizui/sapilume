@@ -243,26 +243,29 @@ enabled = true
     writeFileSync(manifestPath, exactManifest);
     expect((await probe()).error).toBeNull();
 
-    writeConfig(`${exactConfig}p`);
+    const oversizedConfigContent = `${exactConfig} `;
+    expect(Buffer.byteLength(oversizedConfigContent)).toBe(CODEX_CONFIG_TOML_MAX_BYTES + 1);
+    writeConfig(oversizedConfigContent);
     const oversizedConfig = await probe();
-    expect(oversizedConfig.error).toContain('CODEX_PROFILE_LEAF_INVALID');
-    expect(oversizedConfig.error).not.toContain(exactConfig.slice(0, 32));
+    expect(oversizedConfig.error).toBe('CODEX_PROFILE_LEAF_INVALID:CONNECTOR_PATH_TOO_LARGE');
     writeConfig(CONFIG_INSTALLED);
-    writeFileSync(manifestPath, `${exactManifest}p`);
+    const oversizedManifestContent = `${exactManifest} `;
+    expect(Buffer.byteLength(oversizedManifestContent)).toBe(CODEX_PLUGIN_DEFINITION_MAX_BYTES + 1);
+    writeFileSync(manifestPath, oversizedManifestContent);
     const oversizedManifest = await probe();
-    expect(oversizedManifest.error).toContain('CODEX_PROFILE_LEAF_INVALID');
-    expect(oversizedManifest.error).not.toContain('"name":"sapilume"');
+    expect(oversizedManifest.error).toBe('plugin definition could not be read: CODEX_PROFILE_LEAF_INVALID:CONNECTOR_PATH_TOO_LARGE');
   });
 
   it.each(['.codex-plugin/plugin.json', 'hooks/hooks.json', '.mcp.json'])('bounds cached plugin definition leaf %s', async (relativePath) => {
     writeConfig(CONFIG_INSTALLED);
     const pluginDir = writeCache('0.1.0');
-    writeFileSync(join(pluginDir, ...relativePath.split('/')), `private-${'x'.repeat(CODEX_PLUGIN_DEFINITION_MAX_BYTES)}`);
+    const oversizedDefinition = '{}'.padEnd(CODEX_PLUGIN_DEFINITION_MAX_BYTES + 1, ' ');
+    expect(Buffer.byteLength(oversizedDefinition)).toBe(CODEX_PLUGIN_DEFINITION_MAX_BYTES + 1);
+    writeFileSync(join(pluginDir, ...relativePath.split('/')), oversizedDefinition);
 
     const status = await probe();
 
-    expect(status.error).toContain('CODEX_PROFILE_LEAF_INVALID');
-    expect(status.error).not.toContain('private');
+    expect(status.error).toBe('plugin definition could not be read: CODEX_PROFILE_LEAF_INVALID:CONNECTOR_PATH_TOO_LARGE');
   });
 
   it('rejects invalid UTF-8, JSON, and TOML with content-free typed failures', async () => {

@@ -1,5 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +24,15 @@ const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.
 
 export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform) {
   return join(platform === 'win32' ? dirname(repositoryRoot) : temporaryDirectory, 's2m-');
+}
+
+export function mutationDependencyLinks(repositoryRoot = REPOSITORY_ROOT) {
+  const workspaceLinks = ['apps', 'packages'].flatMap((workspaceRoot) =>
+    readdirSync(resolve(repositoryRoot, workspaceRoot), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && existsSync(resolve(repositoryRoot, workspaceRoot, entry.name, 'node_modules')))
+      .map((entry) => join(workspaceRoot, entry.name, 'node_modules')),
+  );
+  return ['.sapilume-toolchains', 'node_modules', ...workspaceLinks.sort()];
 }
 
 function repositoryPaths() {
@@ -30,14 +52,7 @@ function materialize(destination) {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);
   }
-  for (const relative of [
-    '.sapilume-toolchains',
-    'node_modules',
-    'packages/contracts/node_modules',
-    'packages/agent-connector-bridge/node_modules',
-    'apps/core/node_modules',
-    'apps/control-center/node_modules',
-  ]) {
+  for (const relative of mutationDependencyLinks()) {
     const target = resolve(destination, relative);
     mkdirSync(dirname(target), { recursive: true });
     symlinkSync(resolve(REPOSITORY_ROOT, relative), target, process.platform === 'win32' ? 'junction' : 'dir');

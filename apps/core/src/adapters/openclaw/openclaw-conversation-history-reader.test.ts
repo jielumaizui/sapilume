@@ -107,16 +107,22 @@ describe('OpenClaw public JSONL history reader', () => {
   it('memoizes a near-limit shared parent chain and preserves marker order', { timeout: 10_000 }, () => {
     const records: unknown[] = [{ id: 'user', type: 'message', message: { role: 'user', content: 'shared user' } }];
     let parentId = 'user';
-    for (let ordinal = 0; ordinal < 39_899; ordinal += 1) {
+    for (let ordinal = 0; ordinal < 39_810; ordinal += 1) {
       const id = `chain-${ordinal}`;
       records.push({ id, parentId, type: 'event' });
       parentId = id;
     }
-    records.push({ id: 'assistant', parentId, type: 'message', message: { role: 'assistant', content: 'shared assistant' } });
     for (let ordinal = 0; ordinal < 90; ordinal += 1) {
+      const assistantId = `assistant-${ordinal}`;
+      records.push({
+        id: assistantId,
+        parentId,
+        type: 'message',
+        message: { role: 'assistant', content: 'shared assistant' },
+      });
       records.push({
         id: `marker-${ordinal}`,
-        parentId: 'assistant',
+        parentId: assistantId,
         type: 'custom',
         customType: 'openclaw:bootstrap-context:full',
         data: { runId: `run-${ordinal}`, sessionId: 'transcript-a' },

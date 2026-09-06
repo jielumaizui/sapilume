@@ -252,7 +252,7 @@ const inlineMutations = [
     target: 'apps/core/src/modules/context/reranker-stage.ts',
     search: `      const postEgress = await this.recheck(input.recheckEligibility);
       if (postEgress !== 'CURRENT') {
-        return this.preserveLocalOrder(input.selection, postEgress, candidates.length, receipt);
+        return this.preserveLocalOrder(input.selection, postEgress, candidates.length);
       }`,
     replacement: `      const postEgress = 'CURRENT' as const;`,
     suite: 'src/modules/context/reranker-stage.test.ts',

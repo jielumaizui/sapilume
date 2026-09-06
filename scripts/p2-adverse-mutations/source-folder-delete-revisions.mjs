@@ -62,7 +62,7 @@ export const mutations = [
       "    return this.transport.enqueueCommand(`source-folder:${input.folderId}`, async () =>\n      SourceFolderDeleteResponseSchema.parse(\n        await this.transport.command(\n          `/api/v1/source-folders/${encodeURIComponent(input.folderId)}`,\n          { expectedFolderRevision: input.expectedFolderRevision },\n          'DELETE',\n        ),\n      ),\n    );",
     replacement: '    return Promise.resolve({ deleted: true, reparentedFolders: [] });',
     package: '@sapilume/control-center',
-    suite: 'src/api/vertical-clients.test.ts',
+    suite: 'src/api/vertical-clients-commands.test.ts',
     testNamePattern: 'keeps path identities out of strict Source command bodies',
   },
   {

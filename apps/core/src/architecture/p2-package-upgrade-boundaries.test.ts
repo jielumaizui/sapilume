@@ -98,7 +98,7 @@ describe('P2-06F package upgrade owner boundaries', () => {
     expect(rootPackage.scripts?.['test:p2-package']).toBe('node scripts/p2-package-gate.mjs test');
     expect(rootPackage.scripts?.['test:performance:p2-package']).toBe('node scripts/p2-package-gate.mjs performance');
     expect(rootPackage.scripts?.['test:performance']?.split(' && ')).toContain('pnpm test:performance:p2-platform-reliability');
-    expect(readFileSync(join(repoRoot, 'scripts/p2-platform-reliability-gate.mjs'), 'utf8')).toContain("'p2-package-gate.mjs'");
+    expect(readFileSync(join(repoRoot, 'scripts/p2-performance-command-plan.mjs'), 'utf8')).toContain("gateFile: 'p2-package-gate.mjs'");
     const gate = readFileSync(join(repoRoot, 'scripts', 'p2-package-gate.mjs'), 'utf8');
     expect(gate).toContain('createP2GateRuntime({');
     expect(gate).toContain('requireNativeHeaders: true');

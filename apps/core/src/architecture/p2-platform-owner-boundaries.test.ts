@@ -289,7 +289,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const editor = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/model-profile-editor.ts'), 'utf8');
     const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelProfileCard.test.tsx'), 'utf8');
     const client = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/user-control-client.ts'), 'utf8');
-    const clientOracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients.test.ts'), 'utf8');
+    const clientOracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients-commands.test.ts'), 'utf8');
 
     expect(editor).toContain('readonly role: ModelRole');
     expect(editor).toContain('editor.role === role && editor.dirty');

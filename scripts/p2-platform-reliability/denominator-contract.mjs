@@ -12,9 +12,23 @@ export function checkPlatformDenominatorContract(context) {
     'shared Windows preflight runs process-spawning CLI tests concurrently',
   );
   const mutationRunner = read('scripts/check-p2-platform-reliability-mutations.mjs');
-  const mutationSourceDirectories = "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'packages', 'scripts', 'tests']);";
-  const mutationSourceRootFiles =
-    "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);";
+  const mutationSourceDirectories = "const SOURCE_DIRECTORIES = Object.freeze(['.github', 'apps', 'db', 'integrations', 'packages', 'scripts', 'tests']);";
+  const mutationSourceRootFiles = [
+    'const SOURCE_ROOT_FILES = Object.freeze([',
+    "  '.clang-format',",
+    "  '.gitattributes',",
+    "  '.node-version',",
+    "  'biome.json',",
+    "  'package.json',",
+    "  'playwright.config.ts',",
+    "  'playwright.performance.config.ts',",
+    "  'pnpm-lock.yaml',",
+    "  'pnpm-workspace.yaml',",
+    "  'tsconfig.base.json',",
+    "  'tsconfig.e2e.json',",
+    "  'vitest.workspace-source-aliases.ts',",
+    ']);',
+  ].join('\n');
   requireText(mutationRunner, mutationSourceDirectories, 'platform mutation scratch omits a source directory');
   requireText(mutationRunner, mutationSourceRootFiles, 'platform mutation scratch omits a root source file');
   requireText(mutationRunner, 'for (const directory of SOURCE_DIRECTORIES)', 'platform mutation scratch bypasses its source-directory owner');
@@ -141,6 +155,11 @@ export function checkPlatformDenominatorContract(context) {
     performanceOwner,
     "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS)",
     'platform reliability gate runs process-spawning CLI tests concurrently',
+  );
+  requireText(
+    read('apps/core/vitest.config.ts'),
+    "...(process.platform === 'win32' ? { maxWorkers: 4 } : {})",
+    'Core regular tests do not bound Windows worker contention',
   );
   const portableGate = read('scripts/p2-portable-gate.mjs');
   requireText(portableGate, "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)", 'portable gate runs process-spawning CLI tests concurrently');
