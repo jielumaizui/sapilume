@@ -398,7 +398,8 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'platform mutation scratch omits the Playwright performance configuration',
       'scripts/check-p2-platform-reliability-mutations.mjs',
-      "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);",
+      "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', " +
+        "'playwright.performance.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);",
       "const SOURCE_ROOT_FILES = Object.freeze(['.gitattributes', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);",
     ],
   },
