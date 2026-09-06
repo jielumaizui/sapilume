@@ -9,6 +9,14 @@ import { analyzePhysicalSourceText, analyzeSourceText, checkSourceQuality, norma
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 
+test('can be imported without a direct-run argv path', () => {
+  const moduleUrl = new URL('./check-source-quality.mjs', import.meta.url).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', `await import(${JSON.stringify(moduleUrl)});`], {
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout ?? ''}\n${child.stderr ?? ''}`);
+});
+
 test('rejects compressed logic that attempts to evade the physical-line denominator', () => {
   const compressed = `export function compressed() { ${'if (value) value += 1; '.repeat(80)} }`;
   assert.match(analyzeSourceText('compressed.ts', compressed).join('\n'), /characters/);

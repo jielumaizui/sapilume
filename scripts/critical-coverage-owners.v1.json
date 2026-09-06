@@ -88,7 +88,7 @@
     ]
   },
   "apps/control-center/src/app/inspector/InspectorOutlet.tsx": {
-    "sourceSha256": "3c65ee30f5c36cfe95bd424c9d4969b51000219ff9f6a1b7fde6d15837cea737",
+    "sourceSha256": "a962865caabbd510a2d02d6d2d55ddec28814b03e845a243f4cd988fa8d9e295",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
@@ -99,7 +99,7 @@
     ]
   },
   "apps/control-center/src/app/inspector/InspectorPanel.tsx": {
-    "sourceSha256": "cca4a968910fd420a3e874abd03f1438149ffda8b95526baab49d43f728ee835",
+    "sourceSha256": "608d31db268d291bc386d13730680ca168d514613d2ec9f93a299211f1eda0f5",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
@@ -120,30 +120,8 @@
       }
     ]
   },
-  "apps/control-center/src/features/backup-restore/BackupRestorePanel.tsx": {
-    "sourceSha256": "270f44fb32eab7b5ebd886612f3eaa434f7e6193c2e999c7ba447d6fe968b251",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-operations.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByText('Restore complete.')).toBeVisible();"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx": {
-    "sourceSha256": "81af913311f90d626cf50dd0a782622b2cab99d2947112bae01511ac2d63f914",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-cognition-loop.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/cognition-hive/HiveCanvas.tsx": {
-    "sourceSha256": "898921cd9e88398706516d2ec61e1f946b1e177ff3afc4efab2a19f34f59ad10",
+    "sourceSha256": "24a3bc8d1f078bda41cd13c41e0357b3fa44730dc877f7021b3a26f12569edef",
     "evidence": [
       {
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
@@ -160,17 +138,6 @@
         "path": "tests/e2e/f1-data-use.spec.ts",
         "assertionMarkers": [
           "const contextCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/data-use/DataUsePanel.tsx": {
-    "sourceSha256": "b5d4a8983a42720500f4dc682926b885b67ef5e4f62e8001e94b80aa80bf93ea",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "await expect(sourceInspector.getByText('docx v1', { exact: true })).toBeVisible();"
         ]
       }
     ]
@@ -197,17 +164,6 @@
       }
     ]
   },
-  "apps/control-center/src/features/file-import/FileImportPanel.tsx": {
-    "sourceSha256": "23b2ac8d83c6600ef6940e469df901caf9f90ae4bfb2648c05f6a76f951dfb01",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/features/garden/garden-canvas-renderer.ts": {
     "sourceSha256": "21bf6f7599a3fc6219af96f757562a32a2593af4222aae9a34cf734a40b18553",
     "evidence": [
@@ -221,17 +177,6 @@
   },
   "apps/control-center/src/features/garden/GardenCanvas.tsx": {
     "sourceSha256": "128f18fe8ee15cd63df99f148cbb4dbcc64a1543605448489f7d72df8dde6767",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/garden/GardenExperience.tsx": {
-    "sourceSha256": "0e4e50ce2541cd8ea72c50ff748469b64c11e32e62d90f10e823f59cebf4ea83",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
@@ -263,17 +208,6 @@
       }
     ]
   },
-  "apps/control-center/src/features/human-export/ExportPanel.tsx": {
-    "sourceSha256": "f7ee5bd88b67247701609e82e4e0cf59e070889f9ea46cec3d0ba5635a84b6ba",
-    "evidence": [
-      {
-        "path": "tests/e2e/f2-exports.spec.ts",
-        "assertionMarkers": [
-          "await expect(result).toContainText('Export completed');"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/features/onboarding/Onboarding.tsx": {
     "sourceSha256": "64545b455dbdea00d9fc45ba70fdac476fed6c26d39c303062b49724bfd24376",
     "evidence": [
@@ -285,19 +219,8 @@
       }
     ]
   },
-  "apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx": {
-    "sourceSha256": "874ad82421d6d42308050c5ce6d56b8e85a2ef29793775ab38f6925875cba470",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-model-profile.spec.ts",
-        "assertionMarkers": [
-          "await expect(card.getByTestId('model-profile-state')).toContainText('Active');"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/features/settings/SettingsPage.tsx": {
-    "sourceSha256": "ecea69d44e96260eca5f7452559cf2fa882a13fbc5622f566368c1d58f65af63",
+    "sourceSha256": "13d40d463efa943d7e000ce1212e7fe75ae23acc6baf683a52f9d29c9aaba342",
     "evidence": [
       {
         "path": "tests/e2e/f1-model-profile.spec.ts",
@@ -352,7 +275,7 @@
     ]
   },
   "apps/control-center/src/pages/CognitionHivePage.tsx": {
-    "sourceSha256": "4f33b76c37a1389fe81ba1b518bd61de9617466cacf95eecc68c0766c3f7ea18",
+    "sourceSha256": "8214e9007e4e8d89142c09a77706d31509ea24ace25a3a78ceadcd59ee1a02f2",
     "evidence": [
       {
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
@@ -363,7 +286,7 @@
     ]
   },
   "apps/control-center/src/pages/CognitionWorkshopPage.tsx": {
-    "sourceSha256": "c4f41a93e342dc7ead516e89aca49a527bf10c8708c9334ebee4deffdcc6d8ce",
+    "sourceSha256": "c5f5acb6d09bdffeafd1cabe6b7e9664715aeecb9b83ee40fbc4bbc9b12f5e02",
     "evidence": [
       {
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
@@ -374,7 +297,7 @@
     ]
   },
   "apps/control-center/src/pages/DataPrivacyPage.tsx": {
-    "sourceSha256": "1036d1347981dbdae72076fd8f2a266c63ef30a93b29d1666a21eb5af5658cfd",
+    "sourceSha256": "8bbff87b2522bdc1f0880f765c0c33f1664b44aaaa2c0a2443541ca639770224",
     "evidence": [
       {
         "path": "tests/e2e/p2-portable-archive.spec.ts",
@@ -418,7 +341,7 @@
     ]
   },
   "apps/control-center/src/pages/SourcesPage.tsx": {
-    "sourceSha256": "be4d1b109438962950ad10201a35a835354adba1750642a7e8deb9779c87e78b",
+    "sourceSha256": "252e625784763f89001a51fad69fda94012e8b327524766fe766f610ebc427e8",
     "evidence": [
       {
         "path": "tests/e2e/f1-data-use.spec.ts",
@@ -469,18 +392,18 @@
       {
         "path": "apps/core/src/adapters/sqlite/database-integrity.test.ts",
         "assertionMarkers": [
-          "expect(await databaseFileIntegrityOk(path)).toBe(true);"
+          "expect(await databaseFileIntegrityOk(path, options())).toBe(true);"
         ]
       }
     ]
   },
   "apps/core/src/candidate-attestation-main.ts": {
-    "sourceSha256": "4a390be8036378bda4cdcf4ca3e62258a333d23c5a7b40e91d5bc4c0a57fab18",
+    "sourceSha256": "142442b669b4baa9cf53eb45fde1d04bcf5bc61d588fb9106fcc552a73d7bc3a",
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
         "assertionMarkers": [
-          "expect(attested).toMatchObject({ phase: 'ATTEST', migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });"
+          "expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });"
         ]
       },
       {
@@ -514,7 +437,7 @@
     ]
   },
   "apps/core/src/modules/context/worker/context-worker-entry.ts": {
-    "sourceSha256": "86fde389c17701b4550f8d91d1f951af8ebc717b91e2f0c860a08094bfd2a054",
+    "sourceSha256": "7a3089a9a2fd30ed26f4e9543542187d7f2598765533788a9842ca28662e8cff",
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
@@ -525,7 +448,7 @@
     ]
   },
   "apps/core/src/modules/source-evidence/worker/office-worker-entry.ts": {
-    "sourceSha256": "fd2e970d9cb813d53a1cbe19a3b9e3132275a60c78512692b74a9926b2d713ea",
+    "sourceSha256": "00f25aebc6554305a0879c294f3ca95adb5e563276bff13297825569328f4393",
     "evidence": [
       {
         "path": "apps/core/src/modules/source-evidence/office-file-import.test.ts",

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { checkCriticalCoverage } from './check-critical-coverage.mjs';
 
-function fixture() {
+function fixture(context) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-critical-coverage-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'coverage', 'sample'), { recursive: true });
   mkdirSync(join(root, 'apps', 'sample', 'src'), { recursive: true });
   mkdirSync(join(root, 'tests'), { recursive: true });
@@ -28,21 +30,21 @@ function fixture() {
   return { root, owner };
 }
 
-test('rejects every 0% production file without an alternate-evidence owner', () => {
-  const { root } = fixture();
+test('rejects every 0% production file without an alternate-evidence owner', (context) => {
+  const { root } = fixture(context);
   const result = checkCriticalCoverage({ root, areas: ['sample'], ownership: {} });
   assert.match(result.failures.join('\n'), /unowned 0% production file/);
 });
 
-test('reports the full unowned denominator before the owner file exists', () => {
-  const { root } = fixture();
+test('reports the full unowned denominator before the owner file exists', (context) => {
+  const { root } = fixture(context);
   const result = checkCriticalCoverage({ root, areas: ['sample'] });
   assert.deepEqual(result.uncovered, ['apps/sample/src/entry.ts']);
   assert.match(result.failures.join('\n'), /unowned 0% production file/);
 });
 
-test('accepts an exact source digest bound to an executable assertion', () => {
-  const { root, owner } = fixture();
+test('accepts an exact source digest bound to an executable assertion', (context) => {
+  const { root, owner } = fixture(context);
   const result = checkCriticalCoverage({
     root,
     areas: ['sample'],
@@ -51,8 +53,8 @@ test('accepts an exact source digest bound to an executable assertion', () => {
   assert.deepEqual(result.failures, []);
 });
 
-test('rejects source drift and deletion of the bound assertion', () => {
-  const { root, owner } = fixture();
+test('rejects source drift and deletion of the bound assertion', (context) => {
+  const { root, owner } = fixture(context);
   writeFileSync(join(root, 'apps', 'sample', 'src', 'entry.ts'), 'export const entry = () => 2;\n');
   writeFileSync(join(root, 'tests', 'entry.test.ts'), 'entry();\n');
   const result = checkCriticalCoverage({
@@ -62,4 +64,12 @@ test('rejects source drift and deletion of the bound assertion', () => {
   });
   assert.match(result.failures.join('\n'), /source changed without alternate-evidence review/);
   assert.match(result.failures.join('\n'), /assertion marker is missing/);
+});
+
+test('can be imported without a direct-run argv path', () => {
+  const moduleUrl = new URL('./check-critical-coverage.mjs', import.meta.url).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', `await import(${JSON.stringify(moduleUrl)});`], {
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, `${child.stdout ?? ''}\n${child.stderr ?? ''}`);
 });

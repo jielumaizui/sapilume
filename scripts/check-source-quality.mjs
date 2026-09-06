@@ -221,7 +221,7 @@ export function checkSourceQuality(root = repositoryRoot) {
   return failures;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const failures = checkSourceQuality();
   if (failures.length > 0) {
     console.error(`SAPILUME_SOURCE_QUALITY_V1 failed (${failures.length})`);

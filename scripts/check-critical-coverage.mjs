@@ -84,7 +84,7 @@ export function checkCriticalCoverage({ root = repositoryRoot, areas = coverageA
   return { failures, uncovered: [...uncovered].sort() };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const result = checkCriticalCoverage();
   if (result.failures.length > 0) {
     console.error(`SAPILUME_CRITICAL_COVERAGE_V1 failed (${result.failures.length})`);
