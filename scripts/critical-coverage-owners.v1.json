@@ -121,7 +121,7 @@
     ]
   },
   "apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx": {
-    "sourceSha256": "24a3bc8d1f078bda41cd13c41e0357b3fa44730dc877f7021b3a26f12569edef",
+    "sourceSha256": "62ac602b311e9a3d328cc2ac72a5bb32951b64372e4ce920d59a250e957fbcc3",
     "evidence": [
       {
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
@@ -226,28 +226,6 @@
         "path": "tests/e2e/f1-model-profile.spec.ts",
         "assertionMarkers": [
           "await expect(card.getByTestId('model-profile-state')).toContainText('Active');"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/sources/SourceInspectorContent.tsx": {
-    "sourceSha256": "1f7be3ac87bb42ce5d2e3d76e603d5354cc9fb752e98d394444a9badad509b46",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/sources/SourceInspectorView.tsx": {
-    "sourceSha256": "3d65141f5c16f6a9d6fd50225a1328beeac7a5969c0075210eb959b7de36e102",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();"
         ]
       }
     ]
