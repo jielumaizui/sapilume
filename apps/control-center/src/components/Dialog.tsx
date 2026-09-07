@@ -10,12 +10,14 @@ export function Dialog({
   open,
   title,
   closeLabel,
+  closeDisabled = false,
   children,
   onClose,
 }: {
   open: boolean;
   title: string;
   closeLabel: string;
+  closeDisabled?: boolean;
   children: ReactNode;
   onClose: () => void;
 }) {
@@ -59,10 +61,10 @@ export function Dialog({
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!closeDisabled) onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!closeDisabled && event.target === event.currentTarget) {
           onClose();
         }
       }}
@@ -70,7 +72,7 @@ export function Dialog({
       <div className={styles.surface}>
         <header>
           <h2 id={titleId}>{title}</h2>
-          <button type="button" data-dialog-initial-focus aria-label={closeLabel} onClick={onClose}>
+          <button type="button" data-dialog-initial-focus aria-label={closeLabel} disabled={closeDisabled} onClick={onClose}>
             ×
           </button>
         </header>

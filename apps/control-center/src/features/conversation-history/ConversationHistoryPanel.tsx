@@ -421,7 +421,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
           {t('historyLoadMore', locale)}
         </button>
       )}
-      <Dialog open={preview !== null} title={t('historyPreviewTitle', locale)} closeLabel={t('dialogClose', locale)} onClose={() => !busy && setPreview(null)}>
+      <Dialog open={preview !== null} title={t('historyPreviewTitle', locale)} closeLabel={t('dialogClose', locale)} onClose={() => setPreview(null)}>
         {preview === null ? null : (
           <>
             <p>{t('historyConfirmContentHidden', locale)}</p>
@@ -444,7 +444,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
               <button type="button" className="primary" disabled={busy} onClick={confirmPreview}>
                 {t('historyConfirmButton', locale)}
               </button>
-              <button type="button" disabled={busy} onClick={() => setPreview(null)}>
+              <button type="button" onClick={() => setPreview(null)}>
                 {t('historyCancelButton', locale)}
               </button>
             </div>

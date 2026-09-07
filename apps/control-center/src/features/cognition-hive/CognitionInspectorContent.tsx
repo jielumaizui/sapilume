@@ -83,7 +83,6 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   }, [cognitionId, refresh]);
 
   const closeAction = () => {
-    if (actionBusy) return;
     if (reconfirmationCommand !== null) forgetCognitionCommand(cognitionId, reconfirmationCommand.idempotencyKey);
     setReconfirmationCommand(null);
     setAction(null);
@@ -357,6 +356,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         open={action !== null}
         title={action === 'CORRECT' ? t('cognitionCorrectTitle', locale) : t('cognitionForgetTitle', locale)}
         closeLabel={t('dialogClose', locale)}
+        closeDisabled={actionBusy}
         onClose={closeAction}
       >
         {reconfirmationCommand === null ? null : <p role="status">{t('cognitionActionReconfirmationRequired', locale)}</p>}

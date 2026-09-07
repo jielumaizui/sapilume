@@ -79,6 +79,7 @@ function SourceDeleteDialog(input: {
   readonly state: DeleteDialogState | null;
   readonly locale: 'zh' | 'en';
   readonly busy: boolean;
+  readonly closeDisabled: boolean;
   readonly commandError: unknown | null;
   readonly onModeChange: (mode: DeletePreview['mode']) => void;
   readonly onPage: (cursor: number, history: number[]) => void;
@@ -93,7 +94,8 @@ function SourceDeleteDialog(input: {
       open={input.state !== null}
       title={t('sourceDeleteTitle', locale)}
       closeLabel={t('dialogClose', locale)}
-      onClose={() => !input.busy && input.onClose()}
+      closeDisabled={input.closeDisabled}
+      onClose={input.onClose}
     >
       {preview === null ? (
         <p>{t('sourceDeletePreviewLoading', locale)}</p>
@@ -185,7 +187,7 @@ function SourceDeleteDialog(input: {
         <button type="button" className="primary" disabled={input.busy || preview === null} onClick={input.onConfirm}>
           {t('sourceDeleteConfirmButton', locale)}
         </button>
-        <button type="button" disabled={input.busy} onClick={input.onClose}>
+        <button type="button" disabled={input.closeDisabled} onClick={input.onClose}>
           {t('sourceDeleteCancel', locale)}
         </button>
       </div>
@@ -201,6 +203,7 @@ export function SourceInspectorView(input: {
   readonly organizationFolderId: string;
   readonly organizationError: unknown | null;
   readonly busy: boolean;
+  readonly deleteCommitBusy: boolean;
   readonly commandError: unknown | null;
   readonly observationError: unknown | null;
   readonly updateCommitted: boolean;
@@ -338,6 +341,7 @@ export function SourceInspectorView(input: {
         state={input.deleteDialog}
         locale={locale}
         busy={input.busy}
+        closeDisabled={input.deleteCommitBusy}
         commandError={input.commandError}
         onModeChange={input.onDeleteMode}
         onPage={input.onDeletePage}

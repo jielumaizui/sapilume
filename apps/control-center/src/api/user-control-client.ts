@@ -51,15 +51,16 @@ export class UserControlClient {
     return this.agentsCommand('/api/v1/user-control/agents/rebind', { agentRegistrationId });
   }
 
-  configurationCatalog() {
-    return this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog').then((response) => response.entries);
+  configurationCatalog(signal?: AbortSignal) {
+    return this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog', undefined, signal).then((response) => response.entries);
   }
 
-  configurationHistory(key: string, input: { readonly cursor: string | null; readonly limit: number }) {
+  configurationHistory(key: string, input: { readonly cursor: string | null; readonly limit: number }, signal?: AbortSignal) {
     return this.transport.read(
       ConfigurationHistoryResponseSchema,
       '/api/v1/configuration/history',
       queryOf({ key, cursor: input.cursor ?? undefined, limit: input.limit }),
+      signal,
     );
   }
 

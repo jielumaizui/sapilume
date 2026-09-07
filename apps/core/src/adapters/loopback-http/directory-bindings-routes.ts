@@ -28,7 +28,7 @@ import type { VerticalRouteContext } from './route-context.js';
 
 type DirectoryRouteContext = VerticalRouteContext<
   'activityLog' | 'dataLifecycle' | 'needsAttention' | 'sourceDirectorySync' | 'sourceEvidence' | 'transaction' | 'userControl',
-  'requireWebSession'
+  'requireWebSession' | 'requestSignal'
 >;
 
 const DirectoryEntryCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().regex(/^[1-9][0-9]{0,18}$/u)]);
@@ -78,7 +78,7 @@ function scanView(operation: DirectoryScanOperationRecord): DirectoryScanView {
 
 /** Directory binding/scan routes; every GET is a pure owner read (zero writes). */
 export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): void {
-  const { app, options, requireWebSession, sendError } = context;
+  const { app, options, requireWebSession, requestSignal, sendError } = context;
 
   const directoryGrantByBinding = (): ReadonlyMap<string, string> => {
     const grants = new Map<string, string>();
@@ -110,6 +110,7 @@ export function registerDirectoryBindingRoutes(context: DirectoryRouteContext): 
       const preview = await options.sourceDirectorySync.previewDirectoryBinding({
         userId: options.userControl.getState().userId,
         rootPath: parsed.data.rootPath,
+        signal: requestSignal(request),
       });
       return DirectoryBindingPreviewResponseSchema.parse({
         rootPath: preview.rootPath,

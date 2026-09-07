@@ -1,6 +1,6 @@
 import type { ConfigurationEntryView, ConfigurationRevisionView, F1ConfigurationKey } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { ApiCommandError } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
@@ -40,8 +40,14 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   const [historyPage, setHistoryPage] = useState<ConfigurationHistoryPageState | null>(null);
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [conflictKey, setConflictKey] = useState<string | null>(null);
+  const historyKeyRef = useRef<string | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  const historyEpoch = useRef(0);
+  const catalogRequest = useRef<AbortController | null>(null);
+  const catalogEpoch = useRef(0);
 
   const applyCatalog = useCallback((next: readonly ConfigurationEntryView[]) => {
     assertConfigurationCatalogComplete(next);
@@ -51,36 +57,72 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   }, []);
 
   const reload = useCallback(async () => {
+    catalogRequest.current?.abort();
+    const controller = new AbortController();
+    catalogRequest.current = controller;
+    const epoch = ++catalogEpoch.current;
+    setCatalogLoading(true);
     setError(null);
-    applyCatalog(await userControlClient.configurationCatalog());
+    try {
+      const catalog = await userControlClient.configurationCatalog(controller.signal);
+      if (catalogRequest.current !== controller || catalogEpoch.current !== epoch || controller.signal.aborted) return;
+      applyCatalog(catalog);
+    } catch (failure) {
+      if (catalogRequest.current === controller && catalogEpoch.current === epoch && !controller.signal.aborted) setError(() => failure);
+    } finally {
+      if (catalogRequest.current === controller && catalogEpoch.current === epoch) {
+        catalogRequest.current = null;
+        setCatalogLoading(false);
+      }
+    }
   }, [applyCatalog]);
 
   useEffect(() => {
-    void reload().catch((failure) => setError(() => failure));
+    void reload();
+    return () => {
+      catalogRequest.current?.abort();
+      catalogRequest.current = null;
+      catalogEpoch.current += 1;
+      historyRequest.current?.abort();
+      historyRequest.current = null;
+      historyEpoch.current += 1;
+    };
   }, [reload]);
 
-  const loadHistoryPage = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[]) => {
-    const page = await userControlClient.configurationHistory(key, { cursor, limit: CONFIGURATION_HISTORY_PAGE_SIZE });
-    setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });
-  };
-
-  const refreshHistory = async (key: string) => {
-    await loadHistoryPage(key, null, []);
-  };
-
-  const navigateHistory = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[]) => {
+  const loadHistoryPage = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[], preserveError = false) => {
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    const epoch = ++historyEpoch.current;
     setBusyKey(key);
-    setError(null);
+    if (!preserveError) setError(null);
     try {
-      await loadHistoryPage(key, cursor, previousCursors);
+      const page = await userControlClient.configurationHistory(key, { cursor, limit: CONFIGURATION_HISTORY_PAGE_SIZE }, controller.signal);
+      if (historyRequest.current !== controller || historyEpoch.current !== epoch || historyKeyRef.current !== key || controller.signal.aborted) return;
+      setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });
     } catch (failure) {
-      setError(() => failure);
+      if (historyRequest.current === controller && historyEpoch.current === epoch && !controller.signal.aborted && !preserveError) setError(() => failure);
     } finally {
-      setBusyKey(null);
+      if (historyRequest.current === controller && historyEpoch.current === epoch) {
+        historyRequest.current = null;
+        setBusyKey((current) => (current === key ? null : current));
+      }
     }
   };
 
+  const refreshHistory = async (key: string, preserveError = false) => {
+    await loadHistoryPage(key, null, [], preserveError);
+  };
+
+  const navigateHistory = async (key: string, cursor: string | null, previousCursors: readonly (string | null)[]) => {
+    await loadHistoryPage(key, cursor, previousCursors);
+  };
+
   const save = async (entry: ConfigurationEntryView) => {
+    catalogRequest.current?.abort();
+    catalogRequest.current = null;
+    catalogEpoch.current += 1;
+    setCatalogLoading(false);
     const raw = (drafts[entry.key] ?? '').trim();
     setBusyKey(entry.key);
     setError(null);
@@ -97,52 +139,56 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
               },
             ]);
       applyCatalog(next);
-      if (historyKey === entry.key) await refreshHistory(entry.key);
+      setError(null);
+      if (historyKeyRef.current === entry.key) await refreshHistory(entry.key);
     } catch (failure) {
       setError(() => failure);
       if (failure instanceof ApiCommandError && failure.code === 'CONFIGURATION_REVISION_CONFLICT') {
         setConflictKey(entry.key);
       }
-      await refreshHistory(entry.key).catch(() => undefined);
+      if (historyKeyRef.current === entry.key) await refreshHistory(entry.key, true);
     } finally {
-      setBusyKey(null);
+      setBusyKey((current) => (current === entry.key ? null : current));
     }
   };
 
   const reset = async (entry: ConfigurationEntryView) => {
+    catalogRequest.current?.abort();
+    catalogRequest.current = null;
+    catalogEpoch.current += 1;
+    setCatalogLoading(false);
     setBusyKey(entry.key);
     setError(null);
     setConflictKey(null);
     try {
       applyCatalog(await userControlClient.resetConfiguration(entry.key, entry.revision));
-      if (historyKey === entry.key) await refreshHistory(entry.key);
+      setError(null);
+      if (historyKeyRef.current === entry.key) await refreshHistory(entry.key);
     } catch (failure) {
       setError(() => failure);
       if (failure instanceof ApiCommandError && failure.code === 'CONFIGURATION_REVISION_CONFLICT') {
         setConflictKey(entry.key);
       }
-      await refreshHistory(entry.key).catch(() => undefined);
+      if (historyKeyRef.current === entry.key) await refreshHistory(entry.key, true);
     } finally {
-      setBusyKey(null);
+      setBusyKey((current) => (current === entry.key ? null : current));
     }
   };
 
   const toggleHistory = async (key: string) => {
-    if (historyKey === key) {
+    if (historyKeyRef.current === key) {
+      historyRequest.current?.abort();
+      historyRequest.current = null;
+      historyEpoch.current += 1;
+      historyKeyRef.current = null;
       setHistoryKey(null);
       setHistoryPage(null);
+      setBusyKey((current) => (current === key ? null : current));
       return;
     }
+    historyKeyRef.current = key;
     setHistoryKey(key);
-    setBusyKey(key);
-    setError(null);
-    try {
-      await refreshHistory(key);
-    } catch (failure) {
-      setError(() => failure);
-    } finally {
-      setBusyKey(null);
-    }
+    await refreshHistory(key);
   };
 
   return (
@@ -211,13 +257,13 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
                           <dd>{entry.revision}</dd>
                         </dl>
                         <div className={styles.catalogActions}>
-                          <button type="button" disabled={busyKey === entry.key} onClick={() => void save(entry)}>
+                          <button type="button" disabled={catalogLoading || busyKey === entry.key} onClick={() => void save(entry)}>
                             {t('settingsConfigSave', locale)}
                           </button>
-                          <button type="button" disabled={busyKey === entry.key} onClick={() => void reset(entry)}>
+                          <button type="button" disabled={catalogLoading || busyKey === entry.key} onClick={() => void reset(entry)}>
                             {t('settingsConfigReset', locale)}
                           </button>
-                          <button type="button" disabled={busyKey === entry.key} onClick={() => void toggleHistory(entry.key)}>
+                          <button type="button" disabled={catalogLoading || busyKey === entry.key} onClick={() => void toggleHistory(entry.key)}>
                             {historyKey === entry.key ? (locale === 'zh' ? '收起历史' : 'Hide history') : locale === 'zh' ? '查看历史' : 'Show history'}
                           </button>
                         </div>
@@ -278,7 +324,7 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
           {conflictKey === null ? null : (
             <>
               {' '}
-              <button type="button" onClick={() => void reload()}>
+              <button type="button" disabled={catalogLoading || busyKey !== null} onClick={() => void reload()}>
                 {t('settingsConfigReload', locale)}
               </button>
             </>

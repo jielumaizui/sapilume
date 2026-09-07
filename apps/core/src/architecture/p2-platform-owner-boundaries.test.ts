@@ -403,11 +403,61 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(shell).toContain('inert={inspectorOpen}');
     expect(inspector).toContain("event.key === 'Escape' && !hasOpenDialog(panel.current)");
     expect(inspector).toContain("event.key !== 'Tab' || hasOpenDialog(panel.current)");
-    expect(cognition).toMatch(/const closeAction = \(\) => \{\s*if \(actionBusy\) return;/u);
+    expect(cognition).not.toMatch(/const closeAction = \(\) => \{\s*if \(actionBusy\) return;/u);
+    expect(cognition).toContain('closeDisabled={actionBusy}');
     expect(cognition).toContain('onClose={closeAction}');
     expect(oracle).toContain("await expect(page.locator('[data-app-shell]')).toHaveAttribute('inert', '')");
     expect(oracle).toContain('await expect(confirmAction).toBeDisabled()');
     expect(oracle).toContain("await expect(page.getByRole('searchbox', { name: 'Global search' })).toBeFocused()");
+  });
+
+  it('binds replaceable dialog, directory and configuration reads to one abortable request identity', () => {
+    const dialog = readFileSync(join(repositoryRoot, 'apps/control-center/src/components/Dialog.tsx'), 'utf8');
+    const sourceClient = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/sources-client.ts'), 'utf8');
+    const sourceInspector = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/sources/SourceInspectorContent.tsx'), 'utf8');
+    const sourceView = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/sources/SourceInspectorView.tsx'), 'utf8');
+    const conversation = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/conversation-history/ConversationHistoryPanel.tsx'), 'utf8');
+    const backup = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/backup-restore/BackupRestorePanel.tsx'), 'utf8');
+    const directoryClient = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/directory-bindings-client.ts'), 'utf8');
+    const directoryPanel = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/directory-sync/DirectorySyncPanel.tsx'), 'utf8');
+    const directoryRoutes = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/loopback-http/directory-bindings-routes.ts'), 'utf8');
+    const directoryService = readFileSync(join(repositoryRoot, 'apps/core/src/application/source-directory-sync.ts'), 'utf8');
+    const directoryOwner = readFileSync(join(repositoryRoot, 'apps/core/src/modules/source-evidence/source-directory-bindings.ts'), 'utf8');
+    const directoryFs = readFileSync(join(repositoryRoot, 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts'), 'utf8');
+    const configurationClient = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/user-control-client.ts'), 'utf8');
+    const configurationPanel = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx'), 'utf8');
+
+    expect(dialog).toContain('closeDisabled = false');
+    expect(dialog).toContain('if (!closeDisabled) onClose();');
+    expect(dialog).toContain('disabled={closeDisabled}');
+    expect(sourceClient).toMatch(/sourceDeletePreview\([\s\S]*signal\?: AbortSignal[\s\S]*'POST',\s*signal/u);
+    expect(sourceClient).toMatch(/sourceDeletePreviewItems\([\s\S]*signal\?: AbortSignal[\s\S]*queryOf\([\s\S]*signal/u);
+    expect(sourceInspector).toContain('deleteDialogRequest.current?.abort();');
+    expect(sourceInspector).toContain('deleteDialogRequest.current !== controller || controller.signal.aborted');
+    expect(sourceView).toContain('closeDisabled={input.deleteCommitBusy}');
+    expect(conversation).toContain('onClose={() => setPreview(null)}');
+    expect(conversation).not.toContain('onClose={() => !busy && setPreview(null)}');
+    expect(backup).not.toMatch(/const closeConfirmation = \(\) => \{\s*if \(busy\) return;/u);
+    expect(directoryClient).toContain("await this.transport.command('/api/v1/directory-bindings/preview', { rootPath }, 'POST', signal)");
+    expect(directoryPanel).toContain('const previewRequest = useRef<AbortController | null>(null);');
+    expect(directoryPanel).toContain('const bindingsEpoch = useRef(0);');
+    expect(directoryPanel).toContain('const entriesEpoch = useRef(0);');
+    expect(directoryPanel).toContain('if (retireEpoch.current === epoch)');
+    expect(directoryRoutes).toContain("'requireWebSession' | 'requestSignal'");
+    expect(directoryRoutes).toContain('signal: requestSignal(request)');
+    expect(directoryService).toContain('readonly signal?: AbortSignal');
+    expect(directoryOwner).toContain('input.signal?.throwIfAborted();');
+    expect(directoryOwner).toContain('signal: input.signal');
+    expect(directoryFs).toContain('readonly signal?: AbortSignal;');
+    expect(directoryFs.match(/input\.signal\?\.throwIfAborted\(\);/gu)?.length).toBeGreaterThanOrEqual(5);
+
+    expect(configurationClient).toContain('queryOf({ key, cursor: input.cursor ?? undefined, limit: input.limit }),\n      signal,');
+    expect(configurationClient).toContain("this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog', undefined, signal)");
+    expect(configurationPanel).toContain('const catalogRequest = useRef<AbortController | null>(null);');
+    expect(configurationPanel).toContain('catalogRequest.current !== controller || catalogEpoch.current !== epoch');
+    expect(configurationPanel).toContain('const historyRequest = useRef<AbortController | null>(null);');
+    expect(configurationPanel).toContain('historyKeyRef.current !== key');
+    expect(configurationPanel).toContain('historyEpoch.current !== epoch');
   });
 
   it('binds every Inspector state and asynchronous result to the complete descriptor identity', () => {

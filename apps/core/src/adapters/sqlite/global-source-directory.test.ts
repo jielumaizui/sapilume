@@ -21,23 +21,75 @@ import {
 // scan walker must survive, through the one filesystem port it lists with.
 // The switch stays disarmed outside that test's fault window, so every other
 // call passes through to the real readdir byte-for-byte.
-const unreadableEnumeration = vi.hoisted(() => ({ armed: false }));
+const unreadableEnumeration = vi.hoisted(() => ({ armed: false, reads: 0, abortAfterRead: null as AbortController | null }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
     readdir: ((path: unknown, options?: unknown) => {
+      unreadableEnumeration.reads += 1;
       if (unreadableEnumeration.armed && String(path).split(/[\\/]/u).pop() === 'sealed') {
         const error = new Error(`EPERM: operation not permitted, scandir '${String(path)}'`) as NodeJS.ErrnoException;
         error.code = 'EPERM';
         return Promise.reject(error);
       }
-      return (actual.readdir as (path: unknown, options?: unknown) => unknown)(path, options);
+      const result = (actual.readdir as (path: unknown, options?: unknown) => Promise<unknown>)(path, options);
+      return result.then((entries) => {
+        unreadableEnumeration.abortAfterRead?.abort(new Error('directory preview replaced during enumeration'));
+        return entries;
+      });
     }) as typeof actual.readdir,
   };
 });
 
 describe('global SourceEvidence directory owner', () => {
+  it('stops an obsolete directory preview before starting filesystem traversal', async () => {
+    const { sourceEvidence, service } = harness();
+    const root = join(temporaryDirectory('sapilume-directory-preview-abort-'), 'missing');
+    const controller = new AbortController();
+    controller.abort(new Error('directory preview superseded'));
+    const readsBeforePreview = unreadableEnumeration.reads;
+
+    await expect(service.previewDirectoryBinding({ userId: 'user-1', rootPath: root, signal: controller.signal })).rejects.toThrow(
+      'directory preview superseded',
+    );
+    expect(unreadableEnumeration.reads).toBe(readsBeforePreview);
+    expect(sourceEvidence.directorySync.directoryBindingsPage({ userId: 'user-1', after: null })).toEqual({ bindings: [], nextCursor: null });
+  });
+
+  it('stops a directory preview immediately after an in-flight enumeration is superseded', async () => {
+    const { service } = harness();
+    const root = temporaryDirectory('sapilume-directory-preview-replaced-');
+    write(root, 'obsolete.md', '# obsolete\n');
+    const controller = new AbortController();
+    const readsBeforePreview = unreadableEnumeration.reads;
+    unreadableEnumeration.abortAfterRead = controller;
+    try {
+      await expect(service.previewDirectoryBinding({ userId: 'user-1', rootPath: root, signal: controller.signal })).rejects.toThrow(
+        'directory preview replaced during enumeration',
+      );
+    } finally {
+      unreadableEnumeration.abortAfterRead = null;
+    }
+    expect(unreadableEnumeration.reads).toBe(readsBeforePreview + 1);
+  });
+
+  it('stops a directory preview immediately after an in-flight enumeration is superseded on an empty directory', async () => {
+    const { service } = harness();
+    const root = temporaryDirectory('sapilume-directory-preview-empty-replaced-');
+    const controller = new AbortController();
+    const readsBeforePreview = unreadableEnumeration.reads;
+    unreadableEnumeration.abortAfterRead = controller;
+    try {
+      await expect(service.previewDirectoryBinding({ userId: 'user-1', rootPath: root, signal: controller.signal })).rejects.toThrow(
+        'directory preview replaced during enumeration',
+      );
+    } finally {
+      unreadableEnumeration.abortAfterRead = null;
+    }
+    expect(unreadableEnumeration.reads).toBe(readsBeforePreview + 1);
+  });
+
   it('binds a canonical root, rejects symlink and file roots and replays duplicate binds', () => {
     const { sourceEvidence, service } = harness();
     const root = temporaryDirectory('sapilume-directory-root-');

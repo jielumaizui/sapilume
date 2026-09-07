@@ -143,24 +143,34 @@ export class SourcesClient {
           requestId: string;
         }
     ),
+    signal?: AbortSignal,
   ): Promise<SourceDeletePreviewResponse> {
     const { sourceId, ...command } = input;
     return this.transport.enqueueCommand(`source:${sourceId}`, async () =>
       SourceDeletePreviewResponseSchema.parse(
-        await this.transport.command(`/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`, SourceDeletePreviewCommandSchema.parse(command)),
+        await this.transport.command(
+          `/api/v1/sources/${encodeURIComponent(sourceId)}/deletion-previews`,
+          SourceDeletePreviewCommandSchema.parse(command),
+          'POST',
+          signal,
+        ),
       ),
     );
   }
 
-  sourceDeletePreviewItems(input: {
-    previewId: string;
-    afterOrdinal?: number | undefined;
-    limit?: number | undefined;
-  }): Promise<SourceDeletePreviewItemsResponse> {
+  sourceDeletePreviewItems(
+    input: {
+      previewId: string;
+      afterOrdinal?: number | undefined;
+      limit?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<SourceDeletePreviewItemsResponse> {
     return this.transport.read(
       SourceDeletePreviewItemsResponseSchema,
       `/api/v1/source-deletion-previews/${encodeURIComponent(input.previewId)}/items`,
       queryOf({ afterOrdinal: input.afterOrdinal ?? -1, limit: input.limit ?? 100 }),
+      signal,
     );
   }
 

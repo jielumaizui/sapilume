@@ -4,6 +4,7 @@ import { type ConfigurationEntryView, type ConfigurationRevisionView, F1_CONFIGU
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiCommandError } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 
@@ -26,12 +27,12 @@ const CATALOG: readonly ConfigurationEntryView[] = F1_CONFIGURATION_KEYS.map((ke
   updatedAtMs: null,
 }));
 
-function revisions(start: number, count: number): ConfigurationRevisionView[] {
+function revisions(start: number, count: number, key: ConfigurationRevisionView['key'] = 'file.max_size_mib'): ConfigurationRevisionView[] {
   return Array.from({ length: count }, (_, index) => {
     const revision = start + index;
     return {
       revisionId: `revision-${revision}`,
-      key: 'file.max_size_mib',
+      key,
       value: revision,
       previousValue: revision - 1,
       expectedRevision: revision - 1,
@@ -42,6 +43,16 @@ function revisions(start: number, count: number): ConfigurationRevisionView[] {
       createdAtMs: 1_725_000_000_000 + revision,
     };
   });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, reject, resolve };
 }
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
@@ -86,7 +97,7 @@ describe('ConfigurationCatalogPanel history paging', () => {
     await act(async () => button(container, 'Show history').click());
     await act(async () => Promise.resolve());
     expect(container.querySelectorAll('[data-configuration-revision-id]')).toHaveLength(100);
-    expect(history).toHaveBeenLastCalledWith('file.max_size_mib', { cursor: null, limit: 100 });
+    expect(history).toHaveBeenLastCalledWith('file.max_size_mib', { cursor: null, limit: 100 }, expect.any(AbortSignal));
     expect(container.querySelector('[data-configuration-revision-id="revision-1"]')).not.toBeNull();
 
     const observed = new Set(
@@ -113,6 +124,151 @@ describe('ConfigurationCatalogPanel history paging', () => {
     await act(async () => Promise.resolve());
     expect(container.querySelector('[data-configuration-revision-id="revision-101"]')).not.toBeNull();
     expect(container.querySelectorAll('[data-configuration-revision-id]')).toHaveLength(100);
-    expect(history).toHaveBeenLastCalledWith('file.max_size_mib', { cursor: 'cursor-2', limit: 100 });
+    expect(history).toHaveBeenLastCalledWith('file.max_size_mib', { cursor: 'cursor-2', limit: 100 }, expect.any(AbortSignal));
+    await act(async () => button(container, 'Hide history').click());
+    expect(container.querySelectorAll('[data-configuration-revision-id]')).toHaveLength(0);
+  });
+
+  it('aborts an older key and never lets its late history replace the visible key', async () => {
+    const firstKey = CATALOG[0]!.key;
+    const secondKey = CATALOG[1]!.key;
+    const first = deferred<{ revisions: ConfigurationRevisionView[]; nextCursor: null }>();
+    const second = deferred<{ revisions: ConfigurationRevisionView[]; nextCursor: null }>();
+    const history = vi.spyOn(userControlClient, 'configurationHistory').mockImplementation((key) => (key === firstKey ? first.promise : second.promise));
+
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => Promise.resolve());
+    const firstArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${firstKey}"]`);
+    const secondArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${secondKey}"]`);
+    if (firstArticle === null || secondArticle === null) throw new Error('missing configuration cards');
+    await act(async () => button(firstArticle, 'Show history').click());
+    const firstSignal = history.mock.calls[0]?.[2];
+    await act(async () => button(secondArticle, 'Show history').click());
+    expect(firstSignal).toBeInstanceOf(AbortSignal);
+    expect(firstSignal?.aborted).toBe(true);
+
+    await act(async () => second.resolve({ revisions: revisions(201, 1, secondKey), nextCursor: null }));
+    expect(container.querySelector('[data-configuration-revision-id="revision-201"]')).not.toBeNull();
+    await act(async () => first.resolve({ revisions: revisions(101, 1, firstKey), nextCursor: null }));
+    expect(container.querySelector('[data-configuration-revision-id="revision-201"]')).not.toBeNull();
+    expect(container.querySelector('[data-configuration-revision-id="revision-101"]')).toBeNull();
+  });
+
+  it('ignores an obsolete history rejection after another key becomes current', async () => {
+    const firstKey = CATALOG[0]!.key;
+    const secondKey = CATALOG[1]!.key;
+    const obsolete = deferred<never>();
+    const current = deferred<{ revisions: ConfigurationRevisionView[]; nextCursor: null }>();
+    const history = vi.spyOn(userControlClient, 'configurationHistory').mockImplementation((key) => (key === firstKey ? obsolete.promise : current.promise));
+
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => Promise.resolve());
+    const firstArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${firstKey}"]`);
+    const secondArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${secondKey}"]`);
+    if (firstArticle === null || secondArticle === null) throw new Error('missing configuration cards');
+    await act(async () => button(firstArticle, 'Show history').click());
+    const obsoleteSignal = history.mock.calls[0]?.[2];
+    await act(async () => button(secondArticle, 'Show history').click());
+    expect(obsoleteSignal?.aborted).toBe(true);
+    await act(async () => current.resolve({ revisions: revisions(301, 1, secondKey), nextCursor: null }));
+    await act(async () => obsolete.reject(new Error('obsolete history failed')));
+    expect(container.querySelector('[data-configuration-revision-id="revision-301"]')).not.toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('publishes a failure from the current catalog request', async () => {
+    vi.mocked(userControlClient.configurationCatalog).mockRejectedValueOnce(new Error('catalog unavailable'));
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull()));
+    expect(container.querySelectorAll('[data-configuration-key]')).toHaveLength(0);
+  });
+
+  it('publishes a failure from the current history request', async () => {
+    vi.spyOn(userControlClient, 'configurationHistory').mockRejectedValueOnce(new Error('history unavailable'));
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => Promise.resolve());
+    await act(async () => button(container, 'Show history').click());
+    await act(async () => vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull()));
+    expect(container.querySelectorAll('[data-configuration-revision-id]')).toHaveLength(0);
+  });
+
+  it('cancels an obsolete conflict reload before a newer configuration command can commit', async () => {
+    const secondKey = CATALOG[1]!.key;
+    const staleReload = deferred<ConfigurationEntryView[]>();
+    const updatedCatalog = CATALOG.map((entry) =>
+      entry.key === secondKey ? { ...entry, savedValue: 9, effectiveValue: 9, revision: 9, updatedAtMs: 9 } : entry,
+    );
+    const catalog = vi.spyOn(userControlClient, 'configurationCatalog');
+    catalog
+      .mockReset()
+      .mockResolvedValueOnce([...CATALOG])
+      .mockReturnValueOnce(staleReload.promise);
+    const history = vi.spyOn(userControlClient, 'configurationHistory').mockResolvedValue({ revisions: [], nextCursor: null });
+    vi.spyOn(userControlClient, 'resetConfiguration')
+      .mockRejectedValueOnce(new ApiCommandError('CONFIGURATION_REVISION_CONFLICT', 409, undefined))
+      .mockResolvedValueOnce(updatedCatalog);
+
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => Promise.resolve());
+    const firstArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${CATALOG[0]!.key}"]`);
+    const secondArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${secondKey}"]`);
+    if (firstArticle === null || secondArticle === null) throw new Error('missing configuration cards');
+    await act(async () => button(firstArticle, 'Show history').click());
+    await act(async () => vi.waitFor(() => expect(history).toHaveBeenCalledTimes(1)));
+    await act(async () => button(firstArticle, 'Restore default').click());
+    await act(async () => vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2)));
+    expect(container.textContent).toContain('Reload');
+    const reload = button(container, 'Reload');
+    const save = button(secondArticle, 'Check & save');
+    await act(async () => {
+      reload.click();
+      save.click();
+    });
+    const reloadSignal = catalog.mock.calls[1]?.[0];
+    expect(reloadSignal).toBeInstanceOf(AbortSignal);
+    expect(reloadSignal?.aborted).toBe(true);
+    expect(secondArticle.textContent).toContain('Revision9');
+
+    await act(async () => staleReload.resolve([...CATALOG]));
+    expect(secondArticle.textContent).toContain('Revision9');
+  });
+
+  it('ignores an obsolete catalog rejection after a newer configuration command commits', async () => {
+    const secondKey = CATALOG[1]!.key;
+    const staleReload = deferred<never>();
+    const updatedCatalog = CATALOG.map((entry) =>
+      entry.key === secondKey ? { ...entry, savedValue: 9, effectiveValue: 9, revision: 9, updatedAtMs: 9 } : entry,
+    );
+    const catalog = vi.spyOn(userControlClient, 'configurationCatalog');
+    catalog
+      .mockReset()
+      .mockResolvedValueOnce([...CATALOG])
+      .mockReturnValueOnce(staleReload.promise);
+    const history = vi.spyOn(userControlClient, 'configurationHistory').mockResolvedValue({ revisions: [], nextCursor: null });
+    vi.spyOn(userControlClient, 'resetConfiguration')
+      .mockRejectedValueOnce(new ApiCommandError('CONFIGURATION_REVISION_CONFLICT', 409, undefined))
+      .mockResolvedValueOnce(updatedCatalog);
+
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    await act(async () => Promise.resolve());
+    const firstArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${CATALOG[0]!.key}"]`);
+    const secondArticle = container.querySelector<HTMLElement>(`[data-configuration-key="${secondKey}"]`);
+    if (firstArticle === null || secondArticle === null) throw new Error('missing configuration cards');
+    await act(async () => button(firstArticle, 'Show history').click());
+    await act(async () => vi.waitFor(() => expect(history).toHaveBeenCalledTimes(1)));
+    await act(async () => button(firstArticle, 'Restore default').click());
+    await act(async () => vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2)));
+    const reload = button(container, 'Reload');
+    const save = button(secondArticle, 'Check & save');
+    await act(async () => {
+      reload.click();
+      save.click();
+    });
+    const reloadSignal = catalog.mock.calls[1]?.[0];
+    expect(reloadSignal?.aborted).toBe(true);
+    expect(secondArticle.textContent).toContain('Revision9');
+    await act(async () => staleReload.reject(new Error('obsolete catalog failed')));
+    expect(secondArticle.textContent).toContain('Revision9');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 });

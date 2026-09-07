@@ -18,9 +18,9 @@ import { type BrowserSessionTransport, browserSessionTransport, queryOf } from '
 export class DirectoryBindingsClient {
   constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
 
-  previewDirectoryBinding(rootPath: string): Promise<DirectoryBindingPreviewResponse> {
+  previewDirectoryBinding(rootPath: string, signal?: AbortSignal): Promise<DirectoryBindingPreviewResponse> {
     return this.transport.enqueueCommand('directory-binding-preview', async () =>
-      DirectoryBindingPreviewResponseSchema.parse(await this.transport.command('/api/v1/directory-bindings/preview', { rootPath })),
+      DirectoryBindingPreviewResponseSchema.parse(await this.transport.command('/api/v1/directory-bindings/preview', { rootPath }, 'POST', signal)),
     );
   }
 

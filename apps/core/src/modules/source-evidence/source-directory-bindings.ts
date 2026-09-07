@@ -125,13 +125,15 @@ export class SourceDirectorySync implements OwnerWorkParticipant {
    * flow: same canonicalization and validation as bindDirectory, then
    * counted statistics. Never creates a binding, grant or scan.
    */
-  async previewDirectoryBinding(input: { userId: string; rootPath: string }): Promise<DirectoryBindingPreview> {
+  async previewDirectoryBinding(input: { userId: string; rootPath: string; signal?: AbortSignal }): Promise<DirectoryBindingPreview> {
+    input.signal?.throwIfAborted();
     const { canonical, rootDev, rootIno } = this.canonicalizeRoot(input.rootPath);
     const stats = await previewDirectoryTree({
       rootPath: canonical,
       maxBytes: this.fileCommits.fileMaxSizeBytes(),
       maxEntries: DIRECTORY_PREVIEW_MAX_ENTRIES,
       supportedExtensions: new Set(SOURCE_IMPORT_FORMATS.map((format) => format.fileExtension)),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     return {
       rootPath: canonical,

@@ -256,11 +256,15 @@ describe('vertical clients F1-02 commands', () => {
       folderId: 'folder-1',
       expectedOrganizationRevision: 1,
     });
-    await client.sourceDeletePreview({
-      sourceId: 'source-1',
-      expectedSourceGeneration: 1,
-      mode: 'DELETE_SOURCE_KEEP_COGNITION',
-    });
+    const deletePreviewController = new AbortController();
+    await client.sourceDeletePreview(
+      {
+        sourceId: 'source-1',
+        expectedSourceGeneration: 1,
+        mode: 'DELETE_SOURCE_KEEP_COGNITION',
+      },
+      deletePreviewController.signal,
+    );
     await client.deleteSource({
       sourceId: 'source-1',
       expectedSourceGeneration: 1,
@@ -306,6 +310,24 @@ describe('vertical clients F1-02 commands', () => {
         },
       ],
     ]);
+    expect(request.mock.calls[3]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+
+    request.mockImplementationOnce(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init.signal;
+          if (!(signal instanceof AbortSignal)) throw new Error('source deletion preview items omitted their bounded signal');
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    const deletePreviewItemsController = new AbortController();
+    const previewItems = client.sourceDeletePreviewItems({ previewId: 'preview-1', afterOrdinal: 4 }, deletePreviewItemsController.signal);
+    const [previewItemsUrl, previewItemsInit] = request.mock.calls.at(-1) as [string, RequestInit];
+    expect(previewItemsUrl).toBe('/api/v1/source-deletion-previews/preview-1/items?afterOrdinal=4&limit=100');
+    expect(previewItemsInit.signal).toBeInstanceOf(AbortSignal);
+    deletePreviewItemsController.abort(new Error('source deletion preview items replaced'));
+    await expect(previewItems).rejects.toThrow('source deletion preview items replaced');
+    expect(previewItemsInit.signal?.aborted).toBe(true);
   });
 
   it('saves configuration with expected revisions and parses refreshed entries', async () => {

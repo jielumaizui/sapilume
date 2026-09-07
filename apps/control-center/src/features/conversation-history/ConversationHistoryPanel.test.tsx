@@ -11,14 +11,16 @@ const mocks = vi.hoisted(() => ({
   conversationHistoryStream: vi.fn(),
   discoverSessions: vi.fn(),
   discoverRanges: vi.fn(),
+  createHistoryImportPreview: vi.fn(),
+  confirmHistoryImportPreview: vi.fn(),
 }));
 
 vi.mock('../../api/conversation-history-client', () => ({
   conversationHistoryClient: {
     ...mocks,
     requestHistoryImport: vi.fn(),
-    createHistoryImportPreview: vi.fn(),
-    confirmHistoryImportPreview: vi.fn(),
+    createHistoryImportPreview: mocks.createHistoryImportPreview,
+    confirmHistoryImportPreview: mocks.confirmHistoryImportPreview,
     historyImportOperation: vi.fn(),
   },
 }));
@@ -47,10 +49,26 @@ const stream = {
 describe('ConversationHistoryPanel refresh ownership', () => {
   let container: HTMLDivElement;
   let root: Root;
+  let showModalDescriptor: PropertyDescriptor | undefined;
+  let closeDescriptor: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
+    showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+    closeDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -59,6 +77,10 @@ describe('ConversationHistoryPanel refresh ownership', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    if (showModalDescriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
+    else Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModalDescriptor);
+    if (closeDescriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close;
+    else Object.defineProperty(HTMLDialogElement.prototype, 'close', closeDescriptor);
   });
 
   it('never lets an older refresh overwrite the snapshot loaded after a command', async () => {
@@ -302,5 +324,72 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     expect(mocks.conversationHistoryStream).toHaveBeenLastCalledWith('stream-new', { cursor: '4900', limit: 100 }, expect.any(AbortSignal));
     expect(document.activeElement?.getAttribute('data-virtual-index')).toBe('4999');
     expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
+  });
+
+  it('allows a preview to close while the trailing command refresh is still pending', async () => {
+    const refresh = deferred<{ streams: [typeof stream]; nextCursor: null }>();
+    const compressedRange = {
+      historyRangeId: 'range-compressed',
+      nativeRangeKey: 'summary:1',
+      rangeSeq: 1,
+      fidelity: 'COMPRESSED' as const,
+      missingReason: null,
+      compressionSource: 'native-summary',
+      estimatedLossNote: 'Some detail may be absent.',
+      plannedEventCount: 3,
+      importedEventCount: 0,
+      importState: 'AWAITING_CONFIRMATION' as const,
+      importOperationId: null,
+    };
+    mocks.conversationHistoryStreams.mockResolvedValueOnce({ streams: [stream], nextCursor: null }).mockReturnValueOnce(refresh.promise);
+    mocks.conversationHistoryStream.mockResolvedValue({
+      stream,
+      ranges: [compressedRange],
+      nextCursor: null,
+      totalRanges: 1,
+    });
+    mocks.createHistoryImportPreview.mockResolvedValue({
+      preview: {
+        previewId: 'preview-1',
+        requestId: 'request-1',
+        historyStreamId: stream.historyStreamId,
+        rangeSetDigest: '0'.repeat(64),
+        compressedRangeCount: 1,
+        plannedEventCount: 3,
+        display: {
+          agentRegistrationId: stream.agentRegistrationId,
+          connectorInstallationId: stream.connectorInstallationId,
+          surfaceId: stream.surfaceId,
+          nativeSessionId: stream.nativeSessionId,
+          ranges: [
+            {
+              nativeRangeKey: compressedRange.nativeRangeKey,
+              fidelity: compressedRange.fidelity,
+              missingReason: compressedRange.missingReason,
+              compressionSource: compressedRange.compressionSource,
+              estimatedLossNote: compressedRange.estimatedLossNote,
+              plannedEventCount: compressedRange.plannedEventCount,
+            },
+          ],
+        },
+        status: 'ACTIVE',
+        createdAtMs: 1,
+        expiresAtMs: 2,
+        importOperationId: null,
+      },
+    });
+
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('Review compressed import')));
+    const review = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Review compressed import');
+    if (review === undefined) throw new Error('missing compressed history review button');
+    await act(async () => review.click());
+    await act(async () => vi.waitFor(() => expect(container.querySelector('dialog[open]')).not.toBeNull()));
+    const cancel = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Cancel');
+    if (cancel === undefined) throw new Error('missing history preview cancel button');
+    expect(cancel.disabled).toBe(false);
+    await act(async () => cancel.click());
+    expect(container.querySelector('dialog[open]')).toBeNull();
+    await act(async () => refresh.resolve({ streams: [stream], nextCursor: null }));
   });
 });

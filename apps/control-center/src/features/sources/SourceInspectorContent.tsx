@@ -15,6 +15,7 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
   const [error, setError] = useState<unknown | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deleteCommitBusy, setDeleteCommitBusy] = useState(false);
   const [commandError, setCommandError] = useState<unknown | null>(null);
   const [observationError, setObservationError] = useState<unknown | null>(null);
   const [updateCommitted, setUpdateCommitted] = useState(false);
@@ -41,6 +42,7 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
   const [spanCursor, setSpanCursor] = useState<string | null>(null);
   const [spanCursorHistory, setSpanCursorHistory] = useState<Array<string | null>>([]);
   const focusedSpan = useRef<HTMLElement | null>(null);
+  const deleteDialogRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +86,8 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
     return () => {
       active = false;
       controller.abort();
+      deleteDialogRequest.current?.abort();
+      deleteDialogRequest.current = null;
     };
   }, [evidenceSpanId, sourceId]);
 
@@ -144,6 +148,9 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
 
   const loadDeletePreview = async (mode: DeletePreview['mode']) => {
     if (detail === null) return;
+    deleteDialogRequest.current?.abort();
+    const controller = new AbortController();
+    deleteDialogRequest.current = controller;
     setBusy(true);
     setCommandError(null);
     setDeleteDialog({ mode, preview: null, page: null, cursor: -1, history: [], error: null });
@@ -157,7 +164,9 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
               mode,
               requestId: crypto.randomUUID(),
             },
+        controller.signal,
       );
+      if (deleteDialogRequest.current !== controller || controller.signal.aborted) return;
       setDeleteDialog({
         mode,
         preview,
@@ -167,9 +176,14 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
         error: null,
       });
     } catch (failure) {
-      setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
+      if (deleteDialogRequest.current === controller && !controller.signal.aborted) {
+        setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
+      }
     } finally {
-      setBusy(false);
+      if (deleteDialogRequest.current === controller) {
+        deleteDialogRequest.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -178,6 +192,7 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
   const confirmDelete = async () => {
     const preview = deleteDialog?.preview;
     if (preview === null || preview === undefined) return;
+    setDeleteCommitBusy(true);
     setBusy(true);
     setCommandError(null);
     try {
@@ -204,6 +219,7 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
     } catch (failure) {
       setCommandError(() => failure);
     } finally {
+      setDeleteCommitBusy(false);
       setBusy(false);
     }
   };
@@ -302,17 +318,33 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
   const loadPreviewItemPage = async (nextCursor: number, nextHistory: number[]) => {
     const preview = deleteDialog?.preview;
     if (preview?.mode !== 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS') return;
+    deleteDialogRequest.current?.abort();
+    const controller = new AbortController();
+    deleteDialogRequest.current = controller;
     setBusy(true);
     try {
-      const page = await sourcesClient.sourceDeletePreviewItems({
-        previewId: preview.previewId,
-        afterOrdinal: nextCursor,
-      });
-      setDeleteDialog((current) => (current === null ? null : { ...current, page, cursor: nextCursor, history: nextHistory, error: null }));
+      const page = await sourcesClient.sourceDeletePreviewItems(
+        {
+          previewId: preview.previewId,
+          afterOrdinal: nextCursor,
+        },
+        controller.signal,
+      );
+      if (deleteDialogRequest.current !== controller || controller.signal.aborted) return;
+      setDeleteDialog((current) =>
+        current?.preview?.mode === 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS' && current.preview.previewId === preview.previewId
+          ? { ...current, page, cursor: nextCursor, history: nextHistory, error: null }
+          : current,
+      );
     } catch (failure) {
-      setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
+      if (deleteDialogRequest.current === controller && !controller.signal.aborted) {
+        setDeleteDialog((current) => (current === null ? null : { ...current, error: failure }));
+      }
     } finally {
-      setBusy(false);
+      if (deleteDialogRequest.current === controller) {
+        deleteDialogRequest.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -352,6 +384,7 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
       spanCursorHistory={spanCursorHistory}
       focusedSpan={focusedSpan}
       deleteDialog={deleteDialog}
+      deleteCommitBusy={deleteCommitBusy}
       onOrganizationName={setOrganizationName}
       onOrganizationFolder={setOrganizationFolderId}
       onSaveOrganization={() => void saveOrganization()}
@@ -361,7 +394,15 @@ export function SourceInspectorContent({ sourceId, evidenceSpanId }: { sourceId:
       onDeleteMode={(mode) => void loadDeletePreview(mode)}
       onDeletePage={(cursor, history) => void loadPreviewItemPage(cursor, history)}
       onConfirmDelete={() => void confirmDelete()}
-      onCloseDelete={() => setDeleteDialog(null)}
+      onCloseDelete={() => {
+        const request = deleteDialogRequest.current;
+        if (request !== null) {
+          deleteDialogRequest.current = null;
+          request.abort();
+          setBusy(false);
+        }
+        setDeleteDialog(null);
+      }}
     />
   );
 }

@@ -19,7 +19,7 @@ export class SourceDirectorySyncService {
   ) {}
 
   /** Read-only bounded preview; never creates a binding, grant or scan. */
-  previewDirectoryBinding(input: { readonly userId: string; readonly rootPath: string }): Promise<DirectoryBindingPreview> {
+  previewDirectoryBinding(input: { readonly userId: string; readonly rootPath: string; readonly signal?: AbortSignal }): Promise<DirectoryBindingPreview> {
     return this.dependencies.sourceEvidence.directorySync.previewDirectoryBinding(input);
   }
 

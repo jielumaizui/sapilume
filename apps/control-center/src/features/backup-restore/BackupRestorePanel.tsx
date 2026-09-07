@@ -84,7 +84,6 @@ export function BackupRestorePanel({ locale, platform }: { locale: Locale; platf
   }, [busy]);
 
   const closeConfirmation = () => {
-    if (busy) return;
     setConfirming(false);
   };
 
@@ -190,7 +189,7 @@ export function BackupRestorePanel({ locale, platform }: { locale: Locale; platf
           <button type="button" className="primary" disabled={busy} onClick={() => void runRestore()}>
             {t('backupRestoreConfirmButton', locale)}
           </button>
-          <button type="button" disabled={busy} onClick={closeConfirmation}>
+          <button type="button" onClick={closeConfirmation}>
             {t('backupRestoreCancel', locale)}
           </button>
         </div>

@@ -246,6 +246,7 @@ export async function previewDirectoryTree(input: {
   readonly maxBytes: number;
   readonly maxEntries: number;
   readonly supportedExtensions: ReadonlySet<string>;
+  readonly signal?: AbortSignal;
 }): Promise<DirectoryTreePreview> {
   const counts = {
     totalFiles: 0,
@@ -258,20 +259,25 @@ export async function previewDirectoryTree(input: {
   };
   let visited = 0;
   const walk = async (absoluteDirectory: string): Promise<void> => {
+    input.signal?.throwIfAborted();
     let dirents: import('node:fs').Dirent[];
     try {
       dirents = await readdir(absoluteDirectory, { withFileTypes: true });
     } catch {
+      input.signal?.throwIfAborted();
       counts.unreadableDirectories += 1;
       return;
     }
+    input.signal?.throwIfAborted();
     for (const dirent of dirents) {
+      input.signal?.throwIfAborted();
       if (visited >= input.maxEntries) {
         counts.truncated = true;
         return;
       }
       visited += 1;
       const stats = await lstat(join(absoluteDirectory, dirent.name), { bigint: true }).catch(() => null);
+      input.signal?.throwIfAborted();
       if (stats === null) {
         counts.unreadableDirectories += dirent.isDirectory() ? 1 : 0;
         counts.unsupportedFiles += dirent.isDirectory() ? 0 : 1;
@@ -280,6 +286,7 @@ export async function previewDirectoryTree(input: {
       if (stats.isDirectory()) {
         counts.totalDirectories += 1;
         await walk(join(absoluteDirectory, dirent.name));
+        input.signal?.throwIfAborted();
         if (counts.truncated) return;
         continue;
       }
