@@ -50,6 +50,11 @@ const PROJECTION_PERFORMANCE_BUDGET_RATIONALE =
       ].join(' ')
     : 'Original non-Windows P1R-07 projection thresholds remain unchanged.';
 
+/** Long enough for a 1 ms lag P99 to distinguish isolated preemption from sustained starvation. */
+const CONCURRENT_CLAIM_LOOP_COUNT = 4;
+const CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000;
+const CONCURRENT_CLAIM_TOTAL = CONCURRENT_CLAIM_LOOP_COUNT * CONCURRENT_CLAIM_TARGET_PER_LOOP;
+
 /** Serial latency sampling denominator: one bounded-batch claim per timed sample. */
 const SERIAL_CLAIM_SAMPLE_TARGET = 400;
 /**
@@ -145,7 +150,7 @@ function claimPlanIsBounded(database: SqliteDatabase): boolean {
   return (plan.match(/app_projection_work_space_due/g)?.length ?? 0) >= 4 && !/SCAN app_projection_work_receipts/u.test(plan);
 }
 
-it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 2 * 60_000 }, async () => {
+it('meets the 250k mixed owner-work 100k claim budget independently', { timeout: 2 * 60_000 }, async () => {
   claimExecuted = true;
   const root = mkdtempSync(join(tmpdir(), 'sapilume-claim-performance-'));
   roots.push(root);
@@ -190,10 +195,12 @@ it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 
   await new Promise((resolve) => setTimeout(resolve, 20));
   const baselineRss = process.memoryUsage.rss();
   const claimStarted = performance.now();
-  const claimMetrics = await Promise.all(Array.from({ length: 4 }, () => runClaimLoop(store, 2_500)));
+  const claimMetrics = await Promise.all(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => runClaimLoop(store, CONCURRENT_CLAIM_TARGET_PER_LOOP)));
   const claimWallMs = performance.now() - claimStarted;
-  expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);
-  expect(claimDatabase.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({ count: 10_000 });
+  expect(claimMetrics.map((metric) => metric.count)).toEqual(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => CONCURRENT_CLAIM_TARGET_PER_LOOP));
+  expect(claimDatabase.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({
+    count: CONCURRENT_CLAIM_TOTAL,
+  });
   await new Promise<void>((resolve) => setImmediate(resolve));
   // Event-loop lag is scoped to the concurrent phase: the serial sampling
   // loop below is deliberately synchronous and would starve the probe.
@@ -202,7 +209,7 @@ it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 
   // Latency is sampled serially: one bounded-batch claim per timed sample,
   // with no cooperative setImmediate interleaving — the percentile measures
   // the claim path while max retains real runtime/host long-tail exposure.
-  // The remaining corpus (240k receipts) outlasts the sample target by
+  // The remaining corpus (150k receipts) outlasts the sample target by
   // construction (400 × 64), and the loop still proves it.
   const serialSamples: number[] = [];
   let serialClaimedReceipts = 0;
@@ -222,7 +229,7 @@ it('meets the 250k mixed owner-work 10k claim budget independently', { timeout: 
     p95: percentile(serialSamples, 0.95),
     p99: percentile(serialSamples, 0.99),
     max: Math.max(...serialSamples),
-    throughputPerSecond: 10_000 / (claimWallMs / 1_000),
+    throughputPerSecond: CONCURRENT_CLAIM_TOTAL / (claimWallMs / 1_000),
     rssDeltaBytes: Math.max(0, process.memoryUsage.rss() - baselineRss),
     lagP99Ms: lag.percentile(99) / 1_000_000,
   };

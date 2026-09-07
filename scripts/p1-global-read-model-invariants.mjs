@@ -144,6 +144,14 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
     ].join(String.raw`\s*`),
     'u',
   );
+  const concurrentClaimCountProof = new RegExp(
+    [
+      String.raw`expect\(claimMetrics\.map\(\(metric\) => metric\.count\)\)\.toEqual\(`,
+      String.raw`Array\.from\(\{ length: CONCURRENT_CLAIM_LOOP_COUNT \},`,
+      String.raw`\(\) => CONCURRENT_CLAIM_TARGET_PER_LOOP\)\)`,
+    ].join(String.raw`\s*`),
+    'u',
+  );
   return {
     runners:
       /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(projectionRunner) &&
@@ -161,9 +169,13 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       (sourcePerformance.match(/run <= SOURCE_CONVERGENCE_SAMPLES/g)?.length ?? 0) === 2 &&
       !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
       /250_000/.test(projectionPerformance) &&
-      /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
-      /runClaimLoop\(store, 2_500\)/.test(projectionPerformance) &&
-      /expect\(claimMetrics\.map\(\(metric\) => metric\.count\)\)\.toEqual\(\[2_500, 2_500, 2_500, 2_500\]\)/.test(projectionPerformance) &&
+      /const CONCURRENT_CLAIM_LOOP_COUNT = 4;/.test(projectionPerformance) &&
+      /const CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000;/.test(projectionPerformance) &&
+      /const CONCURRENT_CLAIM_TOTAL = CONCURRENT_CLAIM_LOOP_COUNT \* CONCURRENT_CLAIM_TARGET_PER_LOOP;/.test(projectionPerformance) &&
+      /Array\.from\(\{ length: CONCURRENT_CLAIM_LOOP_COUNT \}, \(\) => runClaimLoop\(store, CONCURRENT_CLAIM_TARGET_PER_LOOP\)\)/.test(projectionPerformance) &&
+      concurrentClaimCountProof.test(projectionPerformance) &&
+      /status = 'processing'`\)\)\.toEqual\(\{[\s\S]{0,80}count: CONCURRENT_CLAIM_TOTAL,/.test(projectionPerformance) &&
+      /throughputPerSecond: CONCURRENT_CLAIM_TOTAL \/ \(claimWallMs \/ 1_000\)/.test(projectionPerformance) &&
       /const SERIAL_CLAIM_SAMPLE_TARGET = 400;/.test(projectionPerformance) &&
       /const SERIAL_CLAIM_BATCH_PER_SPACE = 64;/.test(projectionPerformance) &&
       /expect\(serialSamples\.length\)\.toBe\(SERIAL_CLAIM_SAMPLE_TARGET\)/.test(projectionPerformance) &&

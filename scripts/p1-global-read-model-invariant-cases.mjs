@@ -112,10 +112,31 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   );
   assert.match(failures(shrunkSample).join('\n'), /runner denominator/);
 
+  const shrunkConcurrentClaimDenominator = p1r07Fixture();
+  shrunkConcurrentClaimDenominator['apps/core/performance/p1-global-projection.test.ts'] = shrunkConcurrentClaimDenominator[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000', 'CONCURRENT_CLAIM_TARGET_PER_LOOP = 2_500');
+  assert.match(failures(shrunkConcurrentClaimDenominator).join('\n'), /runner denominator/);
+
+  const desynchronizedProcessingTotal = p1r07Fixture();
+  desynchronizedProcessingTotal['apps/core/performance/p1-global-projection.test.ts'] = desynchronizedProcessingTotal[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('count: CONCURRENT_CLAIM_TOTAL', 'count: 10_000');
+  assert.match(failures(desynchronizedProcessingTotal).join('\n'), /runner denominator/);
+
+  const desynchronizedThroughputTotal = p1r07Fixture();
+  desynchronizedThroughputTotal['apps/core/performance/p1-global-projection.test.ts'] = desynchronizedThroughputTotal[
+    'apps/core/performance/p1-global-projection.test.ts'
+  ].replace('throughputPerSecond: CONCURRENT_CLAIM_TOTAL', 'throughputPerSecond: 10_000');
+  assert.match(failures(desynchronizedThroughputTotal).join('\n'), /runner denominator/);
+
   const droppedConcurrencyProof = p1r07Fixture();
   droppedConcurrencyProof['apps/core/performance/p1-global-projection.test.ts'] = droppedConcurrencyProof[
     'apps/core/performance/p1-global-projection.test.ts'
-  ].replace('expect(claimMetrics.map((metric) => metric.count)).toEqual([2_500, 2_500, 2_500, 2_500]);\n', '');
+  ].replace(
+    'expect(claimMetrics.map((metric) => metric.count)).toEqual(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => CONCURRENT_CLAIM_TARGET_PER_LOOP));\n',
+    '',
+  );
   assert.match(failures(droppedConcurrencyProof).join('\n'), /runner denominator/);
 
   const slowerSources = p1r07Fixture();
