@@ -682,7 +682,7 @@ export class IndexedDisplayCache {
     return this.read<T>(match.key);
   }
 
-  async write<T>(key: DisplayCacheKey, value: T): Promise<void> {
+  async write<T>(key: DisplayCacheKey, value: T): Promise<boolean> {
     const byteSize = encodedBytes(value);
     const limit = CACHE_ENTRY_MAX_BYTES[key.space];
     if (byteSize > limit) throw new DisplayCacheEntryTooLarge(byteSize, limit);
@@ -712,6 +712,7 @@ export class IndexedDisplayCache {
       }
     }
     if (stored) await this.backend.evict(false);
+    return stored;
   }
 
   async reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors): Promise<void> {

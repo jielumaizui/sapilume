@@ -17,6 +17,7 @@ import { config } from '../src/config.js';
 
 const GIB = 1024 ** 3;
 const TWO_GIB_TARGET = 2 * GIB - 16 * 1024 * 1024;
+const TWO_GIB_SAMPLES = process.platform === 'win32' ? 20 : 5;
 const EIGHT_GIB_TARGET = MAX_BACKUP_DATABASE_BYTES - 32 * 1024 * 1024;
 const PERFORMANCE_BUDGETS = Object.freeze({
   twoGiB: Object.freeze({ backupP95Ms: 45_000, backupMaxMs: 55_000, restoreP95Ms: 60_000, restoreMaxMs: 75_000 }),
@@ -156,7 +157,7 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
 
   await expandDatabase(databasePath, TWO_GIB_TARGET);
   const samples2GiB = [];
-  for (let run = 1; run <= 5; run += 1) {
+  for (let run = 1; run <= TWO_GIB_SAMPLES; run += 1) {
     samples2GiB.push(
       await measuredPair(`2g-${run}`, {
         backupMs: PERFORMANCE_BUDGETS.twoGiB.backupMaxMs,

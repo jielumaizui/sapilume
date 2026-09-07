@@ -34,6 +34,7 @@ import {
 import { buildCanonicalSourceCorpus, canonicalSourceOwnerDigest, convergeCanonicalSourceDerivation } from './source-performance-fixture.js';
 
 const roots: string[] = [];
+const SOURCE_CONVERGENCE_SAMPLES = process.platform === 'win32' ? 20 : 5;
 let database: SqliteDatabase | null = null;
 const expectedPerformanceCase = (() => {
   const value = process.env['SAPILUME_SOURCE_PERFORMANCE_CASE'];
@@ -577,7 +578,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     copyFileSync(join(corpusDataDir, 'sapilume.db'), join(exactIndexBase, 'sapilume.db'));
     await convergeCanonicalSourceDerivation(exactIndexBase, 'sources');
     const exactIndexRuns: Awaited<ReturnType<typeof waitForSourceDerivation>>[] = [];
-    for (let run = 1; run <= 5; run += 1) {
+    for (let run = 1; run <= SOURCE_CONVERGENCE_SAMPLES; run += 1) {
       const runDataDir = join(root, `exact-index-run-${run}`);
       mkdirSync(runDataDir);
       copyFileSync(join(exactIndexBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
@@ -598,7 +599,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
     copyFileSync(join(corpusDataDir, 'sapilume.db'), join(sourceProjectionBase, 'sapilume.db'));
     await convergeCanonicalSourceDerivation(sourceProjectionBase, 'exact-quote');
     const sourceProjectionRuns: Awaited<ReturnType<typeof waitForSourceDerivation>>[] = [];
-    for (let run = 1; run <= 5; run += 1) {
+    for (let run = 1; run <= SOURCE_CONVERGENCE_SAMPLES; run += 1) {
       const runDataDir = join(root, `source-projection-run-${run}`);
       mkdirSync(runDataDir);
       copyFileSync(join(sourceProjectionBase, 'sapilume.db'), join(runDataDir, 'sapilume.db'));
@@ -610,7 +611,7 @@ it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 's
       } finally {
         await core.close();
       }
-      if (run === 5) dataDir = runDataDir;
+      if (run === SOURCE_CONVERGENCE_SAMPLES) dataDir = runDataDir;
       else rmSync(runDataDir, { recursive: true, force: true });
     }
     expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, SOURCE_PERFORMANCE_BUDGETS.sources);

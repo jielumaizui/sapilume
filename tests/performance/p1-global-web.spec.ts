@@ -12,7 +12,7 @@ import { COGNITION_HIVE_TILE_ROUTE, COGNITION_LIST_ROUTE } from '../../apps/core
 const CORPUS_SIZE = 1_000;
 const WARMUPS = 3;
 const SAMPLES = 30;
-const COLD_STARTUP_SAMPLES = 5;
+const COLD_STARTUP_SAMPLES = process.platform === 'win32' ? 20 : 5;
 let performanceRoot = '';
 let baseDatabase = '';
 
@@ -351,28 +351,25 @@ test('P1R-08 cold startup has bounded compile, evaluation and interaction work',
   const moduleCompile = moduleTraces.map((trace) => trace.compileMs);
   const moduleEvaluate = moduleTraces.map((trace) => trace.evaluateMs);
   const scriptDuration = observations.map((sample) => sample.scriptWork.scriptDurationMs);
+  const report = {
+    cold: { ...metrics(cold), rawSamples: cold },
+    v8Parse: { ...metrics(moduleParse), rawSamples: moduleParse },
+    v8Compile: { ...metrics(moduleCompile), rawSamples: moduleCompile },
+    moduleEvaluate: { ...metrics(moduleEvaluate), rawSamples: moduleEvaluate },
+    scriptDuration: { ...metrics(scriptDuration), rawSamples: scriptDuration },
+    maxLongTaskMs: Math.max(...observations.map((sample) => sample.maxLongTaskMs)),
+  };
+  console.info(JSON.stringify({ p1r08ColdStartupPerformance: report }));
   assertLatency('fresh-process Garden startup', cold, ROUTES[0]!.limits);
-  expect(metrics(moduleParse).p95, 'fresh-process V8 parse p95').toBeLessThanOrEqual(30);
-  expect(metrics(moduleParse).max, 'fresh-process V8 parse max').toBeLessThanOrEqual(50);
-  expect(metrics(moduleCompile).p95, 'fresh-process V8 compile p95').toBeLessThanOrEqual(50);
-  expect(metrics(moduleCompile).max, 'fresh-process V8 compile max').toBeLessThanOrEqual(75);
-  expect(metrics(moduleEvaluate).p95, 'fresh-process module evaluate p95').toBeLessThanOrEqual(75);
-  expect(metrics(moduleEvaluate).max, 'fresh-process module evaluate max').toBeLessThanOrEqual(100);
-  expect(metrics(scriptDuration).p95, 'fresh-process script duration p95').toBeLessThanOrEqual(100);
-  expect(metrics(scriptDuration).max, 'fresh-process script duration max').toBeLessThanOrEqual(150);
-  expect(Math.max(...observations.map((sample) => sample.maxLongTaskMs)), 'fresh-process long task').toBeLessThanOrEqual(100);
-  console.info(
-    JSON.stringify({
-      p1r08ColdStartupPerformance: {
-        cold: metrics(cold),
-        v8Parse: metrics(moduleParse),
-        v8Compile: metrics(moduleCompile),
-        moduleEvaluate: metrics(moduleEvaluate),
-        scriptDuration: metrics(scriptDuration),
-        maxLongTaskMs: Math.max(...observations.map((sample) => sample.maxLongTaskMs)),
-      },
-    }),
-  );
+  expect(report.v8Parse.p95, 'fresh-process V8 parse p95').toBeLessThanOrEqual(30);
+  expect(report.v8Parse.max, 'fresh-process V8 parse max').toBeLessThanOrEqual(50);
+  expect(report.v8Compile.p95, 'fresh-process V8 compile p95').toBeLessThanOrEqual(50);
+  expect(report.v8Compile.max, 'fresh-process V8 compile max').toBeLessThanOrEqual(75);
+  expect(report.moduleEvaluate.p95, 'fresh-process module evaluate p95').toBeLessThanOrEqual(75);
+  expect(report.moduleEvaluate.max, 'fresh-process module evaluate max').toBeLessThanOrEqual(100);
+  expect(report.scriptDuration.p95, 'fresh-process script duration p95').toBeLessThanOrEqual(100);
+  expect(report.scriptDuration.max, 'fresh-process script duration max').toBeLessThanOrEqual(150);
+  expect(report.maxLongTaskMs, 'fresh-process long task').toBeLessThanOrEqual(100);
 });
 
 test('P1R-08 browser paths are bounded and cache-validating', async ({ browser }) => {

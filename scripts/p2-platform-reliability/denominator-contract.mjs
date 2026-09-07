@@ -171,11 +171,14 @@ export function checkPlatformDenominatorContract(context) {
     "process.platform === 'win32' && command[0] === 'test:performance'",
     'H total gate still applies the default command deadline to Windows performance',
   );
+  const backupLargePerformance = read('apps/core/performance/p1-global-backup-large.test.ts');
+  requireText(backupLargePerformance, '{ timeout: 30 * 60_000 }', 'backup-large legal leaf deadline drifted from the aggregate plan');
   requireText(
-    read('apps/core/performance/p1-global-backup-large.test.ts'),
-    '{ timeout: 30 * 60_000 }',
-    'backup-large legal leaf deadline drifted from the aggregate plan',
+    backupLargePerformance,
+    "const TWO_GIB_SAMPLES = process.platform === 'win32' ? 20 : 5;",
+    'backup-large Windows percentile denominator drifted below 20 samples',
   );
+  requireText(backupLargePerformance, 'run <= TWO_GIB_SAMPLES', 'backup-large measured loop bypasses its percentile denominator');
   const sourcePerformance = read('apps/core/performance/p1-global-source.test.ts');
   requireText(sourcePerformance, '{ timeout: 30 * 60_000 }', 'source legal leaf deadline drifted from the aggregate plan');
   requireText(sourcePerformance, '{ timeout: 20 * 60_000 }', 'source cascade legal leaf deadline drifted from the aggregate plan');

@@ -295,8 +295,10 @@ export function p1r07Fixture() {
     'database.exec("DROP INDEX app_projection_work_space_due");',
   ].join('\n');
   files['apps/core/performance/p1-global-source.test.ts'] += [
-    '\nconst sourceProjectionRuns = [];',
-    "for (let run = 1; run <= 5; run += 1) { await waitForSourceDerivation(core, 'sources', run); }",
+    "\nconst SOURCE_CONVERGENCE_SAMPLES = process.platform === 'win32' ? 20 : 5;",
+    'const sourceProjectionRuns = [];',
+    "for (let run = 1; run <= SOURCE_CONVERGENCE_SAMPLES; run += 1) { await waitForSourceDerivation(core, 'exact-quote', run); }",
+    "for (let run = 1; run <= SOURCE_CONVERGENCE_SAMPLES; run += 1) { await waitForSourceDerivation(core, 'sources', run); }",
     "await waitForSourceDerivation(jointCore, 'joint', 1);",
     "expectSourceConvergence('300k exact-quote index owner regression ceiling', exactIndexRuns, SOURCE_PERFORMANCE_BUDGETS.exactIndex);",
     "expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, SOURCE_PERFORMANCE_BUDGETS.sources);",
@@ -305,13 +307,13 @@ export function p1r07Fixture() {
     'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
-    'let executed = false; const INCREMENTAL_SAMPLES = 30;',
+    "let executed = false; const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5; const INCREMENTAL_SAMPLES = 30;",
     "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);",
     "const HIVE_COLD_BUDGETS = { p95Ms: process.platform === 'win32' ? 6_000 : 5_000, lagP99Ms: process.platform === 'win32' ? 200 : 50, bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000 };",
     "const HIVE_TILE_BUDGETS = { lag: process.platform === 'win32' ? 100 : 30, response: 2 * 1024 * 1024 };",
     "afterAll(() => { if (!executed) throw new Error('missing'); });",
     'const coldCount = 200_000; const starCount = 100_001;',
-    'for (let run = 1; run <= 5; run += 1) {}',
+    'for (let run = 1; run <= HIVE_COLD_SAMPLES; run += 1) { if (run === HIVE_COLD_SAMPLES) {} }',
     'const cold = { maxBindMs: Math.max(...convergence.map((metric) => metric.bindMs)) };',
     'expect.soft(cold.p95).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.p95Ms);',
     'expect.soft(cold.maxBindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);',
@@ -381,9 +383,23 @@ export function p1r07Fixture() {
   files['apps/control-center/src/api/hive-client.ts'] = [
     'return this.transport.read(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf(input), signal);',
   ].join('\n');
-  files['apps/control-center/src/display-cache/indexed-display-cache.ts'] = 'const key = { permissionGeneration, deletionGeneration };\n';
-  files['apps/control-center/src/display-cache/read-model-cache.ts'] =
-    "export function sessionCacheRevision() {}\nif (response.readModel.readiness !== 'CURRENT') return;\n";
+  files['apps/control-center/src/display-cache/indexed-display-cache.ts'] = [
+    'const key = { permissionGeneration, deletionGeneration };',
+    'async write<T>(key: DisplayCacheKey, value: T): Promise<boolean> {',
+    'return stored;',
+    '}',
+  ].join('\n');
+  files['apps/control-center/src/display-cache/read-model-cache.ts'] = [
+    'export function sessionCacheRevision() {}',
+    "if (response.readModel.readiness !== 'CURRENT') return;",
+    'if (await displayCache.write(key, response)) return;',
+    'const confirmed = await systemClient.loadSession();',
+    'await reconcileSessionCache(confirmed);',
+    'confirmed.installationId !== session.installationId ||',
+    'confirmed.userControl.userId !== session.userControl.userId ||',
+    '!sameReadModelDescriptor(confirmed.readModels[space], response.readModel)',
+    'await displayCache.write(key, response);',
+  ].join('\n');
   files['apps/core/performance/source-core-process.mjs'] =
     "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);\n" +
     'startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false });\n' +
@@ -418,6 +434,7 @@ export function p1r08Fixture() {
     'const CORPUS_SIZE = 1_000;',
     'const WARMUPS = 3;',
     'const SAMPLES = 30;',
+    "const COLD_STARTUP_SAMPLES = process.platform === 'win32' ? 20 : 5;",
     "const routes = [{ kind: 'sources', p95: 1_500, p99: 2_200, max: 3_000 },",
     "{ kind: 'workshop', p95: 1_500, p99: 2_200, max: 3_000 },",
     "{ kind: 'hive', p95: 2_000, p99: 3_000, max: 4_000 }];",

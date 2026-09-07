@@ -1,6 +1,6 @@
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { systemClient } from '../api/system-client';
-import type { DisplayCacheSpace } from './display-cache-contract';
+import type { DisplayCacheKey, DisplayCacheSpace } from './display-cache-contract';
 import { displayCache } from './indexed-display-cache';
 
 interface CacheableResponse {
@@ -10,6 +10,31 @@ interface CacheableResponse {
 
 interface CacheSchema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+function cacheKey<T extends CacheableResponse>(session: ControlCenterSession, space: DisplayCacheSpace, queryKey: string, response: T): DisplayCacheKey {
+  return {
+    installation: session.installationId,
+    userId: session.userControl.userId,
+    space,
+    queryKey,
+    generation: response.readModel.displayCacheGeneration,
+    permissionGeneration: response.readModel.permissionGeneration,
+    deletionGeneration: response.readModel.deletionGeneration,
+    schemaVersion: response.readModel.schemaVersion,
+    watermark: response.readModel.ownerWatermark,
+    layoutVersion: response.layoutVersion ?? null,
+  };
+}
+
+function sameReadModelDescriptor(left: CacheableResponse['readModel'], right: CacheableResponse['readModel']): boolean {
+  return (
+    left.displayCacheGeneration === right.displayCacheGeneration &&
+    left.permissionGeneration === right.permissionGeneration &&
+    left.deletionGeneration === right.deletionGeneration &&
+    left.schemaVersion === right.schemaVersion &&
+    left.ownerWatermark === right.ownerWatermark
+  );
 }
 
 export function sessionCacheRevision(session: ControlCenterSession | null, space: DisplayCacheSpace): string {
@@ -56,28 +81,26 @@ export async function readCachedResponse<T extends CacheableResponse>(
   return { value: parsed.data };
 }
 
-export function cacheResponse<T extends CacheableResponse>(
+export async function cacheResponse<T extends CacheableResponse>(
   session: ControlCenterSession,
   space: DisplayCacheSpace,
   queryKey: string,
   response: T,
 ): Promise<void> {
-  if (response.readModel.readiness !== 'CURRENT') return Promise.resolve();
-  return displayCache.write(
-    {
-      installation: session.installationId,
-      userId: session.userControl.userId,
-      space,
-      queryKey,
-      generation: response.readModel.displayCacheGeneration,
-      permissionGeneration: response.readModel.permissionGeneration,
-      deletionGeneration: response.readModel.deletionGeneration,
-      schemaVersion: response.readModel.schemaVersion,
-      watermark: response.readModel.ownerWatermark,
-      layoutVersion: response.layoutVersion ?? null,
-    },
-    response,
-  );
+  if (response.readModel.readiness !== 'CURRENT') return;
+  const key = cacheKey(session, space, queryKey, response);
+  if (await displayCache.write(key, response)) return;
+
+  const confirmed = await systemClient.loadSession();
+  await reconcileSessionCache(confirmed);
+  if (
+    confirmed.installationId !== session.installationId ||
+    confirmed.userControl.userId !== session.userControl.userId ||
+    !sameReadModelDescriptor(confirmed.readModels[space], response.readModel)
+  ) {
+    return;
+  }
+  await displayCache.write(key, response);
 }
 
 export async function reconcileSessionCache(session: ControlCenterSession): Promise<void> {

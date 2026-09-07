@@ -422,4 +422,13 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
       '',
     ],
   },
+  {
+    order: 199,
+    mutation: [
+      'backup-large Windows percentile denominator returns to five samples',
+      'apps/core/performance/p1-global-backup-large.test.ts',
+      "const TWO_GIB_SAMPLES = process.platform === 'win32' ? 20 : 5;",
+      "const TWO_GIB_SAMPLES = process.platform === 'win32' ? 5 : 5;",
+    ],
+  },
 ]);

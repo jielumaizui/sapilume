@@ -352,9 +352,9 @@ describe('bounded physical display cache', () => {
     const delayedOldWrite = cache.write(baseKey, { rows: ['old'] });
     await backend.started.promise;
     await cache.reconcile(currentKey.installation, currentKey.userId, descriptorsFor(currentKey));
-    await cache.write(currentKey, { rows: ['current'] });
+    await expect(cache.write(currentKey, { rows: ['current'] })).resolves.toBe(true);
     backend.release.resolve();
-    await delayedOldWrite;
+    await expect(delayedOldWrite).resolves.toBe(false);
 
     await expect(cache.read(baseKey)).resolves.toBeNull();
     await expect(cache.read(currentKey)).resolves.toMatchObject({ value: { rows: ['current'] } });

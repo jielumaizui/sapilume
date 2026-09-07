@@ -28,6 +28,7 @@ import {
 
 const roots: string[] = [];
 const databases: SqliteDatabase[] = [];
+const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5;
 const INCREMENTAL_SAMPLES = 30;
 const INCREMENTAL_COMPONENT_SIZE = 64;
 const HIVE_COLD_BUDGETS = Object.freeze({
@@ -258,7 +259,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   const convergence = [];
   const observedOwnerDigests: string[] = [];
   let hotDataDir = '';
-  for (let run = 1; run <= 5; run += 1) {
+  for (let run = 1; run <= HIVE_COLD_SAMPLES; run += 1) {
     const dataDir = join(root, `cold-${run}`);
     mkdirSync(dataDir);
     copyFileSync(join(corpusDataDir, 'sapilume.db'), join(dataDir, 'sapilume.db'));
@@ -267,7 +268,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
       const metric = await waitForHiveProjection(core, run);
       convergence.push(metric);
       console.info(`200k Hive cold run ${run}: ${JSON.stringify(metric)}`);
-      if (run === 5) {
+      if (run === HIVE_COLD_SAMPLES) {
         await waitForWorkshopProjection(core, '200k hot Hive');
         hotCore = core;
         hotDataDir = dataDir;
@@ -278,7 +279,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
       await core.close().catch(() => undefined);
       throw error;
     }
-    if (run !== 5) {
+    if (run !== HIVE_COLD_SAMPLES) {
       const verified = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
       try {
         observedOwnerDigests.push(await canonicalHiveOwnerDigest(verified));
@@ -321,7 +322,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     maxTileR: Math.floor(remoteCoordinate.r / 8),
   };
   const activeHotCore = hotCore;
-  if (activeHotCore === null) throw new Error('fifth Hive Core did not remain available');
+  if (activeHotCore === null) throw new Error('final Hive Core did not remain available');
   const tileMeasurements: Array<{ label: string; metrics: Metrics }> = [];
   console.info(`Hive tile budgets: ${JSON.stringify({ thresholds: HIVE_TILE_BUDGETS, thresholdRationale: HIVE_TILE_BUDGET_RATIONALE })}`);
   for (const [label, viewport] of [
@@ -341,7 +342,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   mkdirSync(starDataDir);
   copyFileSync(join(starCorpusDataDir, 'sapilume.db'), join(starDataDir, 'sapilume.db'));
   starCore = await startIsolatedCore(starDataDir);
-  const starConvergence = await waitForHiveProjection(starCore, 6);
+  const starConvergence = await waitForHiveProjection(starCore, HIVE_COLD_SAMPLES + 1);
   await waitForWorkshopProjection(starCore, '100k star Hive');
   const activeStarCore = starCore;
   const starMetrics = await measureConcurrentHttp(activeStarCore, 3, 30, 1, () => hiveTile(activeStarCore, central, true));
@@ -424,7 +425,7 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     lagP99Ms: lag.percentile(99) / 1_000_000,
   };
   console.info(`Hive incremental component: ${JSON.stringify(incremental)}`);
-  expect(observedOwnerDigests).toEqual([corpusOwnerDigest, corpusOwnerDigest, corpusOwnerDigest, corpusOwnerDigest, starOwnerDigest, corpusOwnerDigest]);
+  expect(observedOwnerDigests).toEqual([...Array.from({ length: HIVE_COLD_SAMPLES - 1 }, () => corpusOwnerDigest), starOwnerDigest, corpusOwnerDigest]);
   expect(await canonicalHiveOwnerDigest(database), 'incremental Hive projection must not mutate canonical Cognition owners').toBe(
     expectedIncrementalOwnerDigest,
   );

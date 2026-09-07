@@ -157,7 +157,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /sourceProjectionRuns/.test(sourcePerformance) &&
       /waitForSourceDerivation\(core, 'sources', run\)/.test(sourcePerformance) &&
       /waitForSourceDerivation\(jointCore, 'joint', 1\)/.test(sourcePerformance) &&
-      /for \(let run = 1; run <= 5; run \+= 1\)/.test(sourcePerformance) &&
+      /const SOURCE_CONVERGENCE_SAMPLES = process\.platform === 'win32' \? 20 : 5;/.test(sourcePerformance) &&
+      (sourcePerformance.match(/run <= SOURCE_CONVERGENCE_SAMPLES/g)?.length ?? 0) === 2 &&
       !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
       /250_000/.test(projectionPerformance) &&
       /Array\.from\(\{ length: 4 \}/.test(projectionPerformance) &&
@@ -172,7 +173,9 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /if \(!claimExecuted\)/.test(projectionPerformance) &&
       /200_000/.test(hivePerformance) &&
       /100_001/.test(hivePerformance) &&
-      /run <= 5/.test(hivePerformance) &&
+      /const HIVE_COLD_SAMPLES = process\.platform === 'win32' \? 20 : 5;/.test(hivePerformance) &&
+      /run <= HIVE_COLD_SAMPLES/.test(hivePerformance) &&
+      /run === HIVE_COLD_SAMPLES/.test(hivePerformance) &&
       /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
       /const runtimePlatformPolicy = coreRuntimePlatformPolicyFor\(/.test(hivePerformance) &&
       /const publication = runtimePlatformPolicy\.readModelPublication;/.test(hivePerformance) &&
@@ -239,8 +242,16 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /return this\.transport\.read\(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf\(input\), signal\)/.test(hiveClient) &&
       /permissionGeneration/.test(displayCache) &&
       /deletionGeneration/.test(displayCache) &&
+      /async write<T>\(key: DisplayCacheKey, value: T\): Promise<boolean>/.test(displayCache) &&
+      /return stored;/.test(displayCache) &&
       /sessionCacheRevision/.test(readModelCache) &&
-      /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache),
+      /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache) &&
+      /if \(await displayCache\.write\(key, response\)\) return;/.test(readModelCache) &&
+      /const confirmed = await systemClient\.loadSession\(\);/.test(readModelCache) &&
+      /await reconcileSessionCache\(confirmed\);/.test(readModelCache) &&
+      /confirmed\.installationId !== session\.installationId/.test(readModelCache) &&
+      /confirmed\.userControl\.userId !== session\.userControl\.userId/.test(readModelCache) &&
+      /sameReadModelDescriptor\(confirmed\.readModels\[space\], response\.readModel\)/.test(readModelCache),
   };
 }
 
@@ -306,6 +317,7 @@ export function analyzeReadModelContracts(files) {
         /const CORPUS_SIZE = 1_000;/.test(webPerformance) &&
         /const WARMUPS = 3;/.test(webPerformance) &&
         /const SAMPLES = 30;/.test(webPerformance) &&
+        /const COLD_STARTUP_SAMPLES = process\.platform === 'win32' \? 20 : 5;/.test(webPerformance) &&
         /kind: 'sources'/.test(webPerformance) &&
         /kind: 'workshop'/.test(webPerformance) &&
         /kind: 'hive'/.test(webPerformance) &&

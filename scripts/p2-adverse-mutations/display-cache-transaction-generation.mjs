@@ -1,5 +1,41 @@
 export const mutations = [
   {
+    name: 'DisplayCache current response abandons a stale-condition recovery',
+    target: 'apps/control-center/src/display-cache/read-model-cache.ts',
+    search: '  if (await displayCache.write(key, response)) return;',
+    replacement: '  if (!(await displayCache.write(key, response))) return;',
+    package: '@sapilume/control-center',
+    suite: 'src/display-cache/read-model-cache.test.ts',
+    testNamePattern: 'reconciles a stale condition once before storing the still-current response',
+  },
+  {
+    name: 'DisplayCache write fabricates a stored outcome after a condition rejection',
+    target: 'apps/control-center/src/display-cache/indexed-display-cache.ts',
+    search: '    return stored;',
+    replacement: '    return true;',
+    package: '@sapilume/control-center',
+    suite: 'src/display-cache/indexed-display-cache.test.ts',
+    testNamePattern: 'rejects a delayed old-generation write without deleting the adopted generation',
+  },
+  {
+    name: 'DisplayCache stale-condition recovery crosses installation identity',
+    target: 'apps/control-center/src/display-cache/read-model-cache.ts',
+    search: '    confirmed.installationId !== session.installationId ||',
+    replacement: '    false ||',
+    package: '@sapilume/control-center',
+    suite: 'src/display-cache/read-model-cache.test.ts',
+    testNamePattern: 'does not retry after the confirmed installation changes',
+  },
+  {
+    name: 'DisplayCache stale-condition recovery crosses user identity',
+    target: 'apps/control-center/src/display-cache/read-model-cache.ts',
+    search: '    confirmed.userControl.userId !== session.userControl.userId ||',
+    replacement: '    false ||',
+    package: '@sapilume/control-center',
+    suite: 'src/display-cache/read-model-cache.test.ts',
+    testNamePattern: 'does not retry after the confirmed user changes',
+  },
+  {
     name: 'DisplayCache read resurrects a record deleted before its access touch',
     target: 'apps/control-center/src/display-cache/indexed-display-cache.ts',
     search:

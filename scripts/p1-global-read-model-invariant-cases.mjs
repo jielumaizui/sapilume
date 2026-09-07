@@ -15,6 +15,19 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   smaller['apps/core/performance/p1-global-hive.test.ts'] = smaller['apps/core/performance/p1-global-hive.test.ts'].replace('200_000', '20_000');
   assert.match(failures(smaller).join('\n'), /runner denominator/);
 
+  const reducedSourceConvergence = p1r07Fixture();
+  reducedSourceConvergence['apps/core/performance/p1-global-source.test.ts'] = reducedSourceConvergence[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("process.platform === 'win32' ? 20 : 5", "process.platform === 'win32' ? 5 : 5");
+  assert.match(failures(reducedSourceConvergence).join('\n'), /runner denominator/);
+
+  const reducedHiveCold = p1r07Fixture();
+  reducedHiveCold['apps/core/performance/p1-global-hive.test.ts'] = reducedHiveCold['apps/core/performance/p1-global-hive.test.ts'].replace(
+    "process.platform === 'win32' ? 20 : 5",
+    "process.platform === 'win32' ? 5 : 5",
+  );
+  assert.match(failures(reducedHiveCold).join('\n'), /runner denominator/);
+
   const wider = p1r07Fixture();
   wider['apps/core/performance/p1-global-projection.test.ts'] = wider['apps/core/performance/p1-global-projection.test.ts'].replace('p95Ms: 5', 'p95Ms: 50');
   assert.match(failures(wider).join('\n'), /budgets/);
@@ -261,6 +274,36 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   ].replace("!== 'CURRENT'", "!== 'FAILED'");
   assert.match(failures(cachesUpdating).join('\n'), /bounded owner\/cache production path/);
 
+  const abandonsStaleConditionRecovery = p1r07Fixture();
+  abandonsStaleConditionRecovery['apps/control-center/src/display-cache/read-model-cache.ts'] = abandonsStaleConditionRecovery[
+    'apps/control-center/src/display-cache/read-model-cache.ts'
+  ].replace('if (await displayCache.write(key, response)) return;', 'if (!(await displayCache.write(key, response))) return;');
+  assert.match(failures(abandonsStaleConditionRecovery).join('\n'), /bounded owner\/cache production path/);
+
+  const discardsStoredOutcome = p1r07Fixture();
+  discardsStoredOutcome['apps/control-center/src/display-cache/indexed-display-cache.ts'] = discardsStoredOutcome[
+    'apps/control-center/src/display-cache/indexed-display-cache.ts'
+  ].replace('Promise<boolean>', 'Promise<void>');
+  assert.match(failures(discardsStoredOutcome).join('\n'), /bounded owner\/cache production path/);
+
+  const fabricatesStoredOutcome = p1r07Fixture();
+  fabricatesStoredOutcome['apps/control-center/src/display-cache/indexed-display-cache.ts'] = fabricatesStoredOutcome[
+    'apps/control-center/src/display-cache/indexed-display-cache.ts'
+  ].replace('return stored;', 'return true;');
+  assert.match(failures(fabricatesStoredOutcome).join('\n'), /bounded owner\/cache production path/);
+
+  const crossesInstallationIdentity = p1r07Fixture();
+  crossesInstallationIdentity['apps/control-center/src/display-cache/read-model-cache.ts'] = crossesInstallationIdentity[
+    'apps/control-center/src/display-cache/read-model-cache.ts'
+  ].replace('confirmed.installationId !== session.installationId ||', 'false ||');
+  assert.match(failures(crossesInstallationIdentity).join('\n'), /bounded owner\/cache production path/);
+
+  const crossesUserIdentity = p1r07Fixture();
+  crossesUserIdentity['apps/control-center/src/display-cache/read-model-cache.ts'] = crossesUserIdentity[
+    'apps/control-center/src/display-cache/read-model-cache.ts'
+  ].replace('confirmed.userControl.userId !== session.userControl.userId ||', 'false ||');
+  assert.match(failures(crossesUserIdentity).join('\n'), /bounded owner\/cache production path/);
+
   const duplicateWireOwner = p1r07Fixture();
   duplicateWireOwner['apps/core/src/adapters/loopback-http/hive-routes.ts'] =
     'const encoded = JSON.stringify(HiveTileResponseSchema.parse(responseFor(edgeCount, byteTrimmed)));\n';
@@ -292,6 +335,13 @@ test('P1R-08 mutations fail for false browser denominators, wider budgets and du
     'const CORPUS_SIZE = 100;',
   );
   assert.match(failures(smaller).join('\n'), /Web runner or denominator/);
+
+  const reducedColdStartup = p1r08Fixture();
+  reducedColdStartup['tests/performance/p1-global-web.spec.ts'] = reducedColdStartup['tests/performance/p1-global-web.spec.ts'].replace(
+    "process.platform === 'win32' ? 20 : 5",
+    "process.platform === 'win32' ? 5 : 5",
+  );
+  assert.match(failures(reducedColdStartup).join('\n'), /Web runner or denominator/);
 
   const wider = p1r08Fixture();
   wider['tests/performance/p1-global-web.spec.ts'] = wider['tests/performance/p1-global-web.spec.ts'].replace('p95: 1_500', 'p95: 15_000');
