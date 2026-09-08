@@ -18,8 +18,10 @@ export function checkP2WindowsLauncherReliability(root, fail) {
     read('packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc'),
   ].join('\n');
   const officeSandboxLauncher = read('packages/agent-connector-bridge/native/windows_office_sandbox_launcher.cc');
+  const officeSandboxNativeCi = read('packages/agent-connector-bridge/src/windows-office-sandbox.windows-ci.integration.test.ts');
   const secureNativeFiles = read('packages/agent-connector-bridge/src/secure-native-files.ts');
   const baselineOfficeWorkerPool = read('apps/core/src/modules/source-evidence/office-worker-pool.ts');
+  const officeWorkerTests = read('apps/core/src/modules/source-evidence/office-worker-pool.test.ts');
   const windowsOfficeWorkerPool = [
     read('apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'),
     read('apps/core/src/modules/source-evidence/windows-office-worker-artifacts.ts'),
@@ -225,6 +227,116 @@ export function checkP2WindowsLauncherReliability(root, fail) {
     ['if (directory_entry && !reparse_entry)', 'Office workspace cleanup can follow a reparse point'],
   ])
     requireText(officeSandboxNative, text, detail);
+  requireText(
+    officeSandboxNative,
+    'bool take_missing_office_path_exception(napi_env env) {',
+    'Office workspace cleanup cannot classify a path that completed deletion concurrently',
+  );
+  requireText(
+    officeSandboxNative,
+    'return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;',
+    'Office workspace cleanup does not accept both exact Windows missing-path results',
+  );
+  requireText(
+    officeSandboxNative,
+    'std::string(value, length) == "ENOENT";',
+    'Office workspace cleanup accepts an exception outside the exact missing-path contract',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'if (!open_windows_parent(env, workspace_path, &parent, &leaf, create ? FILE_ADD_SUBDIRECTORY : 0)) {',
+      '    if (missing != nullptr && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+    'Office profile cleanup cannot retire an exact profile after its workspace parent disappears',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'create ? kFileCreate : kFileOpen, kFileDirectoryFile, workspace_path, kOfficeSandboxInvalid,',
+      '               &workspace)) {',
+      '    if (missing != nullptr && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+    'Office profile cleanup cannot tolerate workspace disappearance after its leaf observation',
+  );
+  requireText(
+    officeSandboxNative,
+    'if (take_missing_office_path_exception(env))',
+    'Office workspace tree cleanup treats a concurrently removed child as a failure',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'if (!GetFileInformationByHandleEx(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (office_path_missing(error))',
+      '      return true;',
+    ].join('\n'),
+    'Office workspace metadata observation rejects an already absent root',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'if (!SetFileInformationByHandle(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '      const DWORD error = GetLastError();',
+      '      if (office_path_missing(error))',
+      '        return true;',
+    ].join('\n'),
+    'Office workspace attribute update rejects an already absent root',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'if (!SetFileInformationByHandle(entry, FileDispositionInfoEx, &disposition, sizeof(disposition))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (office_path_missing(error))',
+      '      return true;',
+    ].join('\n'),
+    'Office workspace deletion rejects an already absent root',
+  );
+  requireText(
+    officeSandboxNative,
+    'if (error == ERROR_NO_MORE_FILES || office_path_missing(error))',
+    'Office workspace enumeration rejects a concurrently removed directory',
+  );
+  requireText(
+    officeSandboxNative,
+    'const DWORD error = nt_status_to_windows_error(status);\n    if (office_path_missing(error))\n      return true;',
+    'Office workspace relative cleanup rejects an already absent entry',
+  );
+  requireText(
+    officeSandboxNative,
+    [
+      'DELETE | FILE_WRITE_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_DELETE_CHILD,',
+      '                               &workspace, &missing)) {',
+    ].join('\n'),
+    'Office profile cleanup loses disappearance tolerance between workspace observations',
+  );
+  requireText(
+    officeSandboxNative,
+    '    if (!missing) {\n      size_t entries = 0;',
+    'Office profile cleanup traverses a workspace that disappeared during its second observation',
+  );
+  requireText(
+    officeSandboxNativeCi,
+    'deletes the exact profile after its owned workspace parent is already absent',
+    'Office native integration does not prove missing-parent profile retirement',
+  );
+  requireText(
+    officeSandboxNativeCi,
+    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;',
+    'Office native integration retries an error outside the typed cleanup contract',
+  );
+  requireText(
+    officeWorkerTests,
+    'await Promise.allSettled(testPools.splice(0).map((pool) => pool.close()))',
+    'Office worker test teardown skips owned directory cleanup after a pool retirement failure',
+  );
+  requireText(
+    officeWorkerTests,
+    'cleans every owned test directory after a pool retirement failure',
+    'Office worker test teardown has no adverse cleanup proof',
+  );
   requireText(
     secureNativeFiles,
     'deleteWindowsOfficeSandboxProfile(profileName: string, workspacePath: string): void;',

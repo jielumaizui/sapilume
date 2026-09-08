@@ -16,10 +16,6 @@ namespace {
 constexpr BYTE kOfficeWorkspaceInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 constexpr ACCESS_MASK kOfficeContainerAccess =
     FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE | FILE_DELETE_CHILD;
-constexpr size_t kOfficeCleanupMaxDepth = 64;
-constexpr size_t kOfficeCleanupMaxEntries = 100'000;
-
-using NtDeleteFileFunction = NTSTATUS(NTAPI*)(POBJECT_ATTRIBUTES);
 
 struct OfficeProcessPin {
   OfficeProcessPin(WindowsHandle&& process_handle, DWORD process_id, FILETIME process_created)
@@ -328,8 +324,13 @@ bool open_office_workspace(napi_env env, const std::string& workspace_path, PSID
                            ACCESS_MASK extra_access, WindowsHandle* output, bool* missing = nullptr) {
   WindowsHandle parent;
   std::wstring leaf;
-  if (!open_windows_parent(env, workspace_path, &parent, &leaf, create ? FILE_ADD_SUBDIRECTORY : 0))
+  if (!open_windows_parent(env, workspace_path, &parent, &leaf, create ? FILE_ADD_SUBDIRECTORY : 0)) {
+    if (missing != nullptr && take_missing_office_path_exception(env)) {
+      *missing = true;
+      return true;
+    }
     return false;
+  }
   if (missing != nullptr) {
     if (!windows_leaf_is_absent(env, parent.get(), leaf, workspace_path, missing))
       return false;
@@ -340,8 +341,14 @@ bool open_office_workspace(napi_env env, const std::string& workspace_path, PSID
   if (!nt_open(env, nt_create_file(), parent.get(), leaf,
                FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL |
                    (create ? WRITE_DAC | WRITE_OWNER | DELETE : 0) | extra_access | SYNCHRONIZE,
-               create ? kFileCreate : kFileOpen, kFileDirectoryFile, workspace_path, kOfficeSandboxInvalid, &workspace))
+               create ? kFileCreate : kFileOpen, kFileDirectoryFile, workspace_path, kOfficeSandboxInvalid,
+               &workspace)) {
+    if (missing != nullptr && take_missing_office_path_exception(env)) {
+      *missing = true;
+      return true;
+    }
     return false;
+  }
   if (!reparse_free(env, workspace.get(), workspace_path, kOfficeSandboxInvalid) ||
       !office_directory_security(env, workspace.get(), workspace_path, app_container, kOfficeContainerAccess,
                                  kOfficeWorkspaceInheritance, create, "Office sandbox workspace") ||
@@ -359,129 +366,6 @@ bool open_office_workspace(napi_env env, const std::string& workspace_path, PSID
     return false;
   }
   *output = std::move(workspace);
-  return true;
-}
-
-bool office_profile_delete_succeeded(HRESULT result) {
-  return SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
-         result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-}
-
-bool discard_office_root(napi_env env, HANDLE entry, const std::string& workspace_path) {
-  FILE_BASIC_INFO basic{};
-  if (!GetFileInformationByHandleEx(entry, FileBasicInfo, &basic, sizeof(basic))) {
-    throw_windows_error(env, kOfficeSandboxCleanupFailed, workspace_path, GetLastError());
-    return false;
-  }
-  if ((basic.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0) {
-    basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
-    if (basic.FileAttributes == 0)
-      basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
-    if (!SetFileInformationByHandle(entry, FileBasicInfo, &basic, sizeof(basic))) {
-      throw_windows_error(env, kOfficeSandboxCleanupFailed, workspace_path, GetLastError());
-      return false;
-    }
-  }
-  FILE_DISPOSITION_INFO_EX disposition{
-      FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS |
-          FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-  };
-  if (!SetFileInformationByHandle(entry, FileDispositionInfoEx, &disposition, sizeof(disposition))) {
-    throw_windows_error(env, kOfficeSandboxCleanupFailed, workspace_path, GetLastError());
-    return false;
-  }
-  return true;
-}
-
-bool discard_office_relative(napi_env env, HANDLE parent, const std::wstring& name, const std::string& workspace_path) {
-  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  const auto delete_file =
-      ntdll == nullptr ? nullptr : reinterpret_cast<NtDeleteFileFunction>(GetProcAddress(ntdll, "NtDeleteFile"));
-  if (delete_file == nullptr) {
-    throw_error(env, kOfficeSandboxCleanupFailed, "NtDeleteFile is unavailable");
-    return false;
-  }
-  UNICODE_STRING object_name{};
-  object_name.Buffer = const_cast<PWSTR>(name.data());
-  object_name.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
-  object_name.MaximumLength = object_name.Length;
-  OBJECT_ATTRIBUTES attributes{};
-  attributes.Length = sizeof(attributes);
-  attributes.RootDirectory = parent;
-  attributes.ObjectName = &object_name;
-  attributes.Attributes = OBJ_CASE_INSENSITIVE;
-  const NTSTATUS status = delete_file(&attributes);
-  if (status < 0) {
-    throw_windows_error(env, kOfficeSandboxCleanupFailed, workspace_path, nt_status_to_windows_error(status));
-    return false;
-  }
-  return true;
-}
-
-bool discard_office_tree(napi_env env, HANDLE directory, const std::string& workspace_path, size_t depth,
-                         size_t* entries) {
-  if (depth > kOfficeCleanupMaxDepth) {
-    throw_error(env, kOfficeSandboxCleanupFailed, "Office sandbox workspace exceeds the cleanup depth limit");
-    return false;
-  }
-  std::vector<BYTE> storage(64 * 1024);
-  while (true) {
-    if (!GetFileInformationByHandleEx(directory, FileIdBothDirectoryRestartInfo, storage.data(),
-                                      static_cast<DWORD>(storage.size()))) {
-      const DWORD error = GetLastError();
-      if (error == ERROR_NO_MORE_FILES)
-        break;
-      throw_windows_error(env, kOfficeSandboxCleanupFailed, workspace_path + " [enumerate]", error);
-      return false;
-    }
-    const FILE_ID_BOTH_DIR_INFO* selected = nullptr;
-    size_t offset = 0;
-    while (offset < storage.size()) {
-      const auto* candidate = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(storage.data() + offset);
-      const size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
-      const size_t remaining = storage.size() - offset;
-      if ((candidate->FileNameLength % sizeof(wchar_t)) != 0 || header + candidate->FileNameLength > remaining) {
-        throw_error(env, kOfficeSandboxCleanupFailed, "Office sandbox workspace enumeration is invalid");
-        return false;
-      }
-      const size_t name_length = candidate->FileNameLength / sizeof(wchar_t);
-      const bool dot = name_length == 1 && candidate->FileName[0] == L'.';
-      const bool dot_dot = name_length == 2 && candidate->FileName[0] == L'.' && candidate->FileName[1] == L'.';
-      if (!dot && !dot_dot) {
-        selected = candidate;
-        break;
-      }
-      if (candidate->NextEntryOffset == 0)
-        break;
-      if (candidate->NextEntryOffset < header || candidate->NextEntryOffset > remaining) {
-        throw_error(env, kOfficeSandboxCleanupFailed, "Office sandbox workspace enumeration is invalid");
-        return false;
-      }
-      offset += candidate->NextEntryOffset;
-    }
-    if (selected == nullptr)
-      break;
-    if (++*entries > kOfficeCleanupMaxEntries) {
-      throw_error(env, kOfficeSandboxCleanupFailed, "Office sandbox workspace exceeds the cleanup entry limit");
-      return false;
-    }
-    const std::wstring name(selected->FileName, selected->FileNameLength / sizeof(wchar_t));
-    const bool reparse_entry = (selected->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    const bool directory_entry = (selected->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    if (directory_entry && !reparse_entry) {
-      WindowsHandle child;
-      if (!nt_open(env, nt_create_file(), directory, name,
-                   FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen,
-                   kFileDirectoryFile, workspace_path, kOfficeSandboxCleanupFailed, &child))
-        return false;
-      if (!reparse_free(env, child.get(), workspace_path, kOfficeSandboxCleanupFailed) ||
-          !discard_office_tree(env, child.get(), workspace_path, depth + 1, entries))
-        return false;
-      child = WindowsHandle();
-    }
-    if (!discard_office_relative(env, directory, name, workspace_path))
-      return false;
-  }
   return true;
 }
 
@@ -771,17 +655,20 @@ napi_value windows_delete_office_sandbox_profile(napi_env env, napi_callback_inf
     return nullptr;
   }
   if (!missing) {
+    missing = false;
     if (!open_office_workspace(env, workspace_path, sid, false,
                                DELETE | FILE_WRITE_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_DELETE_CHILD,
-                               &workspace)) {
+                               &workspace, &missing)) {
       FreeSid(sid);
       return nullptr;
     }
-    size_t entries = 0;
-    if (!discard_office_tree(env, workspace.get(), workspace_path, 0, &entries) ||
-        !discard_office_root(env, workspace.get(), workspace_path)) {
-      FreeSid(sid);
-      return nullptr;
+    if (!missing) {
+      size_t entries = 0;
+      if (!discard_office_tree(env, workspace.get(), workspace_path, 0, &entries) ||
+          !discard_office_root(env, workspace.get(), workspace_path)) {
+        FreeSid(sid);
+        return nullptr;
+      }
     }
   }
   FreeSid(sid);

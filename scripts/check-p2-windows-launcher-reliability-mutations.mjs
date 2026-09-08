@@ -43,7 +43,7 @@ export const WINDOWS_LAUNCHER_RELIABILITY_MUTATIONS = [
   ],
   [
     'Office profile rollback ignores DeleteAppContainerProfile failure',
-    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
     '  return SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||\n',
     '  return true || SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||\n',
   ],
@@ -79,15 +79,149 @@ export const WINDOWS_LAUNCHER_RELIABILITY_MUTATIONS = [
   ],
   [
     'Office workspace cleanup follows reparse directories',
-    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
     'if (directory_entry && !reparse_entry) {',
     'if (directory_entry) {',
   ],
   [
     'Office workspace cleanup loses its entry bound',
-    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
     "kOfficeCleanupMaxEntries = 100'000",
     'kOfficeCleanupMaxEntries = SIZE_MAX',
+  ],
+  [
+    'Office workspace cleanup loses its exact missing-path classifier',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    'bool take_missing_office_path_exception(napi_env env) {',
+    'bool ignore_missing_office_path_exception(napi_env env) {',
+  ],
+  [
+    'Office workspace cleanup rejects a missing parent path',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    'bool office_path_missing(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }',
+    'bool office_path_missing(DWORD error) { return error == ERROR_FILE_NOT_FOUND; }',
+  ],
+  [
+    'Office workspace cleanup accepts an arbitrary pending exception',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    '                       std::string(value, length) == "ENOENT";',
+    '                       true;',
+  ],
+  [
+    'Office profile cleanup rejects a concurrently removed workspace parent',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    [
+      '  if (!open_windows_parent(env, workspace_path, &parent, &leaf, create ? FILE_ADD_SUBDIRECTORY : 0)) {',
+      '    if (missing != nullptr && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+    [
+      '  if (!open_windows_parent(env, workspace_path, &parent, &leaf, create ? FILE_ADD_SUBDIRECTORY : 0)) {',
+      '    if (false && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+  ],
+  [
+    'Office profile cleanup rejects disappearance after its workspace leaf observation',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    [
+      '               create ? kFileCreate : kFileOpen, kFileDirectoryFile, workspace_path, kOfficeSandboxInvalid,',
+      '               &workspace)) {',
+      '    if (missing != nullptr && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+    [
+      '               create ? kFileCreate : kFileOpen, kFileDirectoryFile, workspace_path, kOfficeSandboxInvalid,',
+      '               &workspace)) {',
+      '    if (false && take_missing_office_path_exception(env)) {',
+    ].join('\n'),
+  ],
+  [
+    'Office profile cleanup loses disappearance tolerance between workspace observations',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    '                               &workspace, &missing)) {',
+    '                               &workspace)) {',
+  ],
+  [
+    'Office profile cleanup traverses a workspace missing at its second observation',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_sandbox.cc',
+    '    if (!missing) {\n      size_t entries = 0;',
+    '    if (true) {\n      size_t entries = 0;',
+  ],
+  [
+    'Office workspace metadata cleanup rejects an already absent root',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    [
+      '  if (!GetFileInformationByHandleEx(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (office_path_missing(error))',
+    ].join('\n'),
+    [
+      '  if (!GetFileInformationByHandleEx(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (false && office_path_missing(error))',
+    ].join('\n'),
+  ],
+  [
+    'Office workspace attribute cleanup rejects an already absent root',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    [
+      '    if (!SetFileInformationByHandle(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '      const DWORD error = GetLastError();',
+      '      if (office_path_missing(error))',
+    ].join('\n'),
+    [
+      '    if (!SetFileInformationByHandle(entry, FileBasicInfo, &basic, sizeof(basic))) {',
+      '      const DWORD error = GetLastError();',
+      '      if (false && office_path_missing(error))',
+    ].join('\n'),
+  ],
+  [
+    'Office workspace root deletion rejects an already absent root',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    [
+      '  if (!SetFileInformationByHandle(entry, FileDispositionInfoEx, &disposition, sizeof(disposition))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (office_path_missing(error))',
+    ].join('\n'),
+    [
+      '  if (!SetFileInformationByHandle(entry, FileDispositionInfoEx, &disposition, sizeof(disposition))) {',
+      '    const DWORD error = GetLastError();',
+      '    if (false && office_path_missing(error))',
+    ].join('\n'),
+  ],
+  [
+    'Office workspace enumeration rejects a concurrently removed directory',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    'if (error == ERROR_NO_MORE_FILES || office_path_missing(error))',
+    'if (error == ERROR_NO_MORE_FILES)',
+  ],
+  [
+    'Office workspace child cleanup rejects an entry removed after enumeration',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    '        if (take_missing_office_path_exception(env))\n          continue;',
+    '        if (false && take_missing_office_path_exception(env))\n          continue;',
+  ],
+  [
+    'Office workspace relative cleanup rejects an already absent entry',
+    'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
+    '    const DWORD error = nt_status_to_windows_error(status);\n    if (office_path_missing(error))\n      return true;\n',
+    '    const DWORD error = nt_status_to_windows_error(status);\n',
+  ],
+  [
+    'Office native integration omits missing-parent profile retirement',
+    'packages/agent-connector-bridge/src/windows-office-sandbox.windows-ci.integration.test.ts',
+    'deletes the exact profile after its owned workspace parent is already absent',
+    'does not prove exact profile retirement after its workspace parent is absent',
+  ],
+  [
+    'Office native integration retries an untyped cleanup failure',
+    'packages/agent-connector-bridge/src/windows-office-sandbox.windows-ci.integration.test.ts',
+    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;',
+    'if (attempt === 39) throw error;',
+  ],
+  [
+    'Office worker test teardown regains fail-fast cleanup',
+    'apps/core/src/modules/source-evidence/office-worker-pool.test.ts',
+    'await Promise.allSettled(testPools.splice(0).map((pool) => pool.close()))',
+    'await Promise.all(testPools.splice(0).map((pool) => pool.close()))',
   ],
   [
     'Office profile deletion loses workspace binding',

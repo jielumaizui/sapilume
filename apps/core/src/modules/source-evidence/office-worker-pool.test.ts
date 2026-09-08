@@ -35,11 +35,27 @@ const windowsSandbox = {
   deleteProfile: (profileName: string, workspacePath: string) => secureNativeFiles.deleteWindowsOfficeSandboxProfile(profileName, workspacePath),
 };
 
-afterEach(async () => {
-  await Promise.all(pools.splice(0).map((pool) => pool.close()));
-  while (directories.length > 0)
-    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
-});
+async function cleanupTestResources(testPools: Array<Pick<TestPool, 'close'>>, testDirectories: string[]): Promise<void> {
+  const failures = (await Promise.allSettled(testPools.splice(0).map((pool) => pool.close())))
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => result.reason);
+  while (testDirectories.length > 0) {
+    try {
+      rmSync(testDirectories.pop()!, {
+        recursive: true,
+        force: true,
+        maxRetries: process.platform === 'win32' ? 5 : 0,
+        retryDelay: 100,
+      });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Office worker test resource cleanup failed');
+}
+
+afterEach(() => cleanupTestResources(pools, directories));
 
 function createPool(options: { deadlineMs?: number } = {}): { pool: TestPool; tempDir: string } {
   const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-pool-'));
@@ -58,6 +74,13 @@ function staged(pool: TestPool, tempDir: string): string[] {
 }
 
 describe('Office parse worker pool', () => {
+  it('cleans every owned test directory after a pool retirement failure', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-office-cleanup-proof-'));
+    const failure = new Error('retirement failed');
+    await expect(cleanupTestResources([{ close: () => Promise.reject(failure) }], [directory])).rejects.toBe(failure);
+    expect(existsSync(directory)).toBe(false);
+  });
+
   it('requests native child termination only once while IPC settlement is still pending', () => {
     let nativeTerminationCount = 0;
     const settlement: ExactChildSettlement = {

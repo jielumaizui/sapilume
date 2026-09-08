@@ -19,6 +19,11 @@ bool exact_process_image(napi_env env, HANDLE process, DWORD pid, const std::wst
 bool office_profile_workspace_arguments(napi_env env, napi_callback_info info, std::wstring* profile,
                                         std::string* workspace);
 napi_value office_workspace_value(napi_env env, const std::string& path);
+bool take_missing_office_path_exception(napi_env env);
+bool office_profile_delete_succeeded(HRESULT result);
+bool discard_office_root(napi_env env, HANDLE entry, const std::string& workspace_path);
+bool discard_office_tree(napi_env env, HANDLE directory, const std::string& workspace_path, size_t depth,
+                         size_t* entries);
 
 } // namespace sapilume::secure_files
 

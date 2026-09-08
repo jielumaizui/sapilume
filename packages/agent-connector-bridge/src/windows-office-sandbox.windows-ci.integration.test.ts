@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { secureNativeFiles, WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED, type WindowsOfficeSandboxProcessPin } from './secure-native-files.js';
+import {
+  isWindowsOfficeSandboxCleanupFailure,
+  secureNativeFiles,
+  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
+  type WindowsOfficeSandboxProcessPin,
+} from './secure-native-files.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 const launcherPath = fileURLToPath(new URL('../build/Release/windows_office_sandbox_launcher.exe', import.meta.url));
@@ -426,7 +431,7 @@ async function deleteProfileEventually(profile: string, workspace: string): Prom
       secureNativeFiles.deleteWindowsOfficeSandboxProfile(profile, workspace);
       return;
     } catch (error) {
-      if (attempt === 39) throw error;
+      if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
@@ -771,6 +776,45 @@ worker.once('message', (message) => process.send?.(
       symlinkSync(foreign, workspace, 'junction');
       junctionCreated = true;
       expect(() => secureNativeFiles.assertWindowsOfficeSandboxWorkspace(name, workspace)).toThrow(/WINDOWS_OFFICE_SANDBOX_INVALID/u);
+    });
+  });
+
+  it('deletes the exact profile after its owned workspace parent is already absent', async () => {
+    const name = profileName();
+    const firstRoot = mkdtempSync(join(tmpdir(), 'sapilume-office-workspace-'));
+    const firstWorkspace = join(firstRoot, 'workspace');
+    const first: NativeOfficeFixture = {
+      label: 'missing workspace parent cleanup',
+      ownerRoot: firstRoot,
+      profile: name,
+      profileCreated: false,
+      workspace: firstWorkspace,
+      afterCleanup: [
+        async () => {
+          mkdirSync(firstRoot, { recursive: true });
+          await deleteProfileEventually(name, firstWorkspace);
+          removeOwnerRoot(firstRoot);
+        },
+      ],
+    };
+    await runNativeOfficeFixture(first, async () => {
+      secureNativeFiles.createWindowsOfficeSandboxProfile(name, firstWorkspace);
+      first.profileCreated = true;
+      removeOwnerRoot(firstRoot);
+    });
+
+    const replacementRoot = mkdtempSync(join(tmpdir(), 'sapilume-office-workspace-'));
+    const replacementWorkspace = join(replacementRoot, 'workspace');
+    const replacement: NativeOfficeFixture = {
+      label: 'same-name profile recreation proof',
+      ownerRoot: replacementRoot,
+      profile: name,
+      profileCreated: false,
+      workspace: replacementWorkspace,
+    };
+    await runNativeOfficeFixture(replacement, async () => {
+      expect(secureNativeFiles.createWindowsOfficeSandboxProfile(name, replacementWorkspace)).toBe(replacementWorkspace);
+      replacement.profileCreated = true;
     });
   });
 
