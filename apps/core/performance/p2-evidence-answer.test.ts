@@ -32,8 +32,10 @@ it('serializes and validates a fixed 100-span Evidence Answer workload locally',
       {
         message: {
           content: JSON.stringify({
-            kind: 'ANSWER',
-            claims: [{ text: 'The fixed corpus is grounded.', citations: aliases.slice(0, 16) }],
+            result: {
+              kind: 'ANSWER',
+              claims: [{ text: 'The fixed corpus is grounded.', citations: aliases.slice(0, 16) }],
+            },
           }),
         },
       },
