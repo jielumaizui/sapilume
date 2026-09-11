@@ -212,10 +212,10 @@ export const WINDOWS_LAUNCHER_RELIABILITY_MUTATIONS = [
     'does not prove exact profile retirement after its workspace parent is absent',
   ],
   [
-    'Office native integration regains a cleanup retry outside the production owner',
+    'Office native integration bypasses the shared bounded profile release owner',
     'packages/agent-connector-bridge/src/windows-office-sandbox.windows-ci.integration.test.ts',
-    '      secureNativeFiles.deleteWindowsOfficeSandboxProfile(fixture.profile, fixture.workspace);\n',
-    '      deleteProfileEventually(fixture.profile, fixture.workspace);\n',
+    'await deleteWindowsOfficeSandboxProfileWithReleaseWait(() =>',
+    'await Promise.resolve().then(() =>',
   ],
   [
     'Office worker test teardown regains fail-fast cleanup',

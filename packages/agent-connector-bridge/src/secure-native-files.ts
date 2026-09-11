@@ -29,6 +29,22 @@ export function isWindowsOfficeSandboxCleanupFailure(error: unknown): error is W
   return error instanceof Error && (error as Error & { readonly code?: unknown }).code === WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED;
 }
 
+const WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_ATTEMPTS = 200;
+const WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_RETRY_MS = 25;
+
+/** Waits only for the bounded Windows release window after the exact Office process graph has settled. */
+export async function deleteWindowsOfficeSandboxProfileWithReleaseWait(deleteProfile: () => void): Promise<void> {
+  for (let attempt = 1; attempt <= WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_ATTEMPTS; attempt += 1) {
+    try {
+      deleteProfile();
+      return;
+    } catch (error) {
+      if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_RETRY_MS));
+    }
+  }
+}
+
 interface SecureNativeFiles {
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;

@@ -166,13 +166,33 @@ export function checkP2WindowsLauncherReliability(root, fail) {
     'return error instanceof Error && (error as Error & { readonly code?: unknown }).code === WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED;',
     'Office profile cleanup classifier is detached from its adapter-owned code',
   );
+  requireText(
+    secureNativeFiles,
+    'const WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_ATTEMPTS = 200;',
+    'Office profile release synchronization has less than five seconds of scheduling budget',
+  );
+  requireText(
+    secureNativeFiles,
+    'const WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_RETRY_MS = 25;',
+    'Office profile release synchronization lost its bounded polling interval',
+  );
+  requireText(
+    secureNativeFiles,
+    'export async function deleteWindowsOfficeSandboxProfileWithReleaseWait(deleteProfile: () => void): Promise<void>',
+    'Office profile release synchronization is not owned by the native adapter boundary',
+  );
+  requireText(
+    secureNativeFiles,
+    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === WINDOWS_OFFICE_SANDBOX_PROFILE_DELETE_ATTEMPTS) throw error;',
+    'Office profile release synchronization retries outside the typed cleanup contract',
+  );
   for (const forbidden of ['WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED', 'isWindowsOfficeSandboxRollbackFailure', 'waitForWindowsOfficeChildClose']) {
     if (baselineOfficeWorkerPool.includes(forbidden)) fail(`baseline Office pool regained Windows contract: ${forbidden}`);
   }
   requireText(
     windowsOfficeWorkerPool,
-    '{ isWindowsOfficeSandboxCleanupFailure, isWindowsOfficeSandboxRollbackFailure }',
-    'Windows Office artifact owner does not import the typed native failure owners',
+    'deleteWindowsOfficeSandboxProfileWithReleaseWait',
+    'Windows Office artifact owner bypasses the shared release synchronization owner',
   );
   requireText(
     windowsOfficeWorkerPool,
@@ -181,10 +201,12 @@ export function checkP2WindowsLauncherReliability(root, fail) {
   );
   requireText(
     windowsOfficeWorkerPool,
-    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === WindowsOfficeArtifactOwner.PROFILE_DELETE_ATTEMPTS) throw error;',
-    'Windows Office pool retries errors outside the native cleanup contract',
+    'await deleteWindowsOfficeSandboxProfileWithReleaseWait(() =>',
+    'Windows Office artifact owner does not consume the shared bounded release synchronization',
   );
-  requireText(windowsOfficeWorkerPool, 'PROFILE_DELETE_ATTEMPTS = 200;', 'Windows Office profile cleanup has less than five seconds of scheduling budget');
+  for (const duplicate of ['PROFILE_DELETE_ATTEMPTS', 'PROFILE_DELETE_RETRY_MS', 'isWindowsOfficeSandboxCleanupFailure']) {
+    if (windowsOfficeWorkerPool.includes(duplicate)) fail(`Windows Office artifact owner regained duplicate cleanup policy: ${duplicate}`);
+  }
   if (windowsOfficeWorkerPool.includes("'WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED'")) {
     fail('Windows Office pool regained a second native rollback error definition');
   }
@@ -332,8 +354,13 @@ export function checkP2WindowsLauncherReliability(root, fail) {
     'deletes the exact profile after its owned workspace parent is already absent',
     'Office native integration does not prove missing-parent profile retirement',
   );
-  if (officeSandboxNativeCi.includes('deleteProfileEventually')) {
-    fail('Office native integration regained a cleanup retry outside the production owner');
+  requireText(
+    officeSandboxNativeCi,
+    'await deleteWindowsOfficeSandboxProfileWithReleaseWait(() =>',
+    'Office native integration bypasses the shared bounded release synchronization',
+  );
+  for (const duplicate of ['deleteProfileEventually', 'PROFILE_DELETE_ATTEMPTS', 'PROFILE_DELETE_RETRY_MS', 'isWindowsOfficeSandboxCleanupFailure']) {
+    if (officeSandboxNativeCi.includes(duplicate)) fail(`Office native integration regained duplicate cleanup policy: ${duplicate}`);
   }
   requireText(
     officeWorkerTests,

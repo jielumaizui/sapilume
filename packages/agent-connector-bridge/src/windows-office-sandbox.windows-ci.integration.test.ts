@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { secureNativeFiles, WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED, type WindowsOfficeSandboxProcessPin } from './secure-native-files.js';
+import {
+  deleteWindowsOfficeSandboxProfileWithReleaseWait,
+  secureNativeFiles,
+  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
+  type WindowsOfficeSandboxProcessPin,
+} from './secure-native-files.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 const launcherPath = fileURLToPath(new URL('../build/Release/windows_office_sandbox_launcher.exe', import.meta.url));
@@ -512,8 +517,8 @@ async function finishNativeOfficeFixture(fixture: NativeOfficeFixture, primary?:
   let profileClean = !fixture.profileCreated;
   if (processesSettled && fixture.profileCreated) {
     for (const cleanup of fixture.beforeProfileDelete ?? []) await attempt(cleanup);
-    await attempt(() => {
-      secureNativeFiles.deleteWindowsOfficeSandboxProfile(fixture.profile, fixture.workspace);
+    await attempt(async () => {
+      await deleteWindowsOfficeSandboxProfileWithReleaseWait(() => secureNativeFiles.deleteWindowsOfficeSandboxProfile(fixture.profile, fixture.workspace));
       profileClean = true;
     });
   } else if (!processesSettled) {

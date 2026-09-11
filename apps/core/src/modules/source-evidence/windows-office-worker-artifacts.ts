@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, removeUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
-import { isWindowsOfficeSandboxCleanupFailure, isWindowsOfficeSandboxRollbackFailure } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { deleteWindowsOfficeSandboxProfileWithReleaseWait, isWindowsOfficeSandboxRollbackFailure } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { SourceFileParserUnavailable } from './source-evidence-values.js';
 
 export const WINDOWS_OFFICE_OWNED_PATH_REMOVE_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const;
@@ -64,8 +64,6 @@ function copyStableRegularFile(source: string, destination: string): void {
 }
 
 export class WindowsOfficeArtifactOwner {
-  private static readonly PROFILE_DELETE_ATTEMPTS = 200;
-  private static readonly PROFILE_DELETE_RETRY_MS = 25;
   private readonly records = new Map<string, WindowsOfficeOwnedArtifact>();
   private activeRecord: WindowsOfficeOwnedArtifact | null = null;
   private stagingSwept = false;
@@ -172,7 +170,7 @@ export class WindowsOfficeArtifactOwner {
     for (const record of [...this.records.values()]) {
       if (record.state === 'PROFILE_AND_WORKSPACE') {
         try {
-          await this.deleteProfileEventually(record);
+          await deleteWindowsOfficeSandboxProfileWithReleaseWait(() => this.sandbox.deleteProfile(record.profileName, record.workspacePath));
           record.state = 'LEDGER_ONLY';
           if (this.activeRecord === record) this.activeRecord = null;
         } catch (error) {
@@ -235,17 +233,5 @@ export class WindowsOfficeArtifactOwner {
       failures.push(error);
     }
     return failures;
-  }
-
-  private async deleteProfileEventually(record: WindowsOfficeOwnedArtifact): Promise<void> {
-    for (let attempt = 1; attempt <= WindowsOfficeArtifactOwner.PROFILE_DELETE_ATTEMPTS; attempt += 1) {
-      try {
-        this.sandbox.deleteProfile(record.profileName, record.workspacePath);
-        return;
-      } catch (error) {
-        if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === WindowsOfficeArtifactOwner.PROFILE_DELETE_ATTEMPTS) throw error;
-        await new Promise((resolve) => setTimeout(resolve, WindowsOfficeArtifactOwner.PROFILE_DELETE_RETRY_MS));
-      }
-    }
   }
 }

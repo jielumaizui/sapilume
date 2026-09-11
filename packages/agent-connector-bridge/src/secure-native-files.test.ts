@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  deleteWindowsOfficeSandboxProfileWithReleaseWait,
+  isWindowsOfficeSandboxCleanupFailure,
+  isWindowsOfficeSandboxRollbackFailure,
   secureNativeFiles,
   WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
   WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED,
-  isWindowsOfficeSandboxCleanupFailure,
-  isWindowsOfficeSandboxRollbackFailure,
 } from './secure-native-files.js';
 
 describe.runIf(process.platform === 'win32')('Windows native UTF-8 file reading', () => {
@@ -204,5 +205,34 @@ describe('Windows Office sandbox cleanup failure boundary', () => {
     expect(isWindowsOfficeSandboxCleanupFailure(Object.assign(new Error('native cleanup failed'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED }))).toBe(true);
     expect(isWindowsOfficeSandboxCleanupFailure(Object.assign(new Error('different failure'), { code: 'WINDOWS_OFFICE_SANDBOX_INVALID' }))).toBe(false);
     expect(isWindowsOfficeSandboxCleanupFailure({ code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED })).toBe(false);
+  });
+
+  it('retries only the typed cleanup failure within the existing Windows release budget', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const deletion = deleteWindowsOfficeSandboxProfileWithReleaseWait(() => {
+        attempts += 1;
+        if (attempts < 42) {
+          throw Object.assign(new Error('native cleanup contention'), { code: WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED });
+        }
+      });
+      await vi.runAllTimersAsync();
+      await expect(deletion).resolves.toBeUndefined();
+      expect(attempts).toBe(42);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry an untyped cleanup failure', async () => {
+    let attempts = 0;
+    await expect(
+      deleteWindowsOfficeSandboxProfileWithReleaseWait(() => {
+        attempts += 1;
+        throw new Error('foreign cleanup failure');
+      }),
+    ).rejects.toThrow('foreign cleanup failure');
+    expect(attempts).toBe(1);
   });
 });
