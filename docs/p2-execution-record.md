@@ -4,6 +4,20 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing --blueprint-root <absolute-path>` 先记录显式蓝图根 identity receipt，再反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-09-12：Windows P2 统一修复收敛、主分支与当前证据身份
+
+产品 `main` 在本次文档同步前为 `bdd0115fa9f0d375f0ec2a534a8e1587ae5eb64d` / tree `2cf5865af168f747bbe958850a4e253c1eb71df1`，并与 `origin/main` 精确一致、工作树 clean。自 `08fc511acde1b3cbf90a8d57e25aa4f81df51615` 起的当前实现链是线性的：`e0cd4a01d904eb6c84c7a46c9b0dc70b59d73d31`（Windows P2 冻结范围统一修复收敛）、`db52efc27054413345099c4232d1c0abe7e7ff70`（MOC 分页 fixture 事务边界）、`37ab16301e2ce9cb565b29b89401f952adda61e5`（Stage 15 聚合预算首版）、`8784c3eb1f201e3c35be898e9b13020a8f6c7751`（Stage 15 最终 90 分钟 Windows 外层预算与 Windows 2/POSIX 4 adverse workers）及 `bdd0115fa9f0d375f0ec2a534a8e1587ae5eb64d`（Stage 16 mutation manifest 局部序号 208/209）。后四个提交没有建立第二实现 owner；它们分别修正测试数据构造或原门禁 owner，且没有缩减断言、样本、mutation 分母或 Mac/POSIX 行为。
+
+`e0cd4a0` 固定了本轮必要产品实现。R-055 在既有 Windows package/lifecycle owner 内把回滚事实升级为 `PACKAGE_UPGRADE_FACTS_V4`，同时保存 previous/target executable inventory、`migrationSourceArtifact`、有界 V3→V4 resume/migration 与原 artifact 清理顺序；不扫描残余目录重建授权，也不改变 Mac 路径。R-057 由 forward-only migration `0033` 把持久 `acceptance_seq` 移到 `se_connector_turns`，inbox 只保留投递状态；遗留顺序无法恢复时写 `acceptance_order_known=0` 并 fail closed，不从时间戳、UUID 或 source-local revision 猜序号。二者均复用原 canonical owner，没有新增模块、队列、wrapper 或第二状态机。
+
+当前本地验证证据必须按提交分开读取。产品 `db52efc` / 蓝图 `919db73789f47c190a84593f328a9ead7d46d8ad` 的正式 `check:p2-06-local` 完成 Stage 1—14；Stage 15 在 adverse mutation baseline preflight 期间被 900000 ms 外层时限终止，收据为 exit 124、`timedOut=true`、cleanup PASS、`activeAfterCleanup=0`，Stage 16 未执行。产品 `8784c3e` 随后在锁定 Node `24.19.0` / pnpm `10.30.3` 下把完整 Stage 15 原命令运行一次至 exit 0：global invariant 28/28、139 个 adverse test files、`717/717` mutations killed、最终 invariant 复检及清理均 PASS。产品 `bdd0115` 再把完整 Stage 16 原命令运行一次至 exit 0：平台合同 83/83、static PASS、platform mutations `295/295`、跨平台 executable adverse mutations 3/3、Windows-only 7/7 全部 killed，清理 PASS 且 `activeAfterCleanup=0`。
+
+蓝图 `5c855031cb98e2ec0aa1a0ab3f70627b2d35c395` 曾精确绑定产品 `bdd0115`；其 283/283 活动文件摘要匹配，standing 原命令 34/34 PASS，root receipt 绑定 39378-byte manifest、SHA-256 `9f675eebc82862ed67d7bc3f760d805d98284d62dbf4dc7d8f0993ed86aee845`。这些事实构成较早 SHA 的 Stage 1—14 前缀、Stage 15 后缀、Stage 16 后缀与 standing，不构成一次同一最终 SHA、未中断的完整 16 段 PASS。本次记录提交是 `bdd0115` 的文档-only 后继；它不改变产品代码、schema、workflow 或门禁 owner，也不会把旧提交证据自动转移到新 HEAD。
+
+分支审计同样保持事实边界：当前本地活动分支只有 `main`；远端另有两个 Dependabot 分支，与 Windows P2 文档同步无关。`archive/windows-owner-only-handle-rights-33e65f1` 是保留的历史归档 tag，其四个独有提交既不是当前 `main` 的祖先，也未与当前 `main` patch-equivalent，不能记为“已经合并”；当前 Windows P2 候选与后续合并输入只以 `main` 为准，归档 tag 不参与门禁或闭合证据。
+
+GitHub 产品 `main` 已推送到 `bdd0115`，但本次文档提交尚未推送；当前 SHA 的 remote Windows 一个 x64 shared preflight 加七个 x64 suites、至少一台独立物理 Windows x64、Mac 真值复核、全部 closure groups、production signing/trust、actual reset、当前用户 cutover 与 release 仍未完成或保持独立授权。Windows 局部验证状态与整体 P2 证据状态不得合并表述，当前继续保持 `P2_I_NOT_CLOSED`。
+
 ## 2026-09-08：restore schema owned-object 分母同步根修候选
 
 产品`0fa131bdd65c7bc787bcfcdc7fb4c9ae6ac6e23f` / tree `0f5b4e28a0efa45d6200648550166e44518fbf35`与蓝图`e724a119fa5c552dae9efc360cecdb5b4073d8b9` / tree `4063b8ac972b81fe2b590e4c465a127c5aa672ae`绑定后的唯一完整16段`check:p2-06-local`中，stage 1 frozen offline install、2 source-quality、3 build、4 typecheck、5 root test、6 coverage/critical analyzer、7 Chromium E2E、8完整12叶Windows performance plan、9 portable及10 lifecycle全部PASS；performance receipt为12 /12 completed、notExecuted空、failure null，portable覆盖bridge 18 pass /3 skip、Core 283 pass /1 skip、Control Center 11 /11、Chromium 5 /5与11 /11 mutations，lifecycle为10 files /133 tests。
